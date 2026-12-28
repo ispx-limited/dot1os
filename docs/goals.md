@@ -1,6 +1,6 @@
 # Goals
 
-What broadbandos is trying to achieve, as numbers that can be checked. All of them are
+What dot1os is trying to achieve, as numbers that can be checked. All of them are
 targets. Nothing has been measured, because nothing has been built.
 
 ## Targets

@@ -1,7 +1,8 @@
-# broadbandos
+# dot1os
 
 An open source operating system for broadband gateways: the router an internet
-provider puts in a home.
+provider puts in a home. The name comes from the address such a router usually has, the
+one that ends in `.1`.
 
 **Status: design.** There is no code to run yet. What exists is
 [the goals](docs/goals.md), [the architecture](docs/architecture.md) and
@@ -38,6 +39,8 @@ can make a small change and see the result in seconds.
   written and tested without the rest.
 - **Made for the standards.** TR-181 is the data model. USP (TR-369) and TR-069
   manage it.
+- **On the subscriber's side.** They can have root on the box in their home, and see
+  everything it reports. It is not a tool for watching them.
 - **Built with AI, checked by machines and people.** See
   [how AI is used](CONTRIBUTING.md#using-ai).
 
@@ -47,6 +50,9 @@ can make a small change and see the result in seconds.
 - **Not a replacement for OpenWrt** on hobbyist routers. The user is an internet
   provider that manages gateways by the thousand.
 - **Not a fork** of OpenWrt, prplOS or RDK-B.
+- **Not NixOS on a router.** It borrows the idea that one configuration describes the
+  system. [Liminix](https://www.liminix.org/) is the project to look at if you want Nix
+  itself.
 - **Not managed by NETCONF or YANG.**
 
 ## Contributing

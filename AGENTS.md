@@ -1,6 +1,6 @@
 # Guide for AI tools
 
-broadbandos is an operating system for broadband gateways. It is at the design stage:
+dot1os is an operating system for broadband gateways. It is at the design stage:
 there is no code yet, so do not describe any feature as working.
 
 ## Read first

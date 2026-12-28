@@ -36,6 +36,13 @@ gateway# commit confirmed 2m
 With `commit confirmed` the gateway goes back to the last configuration unless the
 change is confirmed in time. The syntax above is a sketch.
 
+## Who controls the gateway
+
+The provider manages it, and the subscriber can have root on it. Layers settle which
+setting wins. They are not a lock.
+([0010](decisions/0010-the-subscriber-can-have-root.md),
+[0011](decisions/0011-the-gateway-does-not-watch-the-subscriber.md))
+
 ## Modules
 
 A module owns one feature. It is given the part of the configuration it owns, works out
@@ -71,6 +78,7 @@ not optional. ([0004](decisions/0004-the-control-plane-runs-as-an-ordinary-proce
 ## Open questions
 
 - Which router is the reference hardware?
-- How are the kernel and the C programs built once and reused safely?
+- How are the kernel and the C programs built once and reused safely? Nix and OpenWrt's
+  image builder are the two candidates.
 - What does the configuration file look like, and how does each part map to TR-181?
 - How does a chipset vendor ship a back end it cannot open?

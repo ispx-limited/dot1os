@@ -1,6 +1,6 @@
 # 0007: Provider and subscriber settings are separate layers
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-28
 
 ## Context
@@ -16,6 +16,9 @@ subscriber's settings. For each setting the provider says whether the subscriber
 change it. If they may, theirs wins. If not, it is refused with a reason.
 
 The gateway can always show which layer a value came from.
+
+This settles who wins when two people set the same thing. It is not a security boundary: a
+subscriber with root can change anything ([0010](0010-the-subscriber-can-have-root.md)).
 
 ## Consequences
 

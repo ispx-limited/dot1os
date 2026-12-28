@@ -1,6 +1,6 @@
 # 0006: TR-181 is the data model
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-28
 
 ## Context

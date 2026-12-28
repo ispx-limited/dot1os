@@ -34,5 +34,11 @@ NETCONF and YANG are not used. Providers manage gateways with USP and TR-069.
 
 ## Alternatives
 
-- **Nix itself.** Its package store is far too large for a gateway's flash.
+- **NixOS on the gateway.** The closest idea to this one: the system is built from one
+  configuration, and an earlier one can be restored. But it builds a new system for each
+  change. A provider changing a Wi-Fi channel over USP needs an answer in a second, from a
+  box with little flash and no compiler. We take the idea and apply it to a running system.
+- **[Liminix](https://www.liminix.org/).** Nix used to build a small router system, with
+  nothing of Nix needed on the router. It shows the approach works on this hardware. Its
+  configuration is set when the image is built, and ours has to change on the gateway.
 - **Settings per service.** What most systems do, and the cause of the problem above.

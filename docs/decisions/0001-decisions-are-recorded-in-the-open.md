@@ -5,7 +5,7 @@ Date: 2026-12-28
 
 ## Context
 
-broadbandos asks people to trust it with the box between a home and the internet. They
+dot1os asks people to trust it with the box between a home and the internet. They
 need to see why it is the way it is. So does anyone, or any AI tool, about to change it:
 without the reason, a choice looks like an accident and gets undone.
 

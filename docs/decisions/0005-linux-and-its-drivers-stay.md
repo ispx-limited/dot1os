@@ -1,6 +1,6 @@
 # 0005: Linux and its drivers stay
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-28
 
 ## Context
@@ -11,7 +11,7 @@ with none.
 
 ## Decision
 
-broadbandos runs on Linux. It uses the drivers that exist, hostapd for Wi-Fi, and
+dot1os runs on Linux. It uses the drivers that exist, hostapd for Wi-Fi, and
 the kernel for routing and filtering. The control plane reaches all of it through one
 hardware interface with simulated, Linux and chipset back ends.
 

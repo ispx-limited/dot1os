@@ -32,3 +32,6 @@ plane and packs the result. Only someone changing the kernel builds the kernel.
 - **Yocto or Buildroot for everything.** Proven, and the weight this decision is about.
 - **OpenWrt's image builder.** Close to this idea. It may supply the first kernels and
   drivers, and that is still open.
+- **Nix for everything.** Exact, repeatable builds, but every contributor would need Nix and
+  its store. It is a good candidate for the parts built apart, where only the few people who
+  change them would need it. That is still open.

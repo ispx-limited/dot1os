@@ -1,6 +1,6 @@
 # Contributing
 
-broadbandos is at the design stage. The most useful contribution now is experience:
+dot1os is at the design stage. The most useful contribution now is experience:
 where a [decision](docs/decisions/README.md) will not survive real gateways, and why.
 
 ## Before you write
