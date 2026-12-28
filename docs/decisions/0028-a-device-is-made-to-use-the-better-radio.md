@@ -18,7 +18,7 @@ TR-181 has both, in the tables for networks of several gateways, with a setting 
 ## Decision
 
 - **A device is asked first, and then made to go.** It has five seconds to follow. If it stays, or cannot be asked, it is disconnected and
-  kept off that radio for ten seconds.
+  kept off that radio for ten seconds, or until it tried another one and did not get in.
 - **A provider can soften that** for each radio, with `SteeringPolicy` of TR-181: 1 is as above and is what a new gateway does, 2 only
   asks, and 0 leaves everybody where they are.
 - **Only between radios with the same network**, by name and password.
@@ -41,7 +41,10 @@ TR-181 has both, in the tables for networks of several gateways, with a setting 
 - The same tables serve mesh, when it comes: another gateway is one more row.
 - A device that says nothing about its bands is moved only to one where it was seen since the gateway started.
 - How busy a radio is plays no part yet.
-- The numbers here are a first choice. They have to prove themselves in homes.
+- The numbers here are a first choice. They have to prove themselves in homes. One already does not hold everywhere: a lower band should be
+  heard better, and beside a WHW03 V2 one computer was heard 8 dB worse on 2.4 GHz than on 5 GHz.
+- Tried on a WHW03 V2 with that computer, both ways. One that follows is away for less than 0.1 s, and one that is made to for 0.2 to 1.8 s. In
+  2 of 10 forced moves the first try to join 2.4 GHz failed, and it took 3 and 12 s. Joining by itself failed there in the same way.
 
 ## Alternatives
 
