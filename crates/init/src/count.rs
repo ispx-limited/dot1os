@@ -35,7 +35,7 @@ pub fn reset(name: &str) -> io::Result<()> {
         Next::Nothing => return Ok(()),
         Next::Write(page) => page,
         Next::EraseFirst => {
-            part.erase()?;
+            part.erase(0, part.size)?;
             0
         }
     };

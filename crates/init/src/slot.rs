@@ -1,0 +1,127 @@
+//! Which of its two systems the bootloader starts next.
+//!
+//! The bootloader keeps its settings in a part of the flash: a checksum, then
+//! `name=value` texts that end with a zero byte. One of them is the slot. Changing
+//! it is a change of one digit and of the checksum.
+
+use dot1os_flash::Part;
+use std::io;
+
+const CHECKSUM: usize = 4;
+
+/// `dot1os slot` says which slot is next, and `dot1os slot 2` changes it.
+pub fn run() -> io::Result<()> {
+    let settings = crate::settings(&std::fs::read_to_string(crate::SETTINGS)?);
+    let place = settings.iter().find(|(name, _)| name == "DOT1OS_SLOT_SETTING").map(|(_, value)| value.as_str());
+    let (part, name) =
+        place.and_then(|place| place.rsplit_once(' ')).ok_or_else(|| io::Error::other("this router has no slots"))?;
+    let part = Part::open(part)?;
+    let mut bytes = vec![0; part.size as usize];
+    part.read(0, &mut bytes)?;
+    let at = find(&bytes, name)?;
+    if let Some(slot) = std::env::args().nth(2) {
+        let slot = match slot.as_str() {
+            "1" => b'1',
+            "2" => b'2',
+            _ => return Err(io::Error::other("a slot is 1 or 2")),
+        };
+        let old = bytes.clone();
+        set(&mut bytes, at, slot);
+        replace(&part, &old, &bytes)?;
+    }
+    println!("the next start is from slot {}", bytes[at] as char);
+    Ok(())
+}
+
+/// Where the digit of the slot is. An error if anything is not as expected, and
+/// then nothing is written.
+fn find(bytes: &[u8], name: &str) -> io::Result<usize> {
+    let wrong = |what: &str| io::Error::other(format!("{what}, so nothing was changed"));
+    let (sum, texts) = bytes.split_at_checked(CHECKSUM).ok_or_else(|| wrong("the settings are cut short"))?;
+    if sum != checksum(texts).to_le_bytes() {
+        return Err(wrong("the checksum of the bootloader's settings is wrong"));
+    }
+    let mut at = CHECKSUM;
+    for text in texts.split(|byte| *byte == 0).take_while(|text| !text.is_empty()) {
+        if let Some(value) = text.strip_prefix(name.as_bytes()).and_then(|rest| rest.strip_prefix(b"=")) {
+            return match value {
+                b"1" | b"2" => Ok(at + name.len() + 1),
+                _ => Err(wrong("the slot is neither 1 nor 2")),
+            };
+        }
+        at += text.len() + 1;
+    }
+    Err(wrong("the bootloader has no setting for the slot"))
+}
+
+fn set(bytes: &mut [u8], at: usize, slot: u8) {
+    bytes[at] = slot;
+    let sum = checksum(&bytes[CHECKSUM..]);
+    bytes[..CHECKSUM].copy_from_slice(&sum.to_le_bytes());
+}
+
+/// Erases and writes only the blocks that differ, and reads them back. If the power
+/// goes in between, the bootloader falls back to the settings it was built with.
+fn replace(part: &Part, old: &[u8], new: &[u8]) -> io::Result<()> {
+    let block = part.block as usize;
+    for (index, (old, new)) in old.chunks(block).zip(new.chunks(block)).enumerate() {
+        if old == new {
+            continue;
+        }
+        let at = index as u32 * part.block;
+        part.erase(at, part.block)?;
+        part.write(at, new)?;
+        let mut written = vec![0; new.len()];
+        part.read(at, &mut written)?;
+        if written != new {
+            return Err(io::Error::other("the bootloader's settings did not take. Do not restart, and try again"));
+        }
+    }
+    Ok(())
+}
+
+/// CRC-32, as in Ethernet and zlib.
+fn checksum(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |sum, byte| {
+        (0..8).fold(sum ^ u32::from(*byte), |sum, _| (sum >> 1) ^ (0xedb8_8320 & (sum & 1).wrapping_neg()))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings(texts: &str) -> Vec<u8> {
+        let mut bytes = vec![0; 1024];
+        bytes[CHECKSUM..CHECKSUM + texts.len()].copy_from_slice(texts.as_bytes());
+        let sum = checksum(&bytes[CHECKSUM..]);
+        bytes[..CHECKSUM].copy_from_slice(&sum.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn one_digit_and_the_checksum_change() {
+        assert_eq!(checksum(b"123456789"), 0xcbf4_3926);
+        let old =
+            settings("bootcmd=if test $boot_part = 1; then a; fi\0boot_part_ready=3\0boot_part=2\0baudrate=115200\0");
+        let mut new = old.clone();
+        let at = find(&old, "boot_part").unwrap();
+        set(&mut new, at, b'1');
+        assert_eq!(find(&new, "boot_part").unwrap(), at, "it can be read again");
+        let changed = (CHECKSUM..old.len()).filter(|at| old[*at] != new[*at]).collect::<Vec<_>>();
+        assert_eq!((changed, old[at], new[at]), (vec![at], b'2', b'1'));
+    }
+
+    #[test]
+    fn what_is_not_as_expected_is_left_alone() {
+        let mut damaged = settings("boot_part=2\0");
+        damaged[1000] = 1;
+        assert!(find(&damaged, "boot_part").is_err());
+        assert!(find(&[0xff; 1024], "boot_part").is_err(), "erased");
+        assert!(find(&[], "boot_part").is_err());
+        for texts in ["boot_part_ready=3\0", "boot_part=3\0", "boot_part=12\0", "boot_part=\0", "a=1\0\0boot_part=2\0"]
+        {
+            assert!(find(&settings(texts), "boot_part").is_err(), "{texts:?}");
+        }
+    }
+}

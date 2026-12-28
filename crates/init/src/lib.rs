@@ -6,6 +6,7 @@
 //! time is ended, so that the bootloader can try the other system.
 
 mod count;
+pub mod slot;
 
 use dot1os_bus::{Hear, Say, connection, receive, send};
 use rustix::mount::{MountFlags, mount};
