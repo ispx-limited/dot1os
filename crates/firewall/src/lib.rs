@@ -171,8 +171,18 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
         let new = [Match::From(from.clone()), Match::To(to.clone()), Match::Ipv4, Match::State(NEW)];
         forward.push(Rule(new.into(), if *may { Then::Accept } else { Then::Drop }));
     }
+    // A DHCP client without an address of its own, which it would say 12 bytes into its message.
+    // It has to send from 0.0.0.0 (RFC 2131, 4.1), and Linux gives it the address of another
+    // port. Two such clients would also be one connection to NAT, which drops the second one.
+    let no_address = vec![
+        Match::Ipv4,
+        Match::Protocol(UDP),
+        Match::Header(0, vec![0, 68, 0, 67]),
+        Match::Header(8 + 12, vec![0; 4]),
+    ];
     let nat = |port: &String| Rule(vec![Match::To(port.clone()), Match::Ipv4], Then::Masquerade);
     vec![
+        Chain { hook: Hook::Own, rules: vec![Rule(no_address, Then::Unaddressed)] },
         Chain { hook: Hook::Leaving, rules: known.nat.iter().map(nat).collect() },
         Chain { hook: Hook::Input, rules: input },
         Chain { hook: Hook::Forward, rules: forward },
