@@ -175,7 +175,7 @@ fn managed(like: &str, ssh: u16) -> (Router, Controller) {
     let settings = format!(
         "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E1\nDOT1OS_WAN=eth0\nDOT1OS_LAN=eth1\nDOT1OS_SSH=yes\n\
          DOT1OS_USP_BROKER=10.0.2.2:{}\nDOT1OS_USP_CONTROLLER=self::test\n\
-         DOT1OS_PROOF=ssh.Listening,usp.ControllerHeard\nDOT1OS_PROOF_SECONDS=60\n",
+         DOT1OS_PROOF=Device.Firewall.Enable,ssh.Listening,usp.ControllerHeard\nDOT1OS_PROOF_SECONDS=60\n",
         broker.local_addr().unwrap().port()
     );
     let router = Router::start(like, &settings, ssh, &internet(ssh));
@@ -297,6 +297,12 @@ fn a_computer_at_home_gets_an_address_and_can_log_in() {
         let start = address.find("inet ").unwrap();
         address[start..].split('/').next().unwrap()
     });
+    // The counters are read every ten seconds.
+    let counted = Instant::now();
+    while controller.read("Device.Ethernet.Interface.2.Stats.BytesReceived") == "0" {
+        assert!(counted.elapsed() < Duration::from_secs(20), "the traffic of the home was not counted");
+        std::thread::sleep(Duration::from_millis(500));
+    }
 }
 
 #[test]

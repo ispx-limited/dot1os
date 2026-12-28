@@ -164,7 +164,7 @@ First what it takes for somebody to use it for a day, and then the rest.
 |---|---|---|
 | 1 | `firewall`: forwarding, NAT, and nothing let in. The DHCP server names the gateway as router, and the provider's DNS servers | In an emulated router, a computer at home reaches the internet, and one on the provider's side reaches nothing at home. **Done** |
 | 2 | The same on the bench router, and then on the WHW03 V2 | A laptop uses the internet through it |
-| 3 | A computer that never stops asking | A script on the laptop does what a home does: pings, names, pages and speed tests. Its times are laid beside the gateway's own counters, so that a fault can be placed on one side or the other |
+| 3 | A computer that never stops asking | [A script](../scripts/home.py) on the laptop does what a home does: pings, names, pages and speed tests. Its times are laid beside the gateway's own counters, so that a fault can be placed on one side or the other |
 | 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test |
 | 5 | PPPoE, VLANs, IPv6, a DNS server | Each in a test, and then on a router |
 

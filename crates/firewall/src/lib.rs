@@ -23,9 +23,12 @@ const TCP: u8 = 6;
 const UDP: u8 = 17;
 const ICMPV6: u8 = 58;
 
+/// Says that the rules are in place. A start without them is not a good one.
+pub const READY: &str = "Device.Firewall.Enable";
+
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
-    vec![Def::status("Device.NAT.InterfaceSetting.{i}.Status", Kind::Text { max: 16 })]
+    vec![Def::status(READY, Kind::Bool), Def::status("Device.NAT.InterfaceSetting.{i}.Status", Kind::Text { max: 16 })]
 }
 
 /// What the rules depend on.
@@ -43,6 +46,7 @@ pub fn run() -> io::Result<()> {
     nft::replace(&rules(&known))?;
     send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
     send(&mut bus, &Say::Watch { prefixes: vec![PORTS.into(), SSH.into()] })?;
+    send(&mut bus, &Say::Publish { values: [(READY.to_string(), "true".to_string())].into() })?;
     let mut values = BTreeMap::new();
     let mut forwards = false;
     loop {

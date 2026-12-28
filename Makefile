@@ -15,6 +15,7 @@ lint: ## Check the documents, the format and the code
 
 test: ## Run every test
 	cargo test --locked
+	python3 scripts/home_test.py
 
 MIPS = mips64-unknown-linux-gnuabi64
 

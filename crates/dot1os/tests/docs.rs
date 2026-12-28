@@ -34,6 +34,7 @@ fn reference() -> String {
         let kind = match def.kind {
             Kind::Bool => "boolean".into(),
             Kind::Uint => "unsigned number".into(),
+            Kind::Ulong => "large unsigned number".into(),
             Kind::DateTime => "date and time".into(),
             Kind::Text { max } => format!("text, up to {max}"),
         };

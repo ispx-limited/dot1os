@@ -21,8 +21,12 @@ pub const MAX_MESSAGE: usize = 1 << 20;
 pub enum Kind {
     Bool,
     Uint,
+    /// For what counts past four billion, such as bytes.
+    Ulong,
     DateTime,
-    Text { max: u32 },
+    Text {
+        max: u32,
+    },
 }
 
 impl Kind {
@@ -30,6 +34,7 @@ impl Kind {
         match self {
             Kind::Bool => matches!(value, "true" | "false" | "1" | "0"),
             Kind::Uint => value.parse::<u32>().is_ok(),
+            Kind::Ulong => value.parse::<u64>().is_ok(),
             Kind::DateTime => value.len() >= 20 && value.is_ascii(),
             Kind::Text { max } => value.chars().count() <= max as usize,
         }
