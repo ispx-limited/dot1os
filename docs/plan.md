@@ -5,14 +5,23 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: milestone 1.** dot1os has started a real router. The WHW03 V2 waits for two things:
+**Now: the port to the home, on the bench router.** A computer on it should get an address and log in. Nothing
+of it is built: today dot1os uses only the port to the provider. The steps:
 
-- A console on it. Its serial port is inside, on pins that take a 3.3 V adapter.
-- A port to the home, with an address and a DHCP server, so that a computer on it can log in. Which port is
-  which is a setting for now. Working it out is part of milestone 2: the port to the provider is the one with a
-  default route that is not the gateway itself and that leads somewhere.
+| | Step | Done when |
+|---|---|---|
+| 1 | `lan`: a port with a fixed address, 192.168.1.1. `dhcp`: a server for it | An ordinary DHCP client gets an address in an emulated router, and logs in over that port |
+| 2 | The server answers on that port only | A client on the port to the provider gets no answer, in a test |
+| 3 | The same on the USG | A laptop on its LAN port gets an address and can log in |
+| 4 | A fresh build | From a clean clone, the image starts the USG from its USB stick, and all of the above still holds |
 
-Then the [procedure](#proving-the-way-back) for step 3 follows.
+Which port is which is a setting for now. Working it out is part of milestone 2: the port to the provider is the
+one with a default route that is not the gateway itself and that leads somewhere. An answer from a DHCP server
+alone proves nothing, because there may be one in the home.
+
+**After that, the WHW03 V2.** It has no console, so it gets nothing that has not worked on the USG first. Its
+kernel for the first start is OpenWrt's own configuration, without `SMALL=yes`. Then the
+[procedure](#proving-the-way-back) for step 3 follows.
 
 Done:
 
