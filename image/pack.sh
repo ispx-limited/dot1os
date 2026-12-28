@@ -32,7 +32,8 @@ fi
 tools=$(docker create "dot1os-tools:$CHIP" none)
 trap 'docker rm "$tools" > /dev/null; rm -rf "$work"' EXIT
 cp "$here/target/$RUST/release/dot1os" "$work/init"
-cp "$settings/dot1os.conf" "$work/"
+# What the model says comes first, so that one gateway or one lab can say something else.
+cat "$work/model.conf" "$settings/dot1os.conf" > "$work/dot1os.conf"
 [ -z "${START_COUNT:-}" ] || printf '\nDOT1OS_START_COUNT=%s\n' "$START_COUNT" >> "$work/dot1os.conf"
 [ -z "${SLOT_SETTING:-}" ] || printf 'DOT1OS_SLOT_SETTING=%s\n' "$SLOT_SETTING" >> "$work/dot1os.conf"
 [ -z "${STATE:-}" ] || printf 'DOT1OS_STATE=flash:%s\n' "$STATE" >> "$work/dot1os.conf"

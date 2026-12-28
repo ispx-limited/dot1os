@@ -809,7 +809,9 @@ fn a_device_with_several_radios_has_a_row_for_each() {
 /// that this unit does not have, and a home whose rows have gaps too.
 const MODEL: &str = r#"
 [router]
-name = "Somebody's router"
+maker = "Somebody & Co"
+model = "Router 5"
+hardware = "1"
 chip = "virt"
 memory_mb = 128
 country = "GB"
@@ -843,13 +845,19 @@ fn a_maker_keeps_its_model_in_a_folder_of_its_own() {
     std::fs::create_dir_all(&model).unwrap();
     std::fs::write(model.join("router.toml"), MODEL).unwrap();
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
-    let settings = for_controller(&broker);
+    let settings = for_controller(&broker) + "DOT1OS_HARDWARE=2\n";
     let router = Router::start_from(model.to_str().unwrap(), &settings, 22052, &internet(22052), "quick", &[], "");
     let _ = std::fs::remove_dir_all(&model);
     let mut controller = Controller::accept(&broker, "os::02D105-E1");
     controller.message();
     controller.message();
     let mut read = |path: &str| controller.read(&format!("Device.{path}"));
+    let says = ["Manufacturer", "ModelName", "ProductClass", "HardwareVersion"];
+    assert_eq!(
+        says.map(|name| read(&format!("DeviceInfo.{name}"))),
+        ["Somebody & Co", "Router 5", "Router 5", "2"],
+        "the model says who made it, and one gateway can say something else"
+    );
     assert_eq!(
         (read("Ethernet.Interface.5.Alias"), read("Ethernet.Interface.5.Name")),
         ("cpe-WAN".into(), "eth0".into())

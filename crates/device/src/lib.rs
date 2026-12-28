@@ -1,7 +1,7 @@
 //! The device manager: who the gateway is and how it is doing.
 //!
-//! Identity comes from the environment for now. On a router it will come from
-//! the hardware interface.
+//! Who made it and which model it is are in the file of its model, and come as
+//! settings. So does the serial number, until it is read from the router.
 
 use dot1os_sdk::{Bus, Def, Object, Text, object};
 use std::io;
@@ -49,11 +49,12 @@ pub fn defs() -> Vec<Def> {
 pub fn run() -> io::Result<()> {
     let mut bus = Bus::<()>::open(defs(), &[], || {})?;
     let setting = |name: &str, or: &str| std::env::var(name).unwrap_or_else(|_| or.into()).into();
+    let model = std::env::var("DOT1OS_MODEL").unwrap_or_else(|_| "container".into());
     let identity = Identity {
-        Manufacturer: "ISPX LIMITED".into(),
+        Manufacturer: setting("DOT1OS_MANUFACTURER", ""),
         ManufacturerOUI: std::env::var("DOT1OS_OUI").unwrap_or_else(|_| "000000".into()).into(),
-        ModelName: setting("DOT1OS_MODEL", "container"),
-        ProductClass: "dot1os".into(),
+        ProductClass: setting("DOT1OS_CLASS", &model),
+        ModelName: model.into(),
         SerialNumber: setting("DOT1OS_SERIAL", "0"),
         HardwareVersion: setting("DOT1OS_HARDWARE", ""),
         SoftwareVersion: env!("CARGO_PKG_VERSION").into(),

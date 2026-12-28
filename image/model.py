@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Reads the description of a model of router, and checks it.
 
-model.py <model> <settings folder> <output folder>   for pack.sh: model.sh and first.json
+model.py <model> <settings folder> <output folder>   for pack.sh: model.sh, model.conf and first.json
 model.py <model> --shell                             the same model.sh, on standard output
 model.py <model> --check                             only says what is wrong
 
@@ -27,7 +27,11 @@ PORTS, RADIOS = "Device.Ethernet.Interface.", "Device.WiFi.Radio."
 # What each section may say: the type, and the name that pack.sh has for it.
 KEYS = {
     "router": {
-        "name": (str, None),
+        "maker": (str, "DOT1OS_MANUFACTURER"),
+        "model": (str, "DOT1OS_MODEL"),
+        "class": (str, "DOT1OS_CLASS"),
+        "hardware": (str, "DOT1OS_HARDWARE"),
+        "oui": (str, "DOT1OS_OUI"),
         "chip": (str, "CHIP"),
         "device_tree": (str, "DEVICE_TREE"),
         "memory_mb": (int, "MEMORY"),
@@ -44,7 +48,15 @@ KEYS = {
     },
     "emulator": {"speed": (int, "SPEED")},
 }
-NEEDED = [("router", "chip"), ("router", "memory_mb"), ("image", "most_bytes")]
+# What the gateway says about itself, and has to fit there. It goes in dot1os.conf.
+SAYS = {
+    "maker": "Manufacturer",
+    "model": "ModelName",
+    "class": "ProductClass",
+    "hardware": "HardwareVersion",
+    "oui": "ManufacturerOUI",
+}
+NEEDED = [("router", "maker"), ("router", "model"), ("router", "chip"), ("router", "memory_mb"), ("image", "most_bytes")]
 
 
 class Model:
@@ -111,7 +123,7 @@ def fits(kind, value):
     return True
 
 
-def sections(model):
+def sections(model, known):
     """Checks everything but the rows, and returns the settings for pack.sh."""
     out = {}
     for section, keys in model.data.items():
@@ -127,6 +139,8 @@ def sections(model):
             elif type(value) is not kind:
                 words = {str: "text in quotes", int: "a number", list: "a list in [ ]"}
                 model.say(f"{key} is {words[kind]}", section, key)
+            elif section == "router" and key in SAYS and (why := unfit(known, key, value)):
+                model.say(f"{key} cannot be {value!r}. It is {why}", section, key)
             elif name:
                 between = "," if key == "systems" else " "
                 out[name] = between.join(value) if kind is list else hex(value) if key == "load" else str(value)
@@ -134,6 +148,16 @@ def sections(model):
     if "bootloader_settings" in flash and "bootloader_slot" in flash:
         out["SLOT_SETTING"] = f"{flash['bootloader_settings']} {flash['bootloader_slot']}"
     return out
+
+
+def unfit(known, key, value):
+    """Why the gateway cannot say this about itself, or nothing."""
+    kind, _ = known[f"Device.DeviceInfo.{SAYS[key]}"]
+    if key == "oui":
+        return None if re.fullmatch(r"[0-9A-F]{6}", value) else "six hexadecimal digits, in capitals"
+    if not value.strip() or not value.isprintable():
+        return "text on one line"
+    return None if fits(kind, value) else kind
 
 
 def number(model, section, key):
@@ -233,39 +257,40 @@ def merge(below, above):
 
 
 def read(name, settings=None):
-    """The settings for pack.sh, and the first rows. Ends the program if something is wrong."""
+    """The settings for pack.sh, those of the gateway, and the first rows. Ends the program if something is wrong."""
     folder = Path(name) if "/" in name else HERE / "routers" / name
-    model = Model(folder)
+    model, known = Model(folder), parameters()
     if settings and (Path(settings) / "router.toml").exists():
         own = Model(settings)
-        sections(own)
+        sections(own, known)
         model.wrong += own.wrong
         merge(model.data, own.data)
-    out = sections(model)
+    out = sections(model, known)
     for section, key in NEEDED:
         if key not in model.data.get(section, {}):
             model.say(f"[{section}] has to say {key}", section)
     chips = sorted(path.name for path in (HERE / "chips").iterdir())
     if out.get("CHIP") and out["CHIP"] not in chips:
         model.say(f"there is no chip {out['CHIP']}. There are {', '.join(chips)}", "router", "chip")
-    known = parameters()
     rows = hardware(model, "ports", PORTS, known) + hardware(model, "radios", RADIOS, known)
     there = {f"{row['table']}{row['number']}" for row in rows}
     rows += start(model, known, there)
     if model.wrong:
         sys.exit("\n".join(model.wrong))
     out["MODEL"] = folder.resolve().name
-    shell = "".join(f"{name}={shlex.quote(value)}\n" for name, value in sorted(out.items()))
-    return shell, "[\n" + ",\n".join(f"  {json.dumps(row)}" for row in rows) + "\n]\n"
+    conf = "".join(f"{name}={value}\n" for name, value in out.items() if name.startswith("DOT1OS_"))
+    shell = "".join(f"{name}={shlex.quote(value)}\n" for name, value in sorted(out.items()) if not name.startswith("DOT1OS_"))
+    return shell, conf, "[\n" + ",\n".join(f"  {json.dumps(row)}" for row in rows) + "\n]\n"
 
 
 if __name__ == "__main__":
     if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
     if sys.argv[2] in ("--shell", "--check"):
-        shell, _ = read(sys.argv[1])
+        shell, _, _ = read(sys.argv[1])
         print(shell if sys.argv[2] == "--shell" else "ok", end="\n" if sys.argv[2] == "--check" else "")
     else:
-        shell, first = read(sys.argv[1], sys.argv[2])
+        shell, conf, first = read(sys.argv[1], sys.argv[2])
         (Path(sys.argv[3]) / "model.sh").write_text(shell)
+        (Path(sys.argv[3]) / "model.conf").write_text(conf)
         (Path(sys.argv[3]) / "first.json").write_text(first)

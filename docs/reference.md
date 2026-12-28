@@ -21,7 +21,9 @@ that reads it.
 | `DOT1OS_PROOF_SECONDS` | init | How long a start has to be proven good before the router restarts. 300 if not set. |
 | `DOT1OS_OUI` | device | The maker's six hexadecimal digits, the first part of the gateway's name. |
 | `DOT1OS_SERIAL` | device | The serial number, the second part of the gateway's name. |
+| `DOT1OS_MANUFACTURER` | device | The name of the maker. |
 | `DOT1OS_MODEL` | device | The model name. `container` if not set. |
+| `DOT1OS_CLASS` | device | The product class, in which no two serial numbers are the same. The model name if not set. |
 | `DOT1OS_HARDWARE` | device | The hardware version. |
 | `DOT1OS_USP_BROKER` | usp | Host and port of the MQTT broker. No connection is made without it. |
 | `DOT1OS_USP_CONTROLLER` | usp | The endpoint ID of the one controller that is answered. |

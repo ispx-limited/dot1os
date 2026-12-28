@@ -45,7 +45,13 @@ pub const SETTINGS: &[Setting] = &[
     ),
     setting("DOT1OS_OUI", "device", "The maker's six hexadecimal digits, the first part of the gateway's name."),
     setting("DOT1OS_SERIAL", "device", "The serial number, the second part of the gateway's name."),
+    setting("DOT1OS_MANUFACTURER", "device", "The name of the maker."),
     setting("DOT1OS_MODEL", "device", "The model name. `container` if not set."),
+    setting(
+        "DOT1OS_CLASS",
+        "device",
+        "The product class, in which no two serial numbers are the same. The model name if not set.",
+    ),
     setting("DOT1OS_HARDWARE", "device", "The hardware version."),
     setting("DOT1OS_USP_BROKER", "usp", "Host and port of the MQTT broker. No connection is made without it."),
     setting("DOT1OS_USP_CONTROLLER", "usp", "The endpoint ID of the one controller that is answered."),

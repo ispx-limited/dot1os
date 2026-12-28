@@ -1,5 +1,7 @@
 [router]
-name = "Linksys WHW03 V2, a Velop"
+# A Velop.
+maker = "Linksys"
+model = "WHW03 V2"
 chip = "ipq40xx"
 device_tree = "qcom/qcom-ipq4019-whw03v2"
 memory_mb = 512

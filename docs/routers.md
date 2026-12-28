@@ -33,7 +33,8 @@ A model is a folder with one file, `router.toml`. The folder can be anywhere, so
 
 ```toml
 [router]
-name = "Somebody's router"
+maker = "Somebody"          # A controller sees these two, as Manufacturer and ModelName
+model = "Router 5"
 chip = "ipq40xx"            # A folder in image/chips
 device_tree = "qcom/some-router"
 memory_mb = 512
@@ -72,6 +73,9 @@ have, a value that does not fit, or a row that stands on one that is not there. 
 - A part that the model does not know gets the lowest number that is free, and never one that the model keeps for another.
 - A part of the model that is not there has the status `NotPresent`.
 - A number that was given stays, also when a later model has another.
+
+**Who made it** is in `[router]`. `maker` and `model` have to be there. `class`, `hardware` and `oui` can be, for the product
+class, the hardware version and the maker's six hexadecimal digits. Without a class it is the model. A line in `dot1os.conf` takes the place of any of them.
 
 **What a radio can do is not in the file**, because the radio says it. Any setting of a socket or a radio can be beside `at`, in the
 names of TR-181.
