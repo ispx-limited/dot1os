@@ -14,7 +14,7 @@ serde = { version = "1", features = ["derive"] }
 # The same.
 serde_json = "1"
 # Calls to the kernel that the standard library lacks: mount, restart, netlink. Safe to use from here.
-rustix = { version = "1", features = ["fs", "mount", "net", "process", "system"] }
+rustix = { version = "1", features = ["fs", "mount", "net", "process", "system", "thread"] }
 # Ties a DHCP socket to one port, which neither the standard library nor rustix can do safely.
 socket2 = { version = "0.6", features = ["all"] }
 

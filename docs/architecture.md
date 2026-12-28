@@ -73,6 +73,12 @@ socket on disk to find, and a manager cannot claim to be another. What each one 
 change is in a file of its own, in `crates/dot1os/managers`. A maker adds managers with files of the same kind, or
 puts its own in the place of one of ours ([how](managers.md)). No two may own the same thing. The later one is left out.
 
+A manager runs as a user of its own. What may change ports and rules has that one right, and is not root. `ssh` and
+`proof` still are, and so are `init` and the core.
+
+The core knows the shape of every value: numbers with a range, a choice of words, addresses, lists, and rows of other
+tables. A commit that would leave a value pointing at a row that is not there is refused as a whole.
+
 A commit goes past the managers that asked to be asked, and each looks at its own part. If one says no, nothing of the
 commit applies, and the controller hears why. One that does not answer within two seconds counts as a no. They can share a table of status: `wan` answers for the first port, and `lan` for the rest.
 

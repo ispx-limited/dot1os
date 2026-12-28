@@ -37,7 +37,7 @@ system, from the kernel up, written in Rust and open source.
 - **USP, and nothing older.** One live connection to the controller carries every change and event, both ways at
   once. No port has to be open for it. TR-181 is the data model inside, not a translation on top.
 - **Safe by construction.** The compiler refuses unsafe code in every crate but one, which holds a single call. What
-  reads from the network has a user of its own and no rights, and each process gets only the settings and the data it
+  reads from the network has a user of its own and no rights, what changes the network can do that and nothing else, and each process gets only the settings and the data it
   was granted.
 - **Built for AI, and people.** Small parts, clear rules and a test loop in seconds. The checks catch a
   change that forgets its documents.

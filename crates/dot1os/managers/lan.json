@@ -1,7 +1,8 @@
 {
   "name": "lan",
   "when": "DOT1OS_LAN",
-  "root": true,
+  "user": 107,
+  "rights": ["network"],
   "owns": ["Device.IP.Interface.2."],
   "settings": ["DOT1OS_LAN", "DOT1OS_LAN_ADDRESS"]
 }

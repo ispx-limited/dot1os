@@ -15,6 +15,7 @@ library to link with. [An example in 60 lines of Python](../crates/dot1os/tests/
 | `name` | Small letters, digits and hyphens. With the name of one of ours, it takes its place |
 | `program` | What to start. It gets the name as its argument |
 | `user` or `root` | The number of the user it runs as, or `true` to stay root. One of them has to be there |
+| `rights` | What it may do without being root: `network` to change ports, addresses, routes and the firewall, `packets` to send and read them as they are |
 | `owns` | Paths that it answers for, such as `Device.X_02D105_Lights.`. Nobody else may have them |
 | `extends` | Fields that it adds to somebody else's object, such as `Device.WiFi.Radio.{i}.X_02D105_`. They begin with `X_` and your number |
 | `reads` | Paths whose values it may see |
@@ -40,11 +41,24 @@ then JSON, up to 1 MB. When the socket closes, the core has gone, and so should 
 | `{"Own": {"defs": [...], "first_rows": []}}` | The parameters you answer for. Say it first |
 | `{"Watch": {"prefixes": ["Device.X."]}}` | What you want to see. The first answer has everything there is |
 | `{"Publish": {"values": {"path": "value"}}}` | Status that changed. All values are text |
+| `{"Withdraw": {"prefixes": ["Device.X.2."]}}` | Status that is gone, such as the row of a client that left |
 | `{"Checked": {"id": 7, "wrong": null}}` | A change is right. If not, `wrong` is `[path, why]`, and the controller sees why |
 
-A parameter is `{"path": "Device.X.{i}.Name", "kind": {"Text": {"max": 16}}, "writable": true, "default": ""}`. The kinds are
-`"Bool"`, `"Uint"`, `"Ulong"`, `"DateTime"` and `{"Text": {"max": n}}`. One that is writable is configuration: the core keeps
+A parameter is `{"path": "Device.X.{i}.Name", "kind": {"Text": {"max": 16}}, "writable": true, "default": ""}`. One that is writable is configuration: the core keeps
 its value and tells you when it changes. The others are status, and you publish them.
+
+| Kind | A value |
+|---|---|
+| `"Bool"`, `"Uint"`, `"Ulong"`, `"DateTime"` | `true` or `false`, a number of 32 bits, one of 64, a date and time |
+| `{"Int": {"min": 1, "max": 4094}}` | A whole number in this range |
+| `{"Text": {"max": 64}}` | Text of so many characters |
+| `{"Choice": ["Low", "High"]}` | One of these words |
+| `"Ipv4"`, `"Ipv6"`, `"Mac"` | An address, or nothing |
+| `{"Row": ["Device.IP.Interface."]}` | A row of one of these tables, such as `Device.IP.Interface.2`, or nothing |
+| `{"List": {"of": "Ipv4", "most": 4}}` | Up to four of the same, with commas |
+
+The core refuses a value that does not fit, before you hear of it. A `Row` has to exist, and it cannot be deleted while
+something points at it. Both can be made in the same commit.
 
 **What you hear**
 

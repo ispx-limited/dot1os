@@ -137,6 +137,14 @@ impl Store {
         changes
     }
 
+    /// Takes away status under these, and returns what is gone.
+    pub fn withdraw(&mut self, prefixes: &[String]) -> Changes {
+        let gone = self.status.keys().filter(|path| prefixes.iter().any(|prefix| under(path, prefix)));
+        let gone = gone.cloned().collect::<Vec<_>>();
+        gone.iter().for_each(|path| drop(self.status.remove(path)));
+        gone.into_iter().map(|path| (path, None)).collect()
+    }
+
     /// Makes a commit, but does not take it into use. The bytes must be on disk
     /// first, and `settle` says how that went. One at a time.
     pub fn prepare(&mut self, author: &str, ops: Vec<Op>) -> Result<Prepared, Refusal> {
@@ -179,6 +187,7 @@ impl Store {
             })?;
             touched.push(path);
         }
+        self.point_at_rows(&next, &ops, &changes)?;
         next.last_commit += 1;
         next.commits.push_back(Commit {
             number: next.last_commit,
@@ -190,6 +199,44 @@ impl Store {
             next.commits.pop_front();
         }
         Ok((next, touched, changes))
+    }
+
+    /// A commit may not leave a value that points at nothing: neither one that it sets, nor
+    /// one that pointed at a row which it deletes. What was wrong before is not its fault,
+    /// such as a port that has gone.
+    fn point_at_rows(&self, next: &Config, ops: &[Op], changes: &Changes) -> Result<(), Refusal> {
+        let refusal = |path: &str, reason| {
+            let about = |op: &Op| match op {
+                Op::Set { path: at, .. } | Op::Delete { path: at } => under(path, at) || at == path,
+                Op::Add { table, .. } => under(path, table),
+            };
+            let op = ops.iter().position(about).unwrap_or(0);
+            Refusal { op, path: path.into(), reason, why: String::new() }
+        };
+        let rows = |path: &str, value: &str| {
+            self.defs.get(&template(path)).map(|def| def.kind.rows(value)).unwrap_or_default()
+        };
+        for (path, value) in changes.iter().filter_map(|(path, value)| Some((path, value.as_ref()?))) {
+            let exists = |row: &String| {
+                let status = self.status.range(row.clone()..).next().is_some_and(|(path, _)| under(path, row));
+                next.rows.contains(row) || status
+            };
+            if !rows(path, value).iter().all(exists) {
+                return Err(refusal(path, Reason::NoSuchRow));
+            }
+        }
+        let gone = ops
+            .iter()
+            .filter_map(|op| if let Op::Delete { path } = op { Some(path) } else { None })
+            .collect::<Vec<_>>();
+        if !gone.is_empty() {
+            for (path, value) in &next.values {
+                if let Some(row) = rows(path, value).iter().find(|row| gone.iter().any(|gone| under(row, gone))) {
+                    return Err(refusal(row, Reason::InUse));
+                }
+            }
+        }
+        Ok(())
     }
 
     fn apply(&self, config: &mut Config, op: &Op, changes: &mut Changes) -> Result<String, (String, Reason)> {
@@ -481,6 +528,49 @@ mod tests {
         assert!(!store.first_rows("usp", vec![add("boot")]).is_empty());
         commit(&path, &mut store, vec![Op::Delete { path: format!("{TABLE}1.") }]).unwrap();
         assert!(store.first_rows("usp", vec![add("boot")]).is_empty());
+    }
+
+    /// A lamp stands on a shelf, which is configuration, or on a floor, which is status.
+    #[test]
+    fn a_value_points_at_a_row_that_exists() {
+        let path = directory("point");
+        let mut store = Store::open(&path).unwrap();
+        let on = Kind::row(&["Device.Shelf.", "Device.Floor."]);
+        store.own(vec![
+            Def::config("Device.Shelf.{i}.Name", Kind::Text { max: 9 }, ""),
+            Def::status("Device.Floor.{i}.Name", Kind::Text { max: 9 }),
+            Def::config("Device.Lamp.{i}.On", Kind::List { of: Box::new(on), most: 4 }, ""),
+        ]);
+        let add = |table: &str, values: &[(&str, &str)]| Op::Add {
+            table: table.into(),
+            values: values.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect(),
+        };
+        let delete = |row: &str| Op::Delete { path: row.into() };
+        let floor = || BTreeMap::from([("Device.Floor.1.Name".to_string(), "hall".to_string())]);
+        let try_to = |store: &mut Store, ops| {
+            commit(&path, store, ops).map(|_| ()).map_err(|refusal| (refusal.op, refusal.path, refusal.reason))
+        };
+
+        let lamp = || add("Device.Lamp.", &[("On", "Device.Shelf.1,Device.Floor.1")]);
+        let wrong = |op: usize, path: &str, reason| Err((op, path.to_string(), reason));
+        assert_eq!(try_to(&mut store, vec![lamp()]), wrong(0, "Device.Lamp.1.On", Reason::NoSuchRow));
+        store.publish(floor());
+        // Both are made in one commit, and the order does not matter.
+        assert_eq!(try_to(&mut store, vec![lamp(), add("Device.Shelf.", &[])]), Ok(()));
+        assert_eq!(try_to(&mut store, vec![delete("Device.Shelf.1.")]), wrong(0, "Device.Shelf.1.", Reason::InUse));
+        assert_eq!(store.withdraw(&["Device.Floor.1.".into()]), [("Device.Floor.1.Name".to_string(), None)].into());
+        assert_eq!(
+            try_to(&mut store, vec![add("Device.Shelf.", &[("Name", "new")])]),
+            Ok(()),
+            "a floor that went stops nobody"
+        );
+        assert_eq!(
+            try_to(&mut store, vec![set("Device.Lamp.1.On", "Device.Floor.1")]),
+            wrong(0, "Device.Lamp.1.On", Reason::NoSuchRow)
+        );
+        assert_eq!(try_to(&mut store, vec![delete("Device.Lamp.1."), delete("Device.Shelf.1.")]), Ok(()));
+        let left = store.values(&["Device.".into()]).into_keys().collect::<Vec<_>>();
+        assert_eq!(left, ["Device.Shelf.2.Name"]);
     }
 
     #[test]

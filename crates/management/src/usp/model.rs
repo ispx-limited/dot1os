@@ -172,15 +172,15 @@ pub mod tests {
 
     pub fn model() -> Model {
         let mut model = Model::default();
-        let text = Kind::Text { max: 256 };
+        let text = || Kind::Text { max: 256 };
         model.learn(vec![
             Def::status(BOOT_SAID, Kind::Bool),
             Def::status("Device.DeviceInfo.UpTime", Kind::Uint),
-            Def::config("Device.DeviceInfo.FriendlyName", text, ""),
-            Def::config("Device.LocalAgent.Subscription.{i}.ID", text, ""),
+            Def::config("Device.DeviceInfo.FriendlyName", text(), ""),
+            Def::config("Device.LocalAgent.Subscription.{i}.ID", text(), ""),
             Def::config("Device.LocalAgent.Subscription.{i}.Enable", Kind::Bool, "false"),
-            Def::config("Device.LocalAgent.Subscription.{i}.NotifType", text, ""),
-            Def::config("Device.LocalAgent.Subscription.{i}.ReferenceList", text, ""),
+            Def::config("Device.LocalAgent.Subscription.{i}.NotifType", text(), ""),
+            Def::config("Device.LocalAgent.Subscription.{i}.ReferenceList", text(), ""),
         ]);
         let mut put = |path: &str, value: &str| {
             model.values.insert(path.into(), value.into());
