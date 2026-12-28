@@ -25,6 +25,11 @@ pub const SETTINGS: &[Setting] = &[
         "The part of the flash where the bootloader counts starts. Set to zero after a good one.",
     ),
     setting(
+        "DOT1OS_SLOT_SETTING",
+        "slot",
+        "The part of the flash with the bootloader's settings, and the one that says which system it starts.",
+    ),
+    setting(
         "DOT1OS_PROOF_SECONDS",
         "init",
         "How long a start has to be proven good before the router restarts. 300 if not set.",

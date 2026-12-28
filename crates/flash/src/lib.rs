@@ -11,6 +11,8 @@ pub struct Part {
     pub size: u32,
     /// The smallest piece that can be written.
     pub page: u32,
+    /// The smallest piece that can be erased.
+    pub block: u32,
 }
 
 impl Part {
@@ -35,6 +37,7 @@ impl Part {
             device: OpenOptions::new().read(true).write(true).open(Path::new("/dev").join(device))?,
             size: number("size")?,
             page: number("writesize")?,
+            block: number("erasesize")?,
         })
     }
 
@@ -46,9 +49,9 @@ impl Part {
         self.device.write_all_at(bytes, at.into())
     }
 
-    /// Erases the whole part.
+    /// Erases whole blocks. Everything in them becomes 0xff.
     #[allow(unsafe_code)]
-    pub fn erase(&self) -> io::Result<()> {
+    pub fn erase(&self, at: u32, length: u32) -> io::Result<()> {
         use rustix::ioctl::{Setter, ioctl, opcode};
         /// `struct erase_info_user` of `mtd/mtd-abi.h`.
         #[repr(C)]
@@ -57,7 +60,7 @@ impl Part {
             length: u32,
         }
         const MEMERASE: rustix::ioctl::Opcode = opcode::write::<EraseInfo>(b'M', 2);
-        let info = EraseInfo { start: 0, length: self.size };
+        let info = EraseInfo { start: at, length };
         // SAFETY: MEMERASE reads one `erase_info_user` and writes nothing back, and
         // `EraseInfo` has its layout. The kernel checks the range against the device
         // that is open, so it cannot reach another part.

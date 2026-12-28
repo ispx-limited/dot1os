@@ -26,7 +26,7 @@ these, and fails when one goes over its limit.
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
 | From the start of the kernel to managed and open to SSH | 1.1 s | 2.1 s | 2 s and 4 s |
-| Memory in use, kernel included | 9 MB | 8 MB | 12 MB |
+| Memory in use, kernel included | 10 MB | 8 MB | 12 MB |
 
 It has few features yet, so these will grow. The bootloader, and the unpacking of the kernel, are not in the
 time.

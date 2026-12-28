@@ -112,6 +112,10 @@ that the unit tests use.
 A router with two systems then looks after itself: after too many starts that were not good, its bootloader
 uses the other one.
 
+Root can choose as well. `/init slot` says which system the bootloader starts next, and `/init slot 2` changes it.
+It changes that one setting and its checksum, reads them back, and writes nothing if the settings are not as
+expected. An upgrade will need the same. There is no upgrade from within dot1os yet.
+
 ## Hardware interface
 
 The only way to touch the machine. It has three kinds of back end:

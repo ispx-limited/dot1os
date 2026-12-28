@@ -312,6 +312,27 @@ fn a_full_count_of_starts_is_erased_first() {
     the_count_is_reset(22028, 128);
 }
 
+/// The settings are as a WHW03 V2 keeps them. Their checksums were made with zlib.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn the_bootloader_is_told_which_system_to_start() {
+    let (router, _controller) = managed("linksys-whw03v2", 22034);
+    assert!(router.ssh(22034, "/init slot 2>&1 || true").contains("nothing was changed"), "the flash is empty");
+    router.ssh(
+        22034,
+        r"(printf '\353\160\164\360boot_part_ready=3\000boot_part=2\000auto_recovery=yes\000'; dd if=/dev/zero bs=524236 count=1) 2>/dev/null >/tmp/1
+          dd if=/tmp/1 of=/dev/mtd1 bs=2048 2>/dev/null",
+    );
+    let first = || router.ssh(22034, "dd if=/dev/mtd1 bs=2048 count=1 2>/dev/null | hexdump -C | head -4");
+    assert_eq!(router.ssh(22034, "/init slot"), "the next start is from slot 2\n");
+    assert_eq!(router.ssh(22034, "/init slot 1"), "the next start is from slot 1\n");
+    assert!(first().contains("4d fc 30 a1"), "{}", first());
+    assert_eq!(router.ssh(22034, "/init slot"), "the next start is from slot 1\n");
+    assert!(router.ssh(22034, "/init slot 3 2>&1 || true").contains("a slot is 1 or 2"));
+    router.ssh(22034, "/init slot 2");
+    assert!(first().contains("eb 70 74 f0"), "{}", first());
+}
+
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_start_that_is_not_proven_is_ended() {

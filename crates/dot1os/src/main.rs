@@ -26,11 +26,12 @@ fn main() -> ExitCode {
         "lan" => dot1os_lan::run(),
         "wan" => dot1os_wan::run(),
         "proof" => dot1os_init::proof(),
+        "slot" => dot1os_init::slot::run(),
         "ssh" => dot1os_management::ssh::run(),
         "device" => dot1os_device::run(),
         "usp" => dot1os_management::usp::run(),
         _ => {
-            eprintln!("usage: dot1os core\n\nSettings, from the environment:");
+            eprintln!("usage: dot1os core\n       dot1os slot [1|2]\n\nSettings, from the environment:");
             for setting in SETTINGS {
                 eprintln!("  {:<26}{}", setting.name, setting.meaning.replace('`', ""));
             }
