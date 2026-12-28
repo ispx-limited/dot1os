@@ -18,7 +18,8 @@ the mistake.
   no document. If there is truly nothing to say, a commit says why, in a line that starts with
   `Docs-unchanged:`.
 - **One place for each fact.** Other pages link to it.
-- **A number has a date and says how it was measured.**
+- **A number has a date and says how it was measured.** The README repeats a few from the goals page, and `make lint`
+  fails when they differ.
 - **The plan is always true.** The pull request that finishes a step says so there.
 - **Finished work is merged.** A pull request does not wait for the next one. One that will not be merged
   is closed, with the reason.
@@ -26,7 +27,8 @@ the mistake.
 ## Consequences
 
 - Every pull request takes a little longer.
-- The check sees that a document changed, not that it is right. A person still reads it.
+- The check sees that a document changed, not that it is right. When a feature starts to work, whoever built it reads
+  the README and every page but the decisions, for what it made untrue.
 
 ## Alternatives
 

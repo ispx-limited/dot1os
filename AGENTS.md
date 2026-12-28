@@ -1,8 +1,8 @@
 # Guide for AI tools
 
-dot1os is an operating system for broadband gateways. It is at an early stage: a control
-plane that a USP controller can manage, and nothing that moves traffic. Do not describe a
-feature as working unless a test shows it.
+dot1os is an operating system for broadband gateways. It is at an early stage. It runs a home router, is
+managed over USP, and puts a home online by cable. [The plan](docs/plan.md) says what is missing. Do not
+describe a feature as working unless a test shows it.
 
 ## Read first
 
@@ -16,19 +16,23 @@ feature as working unless a test shows it.
 
 - Follow accepted decisions. If the task goes against one, stop and say so.
 - Do not settle an open question on the way past. Propose a decision record.
-- Do not start a later milestone before the one before it is done.
+- Do not start a later milestone before the one before it is done, unless the plan says so.
 - Never write to a real router, or restart one, unless a person has agreed to that step. The rules in
   the plan say what may be written.
-- Speed is measured at a router's speed ([0016](docs/decisions/0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md)).
+- Speed is measured at a router's speed
+  ([0016](docs/decisions/0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md)).
   Say so when a number is from a developer's machine.
 - State only what you measured or can link to. Mark targets and guesses as what they are.
 - Put nothing in that nothing needs. Each outside part has its reason beside it in `Cargo.toml`, with
   its cost in the pull request ([0013](docs/decisions/0013-an-image-holds-only-what-its-router-needs.md)).
 - Name no chipset vendor outside a `chipset-*` crate.
-- Change the documents in the same pull request as the code, run `make docs`, and read the pages you
-  touched ([0014](docs/decisions/0014-documents-change-with-the-code.md)).
+- Change the documents in the same pull request as the code, and run `make docs`
+  ([0014](docs/decisions/0014-documents-change-with-the-code.md)). When a feature starts to work, read `README.md`,
+  this page and everything in `docs/` but the decisions, from top to bottom, for what it made untrue. Changing the
+  lines you remember is not enough.
 - Merge a finished pull request before starting the next.
-- Run `make lint test` before you finish. A fix comes with a test that fails without it.
+- Run `make lint test` before you finish, and `make image-test` when anything that goes in an image changed. A fix
+  comes with a test that fails without it.
 - A manager never waits for another, and never blocks its loop on the network.
 
 ## Words

@@ -20,8 +20,10 @@ make lint test
 If it says that a page is out of date, `make docs` writes the generated ones. The rest are yours to
 update, in the same pull request as the code.
 
+If your change goes into an image, run `make image-test` too. It needs Docker, and `make image-parts` once.
+
 You need Rust from [rustup](https://rustup.rs/), which fetches the version this project uses. The
-tests start the whole control plane and need no broker, no container and no root.
+tests of `make test` start the whole control plane and need no broker, no container and no root.
 
 ## Using AI
 

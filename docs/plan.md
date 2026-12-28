@@ -7,8 +7,7 @@ request that finishes a step updates it.
 
 **Now: Wi-Fi.** A laptop is online through a WHW03 V2 by cable, at 940 Mbps over several connections and about 600 over
 one ([measured](goals.md#measured)). Milestone 3 is next, and the rest of [milestone 2](#steps-1) follows it.
-Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. They are done when that router is free, because it
-serves a home until then, and milestone 2 does not wait for them.
+Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. Nothing else waits for them.
 
 Which port is which is a setting for now. Working it out is part of milestone 2: the port to the provider is the
 one with a default route that is not the gateway itself and that leads somewhere. An answer from a DHCP server
@@ -24,9 +23,8 @@ Done:
 
 - Milestone 1, step 2, on 28 December 2026. One file with Linux 6.12, dot1os as the first program, SSH and
   a shell. `make image-test` starts it in an emulated 32-bit ARM router on every change to it, manages it,
-  logs in, and checks that a start which is not proven good ends itself. The image with the router's own
-  kernel is 2.6 MB of the 6 MB allowed, and has not been started. The emulated router is set to the speed
-  of the real one, and starts in 1.1 s.
+  logs in, and checks that a start which is not proven good ends itself. The emulated router is set to the speed
+  of the real one, and started in 1.1 s then.
 
 - The first start on a real router, on 28 December 2026: a Ubiquiti USG, for the bench only
   ([0019](decisions/0019-an-old-mips-router-is-on-the-bench.md)). dot1os was the whole system, loaded into memory
@@ -38,13 +36,13 @@ Done:
   in over that port. The image was then built again from a clean clone, with the kernel, the tools and the program
   made anew, and written to the router's USB stick. The router started from the stick by itself, and the laptop got
   a new lease and logged in again. In an emulated router, a client on the port to the provider gets no answer from
-  that DHCP server. The gateway does not forward traffic yet, so the server names no router and no DNS server.
+  that DHCP server.
 
 - Milestone 1, step 3, on 28 December 2026. On the WHW03 V2, an image that can never be good was written to the spare
   slot and the bootloader was told to use it. It started three times, for a minute each. In the third one we logged in,
-  19 s after the kernel started, with 13 MB in use. A controller heard from it as well. The bootloader counted to three, then started the
-  other slot and kept that as its choice. The old system was back 5 minutes and 48 seconds after the test began, with
-  nobody touching the router. The count of starts in the flash is as `init` expects it: 1, 2, 3, and then 1 and 0 from
+  19 s after the kernel started, with 13 MB in use. A controller heard from it as well. The bootloader counted to three,
+  then started the other slot and kept that as its choice. The old system was back 5 minutes and 48 seconds after
+  the test began, with nobody touching the router. The count of starts in the flash is as `init` expects it: 1, 2, 3, and then 1 and 0 from
   the system that was good. The port that the device tree calls `wan` is the one to the provider.
 
 - Milestone 1, step 4, on 28 December 2026. dot1os is the whole system on a WHW03 V2, a home router. The start was
@@ -52,6 +50,11 @@ Done:
   both ports, a laptop on the LAN port got an address, and a controller read it and changed a setting. It used 14 MB.
   After a normal restart it was good again within 22 s of the command, the bootloader included. Then `/init slot 2` and
   a restart brought the old system back.
+
+- Milestone 2, steps 1 to 3, on 28 December 2026. A computer behind the WHW03 V2 is online, through NAT and a firewall
+  that lets nobody in to the home, and lost no ping in runs of a minute. A script used the internet from it and read the gateway's
+  counters meanwhile. Open connections take the kernel's flowtable, and [the speed](goals.md#measured) was measured
+  before and after.
 
 ## What 1.0.0 means
 
@@ -72,9 +75,9 @@ An internet provider can put dot1os on one supported router, in a real home, and
 | | Milestone | Done when |
 |---|---|---|
 | 0 | Control plane in a container | Done |
-| 1 | It runs on a real router | We can SSH in, a controller manages it, and it always finds its way back |
-| 2 | It carries traffic | A laptop on the LAN port has working internet, and a bad WAN change undoes itself |
-| 3 | Wi-Fi | A phone stays connected all day, with settings from the provider and the subscriber |
+| 1 | It runs on a real router | We can SSH in, a controller manages it, and it always finds its way back. **All but the 20 restarts** |
+| 2 | It carries traffic | A laptop on the LAN port has working internet, and a bad WAN change undoes itself. **The first part is done** |
+| 3 | Wi-Fi, next | A phone stays connected all day, with settings from the provider and the subscriber |
 | 4 | Safe to leave alone | Encrypted management, [one image for every unit](decisions/0020-one-image-for-every-unit-and-each-proves-who-it-is.md), signed upgrades, a user for each manager, fuzzing, a way to report flaws |
 | 5 | Ready for a provider | Apps in containers, the SDK, and a second router model |
 | | **1.0.0** | The list above is true |
@@ -96,11 +99,14 @@ These rules use that:
 
 1. **One slot always holds a system that works.** It is never written while dot1os is in the other.
 2. **Nothing else is written.** Not the bootloader, not the calibration, not the identity. The one
-   exception is the bootloader's own setting for which slot to use, changed with its own tool.
+   exception is the bootloader's own setting for which slot to use, changed with the tool of the system that is
+   running. In dot1os that is
+   `/init slot`.
 3. **dot1os runs from memory.** The image is a kernel with everything inside it. It writes no file
    system, so a crash cannot leave one damaged.
-4. **A start is good only when it is proven.** dot1os marks it as good after SSH answers and the
-   controller has been reached. If the mark cannot be written, the start is not good either. If that has not happened in five minutes, it restarts.
+4. **A start is good only when it is proven.** dot1os marks it as good after the firewall is in place, SSH answers and
+   the controller has been reached. If the mark cannot be written, the start is not good either. If that has not
+   happened in five minutes, it restarts.
 5. **A watchdog runs from the first second.** If the system hangs, the hardware restarts it. Three of
    these and the router is back on the other slot, with nobody touching it.
 6. **The way back is tested before it is needed.** Step 3 fails on purpose.
@@ -114,8 +120,8 @@ port on the board, which needs a case opened and a cable soldered.
 
 | | Step | Done when | Touches the router |
 |---|---|---|---|
-| 1 | Build for 32-bit ARM, and run the control plane on the system the router has now, from memory | The controller manages it | Runs a program. Writes nothing |
-| 2 | An image: Linux, its drivers for this router, SSH and dot1os, of 6 MB or less | It starts in an emulator, SSH works, and the controller sees it, in a test that runs on every change | No |
+| 1 | Build for 32-bit ARM, and run the control plane on the system the router has now, from memory | The controller manages it. **Done** | Runs a program. Writes nothing |
+| 2 | An image: Linux, its drivers for this router, SSH and dot1os, of 6 MB or less | It starts in an emulator, SSH works, and the controller sees it, in a test that runs on every change. **Done** | No |
 | 3 | Prove the way back | An image that never marks itself good is given up on, and the router returns to the other slot by itself. **Done** | Writes the spare slot |
 | 4 | Start the real image on the router | We can SSH in and the controller manages it. **Done** | Writes the spare slot |
 | 5 | Prove that it lasts | 20 restarts in a row, 5 of them by cutting the power, with no help | Restarts it |
@@ -139,14 +145,15 @@ Passed means that it came back with nobody touching it.
 
 ### Known about this router
 
-- The device definition in OpenWrt allows a kernel of 6 MB. The OpenWrt 6.6 kernel for it takes about
-  3.6 MB, so there is room for ours, and not for Wi-Fi firmware. But the bootloader's own settings say that it loads
-  13 MB, and dot1os does not use the rest of its slot. Whether a larger image starts has to be tried, in milestone 3.
+- The device definition in OpenWrt allows a kernel of 6 MB. Our image is 3.3 MB, and Wi-Fi has to fit in the rest. The
+  bootloader's own settings say that it loads 13 MB, and dot1os does not use the rest of its slot. Whether a larger
+  image starts has not been tried.
 - The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart. OpenWrt's
   fix is in its commit
   [25a9767](https://github.com/openwrt/openwrt/commit/25a9767749316d2b037d950b4675a0cc969cd558).
   Without it, a good image looks like a failed one.
-- One port is WAN and one is LAN. Management and SSH use the WAN port, with an address from DHCP.
+- One port is WAN and one is LAN. Management uses the WAN port, with an address from DHCP. SSH answers on both.
+- dot1os cannot write a new image to it. That is done from the system in the other slot.
 
 ### SSH
 
@@ -165,7 +172,7 @@ First what it takes for somebody to use it for a day, and then the rest.
 |---|---|---|
 | 1 | `firewall`: forwarding, NAT, and nothing let in. The DHCP server names the gateway as router, and the provider's DNS servers | In an emulated router, a computer at home reaches the internet, and one on the provider's side reaches nothing at home. **Done** |
 | 2 | The same on the WHW03 V2 | A laptop uses the internet through it. **Done** |
-| 3 | A computer that never stops asking | [A script](../scripts/home.py) on the laptop does what a home does: pings, names, pages and speed tests. Its times are laid beside the gateway's own counters, so that a fault can be placed on one side or the other |
+| 3 | A computer that never stops asking | [A script](../scripts/home.py) on the laptop does what a home does: pings, names, pages and speed tests. Its times are laid beside the gateway's own counters, so that a fault can be placed on one side or the other. **Done** |
 | 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test |
 | 5 | PPPoE, VLANs, IPv6, a DNS server | Each in a test, and then on a router |
 
@@ -176,11 +183,11 @@ a day or more belongs before a release, such as 1.0.0 or 1.2.0, and holds up not
 
 ### How it works
 
-- WAN by DHCP, then PPPoE and VLANs. LAN with DHCP, DNS and a firewall. IPv4 and IPv6.
+- WAN by DHCP, and later PPPoE and VLANs. LAN with DHCP and a firewall, and later a DNS server. IPv4, and later IPv6.
 - The gateway never forwards before the firewall is in place.
-- **A change that cuts the gateway off undoes itself.** After a change that could, the gateway waits to
+- **A change that cuts the gateway off will undo itself.** After a change that could, the gateway waits to
   reach its controller. If it cannot, it goes back and reports it. If the old settings do not reach it
-  either, the fault is elsewhere, and it keeps trying both.
-- Tested in a container first, then on the router.
+  either, the fault is elsewhere, and it keeps trying both. This is step 4.
+- Tested in an emulated router first, then on a real one.
 
 The later milestones get their steps when they are next.

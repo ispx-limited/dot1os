@@ -104,6 +104,22 @@ def examples():
             errors.append(f"README.md: this example is not in the code: {example.strip().splitlines()[0]}")
 
 
+def numbers():
+    """What the README says about speed and size is what the goals page measured."""
+    readme, goals = (ROOT / "README.md").read_text(), (ROOT / "docs" / "goals.md").read_text()
+    for about, there, here in [
+        ("start time", r"managed and open to SSH \| ([\d.]+) s", r"\*\*Up in a blink.\*\* ([\d.]+) seconds"),
+        ("memory", r"kernel included \| (\d+) MB", r"runs in (\d+) MB"),
+        ("size", r"is ([\d.]+) MB for the emulated", r"one file of ([\d.]+) MB"),
+        ("speed", r"Eight connections, down \|.*\| (\d+) Mbps", r"\[(\d+) Mbps\]"),
+        ("speed of one connection", r"One connection, down \|.*\| (\d+) Mbps", r"One connection gets (\d+) Mbps"),
+        ("test time", r"every test passed \| (\d+) s", r"passes its tests in (\d+) seconds"),
+    ]:
+        measured, said = re.search(there, goals), re.search(here, readme)
+        if not measured or not said or measured[1] != said[1]:
+            errors.append(f"README.md: the {about} is not what docs/goals.md says")
+
+
 def documents_move_with_code():
     base = git("merge-base", "HEAD", "origin/main")
     if not base:
@@ -121,6 +137,7 @@ crates()
 dependencies()
 links()
 examples()
+numbers()
 documents_move_with_code()
 print("\n".join(errors) or "ok: decisions, crates, dependencies, links and documents")
 sys.exit(bool(errors))

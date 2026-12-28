@@ -8,7 +8,7 @@ with the reasons and what was turned down.
    |        |        |
  ==+========+========+=======================  bus
    |            |        |       |          |
- core:         WAN      LAN    Wi-Fi    firewall ...
+ core:         WAN      LAN   firewall    Wi-Fi ...
  commits,       |        |       |          |
  TR-181         |        |       |          |
       +---------+--------+-------+----------+
@@ -18,21 +18,27 @@ with the reasons and what was turned down.
       +------------+------------+-----------+
 ```
 
+This is the whole shape. USP, WAN, LAN, the firewall, DHCP and device information are there today. The local API, apps,
+Wi-Fi, and the hardware interface as a layer of its own are not.
+
 ## Configuration and commits
 
 Everything a gateway should do is in one configuration. Every change, whichever way it
-arrives, becomes a commit: checked as a whole, applied as a whole, recorded, and
-reversible. ([0003](decisions/0003-the-configuration-is-declarative-and-changes-are-commits.md),
+arrives, becomes a commit: checked as a whole, applied as a whole, and recorded.
+([0003](decisions/0003-the-configuration-is-declarative-and-changes-are-commits.md),
 [0007](decisions/0007-provider-and-subscriber-settings-are-separate-layers.md))
 
-A change that could cut the gateway off, such as one to the WAN, is applied and then watched. If the
-controller cannot be reached, the gateway goes back to the settings before it and reports that. There is
-no step for a person, because nobody sits at the command line of a gateway in a home.
+Today a commit is checked, applied, recorded and saved. The ports, and the addresses for them, are not in the
+configuration yet. They come from [settings](reference.md#settings) in the image.
+
+**Decided and not built:** a change that could cut the gateway off, such as one to the WAN, is applied and then watched.
+If the controller cannot be reached, the gateway goes back to the settings before it and reports that. There is no step
+for a person, because nobody sits at the command line of a gateway in a home.
 
 ## Who controls the gateway
 
-The provider manages it, and the subscriber has settings of their own. Layers settle which
-setting wins. They are not a lock, and root is not held back by a vendor.
+The provider manages it, and the subscriber will have settings of their own. Layers are to settle which setting wins.
+They are decided and not built, so today there is one. They will not be a lock, and root is not held back by a vendor.
 ([0010](decisions/0010-root-is-not-locked-behind-a-vendor.md),
 [0011](decisions/0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md))
 
@@ -40,8 +46,7 @@ setting wins. They are not a lock, and root is not held back by a vendor.
 
 A manager owns one domain, such as the WAN or Wi-Fi
 ([0017](decisions/0017-managers-are-domains.md)), and runs in its own process. It is given the part of the
-configuration it owns, works out what must change, and makes the change through the hardware
-interface.
+configuration it owns, works out what must change, and makes the change.
 
 Managers meet only on the bus. They publish state and listen for state. None of them waits
 for another, so they all start at once and in any order, and one that crashes comes back
@@ -104,8 +109,9 @@ looked at again.
 
 The settings and the data model are in [the reference](reference.md).
 
-Not there yet, and wanted before a home: encryption to the broker, undoing a change that cuts the gateway off, and fuzzing beyond the random input
-that the unit tests use.
+**Not there yet, and wanted before a home:** Wi-Fi, encryption to the broker, undoing a change that cuts the gateway off,
+settings that survive a restart of a router, signed upgrades, IPv6 through the gateway, and fuzzing beyond the random
+input that the unit tests use.
 
 ## How a router starts
 
@@ -114,10 +120,12 @@ that the unit tests use.
 2. `init` starts the core, and the core starts the managers.
 3. The WAN manager brings the port up. The DHCP manager, which has no rights, asks for an address and puts it
    on the bus. The WAN manager uses it. At the same time the LAN manager gives the port to the home its address,
-   and the DHCP server, which has no rights either, starts to answer there.
+   and the DHCP server, which has no rights either, starts to answer there. The firewall manager closes the
+   gateway, opens what the ports need, and turns on forwarding.
 4. The management process for USP calls the controller, and asks for an answer.
-5. When the firewall is in place, SSH answers and the controller has too, the start is good. dot1os sets the bootloader's count of starts
-   back to zero. If the proof takes longer than allowed, the router restarts with the count one higher.
+5. When the firewall is in place, SSH answers and the controller has too, the start is good. What has to be true is a
+   setting, `DOT1OS_PROOF`. dot1os then sets the bootloader's count of starts back to zero. If the proof takes longer
+   than allowed, the router restarts with the count one higher.
 
 A router with two systems then looks after itself: after too many starts that were not good, its bootloader
 uses the other one.
@@ -128,7 +136,9 @@ expected. An upgrade will need the same. There is no upgrade from within dot1os 
 
 ## Hardware interface
 
-The only way to touch the machine. It has three kinds of back end:
+**Decided, and only partly built.** It is to be the only way to touch the machine, with three kinds of back end. Today
+the `net`, `firewall` and `flash` crates speak to Linux directly, and there is no simulated or chipset back end. The
+tests use an emulated router with a real kernel instead.
 
 | Back end | What it does | Used in |
 |---|---|---|
@@ -142,16 +152,16 @@ The only way to touch the machine. It has three kinds of back end:
 
 | Stage | Covers | Runs |
 |---|---|---|
-| Process | Data model, commits, protocols, start order, faults | Every change |
-| Container | Real DHCP, DNS, firewall and routing | Every change |
-| Virtual machine | Our kernel, app containers, firmware upgrade | Before a merge |
-| Router | Wi-Fi, switch chips, start time, flash | Every night |
+| `make test` | Data model, commits, protocols, faults, on any machine | Every change |
+| `make image-test` | Our kernel, start time, memory, flash, DHCP, NAT and the firewall, in emulated routers with computers on their ports | Every change that goes in an image |
+| `make mips` | The unit tests on a processor that keeps numbers the other way round | Before the bench router is used |
+| A real router | Drivers, speed, the bootloader and the way back | By hand, when one of them could have changed |
 
 `scripts/home.py` is for long runs on a router. `use` runs on a computer in the home and does what people do: pings,
 names, pages and speed tests. `watch` reads the gateway's load, memory and counters meanwhile. `report` lays the two
 together and says, for each minute with a fault, whether it was before, in or beyond the gateway.
 
-A container shares its host's kernel. It cannot show a driver fault, so the last stage is
+An emulator has other drivers than a router. It cannot show a driver fault, so the last stage is
 not optional. ([0004](decisions/0004-the-control-plane-runs-as-an-ordinary-process.md))
 
 ## Open questions
