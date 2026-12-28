@@ -23,6 +23,7 @@ import time
 
 NAMES = ["example.com", "wikipedia.org", "bbc.co.uk", "github.com"]
 SPEED = "speed.cloudflare.com"
+PIECE = 25_000_000
 lock = threading.Lock()
 
 
@@ -87,18 +88,23 @@ def page(name):
 
 
 def speed(size, up):
+    """Megabits a second, over one connection, in the pieces that the far end allows."""
     link = http.client.HTTPSConnection(SPEED, timeout=60)
-    started = time.time()
-    if up:
-        link.request("POST", "/__up", body=bytes(size), headers={"User-Agent": "home.py"})
-        link.getresponse().read()
-    else:
-        link.request("GET", f"/__down?bytes={size}", headers={"User-Agent": "home.py"})
-        answer, moved = link.getresponse(), 0
+    link.connect()
+    started, moved = time.time(), 0
+    while moved < size:
+        piece = min(PIECE, size - moved)
+        if up:
+            link.request("POST", "/__up", body=bytes(piece), headers={"User-Agent": "home.py"})
+        else:
+            link.request("GET", f"/__down?bytes={piece}", headers={"User-Agent": "home.py"})
+        answer = link.getresponse()
+        got = 0
         while part := answer.read(1 << 16):
-            moved += len(part)
-        if moved != size:
-            raise OSError(f"{moved} bytes of {size}")
+            got += len(part)
+        if answer.status != 200 or not up and got != piece:
+            raise OSError(f"the far end said {answer.status} after {moved / 1e6:.0f} MB")
+        moved += piece
     link.close()
     return size * 8 / (time.time() - started) / 1e6
 
@@ -148,7 +154,7 @@ def use(options, out):
 
 # What the gateway sees
 
-LOOK = """while :; do echo "=up"; cat /proc/uptime; echo "=cpu"; head -n 1 /proc/stat; echo "=memory"; cat /proc/meminfo
+LOOK = """while :; do echo "=up"; cat /proc/uptime; echo "=cpu"; grep ^cpu /proc/stat; echo "=memory"; cat /proc/meminfo
 echo "=ports"; cat /proc/net/dev; echo "=connections"; cat /proc/sys/net/netfilter/nf_conntrack_count; echo "=end"; sleep %d; done"""
 
 
@@ -162,7 +168,8 @@ def read_look(text):
             name, counted = line.split(":")
             n = [int(number) for number in counted.split()]
             ports[name.strip()] = {"received": n[0], "sent": n[8], "errors": n[2] + n[10], "dropped": n[3] + n[11]}
-    cpu = [int(number) for number in parts["cpu"].split()[1:9]]
+    # All cores together, and then each one.
+    cpu = [[int(number) for number in line.split()[1:9]] for line in parts["cpu"].splitlines()]
     return {
         "up": float(parts["up"].split()[0]),
         "cpu": cpu,
@@ -170,6 +177,13 @@ def read_look(text):
         "connections": int(parts["connections"] or 0),
         "ports": ports,
     }
+
+
+def share(now, then):
+    """How much of the time was not idle, and not waiting for a disk."""
+    spent = [a - b for a, b in zip(now, then)]
+    total = sum(spent) or 1
+    return round(100 * (total - spent[3] - spent[4]) / total, 1)
 
 
 def watch(options, out):
@@ -187,11 +201,8 @@ def watch(options, out):
                 look = read_look(text)
                 cpu, text = look.pop("cpu"), ""
                 if before:
-                    # Of all cores together. The kernel forwards packets in the sixth and seventh of these.
-                    spent = [now - then for now, then in zip(cpu, before)]
-                    total = sum(spent) or 1
-                    look["busy"] = round(100 * (total - spent[3] - spent[4]) / total, 1)
-                    look["packets"] = round(100 * (spent[5] + spent[6]) / total, 1)
+                    busy = [share(now, then) for now, then in zip(cpu, before)]
+                    look["busy"], look["core"] = busy[0], max(busy)
                 before = cpu
                 say(out, "gateway", **look)
         stop.cancel()
@@ -260,8 +271,9 @@ def report(options):
     if of("speed"):
         print("\nSpeed, with the gateway at that time")
     for line in of("speed"):
-        during = [look for look in looks if line["started"] <= look["t"] <= line["t"] + 10 and "busy" in look]
-        load = f"busy {max(look['busy'] for look in during)}%" if during else "not seen"
+        during = [look for look in looks if line["started"] < look["t"] <= line["t"] + 1 and "busy" in look]
+        most = lambda key: max(look[key] for look in during)
+        load = f"busy {most('busy')}%, its busiest core {most('core')}%" if during else "not seen"
         print(f"  {clock(line['t'])}  {line['way']:<5}{line.get('mbps', line.get('error'))!s:>8} Mbps   {load}")
     if looks:
         first, last = looks[0], looks[-1]
