@@ -308,6 +308,10 @@ impl Hardware for Linux {
         conf::can(&about.unwrap_or_default())
     }
 
+    fn carried(&mut self, network: &str, who: Mac) -> Option<u64> {
+        self.kernel.carried(dot1os_net::number(network).ok()?, who).ok()?
+    }
+
     fn steer(&mut self, act: &Act) {
         let (port, what) = conf::step(act);
         let Some(server) = self.server_of(port) else { return };

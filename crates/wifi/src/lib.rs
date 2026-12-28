@@ -25,6 +25,7 @@ use objects::{
 };
 use plan::{Network, OnAir, Plan, draw};
 use refusals::{FAILED, Refusals};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -282,8 +283,14 @@ impl Wifi {
                 devices.filter_map(|device| Some((port.clone(), device.MACAddress, device.SignalStrength?.0 as i32)));
             found.extend(heard);
         }
-        let (hardware, before) = (&mut self.hardware, self.steering.counts.clone());
-        let acts = self.steering.look(now, &places, &found, |port, who| hardware.can(port, who));
+        let (hardware, before) = (RefCell::new(&mut self.hardware), self.steering.counts.clone());
+        let acts = self.steering.look(
+            now,
+            &places,
+            &found,
+            |port, who| hardware.borrow_mut().can(port, who),
+            |port, who| hardware.borrow_mut().carried(port, who),
+        );
         acts.iter().for_each(|act| self.hardware.steer(act));
         self.steering.counts != before
     }

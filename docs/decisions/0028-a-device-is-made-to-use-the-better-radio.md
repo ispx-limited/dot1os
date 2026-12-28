@@ -25,6 +25,8 @@ TR-181 has both, in the tables for networks of several gateways, with a setting 
 - **Only to where the device can go.** It says which bands it has when it joins, or it was seen there before.
 - **Towards the faster radio** when it would still be heard well there: 8 dB better than weak. **Towards the one that reaches farther** when it
   is weaker than `RCPISteeringThreshold`, -75 dBm at first.
+- **Not in the middle of something.** One that carries more than 6 Mbps is left until it is done, unless it is weak where it is.
+  [DAWN](https://github.com/berlin-open-wireless-lab/DAWN) for OpenWrt does the same.
 - **Not back and forth.** It has to be in the wrong place at two looks, five seconds apart. After a move it is left alone for a minute, after a
   failed one for five, and after three failed ones for a day.
 - **A controller sees what came of it**, in the counters that TR-181 has: how many were asked and followed, and how many were
@@ -34,10 +36,11 @@ TR-181 has both, in the tables for networks of several gateways, with a setting 
 
 ## Consequences
 
-- A call can break off when a device is moved that does not follow by itself. It is the price of moving those too.
+- A call can break off when a device is moved that does not follow by itself, because it carries far less than 6 Mbps. It is the price
+  of moving those too.
 - The same tables serve mesh, when it comes: another gateway is one more row.
 - A device that says nothing about its bands is moved only to one where it was seen since the gateway started.
-- Neither how busy a radio is nor what a device is doing plays a part yet.
+- How busy a radio is plays no part yet.
 - The numbers here are a first choice. They have to prove themselves in homes.
 
 ## Alternatives
