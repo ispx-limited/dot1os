@@ -54,6 +54,8 @@ fn main() -> std::io::Result<()> {
 | Find a part of the hardware | `bus.find` |
 | Refuse a change, with the reason | `Next::Check`, and `bus.answer` |
 | Hear from your own threads | `bus.teller` |
+| Hear every word as it comes, such as events and new rows of others, and keep no picture | `Bus::relay`, and `bus.hear` |
+| Change the configuration, if your file says `commits` | `bus.commit`. The answer is a `Committed` |
 
 You never write the number of rows of a table. The core counts them all, as `LampNumberOfEntries`.
 

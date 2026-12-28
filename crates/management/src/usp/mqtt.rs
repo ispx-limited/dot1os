@@ -35,16 +35,16 @@ pub enum Event {
 
 /// Keeps a connection for as long as the process runs. A word on `wake` says that
 /// the network has changed, so that a new try is worth making at once.
-pub fn run<T: From<Event>>(settings: Settings, events: SyncSender<T>, wake: Receiver<()>) {
+pub fn run(settings: Settings, tell: impl Fn(Event) -> bool, wake: Receiver<()>) {
     let mut pause = FIRST_PAUSE;
     loop {
-        match session(&settings, &events) {
+        match session(&settings, &tell) {
             Ok(()) => pause = FIRST_PAUSE,
             Err(error) => {
                 eprintln!("usp: {}: {error}, trying again in {pause:?}", settings.broker);
             }
         }
-        if events.send(Event::Down.into()).is_err() {
+        if !tell(Event::Down) {
             return;
         }
         pause = match wake.recv_timeout(pause) {
@@ -56,7 +56,7 @@ pub fn run<T: From<Event>>(settings: Settings, events: SyncSender<T>, wake: Rece
 }
 
 /// One connection. `Ok` means it was up and then ended.
-fn session<T: From<Event>>(settings: &Settings, events: &SyncSender<T>) -> io::Result<()> {
+fn session(settings: &Settings, tell: &impl Fn(Event) -> bool) -> io::Result<()> {
     let address = settings.broker.to_socket_addrs()?.next().ok_or(io::ErrorKind::NotFound)?;
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
     stream.set_nodelay(true)?;
@@ -97,16 +97,16 @@ fn session<T: From<Event>>(settings: &Settings, events: &SyncSender<T>) -> io::R
         let _ = writer.shutdown(Shutdown::Both);
     });
 
-    let _ = events.send(Event::Up(queue).into());
+    tell(Event::Up(queue));
     while let Ok((kind, body)) = read(&mut stream) {
         if kind & 0xf0 == 0x30
             && let Some(payload) = payload(kind, &body)
         {
-            let _ = events.send(Event::Record(payload.to_vec()).into());
+            tell(Event::Record(payload.to_vec()));
         }
     }
     let _ = stream.shutdown(Shutdown::Both);
-    let _ = events.send(Event::Down.into());
+    tell(Event::Down);
     let _ = writing.join();
     Ok(())
 }
@@ -215,24 +215,15 @@ mod tests {
 
     #[test]
     fn a_change_in_the_network_ends_the_wait() {
-        enum Said {
-            Down,
-            Other,
-        }
-        impl From<Event> for Said {
-            fn from(event: Event) -> Said {
-                if matches!(event, Event::Down) { Said::Down } else { Said::Other }
-            }
-        }
         // Nobody listens here, so each try fails at once and the waits get longer.
         let broker = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
         let text = String::new;
         let settings =
             Settings { broker, client: text(), username: text(), password: text(), inbox: text(), outbox: text() };
-        let (events, heard) = sync_channel::<Said>(16);
+        let (events, heard) = sync_channel(16);
         let (network, wake) = std::sync::mpsc::channel();
-        thread::spawn(move || run(settings, events, wake));
-        let tries = |n| (0..n).for_each(|_| assert!(matches!(heard.recv().unwrap(), Said::Down)));
+        thread::spawn(move || run(settings, move |event| events.send(event).is_ok(), wake));
+        let tries = |n| (0..n).for_each(|_| assert!(matches!(heard.recv().unwrap(), Event::Down)));
         // After 0.1, 0.2 and 0.4 seconds the next wait is 0.8.
         tries(4);
         let asked = std::time::Instant::now();

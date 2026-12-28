@@ -79,8 +79,8 @@ dependencies = [
 name = "dot1os-init"
 version = "0.0.0"
 dependencies = [
- "dot1os-bus",
  "dot1os-flash",
+ "dot1os-sdk",
  "rustix",
 ]
 

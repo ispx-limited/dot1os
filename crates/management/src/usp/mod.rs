@@ -9,28 +9,14 @@ mod mqtt;
 pub mod pb;
 
 use agent::{Agent, Output};
-use dot1os_bus::{Gather, Hear, Op, Say, connection, receive, send};
-use dot1os_sdk::{Def, Object, Text, object};
+use dot1os_sdk::{Bus, Def, Hear, Object, Text, Word, object};
 use model::{BOOT_SAID, CONTROLLER_HEARD, SUBSCRIPTIONS};
 use std::collections::BTreeMap;
 use std::io;
-use std::sync::mpsc::{SyncSender, channel, sync_channel};
+use std::sync::mpsc::{SyncSender, channel};
 use std::thread;
 
 const CONTROLLER: &str = "Device.LocalAgent.Controller.1.";
-const QUEUE: usize = 1024;
-
-enum Event {
-    Bus(Hear),
-    BusClosed,
-    Link(mqtt::Event),
-}
-
-impl From<mqtt::Event> for Event {
-    fn from(event: mqtt::Event) -> Event {
-        Event::Link(event)
-    }
-}
 
 pub fn run() -> io::Result<()> {
     let setting = |name: &str| std::env::var(name).unwrap_or_default();
@@ -40,31 +26,17 @@ pub fn run() -> io::Result<()> {
         file => std::fs::read_to_string(file)?.trim().to_string(),
     };
 
-    let mut bus = connection()?;
-    let mut reader = bus.try_clone()?;
-    let (events, inbox) = sync_channel(QUEUE);
-    let heard = events.clone();
-    thread::spawn(move || {
-        while let Ok(hear) = receive(&mut reader) {
-            if heard.send(Event::Bus(hear)).is_err() {
-                return;
-            }
-        }
-        let _ = heard.send(Event::BusClosed);
-    });
-    send(&mut bus, &Say::Own { defs: defs(), first_rows: vec![boot_subscription()] })?;
-    let known = [("EndpointID", controller.as_str()), ("Enable", "true")];
-    let values = known.map(|(name, value)| (format!("{CONTROLLER}{name}"), value.to_string())).into();
-    send(&mut bus, &Say::Publish { values })?;
-    send(&mut bus, &Say::Watch { prefixes: vec!["Device.".into(), BOOT_SAID.into(), CONTROLLER_HEARD.into()] })?;
+    let first = vec![boot_subscription().row(SUBSCRIPTIONS)];
+    let mut bus = Bus::<mqtt::Event>::relay(defs(), first, &["Device.", BOOT_SAID, CONTROLLER_HEARD])?;
+    bus.say(CONTROLLER, &Controller { EndpointID: controller.as_str().into(), Enable: true })?;
 
     let mut agent = Agent::new(controller);
     let mut link: Option<SyncSender<Vec<u8>>> = None;
     let (network, wake) = channel();
     let mut wake = Some(wake);
-    for event in inbox {
-        let out = match event {
-            Event::Bus(hear) => {
+    loop {
+        let out = match bus.hear()? {
+            Word::Bus(hear) => {
                 // An address that came is worth another try now, and not at the next one.
                 if link.is_none()
                     && let Hear::Changed { values } = &hear
@@ -74,19 +46,19 @@ pub fn run() -> io::Result<()> {
                 }
                 agent.heard(hear)
             }
-            Event::BusClosed => return Ok(()),
-            Event::Link(mqtt::Event::Up(queue)) => {
+            Word::Own(mqtt::Event::Up(queue)) => {
                 link = Some(queue);
                 agent.link_up()
             }
-            Event::Link(mqtt::Event::Record(bytes)) => agent.record(&bytes),
-            Event::Link(mqtt::Event::Down) => {
+            Word::Own(mqtt::Event::Record(bytes)) => agent.record(&bytes),
+            Word::Own(mqtt::Event::Down) => {
                 link = None;
                 Output::default()
             }
         };
-        for say in &out.bus {
-            send(&mut bus, say)?;
+        bus.say("usp.", &agent.said)?;
+        for (id, ops) in out.commits {
+            bus.commit(id, ops)?;
         }
         for record in out.records {
             if link.as_ref().is_some_and(|link| link.try_send(record).is_err()) {
@@ -98,9 +70,7 @@ pub fn run() -> io::Result<()> {
             && let Some(endpoint) = endpoint(&agent.model.values)
         {
             agent.endpoint.clone_from(&endpoint);
-            let values =
-                [("Device.LocalAgent.EndpointID".to_string(), endpoint.clone())].into_iter().gather::<BTreeMap<_, _>>();
-            send(&mut bus, &Say::Publish { values })?;
+            bus.say("Device.LocalAgent.", &LocalAgent { EndpointID: endpoint.as_str().into() })?;
             if let Some(wake) = wake.take().filter(|_| !broker.is_empty()) {
                 let settings = mqtt::Settings {
                     broker: broker.clone(),
@@ -110,12 +80,11 @@ pub fn run() -> io::Result<()> {
                     inbox: format!("usp/v1/agent/{endpoint}/#"),
                     outbox: format!("usp/v1/controller/{endpoint}/reply-to=usp%2Fv1%2Fagent%2F{endpoint}"),
                 };
-                let events = events.clone();
-                thread::spawn(move || mqtt::run(settings, events, wake));
+                let tell = bus.teller();
+                thread::spawn(move || mqtt::run(settings, tell, wake));
             }
         }
     }
-    Ok(())
 }
 
 fn endpoint(values: &BTreeMap<String, String>) -> Option<String> {
@@ -126,7 +95,7 @@ fn endpoint(values: &BTreeMap<String, String>) -> Option<String> {
 
 object! {
     /// For the gateway itself. No controller can see it.
-    pub status struct Said in "usp." { BootSaid: bool, ControllerHeard: bool }
+    pub status struct Said in "usp." { BootSaid: Option<bool>, ControllerHeard: Option<bool> }
 }
 object! {
     pub status struct LocalAgent in "Device.LocalAgent." { EndpointID: Text<64> }
@@ -157,13 +126,13 @@ pub fn defs() -> Vec<Def> {
 }
 
 /// A new gateway says that it started, so a controller can find it.
-fn boot_subscription() -> Op {
-    let values =
-        [("ID", "default-boot"), ("NotifType", "Event"), ("ReferenceList", "Device.Boot!"), ("Enable", "true")];
-    Op::Add {
-        table: SUBSCRIPTIONS.into(),
-        number: None,
-        values: values.map(|(name, value)| (name.to_string(), value.to_string())).into(),
+fn boot_subscription() -> Subscription {
+    Subscription {
+        ID: "default-boot".into(),
+        NotifType: "Event".into(),
+        ReferenceList: "Device.Boot!".into(),
+        Enable: true,
+        ..Subscription::first()
     }
 }
 

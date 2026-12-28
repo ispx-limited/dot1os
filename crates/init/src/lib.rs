@@ -9,7 +9,7 @@ mod count;
 mod image;
 pub mod slot;
 
-use dot1os_bus::{Gather, Hear, Say, connection, receive, send};
+use dot1os_sdk::{Bus, Gather};
 use rustix::mount::{MountFlags, mount};
 use rustix::process::{WaitOptions, wait};
 use rustix::system::{RebootCommand, reboot};
@@ -32,12 +32,10 @@ pub const PROVEN: &str = "/run/dot1os/proven";
 pub fn proof() -> io::Result<()> {
     let names = std::env::var("DOT1OS_PROOF").unwrap_or_default();
     let mut missing = names.split(',').map(str::to_string).gather::<BTreeSet<_>>();
-    let mut bus = connection()?;
-    send(&mut bus, &Say::Watch { prefixes: missing.iter().cloned().collect() })?;
+    let mut bus = Bus::<()>::open(Vec::new(), &names.split(',').collect::<Vec<_>>(), || {})?;
     loop {
-        if let Hear::Changed { values } = receive(&mut bus)? {
-            missing.retain(|name| values.get(name).is_none_or(|value| value.as_deref() != Some("true")));
-        }
+        bus.next(Duration::from_secs(3600))?;
+        missing.retain(|name| bus.values.get(name).is_none_or(|value| value != "true"));
         if missing.is_empty() && !Path::new(PROVEN).exists() {
             if let Ok(part) = std::env::var("DOT1OS_START_COUNT") {
                 count::reset(&part)
