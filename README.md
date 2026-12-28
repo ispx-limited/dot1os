@@ -4,10 +4,10 @@ An open source operating system for broadband gateways: the router an internet
 provider puts in a home. The name comes from the address such a router usually has, the
 one that ends in `.1`.
 
-**Status: design.** There is no code to run yet. What exists is
+**Status: early.** The control plane runs in a container and a USP controller can manage
+it. It moves no traffic yet and does not run on a router. Read
 [the goals](docs/goals.md), [the architecture](docs/architecture.md) and
-[the decisions behind them](docs/decisions/README.md). All three are open to
-challenge.
+[the decisions behind them](docs/decisions/README.md). All three are open to challenge.
 
 ## Why
 
@@ -44,6 +44,26 @@ can make a small change and see the result in seconds.
   subscriber and works on the gateway.
 - **Built with AI, checked by machines and people.** See
   [how AI is used](CONTRIBUTING.md#using-ai).
+
+## Try it
+
+You need Docker, an MQTT broker and a USP controller that uses it.
+
+```
+docker build -t dot1os .
+docker run --rm --init \
+  -e DOT1OS_OUI=02D105 -e DOT1OS_SERIAL=0001 \
+  -e DOT1OS_USP_BROKER=broker.example:1883 \
+  -e DOT1OS_USP_CONTROLLER=self::controller \
+  dot1os
+```
+
+It introduces itself as `os::02D105-0001`. If the broker wants a password, mount a file with
+it and name the file in `DOT1OS_USP_PASSWORD_FILE`. The user name is the gateway's own name.
+Settings are kept in `/var/lib/dot1os`.
+
+What works: reading and changing `Device.DeviceInfo.`, subscriptions to changed values, and
+saved commits. **The connection to the broker is not encrypted yet, so use it in a lab only.**
 
 ## What it is not
 
