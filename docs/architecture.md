@@ -152,8 +152,11 @@ flowchart LR
   They are not kept over a restart. The gateway has no way to set its clock yet, so the time is given as not known, and a
   controller has the time that it heard of it.
 - **`Auto` for the width** is 80 MHz at most, and wider only where three such channels fit. In the 2.4 GHz band it is 20 MHz.
-- **`Auto` for the channel** is the quietest one that needs no wait for radar. In the 2.4 GHz band it is one of 1, 6 and 11, because
-  the last channels are heard badly.
+- **`Auto` for the channel** keeps away from the neighbours. Before a radio starts it listens, and for each channel counts who is
+  there, how loud, how wide, and how busy the air is. It takes the one with the least in the way, and of those only the ones that need
+  no wait for radar. In the 2.4 GHz band that is 1, 6 or 11, because the last channels are heard badly. In 6 GHz it is one where devices look
+  for a network. If it cannot listen, hostapd chooses. It chooses again when the radio is turned on or its settings change, and
+  not while people are connected.
 - **One password will do.** If only one of `KeyPassphrase` and `SAEPassphrase` is set, it counts for WPA2 and WPA3.
 
 Links over several bands at once, which came with Wi-Fi 7, are not built.
@@ -267,7 +270,7 @@ one.
 |---|---|---|
 | `make test` | Data model, commits, protocols, faults, on any machine | Every change |
 | `make image-test` | Our kernel, start time, memory, flash, DHCP, NAT, the firewall and Wi-Fi, in emulated routers with computers on their ports and phones on their radios | Every change that goes in an image |
-| `make fuzz` | What a stranger can send: MQTT, USP messages, DHCP on both sides, and what hostapd says of who is nearby. It makes up input for 20 s each, and keeps what reaches new code | When one of them changed, and longer before a release |
+| `make fuzz` | What a stranger can send: MQTT, USP messages, DHCP on both sides, the beacons of neighbours, and what hostapd says of who is nearby. It makes up input for 20 s each, and keeps what reaches new code | When one of them changed, and longer before a release |
 | `make advisories` | Known flaws, licences and doubles in the code of others | Every change |
 | `make coverage` | Which part of the code `make test` runs, file by file | To see what is not tested |
 | `make mips` | The unit tests on a processor that keeps numbers the other way round | Before the bench router is used |

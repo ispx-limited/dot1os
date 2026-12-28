@@ -1,0 +1,120 @@
+//! Which channel is best, by who else is on the air. It touches nothing, so that any back end
+//! can use it, and it can be tested with neighbours that do not exist.
+
+use crate::hardware::Band;
+use crate::plan::block;
+use std::collections::BTreeMap;
+
+/// An access point of somebody else.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Neighbour {
+    /// The channels at the ends of what it covers. The same for one that is 20 MHz wide.
+    pub covers: (u32, u32),
+    /// How loud it is here, in dBm.
+    pub signal: i32,
+}
+
+/// What a radio heard while it listened.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Heard {
+    pub neighbours: Vec<Neighbour>,
+    /// How much of the time each channel was in use, in percent, by anything. Not every radio says.
+    pub busy: BTreeMap<u32, u32>,
+}
+
+/// Below this nobody is in the way.
+const FAINT: i32 = -95;
+/// Nobody counts for more than one at -30 dBm, which is in the same room.
+const LOUD: i32 = -30;
+
+/// The channels to choose from when nobody asked for one: those where it need not listen for
+/// radar for a minute first. Where channels lie over each other, only those that do not: 1, 6
+/// and 11. The one at the far end, which is often the emptiest, is heard badly because radios
+/// hold back there. `every` leaves out those where devices do not look for a network.
+pub fn choices(band: &Band, every: impl Fn(u32) -> bool) -> Vec<u32> {
+    let first = band.channels.first().map_or(1, |channel| channel.number);
+    let apart = |number: u32| !band.overlapping || number <= first + 10 && (number - first).is_multiple_of(5);
+    let good = band.channels.iter().filter(|channel| channel.allowed && !channel.radar);
+    good.map(|channel| channel.number).filter(|number| apart(*number) && every(*number)).collect()
+}
+
+/// The best of these channels at this width. The first of them if several are as good.
+pub fn choose(band: &Band, choices: &[u32], width: u32, heard: &Heard) -> Option<u32> {
+    let possible = choices.iter().filter_map(|channel| {
+        let covers = block(band, *channel, width, true)?;
+        // A wide channel is as bad as all of it. Its own 20 MHz count twice, because every
+        // device uses them, and the rest only at their best.
+        let all = covers.iter().map(|part| trouble(*part, heard)).sum::<u32>();
+        Some((all + trouble(*channel, heard), *channel))
+    });
+    possible.min_by_key(|(trouble, _)| *trouble).map(|(_, channel)| channel)
+}
+
+/// How much is in the way on 20 MHz around this channel.
+fn trouble(channel: u32, heard: &Heard) -> u32 {
+    // A channel of 20 MHz reaches two numbers to either side.
+    let (low, high) = (i64::from(channel) - 2, i64::from(channel) + 2);
+    let one = |neighbour: &Neighbour| {
+        let (first, last) = neighbour.covers;
+        let shared = high.min(i64::from(last) + 2) - low.max(i64::from(first) - 2);
+        let loud = neighbour.signal.clamp(FAINT, LOUD) - FAINT;
+        shared.clamp(0, 4) as u32 * loud as u32 / 4
+    };
+    heard.neighbours.iter().map(one).sum::<u32>() + heard.busy.get(&channel).copied().unwrap_or(0).min(100)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hardware::Channel;
+
+    fn band(numbers: impl IntoIterator<Item = u32>, overlapping: bool) -> Band {
+        let channel = |number| Channel { number, allowed: true, radar: (52..=144).contains(&number) };
+        Band { channels: numbers.into_iter().map(channel).collect(), overlapping, ..Band::default() }
+    }
+
+    fn heard(all: &[(u32, u32, i32)]) -> Heard {
+        let one = |(first, last, signal): &(u32, u32, i32)| Neighbour { covers: (*first, *last), signal: *signal };
+        Heard { neighbours: all.iter().map(one).collect(), ..Heard::default() }
+    }
+
+    #[test]
+    fn it_keeps_away_from_the_neighbours() {
+        let two = band(1..=13, true);
+        let apart = choices(&two, |_| true);
+        assert_eq!(apart, [1, 6, 11]);
+        for (neighbours, best) in [
+            (&[][..], 1),
+            (&[(1, 1, -50)], 6),
+            (&[(1, 1, -50), (6, 6, -80)], 11),
+            // One that is loud is worse than two that are hardly heard.
+            (&[(1, 1, -40), (6, 6, -88), (6, 6, -88), (11, 11, -60)], 6),
+            // Between two channels, it is in the way of both.
+            (&[(3, 3, -50)], 11),
+            // As wide as 40 MHz, from 1 to 5.
+            (&[(1, 5, -50)], 11),
+            // Too faint to matter.
+            (&[(1, 1, -97)], 1),
+        ] {
+            assert_eq!(choose(&two, &apart, 20, &heard(neighbours)), Some(best), "{neighbours:?}");
+        }
+    }
+
+    #[test]
+    fn a_wide_channel_goes_where_all_of_it_is_quiet() {
+        let five = band([36, 40, 44, 48, 52, 149, 153, 157, 161], false);
+        let quick = choices(&five, |_| true);
+        assert!(!quick.contains(&52), "it does not wait for radar");
+        assert_eq!(choose(&five, &quick, 80, &heard(&[(44, 44, -50)])), Some(149));
+        // With somebody everywhere, its own part is where they are not.
+        assert_eq!(choose(&five, &quick, 80, &heard(&[(36, 40, -50), (149, 161, -50)])), Some(44));
+        assert_eq!(choose(&five, &[], 80, &Heard::default()), None);
+    }
+
+    #[test]
+    fn a_channel_that_is_busy_with_something_else_counts_too() {
+        let two = band(1..=13, true);
+        let busy = Heard { busy: [(1, 70), (6, 20), (11, 40)].into(), ..Heard::default() };
+        assert_eq!(choose(&two, &[1, 6, 11], 20, &busy), Some(6));
+    }
+}

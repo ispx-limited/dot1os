@@ -1,13 +1,16 @@
 //! Asks the kernel what each radio can do (nl80211). What it says is all that is known
 //! about bands, channels and widths (decision 0021).
 
+use super::scan::neighbour;
 use crate::hardware::{Band, Channel, Radio};
+use crate::neighbours::Heard;
 use crate::objects::Device;
-use dot1os_net::{Generic, attribute, attributes};
-use dot1os_sdk::{Mac, Number};
+use dot1os_net::{Generic, NESTED, attribute, attributes};
+use dot1os_sdk::{Gather, Mac, Number};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::time::Duration;
 
 const GET_WIPHY: u8 = 1;
 const GET_INTERFACE: u8 = 5;
@@ -16,6 +19,11 @@ const DELETE_INTERFACE: u8 = 8;
 const GET_STATION: u8 = 17;
 const SET_COUNTRY: u8 = 27;
 const GET_COUNTRY: u8 = 31;
+const GET_SCAN: u8 = 32;
+const TRIGGER_SCAN: u8 = 33;
+const SCAN_DONE: u8 = 34;
+const SCAN_ABORTED: u8 = 35;
+const GET_SURVEY: u8 = 50;
 
 const WIPHY: u16 = 1;
 const PORT: u16 = 3;
@@ -26,7 +34,11 @@ const STATION: u16 = 21;
 const BANDS: u16 = 22;
 const COUNTRY: u16 = 33;
 const FREQUENCY: u16 = 38;
+const SCAN_FREQUENCIES: u16 = 44;
+const SCAN_NAMES: u16 = 45;
+const NEIGHBOUR: u16 = 47;
 const CIPHERS: u16 = 57;
+const SURVEY: u16 = 84;
 const COMBINATIONS: u16 = 120;
 const WIDTH: u16 = 159;
 const IN_PARTS: u16 = 174;
@@ -34,7 +46,8 @@ const MOST_STATIONS: u16 = 202;
 const PARTS: u16 = 331;
 const PARTS_OF_PORT: u16 = 333;
 
-/// The kernel's number for a port that is an access point.
+/// The kernel's numbers for a port that listens, as a client does, and for an access point.
+const CLIENT: u32 = 2;
 const ACCESS_POINT: u32 = 3;
 const GCMP_256: u32 = 0x000f_ac09;
 
@@ -237,14 +250,54 @@ impl Kernel {
 
     /// Makes a port for an access point on a radio.
     pub fn add_interface(&self, radio: &Found, name: &str, mac: [u8; 6]) -> io::Result<()> {
+        self.add(radio, name, ACCESS_POINT, Some(mac))
+    }
+
+    /// Makes one that only listens.
+    pub fn add_listener(&self, radio: &Found, name: &str) -> io::Result<()> {
+        self.add(radio, name, CLIENT, None)
+    }
+
+    /// Listens with a port, on these frequencies, and returns who else is there.
+    pub fn scan(&self, port: u32, frequencies: &[u32], longest: Duration) -> io::Result<Heard> {
+        let (mut own, mut listed) = (Vec::new(), Vec::new());
+        attribute(&mut own, PORT, &port.to_ne_bytes());
+        frequencies.iter().for_each(|frequency| attribute(&mut listed, 0, &frequency.to_ne_bytes()));
+        let mut asked = own.clone();
+        attribute(&mut asked, SCAN_FREQUENCIES | NESTED, &listed);
+        // Asks everybody to answer, whatever their name. Where that is not allowed, it only listens.
+        let mut names = Vec::new();
+        attribute(&mut names, 0, &[]);
+        attribute(&mut asked, SCAN_NAMES | NESTED, &names);
+        let is_ours = |about: &[u8]| attributes(about).any(|(kind, value)| kind == PORT && number(value) == port);
+        let (part, ends) = (("nl80211", "scan"), [SCAN_DONE, SCAN_ABORTED]);
+        if self.radios.ask_and_wait(part, (TRIGGER_SCAN, &asked), &ends, is_ours, longest)? == SCAN_ABORTED {
+            return Err(io::Error::other("the radio stopped listening"));
+        }
+        let of = |answers: Vec<Vec<u8>>, wanted: u16| {
+            let found = |answer: &Vec<u8>| Some(attributes(answer).find(|(kind, _)| *kind == wanted)?.1.to_vec());
+            answers.iter().filter_map(found).collect::<Vec<_>>()
+        };
+        let neighbours = of(self.radios.list(GET_SCAN, &own)?, NEIGHBOUR);
+        // Not every driver counts how busy a channel is.
+        let survey = of(self.radios.list(GET_SURVEY, &own).unwrap_or_default(), SURVEY);
+        Ok(Heard {
+            neighbours: neighbours.iter().filter_map(|about| neighbour(about)).collect(),
+            busy: survey.iter().filter_map(|about| busy(about)).gather(),
+        })
+    }
+
+    fn add(&self, radio: &Found, name: &str, kind: u32, mac: Option<[u8; 6]>) -> io::Result<()> {
         let mut asked = Vec::new();
         attribute(&mut asked, WIPHY, &radio.device.to_ne_bytes());
         if let Some(part) = radio.part {
             attribute(&mut asked, PARTS_OF_PORT, &(1u32 << part).to_ne_bytes());
         }
         attribute(&mut asked, PORT_NAME, &[name.as_bytes(), b"\0"].concat());
-        attribute(&mut asked, PORT_TYPE, &ACCESS_POINT.to_ne_bytes());
-        attribute(&mut asked, MAC, &mac);
+        attribute(&mut asked, PORT_TYPE, &kind.to_ne_bytes());
+        if let Some(mac) = mac {
+            attribute(&mut asked, MAC, &mac);
+        }
         self.radios.ask(NEW_INTERFACE, &asked).map(|_| ())
     }
 
@@ -293,7 +346,7 @@ fn text(value: &[u8]) -> String {
 
 /// The channel that a frequency in MHz is called by. The same number is in several bands,
 /// so there is no way back from it.
-fn channel(frequency: u32) -> Option<u32> {
+pub fn channel(frequency: u32) -> Option<u32> {
     match frequency {
         2484 => Some(14),
         2407..2484 => Some((frequency - 2407) / 5),
@@ -303,6 +356,14 @@ fn channel(frequency: u32) -> Option<u32> {
         56160..72000 => Some((frequency - 56160) / 2160),
         _ => None,
     }
+}
+
+/// How much of the time a channel was in use, in percent.
+fn busy(about: &[u8]) -> Option<(u32, u32)> {
+    let find = |wanted: u16| attributes(about).find(|(kind, _)| *kind == wanted).map(|(_, value)| value);
+    let time = |wanted| Some(u64::from_ne_bytes(find(wanted)?.try_into().ok()?));
+    let (all, used) = (time(4).filter(|all| *all > 0)?, time(5)?);
+    Some((channel(number(find(1)?))?, (used.min(all).saturating_mul(100) / all) as u32))
 }
 
 /// The kernel tells of each radio in several answers, and each has a part.

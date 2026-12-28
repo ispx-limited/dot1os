@@ -3,9 +3,11 @@
 
 use rustix::io::Errno;
 use rustix::net::netlink::SocketAddrNetlink;
-use rustix::net::{AddressFamily, Protocol, RecvFlags, SendFlags, SocketType, recv, sendto, socket};
+use rustix::net::sockopt::{Timeout, set_socket_timeout};
+use rustix::net::{AddressFamily, Protocol, RecvFlags, SendFlags, SocketType, bind, recv, sendto, socket};
 use std::io;
 use std::os::fd::OwnedFd;
+use std::time::Duration;
 
 const REQUEST: u16 = 1;
 /// The kernel says whether it was done.
@@ -25,6 +27,21 @@ impl Talk {
     /// With the part that has this number. `None` is the one for ports, addresses and routes.
     pub fn open(part: Option<Protocol>) -> io::Result<Talk> {
         Ok(Talk { socket: socket(AddressFamily::NETLINK, SocketType::RAW, part)? })
+    }
+
+    /// Hears what this group is told of, from now on. `most` is the longest wait of `next`.
+    pub fn hear(&self, group: u32, most: Duration) -> io::Result<()> {
+        // The kernel has a bit for each of the first 32.
+        let bit = group.checked_sub(1).and_then(|bit| 1u32.checked_shl(bit)).ok_or(io::ErrorKind::Unsupported)?;
+        set_socket_timeout(&self.socket, Timeout::Recv, Some(most))?;
+        Ok(bind(&self.socket, &SocketAddrNetlink::new(0, bit))?)
+    }
+
+    /// The next messages that came by themselves.
+    pub fn next(&self) -> io::Result<Vec<Vec<u8>>> {
+        let mut buffer = vec![0; 32768];
+        let (length, _) = recv(&self.socket, &mut buffer, RecvFlags::empty())?;
+        Ok(messages(&buffer[..length]).map(|(_, body)| body.to_vec()).collect())
     }
 
     /// Asks one thing, and returns the body of each answer.

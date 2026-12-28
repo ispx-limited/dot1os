@@ -1,8 +1,16 @@
 //! Writes the settings of hostapd for one radio. This is the one place that knows its words.
 
 use super::kernel::{Found, GHZ_2, GHZ_6, RawBand};
+use crate::neighbours;
 use crate::plan::{Network, OnAir, block};
 use std::fmt::Write;
+
+/// The channels to choose from when nobody asked for one.
+pub fn choices(air: &OnAir, found: &Found) -> Vec<u32> {
+    let is_6 = found.bands.iter().any(|raw| raw.kind == GHZ_6 && raw.name() == air.band.name);
+    // In 6 GHz, devices look for a network on every fourth channel only, from the fifth on.
+    neighbours::choices(&air.band, |channel| !is_6 || channel % 16 == 5)
+}
 
 /// The settings of a radio, without its networks.
 pub fn radio(air: &OnAir, found: &Found) -> String {
@@ -31,20 +39,10 @@ pub fn radio(air: &OnAir, found: &Found) -> String {
     );
     set("channel", &air.channel.unwrap_or(0).to_string());
     if air.channel.is_none() {
-        // It chooses among those where it need not listen for radar for a minute first.
-        // Where channels lie over each other, only those that do not: 1, 6 and 11. The one at the
-        // far end, which is often the emptiest, is heard badly because radios hold back there.
-        let first = band.channels.first().map_or(1, |channel| channel.number);
-        let last = first + 10;
-        let apart = |number: u32| !band.overlapping || number <= last && (number - first).is_multiple_of(5);
-        let quiet = band.channels.iter().filter(|channel| channel.allowed && !channel.radar && apart(channel.number));
-        let quiet = quiet.map(|channel| channel.number.to_string()).collect::<Vec<_>>();
+        // Only if it was not possible to listen before. Then hostapd chooses.
+        let quiet = choices(air, found).iter().map(u32::to_string).collect::<Vec<_>>();
         if !quiet.is_empty() {
             set("chanlist", &quiet.join(" "));
-        }
-        if raw.kind == GHZ_6 {
-            // Devices look for a network on these channels only.
-            set("acs_exclude_6ghz_non_psc", "1");
         }
     }
     let covers = air.channel.and_then(|channel| block(band, channel, air.width, false));

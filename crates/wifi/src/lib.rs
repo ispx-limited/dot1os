@@ -7,6 +7,7 @@
 
 mod hardware;
 mod linux;
+mod neighbours;
 mod objects;
 mod plan;
 mod refusals;
@@ -14,9 +15,9 @@ mod refusals;
 use dot1os_net::{Changes, Stats};
 use dot1os_sdk::{Bus, Gather, List, Mac, Next, Number, Object, Picture, Values};
 use hardware::{Hardware, Nothing, Radio, State};
-#[cfg(fuzzing)]
-pub use linux::fuzz_joins;
 use linux::{Linux, end_old};
+#[cfg(fuzzing)]
+pub use linux::{fuzz_beacon, fuzz_joins};
 use objects::{
     Mode, Name, NameState, Point, PointState, PointStatus, RADIOS, RadioInUse, RadioState, SecurityState, Status,
 };
