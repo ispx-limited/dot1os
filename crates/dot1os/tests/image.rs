@@ -199,16 +199,19 @@ impl Drop for Router {
 /// A router and the controller it called, which has not answered yet.
 fn managed(like: &str, ssh: u16) -> (Router, Controller) {
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let router = Router::start(like, &for_controller(&broker), ssh, &internet(ssh));
+    let controller = Controller::accept(&broker, "os::02D105-E1");
+    (router, controller)
+}
+
+fn for_controller(broker: &TcpListener) -> String {
     // 10.0.2.2 is this machine, as the emulated router sees it.
-    let settings = format!(
+    format!(
         "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E1\nDOT1OS_WAN=eth0\n{HOME}DOT1OS_SSH=yes\n\
          DOT1OS_USP_BROKER=10.0.2.2:{}\nDOT1OS_USP_CONTROLLER=self::test\n\
          DOT1OS_PROOF=Device.Firewall.Enable,ssh.Listening,usp.ControllerHeard\nDOT1OS_PROOF_SECONDS=60\n",
         broker.local_addr().unwrap().port()
-    );
-    let router = Router::start(like, &settings, ssh, &internet(ssh));
-    let controller = Controller::accept(&broker, "os::02D105-E1");
-    (router, controller)
+    )
 }
 
 /// `starts` is how many times the bootloader has counted before, in a part of
@@ -488,6 +491,29 @@ fn the_bootloader_is_told_which_system_to_start() {
     assert!(router.ssh(22034, "/init slot 3 2>&1 || true").contains("a slot is 1 or 2"));
     router.ssh(22034, "/init slot 2");
     assert!(first().contains("eb 70 74 f0"), "{}", first());
+}
+
+/// The core starts again and has only the flash to read from. The first change is on
+/// flash that was never used, and the second one follows it.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_change_is_kept_on_flash() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let router = Router::start("linksys-whw03v2", &for_controller(&broker), 22044, &internet(22044));
+    let name = "Device.DeviceInfo.FriendlyName";
+    let mut before = String::new();
+    for after in ["Lounge", "Attic", "Hall"] {
+        let mut controller = Controller::accept(&broker, "os::02D105-E1");
+        controller.message();
+        controller.message();
+        assert_eq!(controller.read(name), before);
+        controller.set("FriendlyName", after);
+        assert_eq!(controller.read(name), after);
+        before = after.into();
+        let files =
+            router.ssh(22044, "ls /var/lib/dot1os; kill -9 $(ps w | grep '[/]init core' | sed 's/^ *//; s/ .*//')");
+        assert_eq!(files, "", "nothing is kept anywhere else");
+    }
 }
 
 /// An image as `pack.sh` makes it, with nothing in it that starts, for this hardware.

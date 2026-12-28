@@ -5,9 +5,12 @@
 //! thread saves. A manager that stops reading
 //! fills its queue and is restarted, and nobody else notices.
 
+mod log;
 mod store;
 
 use dot1os_bus::{Def, Hear, Op, Reason, Refusal, Say, receive, send, template, under};
+use dot1os_flash::Part;
+use log::Log;
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::Shutdown;
@@ -52,6 +55,30 @@ impl Manager {
         // Rows of configuration come and go, so nobody can be given one of them.
         let row = |prefix| !def.writable && under(&def.path, &template(prefix));
         self.owns.iter().any(|prefix| under(&def.path, prefix) || row(prefix))
+    }
+}
+
+/// Where the configuration is kept.
+enum Keep {
+    Folder(PathBuf),
+    Flash(Box<Log<Part>>),
+}
+
+impl Keep {
+    /// `state` is a folder, or `flash:` and the name of a part of the flash.
+    fn open(state: &str) -> io::Result<(Keep, Store)> {
+        let Some(part) = state.strip_prefix("flash:") else {
+            return Ok((Keep::Folder(state.into()), Store::open(Path::new(state))?));
+        };
+        let (log, saved) = Log::open(Part::open(part)?)?;
+        Ok((Keep::Flash(Box::new(log)), Store::read(saved.as_deref())))
+    }
+
+    fn save(&mut self, bytes: &[u8]) -> io::Result<()> {
+        match self {
+            Keep::Folder(folder) => save(folder, bytes),
+            Keep::Flash(log) => log.save(bytes),
+        }
     }
 }
 
@@ -109,17 +136,18 @@ struct Core {
 
 /// Runs until the process is stopped. `program` is started once for each
 /// manager, with the manager's name as its only argument.
-pub fn run(program: PathBuf, state: &Path, managers: Vec<Manager>) -> io::Result<()> {
+pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>) -> io::Result<()> {
     if let Some((one, two)) = overlap(&managers) {
         return Err(io::Error::other(format!("{one} and {two} may not own the same parameters")));
     }
     let (events, inbox) = channel();
     let count = managers.len();
     let (disk, work) = channel::<Vec<u8>>();
-    let (directory, saved) = (state.to_path_buf(), events.clone());
+    let (mut keep, store) = Keep::open(state)?;
+    let saved = events.clone();
     thread::spawn(move || {
         for bytes in work {
-            let result = save(&directory, &bytes);
+            let result = keep.save(&bytes);
             if let Err(error) = &result {
                 eprintln!("core: cannot save the configuration: {error}");
             }
@@ -130,7 +158,7 @@ pub fn run(program: PathBuf, state: &Path, managers: Vec<Manager>) -> io::Result
     });
     let mut core = Core {
         program,
-        store: Store::open(state)?,
+        store,
         running: BTreeMap::new(),
         started: vec![None; count],
         failures: vec![0; count],

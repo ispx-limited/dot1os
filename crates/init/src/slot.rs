@@ -4,7 +4,7 @@
 //! `name=value` texts that end with a zero byte. One of them is the slot. Changing
 //! it is a change of one digit and of the checksum.
 
-use dot1os_flash::Part;
+use dot1os_flash::{Part, checksum};
 use std::io;
 use std::path::Path;
 
@@ -145,13 +145,6 @@ fn replace(part: &Part, old: &[u8], new: &[u8]) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-/// CRC-32, as in Ethernet and zlib.
-pub fn checksum(bytes: &[u8]) -> u32 {
-    !bytes.iter().fold(u32::MAX, |sum, byte| {
-        (0..8).fold(sum ^ u32::from(*byte), |sum, _| (sum >> 1) ^ (0xedb8_8320 & (sum & 1).wrapping_neg()))
-    })
 }
 
 #[cfg(test)]

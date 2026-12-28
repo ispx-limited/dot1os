@@ -65,6 +65,17 @@ impl Store {
         Ok(Store { config, waiting: None, unsaved: false, defs: BTreeMap::new(), status: BTreeMap::new() })
     }
 
+    /// The same from what was saved as one piece. A gateway that cannot read its
+    /// configuration starts with none, because one that does not start is worse.
+    pub fn read(saved: Option<&[u8]>) -> Store {
+        let config = saved.map(serde_json::from_slice).transpose().unwrap_or_else(|error| {
+            eprintln!("core: the configuration cannot be read: {error}");
+            None
+        });
+        let config = config.unwrap_or_default();
+        Store { config, waiting: None, unsaved: false, defs: BTreeMap::new(), status: BTreeMap::new() }
+    }
+
     /// Takes over the parameters a manager answers for, and returns the
     /// configuration it now has. Whether it may is checked before this.
     pub fn own(&mut self, defs: Vec<Def>) -> Changes {

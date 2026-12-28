@@ -29,7 +29,7 @@ What we need from a kernel is narrower: one router, no file system on flash, no 
 ## Consequences
 
 - Fixes for the kernel reach us through two projects. We follow the advisories of both.
-- Configuration changes are lost at a restart until there is a safe place on flash for them.
+- Configuration has a part of the flash of its own, as records and not as files.
 - The emulated router has a different network port, clock and watchdog. It shows that the system is right,
   not that it starts on a given router.
 - A few of OpenWrt's patches assume modules or a file system on flash. They are left out by name.

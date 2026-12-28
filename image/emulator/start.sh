@@ -16,9 +16,10 @@ image=$2 name=$3
 shift 3
 folder=$(cd "$(dirname "$image")" && pwd)
 # The pretend flash chip has pages of 2 KB, and its first two parts are as large as the
-# ones where a WHW03 V2 counts starts and keeps its settings. Two for the systems follow.
+# ones where a WHW03 V2 counts starts and keeps its settings. Two for the systems and one for the
+# configuration follow.
 # The first two words stand for what real bootloaders say to other systems.
 # With -no-reboot the emulator ends when the router restarts.
 docker run -d --network host --name "$name" -v "$folder:/lab" dot1os-emulator qemu-system-arm -M virt -cpu cortex-a7 \
     -m "$MEMORY" -icount "shift=$SPEED,sleep=on" -nographic -no-reboot -kernel "/lab/$(basename "$image")" \
-    -append "numcores rootdelay=1 nandsim.id_bytes=0x20,0xa2,0x00,0x15 nandsim.parts=2,4,64,64" "$@"
+    -append "numcores rootdelay=1 nandsim.id_bytes=0x20,0xa2,0x00,0x15 nandsim.parts=2,4,64,64,64" "$@"
