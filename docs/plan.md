@@ -211,4 +211,23 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 | 9 | Devices move to the better radio ([0028](decisions/0028-a-device-is-made-to-use-the-better-radio.md)) | In a test, one that follows and one that does not both end up there. **Done**, and on a WHW03 V2 with a phone |
 | 10 | Transmit power, WPS | Each in a test, and then on a router |
 
+## Wanted, and in no milestone yet
+
+**Mesh.** Many homes need more than one access point, so this will be built. It gets a decision of its own before any code
+([0027](decisions/0027-wi-fi-is-for-homes.md)).
+
+- **What it waits for:** at least two more routers to try it on. In an emulator nobody walks from one room to another.
+- **What is there for it already:** the tables for several gateways, moving a device to a better radio, its log, and the scan.
+- **What is missing:** how an extender joins and proves who it is, the link between the two over Wi-Fi, moving devices between them, 802.11k,
+  and settings that reach all of them.
+- **An extender needs less.** The gateway does the firewall, NAT and DHCP. There are two ways, and it is open which:
+
+| | A smaller program | The same image, told that it is an extender |
+|---|---|---|
+| Runs only what it needs | Yes | Yes |
+| Program | 1.20 MB, measured without the firewall, DHCP, SSH and USP | 1.46 MB |
+| Image | Hardly smaller, because the kernel and hostapd are most of it | 5.6 MB |
+| To build and test | Two of each | One |
+| A gateway can become an extender | With another image | With a setting |
+
 The later milestones get their steps when they are next.
