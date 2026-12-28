@@ -137,7 +137,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.IP.Interface.{i}.IPv4Address.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.SubnetMask` | IPv4 address | yes | - |
 | `Device.IP.Interface.{i}.IPv4AddressNumberOfEntries` | unsigned number | no | - |
-| `Device.IP.Interface.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Ethernet.VLANTermination.` or `Device.Bridging.Bridge.{i}.Port.` | yes | - |
+| `Device.IP.Interface.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Ethernet.VLANTermination.` or `Device.Bridging.Bridge.{i}.Port.` or `Device.PPP.Interface.` | yes | - |
 | `Device.IP.Interface.{i}.Name` | text, up to 16 | no | - |
 | `Device.IP.Interface.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
 | `Device.IP.InterfaceNumberOfEntries` | unsigned number | no | - |
@@ -167,6 +167,36 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.NAT.InterfaceSetting.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
 | `Device.NAT.InterfaceSetting.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.NAT.InterfaceSettingNumberOfEntries` | unsigned number | no | - |
+| `Device.PPP.Interface.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.PPP.Interface.{i}.AuthenticationProtocol` | one of `None`, `PAP`, `CHAP` | no | - |
+| `Device.PPP.Interface.{i}.ConnectionStatus` | one of `Unconfigured`, `Connecting`, `Authenticating`, `Connected`, `Disconnecting`, `Disconnected` | no | - |
+| `Device.PPP.Interface.{i}.CurrentMRUSize` | unsigned number | no | - |
+| `Device.PPP.Interface.{i}.Enable` | boolean | yes | `true` |
+| `Device.PPP.Interface.{i}.IPCP.DNSServers` | list of 4 at most: IPv4 address | no | - |
+| `Device.PPP.Interface.{i}.IPCP.LocalIPAddress` | IPv4 address | no | - |
+| `Device.PPP.Interface.{i}.IPCP.RemoteIPAddress` | IPv4 address | no | - |
+| `Device.PPP.Interface.{i}.LCPEcho` | number, 0 to 3600 | yes | `10` |
+| `Device.PPP.Interface.{i}.LCPEchoRetry` | number, 1 to 100 | yes | `3` |
+| `Device.PPP.Interface.{i}.LastConnectionError` | one of `ERROR_NONE`, `ERROR_NO_ANSWER`, `ERROR_ISP_TIME_OUT`, `ERROR_NOT_ENABLED_FOR_INTERNET`, `ERROR_AUTHENTICATION_FAILURE`, `ERROR_ISP_DISCONNECT`, `ERROR_IP_CONFIGURATION` | no | - |
+| `Device.PPP.Interface.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Ethernet.VLANTermination.` | yes | - |
+| `Device.PPP.Interface.{i}.MaxMRUSize` | number, 576 to 9000 | yes | `1500` |
+| `Device.PPP.Interface.{i}.Name` | text, up to 16 | no | - |
+| `Device.PPP.Interface.{i}.PPPoE.ACName` | text, up to 64 | yes | - |
+| `Device.PPP.Interface.{i}.PPPoE.ServiceName` | text, up to 64 | yes | - |
+| `Device.PPP.Interface.{i}.PPPoE.SessionID` | unsigned number | no | - |
+| `Device.PPP.Interface.{i}.Password` | secret text, up to 255, reads as nothing | yes | - |
+| `Device.PPP.Interface.{i}.Stats.BytesReceived` | large unsigned number | no | - |
+| `Device.PPP.Interface.{i}.Stats.BytesSent` | large unsigned number | no | - |
+| `Device.PPP.Interface.{i}.Stats.DiscardPacketsReceived` | large unsigned number | no | - |
+| `Device.PPP.Interface.{i}.Stats.DiscardPacketsSent` | large unsigned number | no | - |
+| `Device.PPP.Interface.{i}.Stats.ErrorsReceived` | large unsigned number | no | - |
+| `Device.PPP.Interface.{i}.Stats.ErrorsSent` | large unsigned number | no | - |
+| `Device.PPP.Interface.{i}.Stats.PacketsReceived` | large unsigned number | no | - |
+| `Device.PPP.Interface.{i}.Stats.PacketsSent` | large unsigned number | no | - |
+| `Device.PPP.Interface.{i}.Status` | one of `Down`, `Up`, `Dormant`, `LowerLayerDown`, `Error` | no | - |
+| `Device.PPP.Interface.{i}.Username` | text, up to 255 | yes | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_LargestSent` | unsigned number | no | - |
+| `Device.PPP.InterfaceNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.AccessPoint.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.Active` | boolean | no | - |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.LastDataDownlinkRate` | unsigned number | no | - |
@@ -285,6 +315,7 @@ of each row.
 | `Device.LocalAgent.Request.{i}.` | `Alias` |
 | `Device.LocalAgent.Subscription.{i}.` | `Alias`, `ID`, `Recipient` |
 | `Device.NAT.InterfaceSetting.{i}.` | `Alias`, `Interface` |
+| `Device.PPP.Interface.{i}.` | `Alias`, `Name` |
 | `Device.WiFi.AccessPoint.{i}.` | `Alias`, `SSIDReference` |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.` | `MACAddress` |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.` | - |

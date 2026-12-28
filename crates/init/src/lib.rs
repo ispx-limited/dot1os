@@ -16,6 +16,7 @@ use rustix::system::{RebootCommand, reboot};
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -57,6 +58,13 @@ pub fn run() -> ! {
     thread::spawn(move || watch(Duration::from_secs(limit.unwrap_or(300))));
 
     slot::remember(&settings);
+    // For the connections over PPPoE. The kernel itself lets only those open it who may change the network.
+    let everybody = std::fs::Permissions::from_mode(0o666);
+    if let Err(error) = std::fs::set_permissions("/dev/ppp", everybody)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        eprintln!("init: /dev/ppp: {error}");
+    }
     // A program without rights may then use the ports that DHCP needs.
     let _ = fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0");
     let _ = fs::write("/proc/sys/kernel/hostname", "dot1os");

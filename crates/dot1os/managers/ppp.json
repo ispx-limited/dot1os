@@ -1,0 +1,9 @@
+{
+  "name": "ppp",
+  "when": "DOT1OS_MACHINE",
+  "user": 109,
+  "rights": ["network", "packets"],
+  "owns": ["Device.PPP."],
+  "reads": ["Device.PPP.", "Device.Ethernet."],
+  "link": true
+}

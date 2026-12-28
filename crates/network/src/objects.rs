@@ -5,6 +5,7 @@ use dot1os_sdk::{Def, Link, List, Number, Object, Place, Text, choice, object, t
 use std::net::Ipv4Addr;
 
 pub const PORTS: &str = "Device.Ethernet.Interface.";
+pub const PPP: &str = "Device.PPP.Interface.";
 pub const BRIDGES: &str = "Device.Bridging.Bridge.";
 
 pub type Id = Number<1, 4094>;
@@ -19,7 +20,8 @@ tables!(
     /// What a network can stand on.
     Below = "Device.Ethernet.Interface.",
     "Device.Ethernet.VLANTermination.",
-    "Device.Bridging.Bridge.{i}.Port."
+    "Device.Bridging.Bridge.{i}.Port.",
+    "Device.PPP.Interface."
 );
 tables!(
     /// What can be in a bridge. A name of a radio is a port, for as long as the radio is on the air.
@@ -123,6 +125,27 @@ object! {
         IPRouters: List<Ipv4Addr, 4>,
         DNSServers: List<Ipv4Addr, 4>,
         Routes as "X_ISPX-CO_Routes": List<Text<34>, 16>,
+    }
+}
+
+object! {
+    /// A connection to a provider over PPP.
+    pub view struct Ppp in "Device.PPP.Interface.{i}." {
+        Enable: bool,
+        LowerLayers: Link<Ports>,
+        /// What it can be on, before it has a port of its own.
+        MaxMRUSize: Option<u32>,
+        Name: Text<16>,
+        Status: Text<16>,
+        LargestSent as "X_ISPX-CO_LargestSent": Option<u32>,
+    }
+}
+object! {
+    /// What the provider gave over it.
+    pub view struct PppAddress in "Device.PPP.Interface.{i}.IPCP." {
+        LocalIPAddress: Option<Ipv4Addr>,
+        RemoteIPAddress: Option<Ipv4Addr>,
+        DNSServers: List<Ipv4Addr, 4>,
     }
 }
 

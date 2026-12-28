@@ -27,6 +27,7 @@ fn main() -> ExitCode {
             print!("{}", parts(dot1os_network::sockets(), dot1os_wifi::radios()));
             Ok(())
         }
+        dot1os_ppp::DOOR => dot1os_ppp::door(),
         "slot" => dot1os_init::slot::run(),
         _ if let Some(ours) = OURS.iter().find(|ours| ours.name == name) => (ours.run)(),
         _ => {

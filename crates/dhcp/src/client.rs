@@ -5,9 +5,9 @@
 //! touches nothing itself, so that every rule can be tested without waiting for it.
 
 use crate::packet::{self, ACK, DISCOVER, Message, NAK, OFFER, RELEASE, REQUEST, Reply, Route};
-use crate::{Ear, Heard, random};
+use crate::{Ear, Heard};
 use dot1os_sdk::common::{Network, Networks};
-use dot1os_sdk::{Bus, Def, Hex, Link, List, Mac, Next, Number, Object, Text, Values, choice, object};
+use dot1os_sdk::{Bus, Def, Hex, Link, List, Mac, Next, Number, Object, Text, Values, choice, object, random};
 use std::collections::BTreeMap;
 use std::io;
 use std::net::Ipv4Addr;

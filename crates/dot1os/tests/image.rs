@@ -216,6 +216,11 @@ struct Computer(String);
 
 impl Computer {
     fn start(router: &Router, port: &str) -> Computer {
+        Computer::start_with(router, port, &[])
+    }
+
+    /// `more` is what the container may do besides.
+    fn start_with(router: &Router, port: &str, more: &[&str]) -> Computer {
         let name = format!("{}-{port}", router.name);
         let lab = format!("{}:/lab", router.folder.to_str().unwrap());
         let tap = "TUN,tun-type=tap,tun-name=eth0,iff-no-pi,up";
@@ -224,6 +229,7 @@ impl Computer {
             "docker",
             &[
                 &["run", "-d", "--name", &name, "--network", "none", "--cap-add", "NET_ADMIN"][..],
+                more,
                 &["--device", "/dev/net/tun", "-v", &lab, "dot1os-emulator", "socat", tap, &socket],
             ]
             .concat(),
@@ -328,6 +334,7 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
     assert!(!router.console().contains("this start is good"), "the controller has not answered yet");
     assert_eq!(controller.read("Device.DHCPv4.Client.1.IPAddress"), "10.0.2.15");
     let took = router.good_after();
+    println!("{like}: good after {took} s of {seconds}");
     controller.set("FriendlyName", "Lounge");
     assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "Lounge");
 
@@ -344,7 +351,11 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
         "for p in $(ps w | grep '[/]init ' | sed 's/^ *//; s/ .*//'); do
              echo \"$(cat /proc/$p/cmdline | sed 's/.init.//; s/\\x00.*//') $(grep CapEff /proc/$p/status | sed 's/.*0000//')\"; done",
     );
-    for (name, right) in [("network", " 1000"), ("firewall", " 1000"), ("dhcp", ""), ("usp", ""), ("device", "")] {
+    // The one that hears a provider over PPP may only send frames, and what opens the door for it
+    // hears nothing.
+    let ppp = [("ppp", " 2000"), ("ppp-door", " 1000")];
+    let others = [("network", " 1000"), ("firewall", " 1000"), ("dhcp", ""), ("usp", ""), ("device", "")];
+    for (name, right) in others.into_iter().chain(ppp) {
         assert!(rights.lines().any(|line| line.trim() == format!("/init{name}{right}")), "{name}:\n{rights}");
     }
     let open = router.ssh(ssh, "netstat -ltn; ls -ld / /run /etc/dot1os.conf; free");
@@ -353,7 +364,7 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
     assert!(open.contains("drwxr-xr-x") && !open.contains("drwxrwxrwt"), "{open}");
     let memory = open.lines().find(|line| line.starts_with("Mem:")).unwrap();
     let used = memory.split_whitespace().nth(2).unwrap().parse::<u32>().unwrap() / 1024;
-    println!("{like}: good after {took} s of {seconds}, {used} MB of {megabytes} in use");
+    println!("{like}: {used} MB of {megabytes} in use");
     assert!(took <= seconds && used <= megabytes);
     let contents = std::fs::read_to_string(router.folder.join("image.contents")).unwrap();
     for part in ["linux 6.", "dropbear 2", "busybox 1", "serde_json 1", "rustix 1"] {
@@ -1255,6 +1266,84 @@ fn a_provider_with_another_server_is_understood() {
     // Then it has none, and starts over with a new question.
     wait("grep -A20 '198.51.100.9.68 > 255.255.255.255.67' /tmp/said | grep -q '0.0.0.0.68 > 255.255.255.255.67'");
     assert!(!provider.run("busybox ping -c 1 -W 1 198.51.100.9").0, "nobody uses an address that ended");
+}
+
+/// A provider with PPPoE. It wants CHAP, and a full packet of 1500 bytes is fine with it.
+const PPPOE: &str = "
+    Ethernet.VLANTermination LowerLayers=@eth0 VLANID=101
+    PPP.Interface LowerLayers=Ethernet.VLANTermination.1 Username=me@isp Password=secret LCPEcho=2 LCPEchoRetry=2
+    IP.Interface LowerLayers=PPP.Interface.1
+    Bridging.Bridge
+    Bridging.Bridge.1.Port ManagementPort=true
+    Bridging.Bridge.1.Port LowerLayers=@eth1
+    IP.Interface LowerLayers=Bridging.Bridge.1.Port.1
+    IP.Interface.2.IPv4Address IPAddress=192.168.1.1 SubnetMask=255.255.255.0
+    DHCPv4.Server.Pool Interface=IP.Interface.2 MinAddress=192.168.1.100 MaxAddress=192.168.1.249 LeaseTime=3600
+    NAT.InterfaceSetting Interface=IP.Interface.1
+    Firewall.Policy SourceInterface=IP.Interface.2 DestinationInterface=IP.Interface.1 TargetChain=Accept
+";
+
+/// The server that comes with pppd, which others wrote. A home is online through it, and the
+/// gateway comes back by itself when the provider went away without a word.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_home_is_online_over_pppoe() {
+    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E6\nDOT1OS_SSH=yes\n";
+    let router = Router::start_from("linksys-whw03v2", settings, 22082, &cable("wan"), "quick", &[], PPPOE);
+    let provider = Computer::start_with(&router, "wan", &["--device", "/dev/ppp"]);
+    let home = Computer::start(&router, "lan");
+    let options = "auth\nrequire-chap\nlcp-echo-interval 5\nlcp-echo-failure 3\nms-dns 198.51.100.1\ndebug\nlogfile /tmp/pppd.log\n";
+    std::fs::write(router.folder.join("options"), options).unwrap();
+    let start = "ip link set eth0 mtu 1508; ip link add link eth0 name line type vlan id 101 2>/dev/null; ip link set line mtu 1508 up; echo '* * secret *' >/etc/ppp/chap-secrets; mkdir -p /var/run/pppd/lock;
+                 pppoe-server -k -g /usr/lib/pppd/2.5.2/rp-pppoe.so -I line -C bng -L 198.51.100.1 -R 198.51.100.9 -N 5 -x 1 -O /lab/options 2>&1";
+    assert_eq!(provider.run(start), (true, String::new()));
+    let wait = |computer: &Computer, what: &str| {
+        let (ok, _) =
+            computer.run(&format!("for i in $(seq 100); do {{ {what}; }} && exit 0; sleep 0.4; done; exit 1"));
+        assert!(ok, "never: {what}\n{}", provider.run("tail -80 /tmp/pppd.log; ip address").1);
+    };
+    wait(&provider, "busybox ping -c 1 -W 1 198.51.100.9");
+    let ssh =
+        "ssh -i /lab/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR 198.51.100.9";
+    let on_router = |command: &str| provider.run(&format!("{ssh} \"{command}\"")).1;
+    // RFC 4638: both have room for a full packet, and one gets through whole.
+    assert!(on_router("cat /sys/class/net/ppp1/mtu").contains("1500"));
+    assert!(provider.run("ping -c 1 -W 2 -M do -s 1472 198.51.100.9").0, "a full packet");
+    assert!(on_router("ip route; cat /etc/resolv.conf").contains("default dev ppp1"));
+
+    let (ok, said) = home.dhcp();
+    assert!(ok && said.contains("lease time 3600"), "{said}");
+    assert!(home.run("busybox ping -c 2 -W 2 198.51.100.1").0);
+
+    // The power is cut, in a way: the gateway forgets the session. The provider does not, and lets nobody
+    // in twice, so the old one has to end first. Nobody waits for this, because it cuts its own line.
+    let kill = "kill -9 \\$(ps w | grep '[/]init ppp' | sed 's/^ *//; s/ .*//')";
+    provider.start_command(&format!("{ssh} \"{kill}\""));
+    router.wait_for("a session from before is still there, and is ended", 20);
+    wait(&provider, "busybox ping -c 1 -W 1 198.51.100.10");
+
+    // It dies without a word. The gateway notices, and asks until somebody is there. This one does
+    // not like the password at first, and then has a port of the usual size, as most have.
+    let gone = "busybox killall -9 pppoe-server pppd";
+    let come = |secret: &str, size: u32| {
+        let start = start.replace("mtu 1508", &format!("mtu {size}")).replace("* secret *", &format!("* {secret} *"));
+        assert_eq!(provider.run(&start), (true, String::new()));
+    };
+    provider.run(gone);
+    router.wait_for("ppp: eth0.101: the provider is no longer there", 20);
+    come("other", 1508);
+    router.wait_for("ppp: eth0.101: the provider refused the login: Access denied", 30);
+    provider.run(gone);
+    come("secret", 1500);
+    wait(&provider, "busybox ping -c 1 -W 1 198.51.100.9");
+    provider.start_command(
+        "tcpdump --immediate-mode -lnvi $(ip -o route get 198.51.100.9 | grep -o 'ppp[0-9]*') tcp >/tmp/tcp 2>&1",
+    );
+    provider.start_command("busybox nc -l -p 80 </dev/null");
+    let tried = home.run("sleep 1; busybox nc -w 3 198.51.100.1 80 </dev/null; ip route");
+    let seen = provider.run("cat /tmp/tcp; ip address").1 + &tried.1;
+    // Both ends of the home's connection hear of it.
+    assert_eq!(seen.matches("mss 1452").count(), 2, "{seen}");
 }
 
 #[test]

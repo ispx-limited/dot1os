@@ -5,7 +5,8 @@
 //! make no sense together. It touches nothing, so it can be tested with any gateway.
 
 use crate::objects::{
-    Address, BRIDGES, Bridge as BridgeRow, Device, Lease, Network, PORTS, Port, Termination, Vlan, VlanPort,
+    Address, BRIDGES, Bridge as BridgeRow, Device, Lease, Network, PORTS, PPP, Port, Ppp, PppAddress, Termination,
+    Vlan, VlanPort,
 };
 use dot1os_sdk::{Gather, Object, Values};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +21,10 @@ pub struct Picture {
     /// What has to be on, besides these: the sockets.
     pub sockets: BTreeSet<String>,
     pub addresses: BTreeMap<String, BTreeSet<(Ipv4Addr, u8)>>,
+    /// Connections over PPP. Somebody else makes them, and here they are turned on.
+    pub connections: BTreeSet<String>,
+    /// The largest packet of a port, where it is not the usual one.
+    pub sizes: BTreeMap<String, u32>,
     /// The ways through the providers.
     pub ways: BTreeSet<Way>,
     /// Those that face a provider. Only they may believe a router that announces itself.
@@ -75,6 +80,7 @@ pub fn draw(values: &Values) -> Drawn {
     let mut drawing = Drawing { values, drawn: Drawn::default(), used: BTreeMap::new() };
     drawing.bridges();
     drawing.vlans();
+    drawing.connections();
     drawing.networks();
     drawing.ways_out();
     drawing.drawn
@@ -203,6 +209,34 @@ impl Drawing<'_> {
         }
     }
 
+    /// PPP needs its port to be on, and nobody else to have it.
+    fn connections(&mut self) {
+        for (row, asked) in self.on::<Ppp>(|ppp| ppp.Enable) {
+            let Some(below) = asked.LowerLayers.0 else {
+                self.wrong(&row, "it is on nothing");
+                continue;
+            };
+            let on =
+                if below.starts_with(PORTS) { self.take(&row, &below) } else { self.drawn.names.get(&below).cloned() };
+            let Some(on) = on else {
+                self.drawn.wrong.entry(row).or_insert_with(|| "what it is on does not work".into());
+                continue;
+            };
+            if asked.MaxMRUSize.is_some_and(|size| size > 1492) {
+                // Room for a packet of the usual size and the head of PPPoE (RFC 4638).
+                let under = self.drawn.picture.vlans.get(&on).map(|vlan| vlan.on.clone());
+                for port in under.into_iter().chain([on]) {
+                    self.drawn.picture.sizes.insert(port, 1508);
+                }
+            }
+            if !asked.Name.is_empty() {
+                self.drawn.picture.connections.insert(asked.Name.0.clone());
+                self.drawn.picture.sizes.extend(asked.LargestSent.map(|size| (asked.Name.0.clone(), size)));
+                self.drawn.names.insert(row, asked.Name.0);
+            }
+        }
+    }
+
     /// The gateway's own end of a bridge. Its other ports are sockets, and carry no network.
     fn gateway_side(&mut self, row: &str, port: &str) -> Option<String> {
         if Port::read(self.values, port).ManagementPort
@@ -225,6 +259,9 @@ impl Drawing<'_> {
                 self.take(&network, &below)
             } else if below.starts_with(BRIDGES) {
                 self.gateway_side(&network, &below)
+            } else if below.starts_with(PPP) && !self.drawn.names.contains_key(&below) {
+                // It is made when it can be, and there is nothing wrong until then.
+                continue;
             } else {
                 self.drawn.names.get(&below).cloned()
             };
@@ -271,30 +308,53 @@ impl Drawing<'_> {
         }
     }
 
-    /// What the DHCP clients brought. The order of the rows is the order of preference.
+    /// What the providers gave, over DHCP and PPP alike. The order of the networks is the order
+    /// of preference.
     fn ways_out(&mut self) {
         let homes = self.drawn.picture.addresses.values().flatten().copied().collect::<Vec<_>>();
-        for (order, (_, lease)) in self.on::<Lease>(|lease| lease.Enable).into_iter().enumerate() {
-            let network = lease.Interface.0.as_ref();
-            let Some(device) = network.and_then(|network| self.drawn.names.get(network).cloned()) else { continue };
-            self.drawn.picture.outside.insert(device.clone());
-            let Some(address) = read_address(lease.IPAddress, lease.SubnetMask) else { continue };
-            let everywhere = lease.IPRouters.0.first().map(|router| (Ipv4Addr::UNSPECIFIED, 0, Some(*router)));
-            for (to, prefix, router) in lease.Routes.0.iter().filter_map(|route| read_route(route)).chain(everywhere) {
-                // No provider may take what goes to the home.
-                let at_home = homes.iter().any(|(own, size)| {
-                    let mask = mask(prefix.min(*size));
-                    prefix > 0 && own & mask == to & mask
-                });
-                if !at_home {
-                    self.drawn.picture.ways.insert(Way { order, port: device.clone(), to, prefix, router });
+        let leases = self.on::<Lease>(|lease| lease.Enable);
+        for (order, (network, asked)) in self.on::<Network>(|network| network.Enable).into_iter().enumerate() {
+            let Some(device) = self.drawn.names.get(&network).cloned() else { continue };
+            if let Some(ppp) = asked.LowerLayers.0.filter(|below| below.starts_with(PPP)) {
+                self.drawn.picture.outside.insert(device.clone());
+                let got = PppAddress::read(self.values, &format!("{ppp}IPCP."));
+                if let Some(address) = got.LocalIPAddress {
+                    self.way(order, &device, Ipv4Addr::UNSPECIFIED, 0, None);
+                    self.drawn.picture.addresses.entry(device).or_default().insert((address, 32));
+                    self.dns(got.DNSServers.0);
                 }
+                continue;
             }
-            self.drawn.picture.addresses.entry(device).or_default().insert(address);
-            for server in lease.DNSServers.0 {
-                if !self.drawn.picture.dns.contains(&server) {
-                    self.drawn.picture.dns.push(server);
+            for (_, lease) in leases.iter().filter(|(_, lease)| lease.Interface.0.as_ref() == Some(&network)) {
+                self.drawn.picture.outside.insert(device.clone());
+                let Some(address) = read_address(lease.IPAddress, lease.SubnetMask) else { continue };
+                if let Some(router) = lease.IPRouters.0.first() {
+                    self.way(order, &device, Ipv4Addr::UNSPECIFIED, 0, Some(*router));
                 }
+                for (to, prefix, router) in lease.Routes.0.iter().filter_map(|route| read_route(route)) {
+                    // No provider may take what goes to the home.
+                    let at_home = homes.iter().any(|(own, size)| {
+                        let mask = mask(prefix.min(*size));
+                        prefix > 0 && own & mask == to & mask
+                    });
+                    if !at_home {
+                        self.way(order, &device, to, prefix, router);
+                    }
+                }
+                self.drawn.picture.addresses.entry(device.clone()).or_default().insert(address);
+                self.dns(lease.DNSServers.0.clone());
+            }
+        }
+    }
+
+    fn way(&mut self, order: usize, port: &str, to: Ipv4Addr, prefix: u8, router: Option<Ipv4Addr>) {
+        self.drawn.picture.ways.insert(Way { order, port: port.into(), to, prefix, router });
+    }
+
+    fn dns(&mut self, servers: Vec<Ipv4Addr>) {
+        for server in servers {
+            if !self.drawn.picture.dns.contains(&server) {
+                self.drawn.picture.dns.push(server);
             }
         }
     }
@@ -416,6 +476,39 @@ pub mod tests {
         let ways = draw(&values).picture.ways.iter().map(shown).collect::<Vec<_>>();
         // What would take the home's own addresses is left out.
         assert_eq!(ways, ["0.0.0.0/0 Some(1)", "10.0.0.0/8 Some(7)", "198.51.100.0/24 None"]);
+    }
+
+    /// A provider over PPP on a VLAN, one on a socket, and one over DHCP. Each is a network like
+    /// the others.
+    #[test]
+    fn a_connection_over_ppp_is_a_provider_too() {
+        let rows = "
+            Ethernet.Interface.1 Name=wan
+            Ethernet.Interface.2 Name=sfp
+            Ethernet.Interface.3 Name=lte
+            Ethernet.VLANTermination.1 LowerLayers=Ethernet.Interface.1 VLANID=101
+            PPP.Interface.1 LowerLayers=Ethernet.VLANTermination.1 MaxMRUSize=1500 Name=ppp1 X_ISPX-CO_LargestSent=1492
+            PPP.Interface.1.IPCP LocalIPAddress=198.51.100.9 DNSServers=198.51.100.1
+            PPP.Interface.2 LowerLayers=Ethernet.Interface.2 MaxMRUSize=1492
+            IP.Interface.1 LowerLayers=Ethernet.Interface.3
+            IP.Interface.2 LowerLayers=PPP.Interface.1
+            IP.Interface.3 LowerLayers=PPP.Interface.2
+            DHCPv4.Client.1 Interface=IP.Interface.1 IPAddress=192.0.2.9 SubnetMask=255.255.255.0 IPRouters=192.0.2.1";
+        let Drawn { picture, names, wrong } = draw(&gateway(rows));
+        assert_eq!(wrong, BTreeMap::new(), "one that is not there yet is no fault");
+        assert_eq!(names["Device.IP.Interface.2."], "ppp1");
+        assert_eq!(picture.sockets, ["lte".to_string(), "sfp".into(), "wan".into()].into());
+        assert_eq!(picture.connections, ["ppp1".to_string()].into());
+        // Room for full packets on the VLAN and what it is on, and what was agreed on over it.
+        let sizes = [("ppp1", 1492), ("wan", 1508), ("wan.101", 1508)];
+        assert_eq!(picture.sizes, sizes.map(|(port, size)| (port.to_string(), size)).into());
+        assert_eq!(picture.addresses["ppp1"], [(Ipv4Addr::new(198, 51, 100, 9), 32)].into());
+        let ways = picture.ways.iter().map(|way| (way.order, way.port.as_str(), way.router.is_some()));
+        assert_eq!(ways.collect::<Vec<_>>(), [(0, "lte", true), (1, "ppp1", false)], "in the order of the networks");
+        assert_eq!(picture.dns, [Ipv4Addr::new(198, 51, 100, 1)]);
+        assert!(picture.outside.contains("ppp1"));
+        let twice = draw(&gateway(&format!("{rows}\nIP.Interface.4 LowerLayers=Ethernet.Interface.2")));
+        assert!(twice.wrong["Device.IP.Interface.4."].contains("sfp is used by Device.PPP.Interface.2"));
     }
 
     /// What is wrong with one row does not take the others with it.

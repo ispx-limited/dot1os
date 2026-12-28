@@ -26,6 +26,35 @@ TR-181, and [the reference](reference.md) has all of it.
 
 **What a provider cannot do.** A route for addresses of the home is left out, so that nobody can draw the home's own traffic away.
 
+## PPPoE, as a client
+
+| RFC | What | How it is tested |
+|---|---|---|
+| [2516](https://www.rfc-editor.org/rfc/rfc2516) | Finding a provider, by name or service if one is set, and a session with it. What the provider gives it to repeat is repeated, and a refusal is told with its reason | Step by step, and against the PPPoE server of Roaring Penguin |
+| [4638](https://www.rfc-editor.org/rfc/rfc4638) | Packets of 1500 bytes, where the provider and the port have room for them, and 1492 where not | A full packet to pppd |
+| [1661](https://www.rfc-editor.org/rfc/rfc1661) | The whole table of states, for the link and for IPv4 on it. Echoes both ways. What nobody knows is refused | Step by step, against pppd, and fuzzed |
+| [1994](https://www.rfc-editor.org/rfc/rfc1994) | CHAP with MD5, also when the provider asks again later | Step by step, and against pppd |
+| [1334](https://www.rfc-editor.org/rfc/rfc1334) | PAP, if the provider wants it | Step by step |
+| [1332](https://www.rfc-editor.org/rfc/rfc1332), [1877](https://www.rfc-editor.org/rfc/rfc1877) | The address, and DNS servers | Step by step, and against pppd |
+
+**What we do beyond them**
+
+- **A provider that died is noticed** when three questions in a row, 10 s apart, have no answer. Both numbers can be set.
+- **It comes back by itself**, after 1 s at first and then less often, up to once in a minute, with chance in it, so that a town does not come back
+  all at once. After a login that was refused it is 5 s at first and up to 5 minutes, because some providers lock a line.
+- **A session from before a power cut is ended.** While there is none, a packet of an old one is answered with the end of it. Some
+  providers allow one session, and would keep the home waiting until they notice.
+- **TCP is told what fits.** Where a packet has less room than usual, both ends of each connection hear so (MSS). Some networks on the
+  way do not tell when a packet was too large, and pages would then not load.
+
+**Where we do something else**
+
+| The RFC | What we do | Why |
+|---|---|---|
+| 1661, 6: quality reports, smaller heads | Refused | RFC 2516 does not want the second, and nobody uses the first |
+| 1332: compressed heads of TCP | Refused | They are for modems |
+| 1994: MS-CHAP and others in the place of MD5 | Not there | The provider is offered CHAP with MD5. It can be added if one needs it |
+
 ## DHCP for IPv4, as a server
 
 RFC 2131, 2132 and 6842, as far as a home needs them. It is tested against the client of BusyBox.

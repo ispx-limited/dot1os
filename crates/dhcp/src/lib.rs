@@ -8,7 +8,7 @@ pub mod server;
 
 pub use client::{defs, run};
 use socket2::{Domain, Socket, Type};
-use std::io::{self, Read};
+use std::io;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::sync::Arc;
 use std::thread;
@@ -57,12 +57,6 @@ impl Ear {
         });
         Ok(Ear { port: port.into(), socket, _alive: alive })
     }
-}
-
-fn random() -> io::Result<u32> {
-    let mut bytes = [0; 4];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
-    Ok(u32::from_ne_bytes(bytes))
 }
 
 /// Both sides of DHCP, for `make fuzz`. The first bytes are the number and the address that the

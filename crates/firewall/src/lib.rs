@@ -166,6 +166,8 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
         // Before the rule that ends it for these packets.
         forward.push(Rule(vec![Match::State(ESTABLISHED)], Then::Shorten));
     }
+    // Both ways, because what comes back has to fit too.
+    forward.push(Rule(vec![Match::Protocol(TCP), Match::TcpBegins], Then::Fit));
     forward.push(answers);
     for (from, to, may) in &known.policies {
         let new = [Match::From(from.clone()), Match::To(to.clone()), Match::Ipv4, Match::State(NEW)];
@@ -248,7 +250,7 @@ mod tests {
         assert_eq!(known.nat, ["sfp".to_string(), "wan".into()].into());
         assert_eq!(known.served, ["br1".to_string(), "vlan2".into()].into());
         assert!(
-            rules(&Known::default(), false).iter().all(|chain| chain.hook != Hook::Forward || chain.rules.len() == 1)
+            rules(&Known::default(), false).iter().all(|chain| chain.hook != Hook::Forward || chain.rules.len() == 2)
         );
     }
 
@@ -287,6 +289,6 @@ mod tests {
             chains.into_iter().find(|chain| chain.hook == Hook::Forward).unwrap().rules.remove(0)
         };
         assert_eq!(first(true), Rule(vec![Match::State(ESTABLISHED)], Then::Shorten));
-        assert_eq!(first(false).1, Then::Accept);
+        assert_eq!(first(false).1, Then::Fit);
     }
 }

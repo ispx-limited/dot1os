@@ -59,6 +59,13 @@ object! {
 object! {
     pub view struct Firewall in "Device.Firewall." { Enable: bool }
 }
+object! {
+    /// What a provider gave over PPP.
+    pub view struct OverPpp in "Device.PPP.Interface.{i}.IPCP." {
+        LocalIPAddress: Option<Ipv4Addr>,
+        DNSServers: List<Ipv4Addr, 4>,
+    }
+}
 
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
@@ -66,7 +73,7 @@ pub fn defs() -> Vec<Def> {
 }
 
 pub fn run() -> io::Result<()> {
-    let watched = ["Device.DHCPv4.", "Device.IP.", "Device.Firewall.Enable"];
+    let watched = ["Device.DHCPv4.", "Device.IP.", "Device.PPP.", "Device.Firewall.Enable"];
     let mut bus = Bus::<Heard>::open(defs(), &watched, || {})?;
     let tell = bus.teller();
     let mut servers = Servers::default();
@@ -118,10 +125,11 @@ struct Servers {
 impl Servers {
     /// Makes the servers as the rows say. A range that did not change keeps its leases.
     fn follow(&mut self, values: &Values, tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static)) {
-        let bound = Got::all(values).into_iter().map(|(_, got)| got).filter(|got| got.IPAddress.is_some());
-        let bound = bound.collect::<Vec<_>>();
+        let leases = Got::all(values).into_iter().map(|(_, got)| (got.IPAddress, got.DNSServers.0));
+        let lines = OverPpp::all(values).into_iter().map(|(_, got)| (got.LocalIPAddress, got.DNSServers.0));
+        let bound = leases.chain(lines).filter(|(address, _)| address.is_some()).collect::<Vec<_>>();
         let online = !bound.is_empty() && Firewall::read(values, "Device.Firewall.").Enable;
-        let mut theirs = bound.into_iter().flat_map(|got| got.DNSServers.0).collect::<Vec<_>>();
+        let mut theirs = bound.into_iter().flat_map(|(_, dns)| dns).collect::<Vec<_>>();
         theirs.dedup();
         theirs.truncate(4);
 

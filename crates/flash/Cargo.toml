@@ -1,6 +1,6 @@
 [package]
 name = "dot1os-flash"
-description = "Reads, writes and erases raw flash. The one crate with unsafe code, for the call that erases"
+description = "Reads, writes and erases raw flash. It has unsafe code, for the call that erases"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

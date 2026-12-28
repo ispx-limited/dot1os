@@ -8,9 +8,9 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> device & dhcp-server & dhcp & firewall & network & ssh & usp & wifi
+        core <--> device & dhcp-server & dhcp & firewall & network & ppp & ssh & usp & wifi
         linux[Linux: ports, radios, addresses, routes, firewall, NAT]
-        firewall & network & wifi -->|set up| linux
+        firewall & network & ppp & wifi -->|set up| linux
     end
     provider([provider and internet]) <-->|traffic| linux <-->|traffic| home([home])
 ```
@@ -114,7 +114,7 @@ flowchart LR
 - **A socket is found by its name**, `Device.Ethernet.Interface.[Name=="wan"]`, or by the number of its row. A model
   can [choose the number](routers.md#describe-a-model), and it stays the same from then on.
 - **What a network is for is in the rows that point at it.** One with a DHCP client and NAT faces a provider. One with a
-  pool gives out addresses. With several providers, the first DHCP client in the table is preferred, and there is no
+  pool gives out addresses. With several providers, the first network in the table is preferred, and there is no
   switch to the other one yet when it only stops working further away.
 - **Networks reach each other only where a policy says so.** The first row about a pair counts.
 - **One request can make a whole network.** Its rows call each other by their `Alias`, because they have no numbers yet.
@@ -122,6 +122,16 @@ flowchart LR
 A DHCP client brings an address, the ways through its provider, and DNS servers. [The standards page](standards.md) says which RFCs it
 follows. A provider may give an address whose mask has no room for the router, and may name networks that are reached through it. A row
 in `Device.DHCPv4.Client.{i}.SentOption.` is an option to send, such as the one that tells a provider which line this is.
+
+**PPPoE** is a row in `Device.PPP.Interface.` on a socket or a VLAN, and a network stands on it as on any other. Our program finds the
+provider and logs in. The traffic goes through the kernel, which has a port `ppp<row>` for it.
+
+- **Two processes, because one reads what strangers send.** `ppp` hears the provider and has no right to change the network. The kernel
+  gives a session only to somebody who has, so a second process does that, and hears nothing but what `ppp` asks for: a port, or a session. It hands
+  over an open file.
+- **The unsafe calls are in `pppox`**, which holds them and nothing else.
+- **What a session does is worked out apart from sockets and clocks**, in `session.rs`, from what is heard and what time it is.
+- **The order of the networks is the order of preference**, whether a provider is on DHCP or PPPoE.
 
 Each DHCP client and server hears and speaks on the port of its own network only. The gateway does not tell one network
 where its address in another one is, and believes a computer that says it is an IPv6 router only on a network with a DHCP
@@ -195,11 +205,13 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `dhcp` | The DHCP manager: clients towards the providers and servers for the networks at home. They read the network, so they have no rights |
 | `dot1os` | The executable, its settings, and the tests of the whole |
 | `firewall` | The firewall manager: what may pass, NAT, and forwarding, which it turns on last |
-| `flash` | Reads, writes and erases raw flash. The one crate with unsafe code, for the call that erases |
+| `flash` | Reads, writes and erases raw flash. It has unsafe code, for the call that erases |
 | `init` | The first program: mounts, the watchdog, and the proof of a good start |
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
 | `net` | How to talk to the kernel, the calls that change ports, bridges, VLANs, addresses and routes, and the state of a port |
 | `network` | The network manager: ports, VLANs, bridges, IP interfaces, addresses and routes, any number of each |
+| `ppp` | The PPP manager: finds a provider over PPPoE, logs in, and gets an address. The kernel carries the traffic |
+| `pppox` | The kernel's side of PPPoE: frames to find a provider with, and a session that the kernel carries traffic over. It has unsafe code, for calls that Rust has no safe form of |
 | `sdk` | What a manager is made with: objects of the data model described once, and a bus that says only what is new |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
 | `wifi` | The Wi-Fi manager: what each radio can do, the networks on it, and who is connected. It runs hostapd |

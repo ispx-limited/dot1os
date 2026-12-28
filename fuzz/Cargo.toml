@@ -12,6 +12,7 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 dot1os-dhcp = { path = "../crates/dhcp" }
 dot1os-management = { path = "../crates/management" }
+dot1os-ppp = { path = "../crates/ppp" }
 dot1os-wifi = { path = "../crates/wifi" }
 
 [[bin]]
@@ -45,6 +46,13 @@ bench = false
 [[bin]]
 name = "beacon"
 path = "targets/beacon.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ppp"
+path = "targets/ppp.rs"
 test = false
 doc = false
 bench = false

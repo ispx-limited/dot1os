@@ -3,5 +3,5 @@
   "when": "DOT1OS_MACHINE",
   "user": 104,
   "owns": ["Device.DHCPv4.Server."],
-  "reads": ["Device.DHCPv4.", "Device.IP.", "Device.Firewall."]
+  "reads": ["Device.DHCPv4.", "Device.IP.", "Device.Firewall.", "Device.PPP."]
 }

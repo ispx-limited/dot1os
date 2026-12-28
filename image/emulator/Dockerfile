@@ -3,4 +3,4 @@
 FROM debian:trixie-slim
 RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
     qemu-system-arm openssh-client socat iproute2 busybox udhcpc tcpdump \
-    kea-dhcp4-server kea-dhcp6-server >/dev/null
+    kea-dhcp4-server kea-dhcp6-server ppp pppoe iperf3 iputils-ping procps >/dev/null
