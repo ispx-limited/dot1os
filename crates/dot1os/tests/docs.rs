@@ -1,7 +1,7 @@
 //! Keeps `docs/reference.md` the same as the code. `make docs` writes it.
 
-use dot1os_bus::Kind;
-use std::collections::BTreeSet;
+use dot1os_bus::{Def, Kind};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[path = "../src/settings.rs"]
@@ -27,18 +27,8 @@ fn shown(kind: &Kind) -> String {
     }
 }
 
-fn reference() -> String {
-    let mut out = String::from(
-        "# Reference\n\nMade from the code by `make docs`. Do not edit it.\n\n## Settings\n\n\
-         Taken from the environment when the control plane starts. Each one is passed only to the process\n\
-         that reads it.\n\n| Name | Read by | Meaning |\n|---|---|---|\n",
-    );
-    for setting in settings::SETTINGS {
-        out += &format!("| `{}` | {} | {} |\n", setting.name, setting.reader, setting.meaning);
-    }
-    out += "\n## Data model\n\n\
-            What a controller can see. A parameter that can be changed is configuration, and is saved.\n\n\
-            | Parameter | Type | Can be changed | At first |\n|---|---|---|---|\n";
+/// Everything that our managers answer for.
+fn defs() -> Vec<Def> {
     let mut defs = [
         dot1os_device::defs(),
         dot1os_dhcp::defs(),
@@ -52,12 +42,59 @@ fn reference() -> String {
     .concat();
     defs.extend(dot1os_core::counts(&defs));
     defs.sort_by(|a, b| a.path.cmp(&b.path));
+    defs
+}
+
+/// Each table, with the fields that a row of it is known by.
+fn tables(defs: &[Def]) -> BTreeMap<&str, Vec<&str>> {
+    let mut tables = BTreeMap::<_, Vec<_>>::new();
+    for def in defs {
+        let Some((at, _)) = def.path.rmatch_indices("{i}.").next() else { continue };
+        let (row, name) = def.path.split_at(at + 4);
+        let keys = tables.entry(row).or_default();
+        if def.key && !name.contains('.') {
+            keys.push(name);
+        }
+    }
+    tables
+}
+
+fn reference() -> String {
+    let mut out = String::from(
+        "# Reference\n\nMade from the code by `make docs`. Do not edit it.\n\n## Settings\n\n\
+         Taken from the environment when the control plane starts. Each one is passed only to the process\n\
+         that reads it.\n\n| Name | Read by | Meaning |\n|---|---|---|\n",
+    );
+    for setting in settings::SETTINGS {
+        out += &format!("| `{}` | {} | {} |\n", setting.name, setting.reader, setting.meaning);
+    }
+    out += "\n## Data model\n\n\
+            What a controller can see. A parameter that can be changed is configuration, and is saved.\n\n\
+            | Parameter | Type | Can be changed | At first |\n|---|---|---|---|\n";
+    let defs = defs();
     for def in defs.iter().filter(|def| def.path.starts_with("Device.")) {
         let kind = shown(&def.kind);
         let first = if def.default.is_empty() { "-".into() } else { format!("`{}`", def.default) };
         out += &format!("| `{}` | {kind} | {} | {first} |\n", def.path, if def.writable { "yes" } else { "no" });
     }
+    out += "\n## What a row is known by\n\n\
+            The number of a row says nothing. These fields tell it from the others, and a controller is told them\n\
+            of each row.\n\n| Table | Keys |\n|---|---|\n";
+    for (table, keys) in tables(&defs) {
+        let keys = if keys.is_empty() { "-".into() } else { format!("`{}`", keys.join("`, `")) };
+        out += &format!("| `{table}` | {keys} |\n");
+    }
     out
+}
+
+/// A controller cannot tell the rows of a table without a key from each other.
+#[test]
+fn every_table_has_a_key() {
+    // In TR-181 this one has none. It is a list of what happened.
+    let without = ["Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}."];
+    let defs = defs();
+    let found = tables(&defs).into_iter().filter(|(_, keys)| keys.is_empty()).map(|(table, _)| table);
+    assert_eq!(found.collect::<Vec<_>>(), without, "say what a row is known by, with `by`");
 }
 
 #[test]

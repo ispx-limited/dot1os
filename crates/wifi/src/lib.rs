@@ -185,10 +185,10 @@ impl Wifi {
     /// Says whether one device is connected, and how.
     fn device(&mut self, bus: &mut Bus<Event>, port: &str, who: Mac) -> io::Result<()> {
         let Some(network) = self.network(port) else { return Ok(()) };
-        let (table, key) = (devices(&network.point), who.to_string());
+        let table = devices(&network.point);
         match self.hardware.device(port, who) {
-            Some(device) => bus.say_in(&table, &key, &device),
-            None => bus.gone_from(&table, &key),
+            Some(device) => bus.say_in(&table, &device),
+            None => bus.gone_from(&table, &who.to_string()),
         }
     }
 
@@ -377,7 +377,7 @@ impl Wifi {
         picture.say(row, &PointState { Status: status });
         picture.say(&format!("{row}Security."), &SecurityState { ModesSupported: List(modes.collect()) });
         for device in port.map(|port| self.hardware.devices(&port)).unwrap_or_default() {
-            picture.say_in(&devices(row), &device.MACAddress.to_string(), &device);
+            picture.say_in(&devices(row), &device);
         }
     }
 }

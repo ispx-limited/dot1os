@@ -9,7 +9,8 @@ mod mqtt;
 pub mod pb;
 
 use agent::{Agent, Output};
-use dot1os_bus::{Def, Gather, Hear, Kind, Op, Say, connection, receive, send};
+use dot1os_bus::{Gather, Hear, Op, Say, connection, receive, send};
+use dot1os_sdk::{Def, Object, Text, object};
 use model::{BOOT_SAID, CONTROLLER_HEARD, SUBSCRIPTIONS};
 use std::collections::BTreeMap;
 use std::io;
@@ -123,26 +124,36 @@ fn endpoint(values: &BTreeMap<String, String>) -> Option<String> {
     Some(format!("os::{oui}-{serial}"))
 }
 
+object! {
+    /// For the gateway itself. No controller can see it.
+    pub status struct Said in "usp." { BootSaid: bool, ControllerHeard: bool }
+}
+object! {
+    pub status struct LocalAgent in "Device.LocalAgent." { EndpointID: Text<64> }
+}
+object! {
+    pub status struct Controller in "Device.LocalAgent.Controller.{i}." by EndpointID {
+        EndpointID: Text<64>,
+        Enable: bool,
+    }
+}
+object! {
+    pub config struct Subscription in "Device.LocalAgent.Subscription.{i}." by Alias, Recipient, ID {
+        Alias: Text<64> = "",
+        Enable: bool = "false",
+        ID: Text<64> = "",
+        NotifType: Text<32> = "",
+        NotifRetry: bool = "false",
+        Persistent: bool = "false",
+        Recipient: Text<256> = "Device.LocalAgent.Controller.1",
+        ReferenceList: Text<16384> = "",
+        TimeToLive: u32 = "0",
+    }
+}
+
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
-    let text = |max| Kind::Text { max };
-    let row = |name: &str, kind, default: &str| Def::config(&format!("{SUBSCRIPTIONS}{{i}}.{name}"), kind, default);
-    vec![
-        Def::status(BOOT_SAID, Kind::Bool),
-        Def::status(CONTROLLER_HEARD, Kind::Bool),
-        Def::status("Device.LocalAgent.EndpointID", text(64)),
-        Def::status("Device.LocalAgent.Controller.{i}.EndpointID", text(64)),
-        Def::status("Device.LocalAgent.Controller.{i}.Enable", Kind::Bool),
-        row("Alias", text(64), ""),
-        row("Enable", Kind::Bool, "false"),
-        row("ID", text(64), ""),
-        row("NotifType", text(32), ""),
-        row("NotifRetry", Kind::Bool, "false"),
-        row("Persistent", Kind::Bool, "false"),
-        row("Recipient", text(256), CONTROLLER.trim_end_matches('.')),
-        row("ReferenceList", text(16 * 1024), ""),
-        row("TimeToLive", Kind::Uint, "0"),
-    ]
+    [Said::defs(), LocalAgent::defs(), Controller::defs(), Subscription::defs()].concat()
 }
 
 /// A new gateway says that it started, so a controller can find it.

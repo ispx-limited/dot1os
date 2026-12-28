@@ -215,3 +215,32 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.SSID.{i}.Stats.PacketsSent` | large unsigned number | no | - |
 | `Device.WiFi.SSID.{i}.Status` | one of `Down`, `Up`, `Dormant`, `NotPresent`, `LowerLayerDown`, `Error` | no | - |
 | `Device.WiFi.SSIDNumberOfEntries` | unsigned number | no | - |
+
+## What a row is known by
+
+The number of a row says nothing. These fields tell it from the others, and a controller is told them
+of each row.
+
+| Table | Keys |
+|---|---|
+| `Device.Bridging.Bridge.{i}.` | `Alias` |
+| `Device.Bridging.Bridge.{i}.Port.{i}.` | `Alias`, `Name` |
+| `Device.Bridging.Bridge.{i}.VLAN.{i}.` | `Alias`, `VLANID` |
+| `Device.Bridging.Bridge.{i}.VLANPort.{i}.` | `Alias`, `Port`, `VLAN` |
+| `Device.DHCPv4.Client.{i}.` | `Alias`, `Interface` |
+| `Device.DHCPv4.Server.Pool.{i}.` | `Alias` |
+| `Device.DHCPv4.Server.Pool.{i}.Client.{i}.` | `Chaddr` |
+| `Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4Address.{i}.` | `IPAddress` |
+| `Device.Ethernet.Interface.{i}.` | `Alias`, `Name` |
+| `Device.Ethernet.VLANTermination.{i}.` | `Alias`, `Name` |
+| `Device.Firewall.Policy.{i}.` | `Alias` |
+| `Device.IP.Interface.{i}.` | `Alias`, `Name` |
+| `Device.IP.Interface.{i}.IPv4Address.{i}.` | `Alias`, `IPAddress`, `SubnetMask` |
+| `Device.LocalAgent.Controller.{i}.` | `EndpointID` |
+| `Device.LocalAgent.Subscription.{i}.` | `Alias`, `ID`, `Recipient` |
+| `Device.NAT.InterfaceSetting.{i}.` | `Alias`, `Interface` |
+| `Device.WiFi.AccessPoint.{i}.` | `Alias`, `SSIDReference` |
+| `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.` | `MACAddress` |
+| `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.` | - |
+| `Device.WiFi.Radio.{i}.` | `Alias`, `Name` |
+| `Device.WiFi.SSID.{i}.` | `Alias`, `BSSID`, `Name` |

@@ -55,16 +55,14 @@ impl Model {
             .map(|(path, value)| (path.as_str(), value.as_str()))
     }
 
-    /// What tells a row from its neighbours, for the answers that carry it.
-    pub fn keys(&self, row: &str) -> Vec<(&'static str, &str)> {
-        let key = |name: &'static str| Some((name, self.values.get(&format!("{row}{name}"))?.as_str()));
-        let names = ["Alias", "ID", "EndpointID"].into_iter().filter_map(key).collect::<Vec<_>>();
-        // Somebody who came by has no name that was given to them.
-        if names.is_empty() {
-            ["MACAddress", "Chaddr", "Name"].into_iter().find_map(key).into_iter().collect()
-        } else {
-            names
-        }
+    /// What tells a row from its neighbours, for the answers that carry it: the fields that its
+    /// manager named as its keys.
+    pub fn keys(&self, row: &str) -> Vec<(&str, &str)> {
+        let object = template(row);
+        let fields =
+            self.defs.range(object.clone()..).map_while(|(path, def)| Some((path.strip_prefix(&object)?, def)));
+        let keys = fields.filter(|(name, def)| def.key && !name.contains('.'));
+        keys.filter_map(|(name, _)| Some((name, self.values.get(&format!("{row}{name}"))?.as_str()))).collect()
     }
 
     /// The IDs of the subscriptions that want `notif_type` for `path`.
@@ -134,7 +132,7 @@ pub mod tests {
             Def::status(BOOT_SAID, Kind::Bool),
             Def::status("Device.DeviceInfo.UpTime", Kind::Uint),
             Def::config("Device.DeviceInfo.FriendlyName", text(), ""),
-            Def::config("Device.LocalAgent.Subscription.{i}.ID", text(), ""),
+            Def::config("Device.LocalAgent.Subscription.{i}.ID", text(), "").as_key(),
             Def::config("Device.LocalAgent.Subscription.{i}.Enable", Kind::Bool, "false"),
             Def::config("Device.LocalAgent.Subscription.{i}.NotifType", text(), ""),
             Def::config("Device.LocalAgent.Subscription.{i}.ReferenceList", text(), ""),
@@ -162,6 +160,23 @@ pub mod tests {
         let two = format!("{SUBSCRIPTIONS}[ID!=\"up\"&&Enable==\"true\"].ID");
         assert_eq!(model.expand(&two), all[..1]);
         assert_eq!(model.expand("Device.DeviceInfo.UpTime"), ["Device.DeviceInfo.UpTime"]);
+    }
+
+    #[test]
+    fn a_row_is_told_with_its_own_keys() {
+        let mut model = model();
+        model.learn(vec![
+            Def::status("Device.A.{i}.Colour", Kind::Bool).as_key(),
+            Def::status("Device.A.{i}.Name", Kind::Bool),
+            Def::status("Device.A.{i}.B.{i}.Size", Kind::Bool).as_key(),
+        ]);
+        for path in ["Device.A.3.Colour", "Device.A.3.Name", "Device.A.3.B.1.Size", "Device.A.4.Name"] {
+            model.values.insert(path.into(), "x".into());
+        }
+        assert_eq!(model.keys(&format!("{SUBSCRIPTIONS}12.")), [("ID", "up")]);
+        assert_eq!(model.keys("Device.A.3."), [("Colour", "x")], "whatever it is called, and not those inside it");
+        assert_eq!(model.keys("Device.A.3.B.1."), [("Size", "x")]);
+        assert_eq!(model.keys("Device.A.4."), [], "nobody has said it");
     }
 
     #[test]

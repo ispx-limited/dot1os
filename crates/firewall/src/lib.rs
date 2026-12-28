@@ -26,7 +26,7 @@ const ICMPV6: u8 = 58;
 
 choice!(Target { Drop, Accept });
 object! {
-    pub config struct Policy in "Device.Firewall.Policy.{i}." {
+    pub config struct Policy in "Device.Firewall.Policy.{i}." by Alias {
         Enable: bool = "true",
         Alias: Text<64> = "",
         SourceInterface: Link<Networks> = "",
@@ -35,7 +35,7 @@ object! {
     }
 }
 object! {
-    pub config struct Nat in "Device.NAT.InterfaceSetting.{i}." {
+    pub config struct Nat in "Device.NAT.InterfaceSetting.{i}." by Alias, Interface {
         Enable: bool = "true",
         Alias: Text<64> = "",
         Interface: Link<Networks> = "",

@@ -18,7 +18,7 @@ use dot1os_sdk::{Bus, Number, Object, Text, object};
 
 object! {
     /// What somebody asks for, and what it is at first.
-    pub config struct Lamp in "Device.X_02D105_Lamps.Lamp.{i}." {
+    pub config struct Lamp in "Device.X_02D105_Lamps.Lamp.{i}." by Name {
         Name: Text<16> = "",
         Brightness: Number<0, 100> = "50",
     }
@@ -48,7 +48,8 @@ fn main() -> std::io::Result<()> {
 | Point at another row | `Link`, which is the path of that row, or nothing |
 | Say one thing | `bus.say`. Only what is new goes out |
 | Say how everything is | `bus.show(picture)`. What is no longer in it is gone |
-| Have rows that come and go | `say_in` and `gone_from`, with what each is known by. They get and keep their numbers |
+| Say what a row is known by | `by` and its keys, after the path. They are the unique keys of TR-181 |
+| Have rows that come and go | `say_in` and `gone_from`. Each is known by its keys, and gets and keeps a number |
 | Tell of something that happened | `bus.event` |
 | Find a part of the hardware | `bus.find` |
 | Refuse a change, with the reason | `Next::Check`, and `bus.answer` |
@@ -97,7 +98,8 @@ then JSON, up to 1 MB. When the socket closes, the core has gone, and so should 
 | `{"Checked": {"id": 7, "wrong": null}}` | A change is right. If not, `wrong` is `[path, why]`, and the controller sees why |
 
 A parameter is `{"path": "Device.X.{i}.Name", "kind": {"Text": {"max": 16}}, "writable": true, "default": ""}`. One that is writable is configuration: the core keeps
-its value and tells you when it changes. The others are status, and you publish them.
+its value and tells you when it changes. The others are status, and you publish them. With `"key": true` a row of the
+table is known by it, and a controller is told it of each row. Every table should have one.
 
 | Kind | A value |
 |---|---|
@@ -146,7 +148,7 @@ flowchart LR
 - **A controller** adds a row to `Device.LocalAgent.Subscription.`: `ObjectCreation` or `ObjectDeletion` for the rows of a table,
   `ValueChange` for values, and `Event` for events.
 - **A row is new** when the first value in it is published, and gone when the last one is withdrawn. A new row is told with its
-  `Alias`, or else with its `MACAddress` or `Name`.
+  keys, as far as they are known by then.
 - **A secret** is told to nobody but its owner.
 
 [The example](../crates/dot1os/tests/maker/lights.py) has a table and an event, and a test in which a controller subscribes to them.
