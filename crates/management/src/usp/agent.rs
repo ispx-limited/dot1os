@@ -119,6 +119,32 @@ impl Agent {
                     }
                 }
             }
+            Hear::Rows { new, gone } if self.linked => {
+                for row in new {
+                    for id in self.model.subscribers_to_rows("ObjectCreation", &row) {
+                        let keys = self.model.keys(&row).into_iter().map(|(name, value)| (name, value.to_string()));
+                        let keys = keys.collect::<Vec<_>>();
+                        out.records.push(self.notify(&id, |w| {
+                            w.msg(5, |w| {
+                                w.str(1, &row);
+                                for (name, value) in &keys {
+                                    w.entry(2, name, value);
+                                }
+                            });
+                        }));
+                    }
+                }
+                for row in gone {
+                    for id in self.model.subscribers_to_rows("ObjectDeletion", &row) {
+                        out.records.push(self.notify(&id, |w| {
+                            w.msg(6, |w| {
+                                w.str(1, &row);
+                            });
+                        }));
+                    }
+                }
+            }
+            Hear::Rows { .. } => {}
             Hear::Event { path, values } => {
                 let (object, name) = path.split_at(path.rfind('.').map_or(0, |dot| dot + 1));
                 let wanted = if self.linked { self.model.subscribers("Event", &path) } else { Vec::new() };

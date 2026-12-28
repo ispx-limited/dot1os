@@ -57,25 +57,44 @@ impl Model {
 
     /// What tells a row from its neighbours, for the answers that carry it.
     pub fn keys(&self, row: &str) -> Vec<(&'static str, &str)> {
-        ["Alias", "ID", "EndpointID"]
-            .into_iter()
-            .filter_map(|name| Some((name, self.values.get(&format!("{row}{name}"))?.as_str())))
-            .collect()
+        let key = |name: &'static str| Some((name, self.values.get(&format!("{row}{name}"))?.as_str()));
+        let names = ["Alias", "ID", "EndpointID"].into_iter().filter_map(key).collect::<Vec<_>>();
+        // Somebody who came by has no name that was given to them.
+        if names.is_empty() {
+            ["MACAddress", "Chaddr", "Name"].into_iter().find_map(key).into_iter().collect()
+        } else {
+            names
+        }
     }
 
     /// The IDs of the subscriptions that want `notif_type` for `path`.
     pub fn subscribers(&self, notif_type: &str, path: &str) -> Vec<String> {
+        self.subscribed(notif_type, |wanted| covers(wanted, path))
+    }
+
+    /// The same for a row that came or went. They are asked for by their table.
+    pub fn subscribers_to_rows(&self, notif_type: &str, row: &str) -> Vec<String> {
+        let depth = |path: &str| path.trim_end_matches('.').split('.').count();
+        let table = |wanted: &str| {
+            let wanted = wanted.strip_suffix("*.").or(wanted.strip_suffix('*')).unwrap_or(wanted);
+            wanted.ends_with('.') && depth(wanted) + 1 == depth(row) && covers(wanted, row)
+        };
+        self.subscribed(notif_type, table)
+    }
+
+    fn subscribed(&self, notif_type: &str, wants: impl Fn(&str) -> bool) -> Vec<String> {
         let get = |row: &str, name| self.values.get(&format!("{row}{name}")).map_or("", String::as_str);
         rows::rows(&self.values, SUBSCRIPTIONS)
             .iter()
             .filter(|row| matches!(get(row, "Enable"), "true" | "1") && get(row, "NotifType") == notif_type)
-            .filter(|row| get(row, "ReferenceList").split([',', ' ']).any(|wanted| covers(wanted, path)))
+            .filter(|row| get(row, "ReferenceList").split([',', ' ']).any(&wants))
             .map(|row| get(row, "ID").to_string())
             .collect()
     }
 }
 
-/// Whether a reference covers a real path. `*` stands for one row number.
+/// Whether a reference covers a real path. `*` stands for one row number, and so does the
+/// `{i}` of the data model, which some controllers send as it is.
 fn covers(reference: &str, path: &str) -> bool {
     if reference.is_empty() {
         return false;
@@ -87,7 +106,7 @@ fn covers(reference: &str, path: &str) -> bool {
             return true;
         }
         match parts.next() {
-            Some(part) if want == part || want == "*" && is_instance(part) => {}
+            Some(part) if want == part || matches!(want, "*" | "{i}") && is_instance(part) => {}
             _ => return false,
         }
     }
@@ -172,5 +191,20 @@ pub mod tests {
         assert!(!covers("Device.WiFi", "Device.WiFi.SSID"));
         assert_eq!(model().subscribers("ValueChange", "Device.DeviceInfo.UpTime"), ["up"]);
         assert_eq!(model().subscribers("Event", "Device.Boot!"), ["boot"]);
+        let mut model = model();
+        let list = format!("{SUBSCRIPTIONS}12.ReferenceList");
+        for (wanted, row, yes) in [
+            ("Device.A.*.B.", "Device.A.3.B.7.", true),
+            ("Device.A.{i}.B.", "Device.A.3.B.7.", true),
+            ("Device.A.3.B.*.", "Device.A.3.B.7.", true),
+            ("Device.A.4.B.", "Device.A.3.B.7.", false),
+            ("Device.A.", "Device.A.3.B.7.", false),
+            ("Device.A.", "Device.A.3.", true),
+            ("Device.A", "Device.A.3.", false),
+            ("Device.C., Device.A.", "Device.A.3.", true),
+        ] {
+            model.values.insert(list.clone(), wanted.into());
+            assert_eq!(!model.subscribers_to_rows("ValueChange", row).is_empty(), yes, "{wanted} and {row}");
+        }
     }
 }
