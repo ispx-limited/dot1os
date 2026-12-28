@@ -184,6 +184,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.StatusCode` | unsigned number | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.TimeStamp` | date and time | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventDataNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.NeighboringWiFiDiagnostic()` | command that takes nothing and gives `Status`, `Result.{i}.Radio`, `Result.{i}.SSID`, `Result.{i}.BSSID`, `Result.{i}.Mode`, `Result.{i}.Channel`, `Result.{i}.SignalStrength`, `Result.{i}.SecurityModeEnabled`, `Result.{i}.OperatingFrequencyBand`, `Result.{i}.OperatingStandards`, `Result.{i}.OperatingChannelBandwidth`, `Result.{i}.BeaconPeriod` | no | - |
 | `Device.WiFi.Radio.{i}.Alias` | where the hardware is | yes | - |
 | `Device.WiFi.Radio.{i}.AutoChannelEnable` | boolean | yes | `true` |
 | `Device.WiFi.Radio.{i}.AutoChannelSupported` | boolean | no | - |

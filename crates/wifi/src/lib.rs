@@ -18,6 +18,7 @@ use hardware::{Hardware, Nothing, Radio, State};
 use linux::{Linux, end_old};
 #[cfg(fuzzing)]
 pub use linux::{fuzz_beacon, fuzz_joins};
+use neighbours::{Heard, Neighbour};
 use objects::{
     Mode, Name, NameState, Point, PointState, PointStatus, RADIOS, RadioInUse, RadioState, SecurityState, Status,
 };
@@ -75,6 +76,9 @@ pub fn run() -> io::Result<()> {
             wifi.look();
         }
         let news = wifi.hardware.news();
+        if let Some(result) = wifi.nearby(news.heard) {
+            wifi.around.ids.drain(..).try_for_each(|id| bus.ran(id, result.answer()))?;
+        }
         let failures = news.refused.iter().filter_map(|refused| wifi.refused(refused)).collect::<Vec<_>>();
         failures.iter().try_for_each(|failure| bus.event(FAILED, failure))?;
         if all || look || count || news.radios || !failures.is_empty() || wifi.is_rested() {
@@ -101,7 +105,18 @@ pub fn run() -> io::Result<()> {
                 continue;
             }
             Next::Own(event) => events.push(event),
-            Next::Run(..) | Next::Quiet => {}
+            Next::Run(id, ..) => {
+                wifi.around.ids.push(id);
+                if wifi.around.waiting.is_empty() {
+                    wifi.around.waiting = wifi.hardware.listen();
+                }
+                // With no radio on, there is nothing to wait for.
+                if let Some(result) = wifi.nearby(Vec::new()) {
+                    wifi.around.ids.drain(..).try_for_each(|id| bus.ran(id, result.answer()))?;
+                }
+                continue;
+            }
+            Next::Quiet => {}
         }
         let (changed, more) = bus.moment()?;
         all |= changed;
@@ -123,6 +138,49 @@ struct Rest {
     why: String,
 }
 
+/// Those who asked who is nearby, and what is known so far.
+#[derive(Default)]
+struct Around {
+    ids: Vec<u64>,
+    /// The radios that still listen.
+    waiting: Vec<String>,
+    /// With the row of the radio that heard each.
+    heard: Vec<(String, Neighbour)>,
+    wrong: Vec<String>,
+    /// Whether any of them could listen.
+    worked: bool,
+}
+
+/// How many of them are told, the loudest first.
+const NEARBY: usize = 128;
+
+impl Around {
+    fn answer(&self) -> Result<Picture, String> {
+        if !self.worked {
+            return Err(if self.wrong.is_empty() { "no radio is on".into() } else { self.wrong.join(", ") });
+        }
+        let mut picture = Picture::default();
+        picture.say("", &objects::Nearby { Status: objects::Ended::Complete });
+        for (index, (radio, one)) in self.heard.iter().take(NEARBY).enumerate() {
+            let row = objects::Neighbour {
+                Radio: radio.trim_end_matches('.').into(),
+                SSID: one.name.as_str().into(),
+                BSSID: one.mac,
+                Mode: "Infrastructure".into(),
+                Channel: one.channel,
+                SignalStrength: Number(one.signal.into()),
+                SecurityModeEnabled: one.security.into(),
+                OperatingFrequencyBand: one.band.as_str().into(),
+                OperatingStandards: one.standards.iter().copied().collect(),
+                OperatingChannelBandwidth: one.width.map(|width| shown(width).as_str().into()),
+                BeaconPeriod: one.beacons,
+            };
+            picture.say(&format!("Result.{}.", index + 1), &row);
+        }
+        Ok(picture)
+    }
+}
+
 struct Wifi {
     hardware: Box<dyn Hardware>,
     radios: Vec<Radio>,
@@ -136,6 +194,7 @@ struct Wifi {
     complained: BTreeMap<String, String>,
     refusals: Refusals,
     counts: BTreeMap<String, Stats>,
+    around: Around,
 }
 
 impl Wifi {
@@ -150,7 +209,35 @@ impl Wifi {
             complained: BTreeMap::new(),
             refusals: Refusals::default(),
             counts: BTreeMap::new(),
+            around: Around::default(),
         }
+    }
+
+    /// Takes in what radios heard. Once all of them are done, and somebody asked, it is what to
+    /// tell them.
+    fn nearby(&mut self, heard: Vec<(String, Result<Heard, String>)>) -> Option<Around> {
+        for (place, heard) in heard {
+            self.around.waiting.retain(|waiting| *waiting != place);
+            let row = self.radios.iter().find(|radio| radio.place == place).map(|radio| radio.row.clone());
+            match heard {
+                Ok(heard) => {
+                    self.around.worked = true;
+                    let ours = self.plan.radios.values().flat_map(|air| &air.networks).map(|network| Mac(network.mac));
+                    let ours = ours.collect::<Vec<_>>();
+                    let others = heard.neighbours.into_iter().filter(|one| !ours.contains(&one.mac));
+                    self.around.heard.extend(others.map(|one| (row.clone().unwrap_or_default(), one)));
+                }
+                Err(why) => self.around.wrong.push(format!("{place}: {why}")),
+            }
+        }
+        if self.around.ids.is_empty() || !self.around.waiting.is_empty() {
+            return None;
+        }
+        let ids = std::mem::take(&mut self.around.ids);
+        let mut done = std::mem::take(&mut self.around);
+        self.around.ids = ids;
+        done.heard.sort_by_key(|(_, one)| -one.signal);
+        Some(done)
     }
 
     /// Asks which radios there are, and what they may do now.

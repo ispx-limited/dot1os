@@ -161,6 +161,9 @@ flowchart LR
   no wait for radar. In the 2.4 GHz band that is 1, 6 or 11, because the last channels are heard badly. In 6 GHz it is one where devices look
   for a network. If it cannot listen, hostapd chooses. It chooses again when the radio is turned on or its settings change, and
   not while people are connected.
+- **A controller can ask who is nearby**, with `Device.WiFi.NeighboringWiFiDiagnostic()`. Each radio that is on listens for some seconds, and
+  the answer has the name, channel, width, strength and security of each access point, the loudest first and 128 at most. Our own are left
+  out. A radio cannot listen on another channel and serve its own at once, so whoever is connected may notice short pauses.
 - **One password will do.** If only one of `KeyPassphrase` and `SAEPassphrase` is set, it counts for WPA2 and WPA3.
 
 Links over several bands at once, which came with Wi-Fi 7, are not built.
