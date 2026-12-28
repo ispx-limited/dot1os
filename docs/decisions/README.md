@@ -20,4 +20,5 @@ a new record replaces it.
 | 0009 | [The build stays small](0009-the-build-stays-small.md) | Accepted |
 | 0010 | [Root is not locked behind a vendor](0010-root-is-not-locked-behind-a-vendor.md) | Accepted |
 | 0011 | [Traffic is inspected only for a service the subscriber can see](0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md) | Accepted |
+| 0012 | [Security is built in by rule](0012-security-is-built-in-by-rule.md) | Accepted |
 <!-- index end -->
