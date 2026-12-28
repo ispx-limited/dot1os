@@ -266,16 +266,27 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
 
     let users = router.ssh(ssh, "ps w");
     for (user, name) in [
-        ("root", "wan"),
+        ("wan", "wan"),
         ("dhcp", "dhcp"),
-        ("root", "lan"),
+        ("lan", "lan"),
         ("dhcpd", "dhcp-server"),
-        ("root", "firewall"),
+        ("firewall", "firewall"),
         ("usp", "usp"),
         ("device", "device"),
     ] {
         let runs = |line: &str| line.contains(&format!(" {user} ")) && line.contains(&format!("/init {name}"));
         assert!(users.lines().any(runs), "{name} is not run by {user}:\n{users}");
+    }
+    // What may change the network has that right and no other, and the rest have none.
+    let rights = router.ssh(
+        ssh,
+        "for p in $(ps w | grep '[/]init ' | sed 's/^ *//; s/ .*//'); do
+             echo \"$(cat /proc/$p/cmdline | sed 's/.init.//; s/\\x00.*//') $(grep CapEff /proc/$p/status | sed 's/.*0000//')\"; done",
+    );
+    for (name, right) in
+        [("wan", " 1000"), ("lan", " 1000"), ("firewall", " 1000"), ("dhcp", ""), ("usp", ""), ("device", "")]
+    {
+        assert!(rights.lines().any(|line| line.trim() == format!("/init{name}{right}")), "{name}:\n{rights}");
     }
     let open = router.ssh(ssh, "netstat -ltn; ls -ld / /run /etc/dot1os.conf; free");
     let listening = open.lines().filter(|line| line.contains("LISTEN")).collect::<Vec<_>>();

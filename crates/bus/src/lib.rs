@@ -11,34 +11,101 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 
 /// The largest message either side accepts. Checked before memory is reserved.
 pub const MAX_MESSAGE: usize = 1 << 20;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// What a value may be. All values are text, and this says which text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Kind {
     Bool,
     Uint,
     /// For what counts past four billion, such as bytes.
     Ulong,
+    /// A whole number from `min` to `max`, both included.
+    Int {
+        min: i64,
+        max: i64,
+    },
     DateTime,
     Text {
         max: u32,
     },
+    /// One of these words.
+    Choice(Vec<String>),
+    Ipv4,
+    Ipv6,
+    /// Six pairs of hexadecimal digits with colons.
+    Mac,
+    /// A row of one of these tables, such as `Device.IP.Interface.2`, or nothing. The core
+    /// takes only one that exists, and keeps it from being deleted.
+    Row(Vec<String>),
+    /// Up to `most` of the same, with commas between them.
+    List {
+        of: Box<Kind>,
+        most: u32,
+    },
 }
 
 impl Kind {
-    pub fn accepts(self, value: &str) -> bool {
+    /// One of these words.
+    pub fn choice(words: &[&str]) -> Kind {
+        Kind::Choice(words.iter().map(|word| word.to_string()).collect())
+    }
+
+    /// A row of one of these tables.
+    pub fn row(tables: &[&str]) -> Kind {
+        Kind::Row(tables.iter().map(|table| table.to_string()).collect())
+    }
+
+    pub fn accepts(&self, value: &str) -> bool {
         match self {
             Kind::Bool => matches!(value, "true" | "false" | "1" | "0"),
             Kind::Uint => value.parse::<u32>().is_ok(),
             Kind::Ulong => value.parse::<u64>().is_ok(),
+            Kind::Int { min, max } => value.parse::<i64>().is_ok_and(|value| (*min..=*max).contains(&value)),
             Kind::DateTime => value.len() >= 20 && value.is_ascii(),
-            Kind::Text { max } => value.chars().count() <= max as usize,
+            Kind::Text { max } => value.chars().count() <= *max as usize,
+            Kind::Choice(words) => words.iter().any(|word| word == value),
+            // Nothing is how a gateway says that there is no address.
+            Kind::Ipv4 => value.is_empty() || value.parse::<Ipv4Addr>().is_ok(),
+            Kind::Ipv6 => value.is_empty() || value.parse::<Ipv6Addr>().is_ok(),
+            Kind::Mac => {
+                let pair = |part: &str| part.len() == 2 && part.bytes().all(|byte| byte.is_ascii_hexdigit());
+                value.is_empty() || value.split(':').count() == 6 && value.split(':').all(pair)
+            }
+            Kind::Row(tables) => {
+                let row = value.trim_end_matches('.').rsplit_once('.');
+                let known = |(table, number): (&str, &str)| {
+                    is_instance(number) && tables.contains(&format!("{}.", template(table)))
+                };
+                value.is_empty() || row.is_some_and(known)
+            }
+            Kind::List { of, most } => {
+                let parts = value.split(',').map(str::trim);
+                value.is_empty()
+                    || parts.clone().count() <= *most as usize
+                        && parts.clone().all(|part| !part.is_empty() && of.accepts(part))
+            }
         }
     }
+
+    /// The rows that a value of this kind points at, with a dot at the end.
+    pub fn rows(&self, value: &str) -> Vec<String> {
+        match self {
+            Kind::Row(_) if !value.is_empty() => vec![row(value)],
+            Kind::List { of, .. } => value.split(',').flat_map(|part| of.rows(part.trim())).collect(),
+            _ => Vec::new(),
+        }
+    }
+}
+
+/// TR-181 writes a reference without the dot at the end, and some controllers with it.
+fn row(value: &str) -> String {
+    format!("{}.", value.trim_end_matches('.'))
 }
 
 /// One parameter of the data model. `{i}` in the path stands for an instance.
@@ -90,6 +157,10 @@ pub enum Reason {
     Refused,
     /// Its owner did not say anything in time.
     NoAnswer,
+    /// It points at a row that does not exist.
+    NoSuchRow,
+    /// Something else points at this row.
+    InUse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +185,11 @@ pub enum Say {
     },
     Publish {
         values: BTreeMap<String, String>,
+    },
+    /// Status that is no longer there, such as the row of a client that left. Everything
+    /// under these goes.
+    Withdraw {
+        prefixes: Vec<String>,
     },
     Watch {
         prefixes: Vec<String>,
@@ -197,6 +273,34 @@ mod tests {
         let mut wire = Vec::new();
         send(&mut wire, &said).unwrap();
         assert_eq!(receive::<Say>(&mut wire.as_slice()).unwrap(), said);
+    }
+
+    #[test]
+    fn a_kind_knows_its_values() {
+        let table = Kind::row(&["Device.IP.Interface.", "Device.Bridging.Bridge.{i}.Port."]);
+        let list = |of: Kind| Kind::List { of: Box::new(of), most: 3 };
+        for (kind, good, bad) in [
+            (Kind::Int { min: -1, max: 4094 }, vec!["-1", "0", "4094"], vec!["", "-2", "4095", "1.5", "x"]),
+            (Kind::choice(&["Up", "Down"]), vec!["Up", "Down"], vec!["", "up", "Up "]),
+            (Kind::Ipv4, vec!["", "192.0.2.1"], vec!["192.0.2", "192.0.2.256", "::1", "192.0.2.1/24"]),
+            (Kind::Ipv6, vec!["", "2001:db8::1"], vec!["192.0.2.1", "2001:db8::1/64"]),
+            (Kind::Mac, vec!["", "02:d1:05:00:00:0A"], vec!["02:d1:05:00:00", "02:d1:05:00:00:0", "02-d1-05-00-00-01"]),
+            (
+                table.clone(),
+                vec!["", "Device.IP.Interface.2", "Device.IP.Interface.2.", "Device.Bridging.Bridge.1.Port.12"],
+                vec!["Device.IP.Interface.", "Device.IP.Interface", "Device.IP.Interface.x", "Device.WiFi.SSID.1", "2"],
+            ),
+            (
+                list(Kind::Ipv4),
+                vec!["", "192.0.2.1", "192.0.2.1, 192.0.2.2"],
+                vec![",", "192.0.2.1,", "1,2,3", "1.1.1.1,1.1.1.1,1.1.1.1,1.1.1.1"],
+            ),
+        ] {
+            assert!(good.iter().all(|value| kind.accepts(value)), "{kind:?} takes {good:?}");
+            assert!(!bad.iter().any(|value| kind.accepts(value)), "{kind:?} does not take {bad:?}");
+        }
+        assert_eq!(table.rows("Device.IP.Interface.2"), ["Device.IP.Interface.2."]);
+        assert_eq!(list(table).rows("Device.IP.Interface.2,Device.IP.Interface.3.").len(), 2);
     }
 
     #[test]

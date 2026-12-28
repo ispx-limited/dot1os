@@ -11,6 +11,10 @@ mod store;
 use dot1os_bus::{Def, Hear, Op, Reason, Refusal, Say, receive, send, template, under};
 use dot1os_flash::Part;
 use log::Log;
+use rustix::thread::{
+    CapabilitiesSecureBits, CapabilitySet, CapabilitySets, capabilities, clear_ambient_capability_set,
+    configure_capability_in_ambient_set, set_capabilities, set_capabilities_secure_bits,
+};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
@@ -33,6 +37,16 @@ const SETTLED: Duration = Duration::from_secs(30);
 
 /// How long the owner of a parameter has to say whether a change is right.
 const ANSWER: Duration = Duration::from_secs(2);
+
+/// Something that only root may do, for a manager that is not root.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Right {
+    /// Change ports, addresses, routes and the firewall.
+    Network,
+    /// Send and read packets as they are.
+    Packets,
+}
 
 /// A manager and what it is granted, as its file says (decision 0024).
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -63,6 +77,9 @@ pub struct Manager {
     /// The user it runs as, when the core is root.
     #[serde(default)]
     pub user: Option<u32>,
+    /// What it may do beside what its user may.
+    #[serde(default)]
+    pub rights: Vec<Right>,
     /// It stays root. One of these two has to be said.
     #[serde(default)]
     pub root: bool,
@@ -83,6 +100,9 @@ impl Manager {
         }
         if manager.root == manager.user.is_some_and(|user| user != 0) {
             return Err("it must say either a user or root".into());
+        }
+        if manager.root && !manager.rights.is_empty() {
+            return Err("root has every right already".into());
         }
         if manager.owns.iter().chain(&manager.reads).any(|path| path.is_empty() || path.contains('{')) {
             return Err("what it owns and reads must be real paths".into());
@@ -366,7 +386,7 @@ impl Core {
         if let Some(user) = manager.user.filter(|_| std::fs::metadata("/proc/self").is_ok_and(|me| me.uid() == 0)) {
             command.uid(user).gid(user);
         }
-        let mut child = command.spawn()?;
+        let mut child = with_rights(&manager.rights, || command.spawn())?;
 
         let (queue, outbox) = sync_channel::<Hear>(QUEUE);
         let mut writer = ours.try_clone()?;
@@ -455,6 +475,11 @@ impl Core {
                 let changes = self.store.publish(values);
                 self.spread(&changes);
             }
+            Say::Withdraw { mut prefixes } => {
+                prefixes.retain(|prefix| manager.may_publish(prefix));
+                let changes = self.store.withdraw(&prefixes);
+                self.spread(&changes);
+            }
             Say::Watch { mut prefixes } => {
                 prefixes.retain(|wanted| manager.reads.iter().any(|prefix| under(wanted, prefix)));
                 let defs = self.store.known(&prefixes);
@@ -513,6 +538,33 @@ impl Core {
             let _ = running.stream.shutdown(Shutdown::Both);
         }
     }
+}
+
+/// Starts something that keeps these rights when it changes its user. They are set on this
+/// thread, inherited by what it starts, and taken back at once.
+fn with_rights<T>(rights: &[Right], start: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    if rights.is_empty() || !rustix::process::geteuid().is_root() {
+        return start();
+    }
+    let sets = rights.iter().map(|right| match right {
+        Right::Network => CapabilitySet::NET_ADMIN,
+        Right::Packets => CapabilitySet::NET_RAW,
+    });
+    let sets = sets.collect::<Vec<_>>();
+    let before = capabilities(None)?;
+    let inheritable = sets.iter().fold(before.inheritable, |all, right| all | *right);
+    set_capabilities(None, CapabilitySets { inheritable, ..before })?;
+    let give = || {
+        sets.iter().try_for_each(|right| configure_capability_in_ambient_set(*right, true))?;
+        // Rights go with a change of user, unless this is set.
+        set_capabilities_secure_bits(CapabilitiesSecureBits::NO_SETUID_FIXUP)?;
+        start()
+    };
+    let started = give();
+    set_capabilities_secure_bits(CapabilitiesSecureBits::empty())?;
+    clear_ambient_capability_set()?;
+    set_capabilities(None, before)?;
+    started
 }
 
 fn pause(failures: u32) -> Duration {
@@ -644,6 +696,8 @@ mod tests {
             r#"{"name": "led", "user": 5, "extends": ["Device.WiFi.Radio.{i}."]}"#,
             r#"{"name": "led", "user": 5, "extends": ["Device.WiFi.Radio.{i}.X_"]}"#,
             r#"{"name": "led", "user": 5, "ownz": []}"#,
+            r#"{"name": "led", "user": 5, "rights": ["everything"]}"#,
+            r#"{"name": "led", "root": true, "rights": ["network"]}"#,
         ] {
             assert!(Manager::read(bad).is_err(), "{bad}");
         }

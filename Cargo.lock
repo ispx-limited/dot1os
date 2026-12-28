@@ -37,6 +37,7 @@ version = "0.0.0"
 dependencies = [
  "dot1os-bus",
  "dot1os-flash",
+ "rustix",
  "serde",
  "serde_json",
 ]

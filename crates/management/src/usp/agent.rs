@@ -299,12 +299,14 @@ impl Agent {
                                 });
                             }
                             for (name, def) in defs.iter().filter(|_| params) {
-                                let kind = match def.kind {
+                                let kind = match &def.kind {
                                     Kind::Bool => 2,
                                     Kind::DateTime => 3,
-                                    Kind::Text { .. } => 8,
+                                    Kind::Int { .. } => 7,
                                     Kind::Uint => 9,
                                     Kind::Ulong => 10,
+                                    // The rest are text with a shape.
+                                    _ => 8,
                                 };
                                 w.msg(6, |w| {
                                     w.str(1, name).bool(2, def.writable).uint(3, kind).uint(4, 1);
@@ -528,7 +530,8 @@ fn code(refusal: &Refusal, verb: Verb, supported: bool) -> u32 {
         Reason::BadValue => 7012,
         Reason::TooMany => 7005,
         Reason::NotSaved | Reason::NoAnswer => 7003,
-        Reason::Refused => 7012,
+        Reason::Refused | Reason::NoSuchRow => 7012,
+        Reason::InUse => 7024,
     }
 }
 
@@ -541,6 +544,8 @@ fn reason(refusal: &Refusal) -> &str {
         Reason::NotSaved => "the change could not be saved",
         Reason::NoAnswer => "what this belongs to did not answer",
         Reason::Refused => &refusal.why,
+        Reason::NoSuchRow => "it points at a row that does not exist",
+        Reason::InUse => "something else points at it",
     }
 }
 

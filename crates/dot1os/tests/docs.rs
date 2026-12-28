@@ -7,6 +7,23 @@ use std::path::Path;
 #[path = "../src/settings.rs"]
 mod settings;
 
+fn shown(kind: &Kind) -> String {
+    match kind {
+        Kind::Bool => "boolean".into(),
+        Kind::Uint => "unsigned number".into(),
+        Kind::Ulong => "large unsigned number".into(),
+        Kind::Int { min, max } => format!("number, {min} to {max}"),
+        Kind::DateTime => "date and time".into(),
+        Kind::Text { max } => format!("text, up to {max}"),
+        Kind::Choice(words) => format!("one of `{}`", words.join("`, `")),
+        Kind::Ipv4 => "IPv4 address".into(),
+        Kind::Ipv6 => "IPv6 address".into(),
+        Kind::Mac => "MAC address".into(),
+        Kind::Row(tables) => format!("row of `{}`", tables.join("` or `")),
+        Kind::List { of, most } => format!("list of {most} at most: {}", shown(of)),
+    }
+}
+
 fn reference() -> String {
     let mut out = String::from(
         "# Reference\n\nMade from the code by `make docs`. Do not edit it.\n\n## Settings\n\n\
@@ -31,13 +48,7 @@ fn reference() -> String {
     .concat();
     defs.sort_by(|a, b| a.path.cmp(&b.path));
     for def in defs.iter().filter(|def| def.path.starts_with("Device.")) {
-        let kind = match def.kind {
-            Kind::Bool => "boolean".into(),
-            Kind::Uint => "unsigned number".into(),
-            Kind::Ulong => "large unsigned number".into(),
-            Kind::DateTime => "date and time".into(),
-            Kind::Text { max } => format!("text, up to {max}"),
-        };
+        let kind = shown(&def.kind);
         let first = if def.default.is_empty() { "-".into() } else { format!("`{}`", def.default) };
         out += &format!("| `{}` | {kind} | {} | {first} |\n", def.path, if def.writable { "yes" } else { "no" });
     }

@@ -33,7 +33,8 @@ cp "$settings/dot1os.conf" "$work/"
 [ -z "${SLOT_SETTING:-}" ] || printf 'DOT1OS_SLOT_SETTING=%s\n' "$SLOT_SETTING" >> "$work/dot1os.conf"
 [ -z "${STATE:-}" ] || printf 'DOT1OS_STATE=flash:%s\n' "$STATE" >> "$work/dot1os.conf"
 [ -z "${SLOTS:-}" ] || printf 'DOT1OS_SLOTS=%s\n' "$SLOTS" >> "$work/dot1os.conf"
-printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'device:x:101:101::/:' 'usp:x:102:102::/:' 'dhcp:x:103:103::/:' 'dhcpd:x:104:104::/:' > "$work/passwd"
+printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'device:x:101:101::/:' 'usp:x:102:102::/:' 'dhcp:x:103:103::/:' 'dhcpd:x:104:104::/:' \
+    'wan:x:106:106::/:' 'lan:x:107:107::/:' 'firewall:x:108:108::/:' > "$work/passwd"
 printf 'root:*:0:0:99999:7:::\n' > "$work/shadow"
 printf '/bin/sh\n' > "$work/shells"
 {
@@ -42,6 +43,9 @@ printf '/bin/sh\n' > "$work/shells"
     echo "nod /dev/console 600 0 0 c 5 1"
     echo "file /init /work/init 755 0 0"
     for file in passwd shells; do echo "file /etc/$file /work/$file 644 0 0"; done
+    : > "$work/resolv.conf"
+    # The WAN manager writes the provider's DNS servers here.
+    echo "file /etc/resolv.conf /work/resolv.conf 644 106 106"
     echo "file /etc/shadow /work/shadow 600 0 0"
     echo "file /etc/dot1os.conf /work/dot1os.conf 600 0 0"
     if [ -e "$settings/password" ]; then
