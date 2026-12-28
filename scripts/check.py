@@ -116,18 +116,19 @@ def readme_is_for_everyone():
 
 
 def managers_use_the_sdk():
-    """A manager says objects, and not text on the bus. The two that have to do without are the
-    one that carries the bus to a controller, and the one that waits for the start to be good."""
+    """A manager says objects, and not text on the bus. The one that carries the bus to a
+    controller hears it word by word."""
     without = {"bus", "core", "sdk", "speed"}
     for path in sorted(ROOT.glob("crates/*/src/**/*.rs")):
         name = path.relative_to(ROOT)
         code = path.read_text().split("#[cfg(test)]")[0]
-        if name.parts[1] in without or "usp" in name.parts or str(name) == "crates/init/src/lib.rs":
+        if name.parts[1] in without:
             continue
         for number, line in enumerate(code.splitlines(), 1):
             if re.search(r"collect::<(std::collections::)?BTree|BTree(Map|Set)::from\(", line):
                 errors.append(f"{name}:{number}: sorts first, which costs 4 KB for each type. Use `gather`, see crates/bus")
-            if re.search(r"\bSay::|\bHear::|\bDef::(config|status)\(", line):
+            by_hand = r"\bSay::|\bDef::(config|status)\(" + ("" if "usp" in name.parts else r"|\bHear::")
+            if re.search(by_hand, line):
                 errors.append(f"{name}:{number}: speaks to the bus by hand. Describe an object and use `Bus`, see crates/sdk")
 
 

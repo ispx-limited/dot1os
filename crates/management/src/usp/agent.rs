@@ -1,9 +1,10 @@
 //! The USP agent: reads a controller's requests, answers from the model, and
 //! turns changes into commits.
 
+use super::Said;
 use super::model::{BOOT_SAID, CONTROLLER_HEARD, Model};
 use super::pb::{Value, Writer, all, fields, get};
-use dot1os_bus::{Gather, Hear, Kind, Op, Reason, Refusal, Say, is_instance, template, under};
+use dot1os_bus::{Gather, Hear, Kind, Op, Reason, Refusal, is_instance, template, under};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const VERSION: &str = "1.3";
@@ -12,16 +13,18 @@ pub const VERSION: &str = "1.3";
 #[derive(Default)]
 pub struct Output {
     pub records: Vec<Vec<u8>>,
-    pub bus: Vec<Say>,
+    /// Changes for the core, each with a number.
+    pub commits: Vec<(u64, Vec<Op>)>,
 }
 
 pub struct Agent {
     pub endpoint: String,
     pub controller: String,
     pub model: Model,
+    /// What the gateway is to know of the link. Nothing is said of what is not known yet,
+    /// because the bus may still have it from before this process was started again.
+    pub said: Said,
     linked: bool,
-    /// A first word from the controller, not yet on the bus.
-    heard_controller: bool,
     messages: u64,
     commits: u64,
     /// Changes that wait for the core, by a number of our own.
@@ -59,7 +62,7 @@ impl Agent {
             controller,
             model: Model::default(),
             linked: false,
-            heard_controller: false,
+            said: Said::default(),
             messages: 0,
             commits: 0,
             pending: BTreeMap::new(),
@@ -84,9 +87,8 @@ impl Agent {
         }));
         self.linked = true;
         if self.model.values.get(BOOT_SAID).is_none_or(|said| said != "true") {
-            let values = [(BOOT_SAID.to_string(), "true".to_string())].into_iter().gather::<BTreeMap<_, _>>();
-            self.model.values.extend(values.clone());
-            out.bus.push(Say::Publish { values });
+            self.model.values.insert(BOOT_SAID.into(), "true".into());
+            self.said.BootSaid = Some(true);
             let shown = serde_json::json!(shown.into_iter().gather::<BTreeMap<_, _>>()).to_string();
             for id in self.model.subscribers("Event", "Device.Boot!") {
                 out.records.push(self.notify(&id, |w| {
@@ -177,12 +179,7 @@ impl Agent {
     /// Reads one record. Whatever is not a request to us from our controller is
     /// dropped without an answer.
     pub fn record(&mut self, bytes: &[u8]) -> Output {
-        let mut out = self.request(bytes).unwrap_or_default();
-        if std::mem::take(&mut self.heard_controller) {
-            let values = [(CONTROLLER_HEARD.to_string(), "true".to_string())].into_iter().gather::<BTreeMap<_, _>>();
-            out.bus.push(Say::Publish { values });
-        }
-        out
+        self.request(bytes).unwrap_or_default()
     }
 
     fn request(&mut self, bytes: &[u8]) -> Option<Output> {
@@ -194,7 +191,7 @@ impl Agent {
         }
         if self.model.values.get(CONTROLLER_HEARD).is_none_or(|heard| heard != "true") {
             self.model.values.insert(CONTROLLER_HEARD.into(), "true".into());
-            self.heard_controller = true;
+            self.said.ControllerHeard = Some(true);
         }
         let payload = fields(get(&record, 7)?.bytes()).ok()?;
         let message = fields(get(&payload, 2)?.bytes()).ok()?;
@@ -420,7 +417,7 @@ impl Agent {
         for group in groups {
             self.commits += 1;
             let ops = group.iter().flat_map(|at| change.objects[*at].ops.clone()).collect();
-            out.bus.push(Say::Commit { id: self.commits, ops });
+            out.commits.push((self.commits, ops));
             self.asked.insert(self.commits, (first, group));
         }
         self.pending.insert(first, change);
@@ -511,7 +508,7 @@ impl Agent {
     }
 
     fn answer(&self, record: Vec<u8>) -> Output {
-        Output { records: vec![record], bus: Vec::new() }
+        Output { records: vec![record], commits: Vec::new() }
     }
 
     fn response(&self, id: &str, kind: u64, field: u32, build: impl FnOnce(&mut Writer)) -> Vec<u8> {
@@ -675,10 +672,10 @@ mod tests {
                 w.str(1, "Device.DeviceInfo.");
             })
         };
-        assert!(agent.record(&get("self::stranger")).bus.is_empty(), "a stranger proves nothing");
-        let values = BTreeMap::from([(CONTROLLER_HEARD.to_string(), "true".to_string())]);
-        assert_eq!(agent.record(&get("self::acs")).bus, [Say::Publish { values }]);
-        assert!(agent.record(&get("self::acs")).bus.is_empty(), "said once");
+        agent.record(&get("self::stranger"));
+        assert_eq!(agent.said.ControllerHeard, None, "a stranger proves nothing");
+        agent.record(&get("self::acs"));
+        assert_eq!(agent.said, Said { BootSaid: None, ControllerHeard: Some(true) });
     }
 
     #[test]
@@ -705,7 +702,7 @@ mod tests {
         let out = agent.record(&set("Device.DeviceInfo.", "FriendlyName", "attic", false));
         assert!(out.records.is_empty(), "nothing is said before it is true");
         let path = "Device.DeviceInfo.FriendlyName".to_string();
-        assert_eq!(out.bus, [Say::Commit { id: 1, ops: vec![Op::Set { path: path.clone(), value: "attic".into() }] }]);
+        assert_eq!(out.commits, [(1, vec![Op::Set { path: path.clone(), value: "attic".into() }])]);
         agent.heard(Hear::Changed { values: [(path.clone(), Some("attic".into()))].into() });
         let out = agent.heard(Hear::Committed { id: 1, result: Ok(vec![path]) });
         let updated = dig(&out.records[0], &[7, 2, 2, 2, 4, 1, 2, 2, 1]);
@@ -740,7 +737,7 @@ mod tests {
                 });
             }
         }));
-        assert_eq!(out.bus.len(), 2);
+        assert_eq!(out.commits.len(), 2);
         assert!(agent.heard(Hear::Committed { id: 2, result: Ok(vec!["b".into()]) }).records.is_empty());
         let out = agent.heard(Hear::Committed { id: 1, result: Ok(vec!["a".into()]) });
         assert_eq!(string(&out.records[0], &[7, 2, 2, 2, 5, 1, 2, 2, 1]), "a");

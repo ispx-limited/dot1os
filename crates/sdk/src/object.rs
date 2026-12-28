@@ -1,7 +1,7 @@
 //! Objects of the data model, described once.
 
 use crate::{Value, Values};
-use dot1os_bus::{Def, Kind, rows};
+use dot1os_bus::{Def, Gather, Kind, Op, rows};
 
 /// One field of an object. All that is about fields works on a list of these, so that the
 /// code for it is in a program once, however many objects there are.
@@ -43,6 +43,17 @@ pub trait Object: Sized {
     /// What the core is told of its fields.
     fn defs() -> Vec<Def> {
         if Self::IS_OWN { defs(Self::PATHS, Self::FIELDS, Self::KEYS) } else { Vec::new() }
+    }
+
+    /// How it is when nobody has set anything.
+    fn first() -> Self {
+        Self::read(&Values::new(), "")
+    }
+
+    /// A new row like this in a table.
+    fn row(&self, table: &str) -> Op {
+        let values = written(Self::FIELDS, self.parts()).into_iter().map(|(name, value)| (name.to_string(), value));
+        Op::Add { table: table.into(), number: None, values: values.gather() }
     }
 
     /// Every row of it, with the path of each.

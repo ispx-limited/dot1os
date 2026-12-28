@@ -2,18 +2,22 @@
 
 use crate::object::{key, written};
 use crate::{Object, Values};
-use dot1os_bus::{Def, Gather, Hear, Say, connection, receive, send, template};
+use dot1os_bus::{Def, Gather, Hear, Op, Say, connection, receive, send, template};
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::ops::{Deref, DerefMut};
 use std::os::unix::net::UnixStream;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
 /// Changes that come this close together are given as one.
 const TOGETHER: Duration = Duration::from_millis(20);
+
+/// How much can wait for the manager. Whoever has more to tell waits for it. The room is taken
+/// at the start by each manager, and 1024 cost 0.3 MB in all.
+const QUEUE: usize = 256;
 
 /// What is wrong with a change: the path of the field, and why.
 pub type Wrong = (String, String);
@@ -31,6 +35,12 @@ pub enum Next<E> {
     Quiet,
 }
 
+/// One thing that a manager heard, for `Bus::hear`.
+pub enum Word<E> {
+    Bus(Hear),
+    Own(E),
+}
+
 /// The manager's own events are in a box, so that all managers have the same kind of channel.
 enum Heard {
     Bus(Hear),
@@ -40,7 +50,7 @@ enum Heard {
 /// The bus, for a manager whose own events are of the kind `E`. What does not depend on `E`
 /// is in `Line`, so that it is in a program once.
 pub struct Bus<E> {
-    sender: Sender<Heard>,
+    sender: SyncSender<Heard>,
     inbox: Receiver<Heard>,
     /// What came in a moment that was about something else.
     waiting: VecDeque<Next<E>>,
@@ -89,6 +99,53 @@ struct Numbers {
     rows: BTreeMap<String, u32>,
 }
 
+impl<E: Send + 'static> Bus<E> {
+    /// For a manager that passes on what it hears, such as to a controller. It is given
+    /// every word with `hear`, and `values` stays empty, because it keeps what it needs.
+    /// A gateway that is new starts with these rows.
+    pub fn relay(defs: Vec<Def>, first_rows: Vec<Op>, watch: &[&str]) -> io::Result<Bus<E>> {
+        Bus::start(connection()?, defs, first_rows, watch, || std::process::exit(0))
+    }
+
+    /// Waits for the next word, whoever it is from.
+    pub fn hear(&mut self) -> io::Result<Word<E>> {
+        loop {
+            match self.inbox.recv().map_err(|_| io::ErrorKind::BrokenPipe)? {
+                Heard::Bus(hear) => return Ok(Word::Bus(hear)),
+                Heard::Own(event) => {
+                    // Only `teller` puts something in there, and always an `E`.
+                    if let Ok(event) = event.downcast() {
+                        return Ok(Word::Own(*event));
+                    }
+                }
+            }
+        }
+    }
+
+    fn start(
+        stream: UnixStream,
+        defs: Vec<Def>,
+        first_rows: Vec<Op>,
+        watch: &[&str],
+        at_end: impl FnOnce() + Send + 'static,
+    ) -> io::Result<Bus<E>> {
+        let (sender, inbox) = sync_channel(QUEUE);
+        let (mut reader, heard) = (stream.try_clone()?, sender.clone());
+        thread::spawn(move || {
+            while receive(&mut reader).is_ok_and(|hear| heard.send(Heard::Bus(hear)).is_ok()) {}
+            at_end();
+        });
+        Ok(Bus { sender, inbox, waiting: VecDeque::new(), line: Line::open(stream, defs, first_rows, watch)? })
+    }
+
+    /// What other threads of the manager tell it with. It gives `false` once nobody listens.
+    /// It waits while there is too much to do, so the manager itself does not use it.
+    pub fn teller(&self) -> impl Fn(E) -> bool + Send + Clone + 'static {
+        let sender = self.sender.clone();
+        move |event| sender.send(Heard::Own(Box::new(event))).is_ok()
+    }
+}
+
 impl<E: Send + PartialEq + 'static> Bus<E> {
     /// Tells the core what this manager answers for, and what it wants to see. `at_end` is
     /// called when the core has gone, and the manager ends after it.
@@ -117,19 +174,7 @@ impl<E: Send + PartialEq + 'static> Bus<E> {
         watch: &[&str],
         at_end: impl FnOnce() + Send + 'static,
     ) -> io::Result<Bus<E>> {
-        let (sender, inbox) = channel();
-        let (mut reader, heard) = (stream.try_clone()?, sender.clone());
-        thread::spawn(move || {
-            while receive(&mut reader).is_ok_and(|hear| heard.send(Heard::Bus(hear)).is_ok()) {}
-            at_end();
-        });
-        Ok(Bus { sender, inbox, waiting: VecDeque::new(), line: Line::open(stream, defs, watch)? })
-    }
-
-    /// What other threads of the manager tell it with. It gives `false` once nobody listens.
-    pub fn teller(&self) -> impl Fn(E) -> bool + Send + Clone + 'static {
-        let sender = self.sender.clone();
-        move |event| sender.send(Heard::Own(Box::new(event))).is_ok()
+        Bus::start(stream, defs, Vec::new(), watch, at_end)
     }
 
     /// Waits for the next thing to happen. All changes of a moment are given at once.
@@ -189,7 +234,7 @@ impl<E: Send + PartialEq + 'static> Bus<E> {
 }
 
 impl Line {
-    fn open(stream: UnixStream, defs: Vec<Def>, watch: &[&str]) -> io::Result<Line> {
+    fn open(stream: UnixStream, defs: Vec<Def>, first_rows: Vec<Op>, watch: &[&str]) -> io::Result<Line> {
         let mut line = Line {
             stream,
             values: Values::new(),
@@ -198,7 +243,7 @@ impl Line {
             numbers: BTreeMap::new(),
             places: BTreeMap::new(),
         };
-        line.send(&Say::Own { defs, first_rows: Vec::new() })?;
+        line.send(&Say::Own { defs, first_rows })?;
         line.send(&Say::Watch { prefixes: watch.iter().map(|prefix| prefix.to_string()).collect() })?;
         Ok(line)
     }
@@ -230,6 +275,12 @@ impl Line {
     /// Says whether a change can be.
     pub fn answer(&mut self, id: u64, wrong: Option<Wrong>) -> io::Result<()> {
         self.send(&Say::Checked { id, wrong })
+    }
+
+    /// Asks for a change of the configuration, which only a manager may whose file says so. It is
+    /// answered by a `Committed` with this number.
+    pub fn commit(&mut self, id: u64, ops: Vec<Op>) -> io::Result<()> {
+        self.send(&Say::Commit { id, ops })
     }
 
     /// Says how one object is, and nothing about the others. What is the same as before is not said.
@@ -523,6 +574,30 @@ mod tests {
         bus.say("Device.Lamp.2.", &shown).unwrap();
         assert_eq!(bus.said["Device.Lamp.2.Colour"], "warm");
         assert_eq!(Mac::parse("02:00:00:00:00:0a").map(|mac| mac.0[5]), Some(10));
+    }
+
+    #[test]
+    fn a_relay_is_told_every_word() {
+        let (ours, mut core) = UnixStream::pair().unwrap();
+        let lamp = Lamp { Colour: "red".into(), ..Lamp::first() };
+        let mut bus = Bus::<u8>::start(ours, Vec::new(), vec![lamp.row("Device.Lamp.")], &["Device."], || {}).unwrap();
+        let Say::Own { first_rows, .. } = receive(&mut core).unwrap() else { panic!() };
+        let Op::Add { table, values, .. } = &first_rows[0] else { panic!() };
+        let of = |name: &str| values[name].as_str();
+        assert_eq!((table.as_str(), of("Colour"), of("On"), of("Hours")), ("Device.Lamp.", "red", "true", "7,8"));
+        for colour in ["red", "blue"] {
+            let values = [("Device.Lamp.1.Colour".to_string(), Some(colour.to_string()))].into();
+            send(&mut core, &Hear::Changed { values }).unwrap();
+        }
+        send(&mut core, &Hear::Rows { new: vec!["Device.Lamp.1.".into()], gone: Vec::new() }).unwrap();
+        for _ in 0..2 {
+            assert!(matches!(bus.hear().unwrap(), Word::Bus(Hear::Changed { .. })), "each by itself");
+        }
+        assert!(matches!(bus.hear().unwrap(), Word::Bus(Hear::Rows { .. })));
+        assert!(bus.teller()(7) && matches!(bus.hear().unwrap(), Word::Own(7)));
+        bus.commit(3, vec![Op::Delete { path: "Device.Lamp.1.".into() }]).unwrap();
+        assert!(matches!(receive(&mut core).unwrap(), Say::Watch { .. }));
+        assert!(matches!(receive(&mut core).unwrap(), Say::Commit { id: 3, .. }));
     }
 
     /// A manager that was started again hears once of everything that there is, and must not
