@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help index lint test
+.PHONY: help index lint test arm
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z]+:.*## / {printf "%-8s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -14,3 +14,7 @@ lint: ## Check the documents, the format and the code
 
 test: ## Run every test
 	cargo test --locked
+
+arm: ## Build the program for a 32-bit ARM router
+	cargo build --locked --release --target armv7-unknown-linux-musleabihf -p dot1os
+	@ls -l target/armv7-unknown-linux-musleabihf/release/dot1os
