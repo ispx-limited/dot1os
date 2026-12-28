@@ -104,18 +104,26 @@ fn watch(limit: Duration) {
         eprintln!("init: no watchdog: {error}");
     }
     let mut proven = false;
+    let mut petted = None::<Instant>;
     loop {
-        if let Ok(watchdog) = &mut watchdog {
-            let _ = watchdog.write_all(b".");
+        if petted.is_none_or(|at| at.elapsed() >= PET_EVERY) {
+            if let Ok(watchdog) = &mut watchdog {
+                let _ = watchdog.write_all(b".");
+            }
+            petted = Some(Instant::now());
         }
         if !proven && Path::new(PROVEN).exists() {
             proven = true;
-            println!("init: this start is good, after {:.1} s", started.elapsed().as_secs_f32());
+            let up = fs::read_to_string("/proc/uptime").unwrap_or_default();
+            println!(
+                "init: this start is good, {} s after the kernel started",
+                up.split(' ').next().unwrap_or_default()
+            );
         }
         if !proven && started.elapsed() > limit {
             restart("this start was not proven in time");
         }
-        thread::sleep(PET_EVERY.min(limit.saturating_sub(started.elapsed()).max(Duration::from_millis(500))));
+        thread::sleep(if proven { PET_EVERY } else { Duration::from_millis(100) });
     }
 }
 

@@ -19,6 +19,8 @@ feature as working unless a test shows it.
 - Do not start a later milestone before the one before it is done.
 - Never write to a real router, or restart one, unless a person has agreed to that step. The rules in
   the plan say what may be written.
+- Speed is measured at a router's speed ([0016](docs/decisions/0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md)).
+  Say so when a number is from a developer's machine.
 - State only what you measured or can link to. Mark targets and guesses as what they are.
 - Put nothing in that nothing needs. Each outside part has its reason beside it in `Cargo.toml`, with
   its cost in the pull request ([0013](docs/decisions/0013-an-image-holds-only-what-its-router-needs.md)).

@@ -65,14 +65,25 @@ change is listed in one place, `crates/dot1os/src/main.rs`.
 | `dot1os` | The executable, its settings, and the tests of the whole |
 | `init` | The first program: mounts, the watchdog, and the proof of a good start |
 | `link` | The link manager: puts addresses and routes on the network ports |
+| `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
 | `ssh` | The SSH manager, for images made to find faults with |
 | `system` | The system manager: identity, uptime, memory |
 | `usp` | The USP manager, with its own MQTT client |
 <!-- crates end -->
 
-`image/` holds the rest of the system: the kernel's configuration and patches, the tools for images made to
-find faults with, the emulated router, and `pack.sh`, which puts it all in one file
-([0015](decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md)).
+`image/` holds the rest of the system
+([0015](decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md),
+[0016](decisions/0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md)):
+
+| Folder | What it holds |
+|---|---|
+| `chips` | One folder for each chip family, with the configuration of its kernel |
+| `routers` | One file for each router: its chip, device tree, memory, room and speed |
+| `kernel` | How a kernel is built, and what every one of them has |
+| `tools` | SSH and a shell, for images made to find faults with |
+| `emulator` | An emulated router that is as fast as a real one |
+
+`pack.sh` puts it all in one file for one router.
 
 The settings and the data model are in [the reference](reference.md).
 

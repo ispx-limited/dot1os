@@ -1,0 +1,13 @@
+[package]
+name = "dot1os-speed"
+description = "Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-bus.workspace = true
+
+[lints]
+workspace = true

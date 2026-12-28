@@ -1,7 +1,10 @@
 #!/bin/sh
 # Puts dot1os and its settings inside a kernel, and leaves one file that starts.
 #
-#   pack.sh <machine> <settings folder> <output file>
+#   pack.sh <router> <settings folder> <output file> [emulated]
+#
+# The router is a file in image/routers. With `emulated` the image is for the
+# emulated router that is as fast as that one.
 #
 # <output file>.contents lists what is in it, with versions.
 #
@@ -9,8 +12,10 @@
 # goes into the repository: dot1os.conf, and if they are used, password and
 # authorized_keys. With authorized_keys the image gets SSH and a shell.
 set -eu
-machine=$1 settings=$(cd "$2" && pwd) output=$3
+settings=$(cd "$2" && pwd) output=$3
 here=$(cd "$(dirname "$0")/.." && pwd)
+. "$here/image/routers/$1.conf"
+[ "${4:-}" != emulated ] || CHIP=virt
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$here/target/armv7-unknown-linux-musleabihf/release/dot1os" "$work/init"
@@ -49,7 +54,7 @@ printf '/bin/sh\n' > "$work/shells"
     fi
 } > "$work/files"
 # The kernel is linked again with these inside it. Its build tree is in the image.
-docker run --rm -v "$work:/work" -u 0 "dot1os-kernel:$machine" sh -eu -c "
+docker run --rm -v "$work:/work" -u 0 "dot1os-kernel:$CHIP" sh -eu -c "
     cd linux
     sed -i 's|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE=\"/work/files\"\nCONFIG_INITRAMFS_COMPRESSION_XZ=y|' .config
     make -s olddefconfig
@@ -59,10 +64,10 @@ docker run --rm -v "$work:/work" -u 0 "dot1os-kernel:$machine" sh -eu -c "
 cp "$work/kernel" "$output"
 # What is in it, so that an advisory can be matched to an image.
 {
-    docker run --rm "dot1os-kernel:$machine" sh -c 'echo "linux $LINUX"; echo "openwrt-patches $OPENWRT"'
+    docker run --rm "dot1os-kernel:$CHIP" sh -c 'echo "linux $LINUX"; echo "openwrt-patches $OPENWRT"'
     [ ! -e "$work/dropbear" ] || sed -n 's/.*\(DROPBEAR\)=\([0-9.]*\) .*/dropbear \2/p; s/.*\(BUSYBOX\)=\([0-9.]*\) .*/busybox \2/p' "$here/image/tools/Dockerfile"
     awk -F'"' '/^name/ { name = $2 } /^version/ { print name, $2 }' "$here/Cargo.lock"
 } > "$output.contents"
 size=$(wc -c < "$output")
-echo "$output: $size bytes of 6291456"
-test "$size" -le 6291456
+echo "$output: $size bytes of $ROOM"
+test "$size" -le "$ROOM"

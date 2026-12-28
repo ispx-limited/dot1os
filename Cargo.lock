@@ -63,6 +63,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dot1os-speed"
+version = "0.0.0"
+dependencies = [
+ "dot1os-bus",
+]
+
+[[package]]
 name = "dot1os-ssh"
 version = "0.0.0"
 dependencies = [
