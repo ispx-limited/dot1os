@@ -1,0 +1,24 @@
+# Decisions
+
+Why dot1os is the way it is. [0001](0001-decisions-are-recorded-in-the-open.md) says
+how these work.
+
+A Proposed decision is where we are heading, and is open. An Accepted one is settled until
+a new record replaces it.
+
+<!-- index start -->
+| No. | Decision | Status |
+|---|---|---|
+| 0001 | [Decisions are recorded in the open](0001-decisions-are-recorded-in-the-open.md) | Accepted |
+| 0002 | [The control plane is new, and written in Rust](0002-the-control-plane-is-new-and-written-in-rust.md) | Accepted |
+| 0003 | [The configuration is declarative, and changes are commits](0003-the-configuration-is-declarative-and-changes-are-commits.md) | Accepted |
+| 0004 | [The control plane runs as an ordinary process](0004-the-control-plane-runs-as-an-ordinary-process.md) | Accepted |
+| 0005 | [Linux and its drivers stay](0005-linux-and-its-drivers-stay.md) | Accepted |
+| 0006 | [TR-181 is the data model](0006-tr-181-is-the-data-model.md) | Accepted |
+| 0007 | [Provider and subscriber settings are separate layers](0007-provider-and-subscriber-settings-are-separate-layers.md) | Accepted |
+| 0008 | [Separate managers, on one bus, in one executable](0008-separate-managers-on-one-bus-in-one-executable.md) | Accepted |
+| 0009 | [The build stays small](0009-the-build-stays-small.md) | Accepted |
+| 0010 | [Root is not locked behind a vendor](0010-root-is-not-locked-behind-a-vendor.md) | Accepted |
+| 0011 | [Traffic is inspected only for a service the subscriber can see](0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md) | Accepted |
+| 0012 | [Security is built in by rule](0012-security-is-built-in-by-rule.md) | Accepted |
+<!-- index end -->

@@ -1,0 +1,44 @@
+# Contributing
+
+dot1os is at the design stage. The most useful contribution now is experience:
+where a [decision](docs/decisions/README.md) will not survive real gateways, and why.
+
+## Before you write
+
+- Something is wrong or missing in a decision: open a pull request against it, or an
+  issue if you only have the problem.
+- A choice that is hard to reverse needs a decision record before its code. Copy the shape
+  of an existing one and add it to the index.
+- Anything larger than a fix: open an issue first.
+
+## Check your change
+
+```
+make lint
+```
+
+It checks the links and that every decision is in the index with the right status.
+
+## Using AI
+
+Most of this project will be written with AI tools, and contributions made with them are
+welcome. The rules are the same as for any other code:
+
+- A person opens the pull request, has read it, and answers for it.
+- Evidence decides. A fix comes with a test that fails without it. A claim about speed,
+  size or memory comes with the measurement.
+- Say what was not tested.
+
+[AGENTS.md](AGENTS.md) is the guide for the tools themselves.
+
+## Pull requests
+
+Titles follow Conventional Commits, `type(area): summary`, for example
+`docs(decisions): choose the reference router`. Pull requests are squash merged, so the
+title becomes the commit.
+
+Leave out serial numbers, addresses, credentials, and the names of providers and their
+customers.
+
+By contributing you agree that your contribution is licensed under the
+[Apache License 2.0](LICENSE).
