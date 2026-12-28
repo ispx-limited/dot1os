@@ -17,6 +17,7 @@ fn shown(kind: &Kind) -> String {
         Kind::Text { max } => format!("text, up to {max}"),
         Kind::Secret { max } => format!("secret text, up to {max}, reads as nothing"),
         Kind::Place => "where the hardware is".into(),
+        Kind::Event(fields) => format!("event with `{}`", fields.join("`, `")),
         Kind::Choice(words) => format!("one of `{}`", words.join("`, `")),
         Kind::Ipv4 => "IPv4 address".into(),
         Kind::Ipv6 => "IPv6 address".into(),

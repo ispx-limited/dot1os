@@ -42,6 +42,7 @@ then JSON, up to 1 MB. When the socket closes, the core has gone, and so should 
 | `{"Watch": {"prefixes": ["Device.X."]}}` | What you want to see. The first answer has everything there is |
 | `{"Publish": {"values": {"path": "value"}}}` | Status that changed. All values are text. For configuration of yours it is what is in use, such as the channel that was chosen. Others see that until the configuration changes |
 | `{"Found": {"table": "Device.X.", "place": "left"}}` | A part of the hardware is there. If it has no row yet, the core makes one. The answer is a `Place` |
+| `{"Event": {"path": "Device.X.Rang!", "values": {"By": "me"}}}` | Something happened. Whoever watches hears it, and a controller that subscribed to it. Nobody keeps it |
 | `{"Withdraw": {"prefixes": ["Device.X.2."]}}` | Status that is gone, such as the row of a client that left |
 | `{"Checked": {"id": 7, "wrong": null}}` | A change is right. If not, `wrong` is `[path, why]`, and the controller sees why |
 
@@ -58,6 +59,7 @@ its value and tells you when it changes. The others are status, and you publish 
 | `{"Choice": ["Low", "High"]}` | One of these words |
 | `"Ipv4"`, `"Ipv6"`, `"Mac"` | An address, or nothing |
 | `{"Row": ["Device.IP.Interface."]}` | A row of one of these tables, such as `Device.IP.Interface.2`, or nothing |
+| `{"Event": ["By"]}` | Not a value: something that can happen, with these fields. Its path ends with `!` |
 | `{"List": {"of": "Ipv4", "most": 4}}` | Up to four of the same, with commas |
 
 The core refuses a value that does not fit, before you hear of it. A `Row` has to exist, and it cannot be deleted while
@@ -73,6 +75,7 @@ change its settings but not add or delete it.
 | Message | Meaning |
 |---|---|
 | `{"Changed": {"values": {"path": "value"}}}` | Values that you watch. `null` means that it is gone |
+| `{"Event": {"path": "Device.X.Rang!", "values": {...}}}` | Something happened under what you watch |
 | `{"Check": {"id": 7, "values": {...}}}` | A change that somebody wants, before it is accepted. Answer within two seconds |
 | `{"Place": {"place": "left", "row": "Device.X.2."}}` | The row of a part that you found |
 | `{"Known": {"defs": [...]}}` | Parameters that exist under what you watch |

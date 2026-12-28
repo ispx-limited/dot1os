@@ -8,6 +8,7 @@
 mod hardware;
 mod linux;
 mod plan;
+mod refusals;
 
 use dot1os_bus::rows::{follow, rows};
 use dot1os_bus::{Def, Hear, Kind, Say, connection, receive, send, template};
@@ -15,13 +16,14 @@ use dot1os_net::{Changes, counted, counters};
 use hardware::{Hardware, Nothing, Radio, State};
 use linux::{Linux, end_old};
 use plan::{BOTH, NAMES, OnAir, POINTS, Plan, RADIOS, Values, WPA2, WPA3, draw};
+use refusals::{FAILED, Refusals};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::os::unix::net::UnixStream;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Changes that come this close together are made as one.
 const TOGETHER: Duration = Duration::from_millis(20);
@@ -86,6 +88,7 @@ pub fn defs() -> Vec<Def> {
         status(&device, "LastDataDownlinkRate", Kind::Uint),
         status(&device, "LastDataUplinkRate", Kind::Uint),
     ];
+    defs.extend(refusals::defs());
     defs.extend(counted().map(|name| status(NAMES, &format!("Stats.{name}"), Kind::Ulong)));
     defs
 }
@@ -157,6 +160,7 @@ struct Wifi {
     asked_for: BTreeSet<String>,
     complained: BTreeMap<String, String>,
     devices: Devices,
+    refusals: Refusals,
     counts: Values,
 }
 
@@ -176,6 +180,7 @@ impl Wifi {
             asked_for: defs().into_iter().filter(|def| def.writable).map(|def| def.path).collect(),
             complained: BTreeMap::new(),
             devices: Devices::default(),
+            refusals: Refusals::default(),
             counts: Values::new(),
         }
     }
@@ -350,6 +355,14 @@ impl Wifi {
         for row in rows(&self.values, POINTS) {
             self.point(&row, plan, &mut now);
         }
+        for refused in self.hardware.refused() {
+            let mut networks = plan.radios.values().flat_map(|air| &air.networks);
+            let Some(network) = networks.find(|network| network.device == refused.network) else { continue };
+            if let Some(values) = self.refusals.add(&network.mac, &refused, Instant::now(), SystemTime::now()) {
+                send(&mut self.bus, &Say::Event { path: FAILED.into(), values })?;
+            }
+        }
+        now.extend(self.refusals.rows());
         complaints.extend(
             plan.wrong.iter().filter(|(_, wrong)| wrong.never).map(|(at, wrong)| (at.clone(), wrong.why.clone())),
         );
@@ -529,7 +542,7 @@ impl Devices {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hardware::{Band, Channel, Station};
+    use hardware::{Band, Channel, Refused, Station};
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -542,6 +555,7 @@ mod tests {
         does: BTreeMap<String, OnAir>,
         /// Whether the one device that there is has left.
         left: bool,
+        refused: Vec<Refused>,
     }
 
     struct Shared(Rc<RefCell<Chip>>);
@@ -572,6 +586,10 @@ mod tests {
         fn stations(&mut self, network: &str) -> Vec<Station> {
             let one = Station { mac: "02:00:00:00:00:09".into(), signal: Some(-50), down: None, up: None };
             if network == "wifi7" && !self.0.borrow().left { vec![one] } else { Vec::new() }
+        }
+
+        fn refused(&mut self) -> Vec<Refused> {
+            std::mem::take(&mut self.0.borrow_mut().refused)
         }
     }
 
@@ -706,6 +724,32 @@ mod tests {
             let path = format!("Device.WiFi.AccessPoint.4.AssociatedDevice.1.{field}");
             assert!(gone.contains(&path), "{field} stays: {gone:?}");
         }
+    }
+
+    /// Whoever cannot join is told of as it happens, and can be read about afterwards.
+    #[test]
+    fn a_controller_learns_who_could_not_join() {
+        let (mut wifi, chip, mut core) = odd();
+        let who = |last: u8, status| Refused {
+            network: "wifi7".into(),
+            mac: format!("02:00:00:00:00:{last:02x}"),
+            status,
+            reason: 0,
+        };
+        chip.borrow_mut().refused = vec![who(1, 15), who(1, 15), who(2, 17)];
+        let plan = wifi.make();
+        wifi.publish(&plan, true).unwrap();
+        let row = |row: u32, name: &str| wifi.said.get(&format!("{}{row}.{name}", refusals::REFUSED)).cloned();
+        assert_eq!(row(1, "MACAddress").as_deref(), Some("02:00:00:00:00:01"));
+        assert_eq!((row(1, "StatusCode").as_deref(), row(2, "StatusCode").as_deref()), (Some("15"), Some("17")));
+        assert_eq!(row(1, "BSSID"), wifi.said.get("Device.WiFi.SSID.7.BSSID").cloned());
+        assert_eq!(row(3, "MACAddress"), None, "the same thing twice in a moment is one");
+        drop(wifi);
+        let mut events = 0;
+        while let Ok(say) = receive::<Say>(&mut core) {
+            events += u32::from(matches!(say, Say::Event { path, .. } if path == FAILED));
+        }
+        assert_eq!(events, 2);
     }
 
     #[test]

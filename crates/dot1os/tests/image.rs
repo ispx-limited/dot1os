@@ -751,8 +751,27 @@ fn a_phone_connects_in_each_band_and_lands_in_its_network() {
         text_of(&refused)
     );
 
+    // Whoever cannot join: the controller hears it at once, and can read it later.
+    let event = "Device.WiFi.DataElements.FailedConnectionEvent.FailedConnection!";
+    let answer = controller.add(&[(
+        "LocalAgent.Subscription.".into(),
+        fields(&[("ID", "failed"), ("NotifType", "Event"), ("ReferenceList", event), ("Enable", "true")]),
+    )]);
+    assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
     let (address, said) = phone.connect("Main", "not-the-password", "SAE", 5180);
     assert!(address.is_empty() && !said.contains("CTRL-EVENT-CONNECTED"), "{said}");
+    let told = text_of(&controller.message());
+    assert!(told.contains("FailedConnection!") && told.contains("02:00:00:00:03:00"), "{told}");
+    phone.connect("Main", "not-the-password", "WPA-PSK", 5180);
+    // It is told before anything else is asked, or it would be taken for an answer.
+    let told = text_of(&controller.message());
+    assert!(told.contains("FailedConnection!"), "{told}");
+    let last = "DataElements.FailedConnectionEvent.FailedConnectionEventData";
+    assert_eq!(controller.read(&format!("Device.WiFi.{last}NumberOfEntries")), "2");
+    for (row, status, reason) in [(1, "15", "0"), (2, "15", "15")] {
+        let mut read = |name: &str| controller.read(&format!("Device.WiFi.{last}.{row}.{name}"));
+        assert_eq!((read("StatusCode").as_str(), read("ReasonCode").as_str()), (status, reason), "{row}");
+    }
 }
 
 /// One device with a radio for each band, as some newer chips are.

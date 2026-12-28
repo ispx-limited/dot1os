@@ -152,6 +152,13 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.AccessPoint.{i}.Security.ModesSupported` | list of 8 at most: text, up to 32 | no | - |
 | `Device.WiFi.AccessPoint.{i}.Security.SAEPassphrase` | secret text, up to 63, reads as nothing | yes | - |
 | `Device.WiFi.AccessPoint.{i}.Status` | one of `Disabled`, `Enabled`, `Error_Misconfigured`, `Error` | no | - |
+| `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnection!` | event with `BSSID`, `MACAddress`, `ReasonCode`, `StatusCode`, `TimeStamp` | no | - |
+| `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.BSSID` | MAC address | no | - |
+| `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.MACAddress` | MAC address | no | - |
+| `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.ReasonCode` | unsigned number | no | - |
+| `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.StatusCode` | unsigned number | no | - |
+| `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.TimeStamp` | date and time | no | - |
+| `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventDataNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.Radio.{i}.Alias` | where the hardware is | yes | - |
 | `Device.WiFi.Radio.{i}.AutoChannelEnable` | boolean | yes | `true` |
 | `Device.WiFi.Radio.{i}.AutoChannelSupported` | boolean | no | - |

@@ -143,6 +143,10 @@ flowchart LR
 - **A new name on a radio does not disturb those who are connected to it.** A change of the channel, or of the oldest name on the
   radio, does.
 - **Passwords go one way.** A controller can set one, and nobody but `wifi` can read it.
+- **Who could not join is told, with the reason.** As an event when it happens, and in a table with the last 16. The numbers are those
+  of the standard for Wi-Fi: status 15 is a wrong password, 17 is no room, reason 34 is a signal too weak or a channel too busy to be heard.
+  They are not kept over a restart. The gateway has no way to set its clock yet, so the time is given as not known, and a
+  controller has the time that it heard of it.
 - **`Auto` for the width** is 80 MHz at most, and wider only where three such channels fit. In the 2.4 GHz band it is 20 MHz.
 - **`Auto` for the channel** is the quietest one that needs no wait for radar. In the 2.4 GHz band it is one of 1, 6 and 11, because
   the last channels are heard badly.

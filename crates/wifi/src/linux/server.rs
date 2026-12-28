@@ -141,7 +141,8 @@ impl Server {
             Some(line) if line.contains(": AP-DISABLED") || line.contains(": ACS-FAILED") => {
                 self.state = State::Failed(self.why());
             }
-            Some(line) if line.contains(": AP-STA-") => {}
+            // About somebody who joins, or tries to, and not about the radio.
+            Some(line) if line.contains(": AP-STA-") || line.contains(": STA ") => {}
             Some(line) => {
                 self.last_words.push(line.into());
                 if self.last_words.len() > 4 {
