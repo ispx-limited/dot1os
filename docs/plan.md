@@ -5,7 +5,8 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: how fast a laptop is through dot1os, by cable.** It is online through a WHW03 V2, on a link of 100 Mbps. That is milestone 2, and the steps are [there](#steps-1).
+**Now: Wi-Fi.** A laptop is online through a WHW03 V2 by cable, at 940 Mbps over several connections and about 600 over
+one ([measured](goals.md#measured)). Milestone 3 is next, and the rest of [milestone 2](#steps-1) follows it.
 Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. They are done when that router is free, because it
 serves a home until then, and milestone 2 does not wait for them.
 
@@ -163,7 +164,7 @@ First what it takes for somebody to use it for a day, and then the rest.
 | | Step | Done when |
 |---|---|---|
 | 1 | `firewall`: forwarding, NAT, and nothing let in. The DHCP server names the gateway as router, and the provider's DNS servers | In an emulated router, a computer at home reaches the internet, and one on the provider's side reaches nothing at home. **Done** |
-| 2 | The same on the WHW03 V2 | A laptop uses the internet through it. **Done**, at 100 Mbps. How fast it can go is not measured yet |
+| 2 | The same on the WHW03 V2 | A laptop uses the internet through it. **Done** |
 | 3 | A computer that never stops asking | [A script](../scripts/home.py) on the laptop does what a home does: pings, names, pages and speed tests. Its times are laid beside the gateway's own counters, so that a fault can be placed on one side or the other |
 | 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test |
 | 5 | PPPoE, VLANs, IPv6, a DNS server | Each in a test, and then on a router |

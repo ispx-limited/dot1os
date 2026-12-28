@@ -64,6 +64,10 @@ rest follows as the ports appear, and each new set replaces the old one in one s
 rules does the gateway start to forward, and only then does the DHCP server call it a router. The rules are in the
 kernel, so they stay if the process dies. Only IPv4 is forwarded so far.
 
+The first packets of a connection go through the rules. After that it is in the kernel's flowtable, and its packets go
+straight from one port to the other, with NAT. A new set of rules empties the table, so connections that are open are
+looked at again.
+
 ## The code
 
 <!-- crates start -->

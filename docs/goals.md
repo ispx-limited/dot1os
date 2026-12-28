@@ -26,7 +26,7 @@ these, and fails when one goes over its limit.
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
 | From the start of the kernel to managed and open to SSH | 1.3 s | 2.4 s | 2 s and 4 s |
-| Memory in use, kernel included | 10 MB | 8 MB | 12 MB |
+| Memory in use, kernel included | 10 MB | 9 MB | 12 MB |
 
 It has few features yet, so these will grow. The bootloader, and the unpacking of the kernel, are not in the
 time.
@@ -40,13 +40,27 @@ kernel to managed, most of it waiting for the network port, and 18 MB in use. On
 whole system: under 9.6 s and 14 MB. A restart took under 22 s from the command to managed, with the bootloader in
 it. It carries no traffic and has no Wi-Fi yet, so that is not the target for a restart.
 
+**Through a gateway, with NAT.** A WHW03 V2 with a computer on its LAN port and another on its WAN side, both at 1 Gbps,
+measured with `iperf3` for 6 to 8 seconds each:
+
+| | Every packet through the rules | With the flowtable |
+|---|---|---|
+| One connection, up | 422 Mbps | 577 Mbps |
+| One connection, down | 513 Mbps | 642 Mbps |
+| Eight connections, up | 850 Mbps | 915 Mbps |
+| Eight connections, down | 938 Mbps | 938 Mbps |
+
+About 940 is all that a port of 1 Gbps can carry. One connection uses one processor core, and that core is full. In both
+columns the interrupts of the network chip were spread over the cores by hand. As the router starts, without that, the
+flowtable gave 540, 678, 938 and 935.
+
 **For a developer**, on a 24-core x86-64 machine:
 
 | | Measured | How |
 |---|---|---|
 | Fresh clone, to every test passed | 3 s | `make test`, with Rust and its packages already downloaded |
 | Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-management` |
-| Build an image, start it at three settings and test it, with computers on its ports | 51 s | `make image-test`, with the kernels already built |
+| Build an image, start it at three settings and test it, with computers on its ports | 55 s | `make image-test`, with the kernels already built |
 | Tools and source, with Rust and a full build | 2.3 GB | `du`, without the kernels, which take 5 GB as containers |
 
 ## Restart time
