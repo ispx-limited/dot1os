@@ -532,6 +532,7 @@ fn code(refusal: &Refusal, verb: Verb, supported: bool) -> u32 {
         Reason::NotSaved | Reason::NoAnswer => 7003,
         Reason::Refused | Reason::NoSuchRow => 7012,
         Reason::InUse => 7024,
+        Reason::Taken => 7025,
     }
 }
 
@@ -546,6 +547,7 @@ fn reason(refusal: &Refusal) -> &str {
         Reason::Refused => &refusal.why,
         Reason::NoSuchRow => "it points at a row that does not exist",
         Reason::InUse => "something else points at it",
+        Reason::Taken => "another row has this name",
     }
 }
 

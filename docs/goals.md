@@ -46,19 +46,18 @@ in several tries. 3 s of that is the sending and writing. With an image that cou
 back 238 s after the restart, after three tries of a minute each, with nobody touching the router.
 
 **Through a gateway, with NAT.** A WHW03 V2 with a computer on its LAN port and another on its WAN side, both at 1 Gbps,
-measured with `iperf3` for 6 to 8 seconds each:
+measured with `iperf3` for 6 to 8 seconds each. The last column is how it is now:
 
-| | Every packet through the rules | With the flowtable |
-|---|---|---|
-| One connection, up | 422 Mbps | 577 Mbps |
-| One connection, down | 513 Mbps | 642 Mbps |
-| Eight connections, up | 850 Mbps | 915 Mbps |
-| Eight connections, down | 938 Mbps | 938 Mbps |
+| | Every packet through the rules | With the flowtable | And a bridge that knows VLANs |
+|---|---|---|---|
+| One connection, up | 422 Mbps | 577 Mbps | 480 Mbps |
+| One connection, down | 513 Mbps | 642 Mbps | 527 Mbps |
+| Eight connections, up | 850 Mbps | 915 Mbps | 923 Mbps |
+| Eight connections, down | 938 Mbps | 938 Mbps | 922 Mbps |
 
-About 940 is all that a port of 1 Gbps can carry. One connection uses one processor core, and that core is full. In both
-columns the interrupts of the network chip were spread over the cores by hand. This was before the ports of the home
-were put in a bridge, and has not been measured since. As the router starts, without that, the
-flowtable gave 540, 678, 938 and 935.
+About 940 is all that a port of 1 Gbps can carry. One connection uses one processor core, and that core is full, so what
+the bridge costs shows there. In the first two columns the interrupts of the network chip were spread over the cores by
+hand. The last one is as the router starts.
 
 **For a developer**, on a 24-core x86-64 machine:
 
@@ -66,7 +65,7 @@ flowtable gave 540, 678, 938 and 935.
 |---|---|---|
 | Fresh clone, to every test passed | 4 s | `make test`, with Rust and its packages already downloaded |
 | Change the largest manager and run its tests | 0.9 s | `cargo test -p dot1os-management` |
-| Build an image, start it at three settings and test it, with computers on its ports | 64 s | `make image-test`, with the kernels already built |
+| Build an image, start it at three settings and test it, with computers on its ports | 26 s | `make image-test`, with the kernels already built |
 | Tools and source, with Rust and a full build | 2.6 GB | `du`, without the three kernels, which are containers of up to 3 GB each |
 
 ## Restart time

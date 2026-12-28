@@ -1,7 +1,7 @@
 {
   "name": "dhcp",
-  "when": "DOT1OS_WAN",
+  "when": "DOT1OS_MACHINE",
   "user": 103,
   "owns": ["Device.DHCPv4.Client."],
-  "reads": ["Device.Ethernet.Interface.1."]
+  "reads": ["Device.DHCPv4.Client.", "Device.IP."]
 }

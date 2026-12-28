@@ -1,6 +1,6 @@
 [package]
 name = "dot1os-net"
-description = "What `wan` and `lan` share: a port, its state, and the calls to the kernel that change it"
+description = "The calls to the kernel that change ports, bridges, VLANs, addresses and routes, and the state of a port"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

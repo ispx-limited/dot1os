@@ -12,13 +12,15 @@
 </div>
 
 > [!WARNING]
-> **dot1os is early and will change a lot before 1.0.** It runs a home router and puts a computer online by cable.
+> **dot1os is early and will change a lot before 1.0.** It runs a home router, with several networks, and puts computers online by cable.
 > It has no Wi-Fi yet, and the link to the controller is not encrypted. **Use it in a lab.**
 
 dot1os is the software inside the router that an internet provider puts in a home. It is the whole
 system, from the kernel up, written in Rust and open source.
 
-- **Fast.** Up to [938 Mbps](docs/goals.md#measured) through a home router, with NAT and the firewall on.
+- **Fast.** Up to [922 Mbps](docs/goals.md#measured) through a home router, with NAT and the firewall on.
+- **As many networks as you like.** Main, guests, things, cameras: each with its own VLAN, addresses and rules. A
+  controller adds one to a running gateway in a single request, and the others go on.
 - **Up in a blink.** 1.5 seconds after the kernel starts, the router has an address, its controller manages it and you
   can log in. That is at the speed of a home router, and not of a desktop.
 - **Tiny.** The whole system is one file of 2.4 MB, with Linux, the control plane, SSH and a shell in it.
@@ -144,9 +146,9 @@ flowchart TB
     controller([controller]) <-->|USP| usp
     subgraph gateway
         core[core: the bus and the commits]
-        core <--> usp & device & wan & dhcp & firewall & lan
+        core <--> usp & device & network & dhcp & firewall
         linux[Linux: ports, routes, firewall, NAT]
-        wan & firewall & lan -->|set up| linux
+        network & firewall -->|set up| linux
     end
     internet([internet]) <-->|traffic| linux <-->|traffic| home([home])
 ```
@@ -162,10 +164,10 @@ controller speaks to. The home's traffic goes through Linux alone, and none of o
 |---|---|---|
 | Control plane, commits, USP | Works now | In a container, and on a router |
 | One image: kernel, dot1os, SSH | Works now | On real routers, and in emulated ones |
-| WAN, LAN, DHCP, NAT, firewall | Works now | IPv4, with an address from DHCP |
+| Networks, VLANs, DHCP, NAT, firewall | Works now | Any number of each. IPv4, with addresses from DHCP towards the provider |
 | Wi-Fi | Next | Settings from the provider and the subscriber, side by side |
 | A bad change undoes itself | Then | With nobody sent out |
-| PPPoE, VLANs, IPv6 | Then | |
+| PPPoE, IPv6 | Then | |
 | Encryption, signed upgrades | Then | Upgrades without a restart |
 | Your own managers | Works now | In any language, as part of an image |
 | Apps in containers | Then | Installed by the provider, with rights that it can see |

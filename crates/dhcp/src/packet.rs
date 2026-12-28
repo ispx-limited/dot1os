@@ -1,5 +1,6 @@
 //! DHCP messages (RFC 2131), as far as a gateway needs them.
 
+use crate::server::Way;
 use std::net::Ipv4Addr;
 
 const COOKIE: [u8; 4] = [99, 130, 83, 99];
@@ -121,8 +122,8 @@ pub struct Answer {
     pub server: Ipv4Addr,
     pub mask: Ipv4Addr,
     pub seconds: u32,
-    /// The DNS servers, once the gateway is a router. `None` while it is not.
-    pub online: Option<Vec<Ipv4Addr>>,
+    /// The way to the rest of the world. `None` while there is none.
+    pub online: Option<Way>,
 }
 
 /// Reads what a client on this network says. Anything else is `None`, and so is
@@ -171,12 +172,12 @@ pub fn write_answer(request: &Request, answer: &Answer) -> Vec<u8> {
         out.extend(answer.seconds.to_be_bytes());
         out.extend([1, 4]);
         out.extend(answer.mask.octets());
-        if let Some(dns) = &answer.online {
-            out.extend([3, 4]);
-            out.extend(answer.server.octets());
-            if !dns.is_empty() {
-                out.extend([6, 4 * dns.len() as u8]);
-                out.extend(dns.iter().flat_map(Ipv4Addr::octets));
+        if let Some(way) = &answer.online {
+            for (code, addresses) in [(3, &way.routers), (6, &way.dns)] {
+                if !addresses.is_empty() {
+                    out.extend([code, 4 * addresses.len() as u8]);
+                    out.extend(addresses.iter().flat_map(Ipv4Addr::octets));
+                }
             }
         }
     }
@@ -208,6 +209,13 @@ fn options<'a>(mut rest: &'a [u8], mut each: impl FnMut(u8, &'a [u8]) -> Option<
         }
     }
     Some(())
+}
+
+/// Says what `read_request` reads, for tests of the server.
+#[cfg(test)]
+pub fn write_request(request: &Request) -> Vec<u8> {
+    let asking = request.wanted.zip(request.server);
+    write(request.kind, request.id, request.mac, None, asking)
 }
 
 #[cfg(test)]
@@ -261,7 +269,7 @@ pub mod tests {
         let reply = read(&write_answer(&request, &answer), 7, MAC).unwrap();
         assert_eq!((reply.kind, reply.address, reply.server, reply.seconds), (ACK, nine, one, 60));
         assert_eq!((reply.mask, reply.router, reply.dns.len()), (MASK, None, 0), "not a router yet");
-        let answer = Answer { online: Some(vec![nine, one]), ..answer };
+        let answer = Answer { online: Some(Way { routers: vec![one], dns: vec![nine, one] }), ..answer };
         let reply = read(&write_answer(&request, &answer), 7, MAC).unwrap();
         assert_eq!((reply.router, reply.dns), (Some(one), vec![nine, one]));
     }
@@ -308,7 +316,7 @@ pub mod tests {
                     server: MASK,
                     mask: MASK,
                     seconds: 1,
-                    online: Some(vec![MASK; 4]),
+                    online: Some(Way { routers: vec![MASK; 4], dns: vec![MASK; 4] }),
                 };
                 assert!(write_answer(&request, &answer).len() <= 548, "the most a client must take");
             }

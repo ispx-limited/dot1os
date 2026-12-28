@@ -57,6 +57,7 @@ pub enum Match {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Then {
     Accept,
+    Drop,
     /// Send it on with the address of the port it leaves by.
     Masquerade,
     /// Let the rest of the connection take the short way between the ports, and go on
@@ -175,8 +176,8 @@ fn steps(rule: &Rule) -> Vec<u8> {
         step(b"cmp\0", &compare(0, &wanted));
     }
     match rule.1 {
-        Then::Accept => {
-            let verdict = of(2 | NESTED, &of(2 | NESTED, &number(1, 1)));
+        Then::Accept | Then::Drop => {
+            let verdict = of(2 | NESTED, &of(2 | NESTED, &number(1, (rule.1 == Then::Accept).into())));
             step(b"immediate\0", &[number(1, VERDICT), verdict]);
         }
         Then::Masquerade => step(b"masq\0", &[]),

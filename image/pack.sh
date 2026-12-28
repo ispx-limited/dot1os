@@ -11,8 +11,8 @@
 # <output file>.contents lists what is in it, with versions.
 #
 # The settings folder holds what belongs to one gateway or one lab, and never
-# goes into the repository: dot1os.conf, and if they are used, password, authorized_keys and
-# managers, a folder with the files of a maker's managers and their programs (see
+# goes into the repository: dot1os.conf, and if they are used, password, authorized_keys,
+# first.json, the rows to start with in place of those of the model, and managers, a folder with the files of a maker's managers and their programs (see
 # docs/managers.md). With authorized_keys the image gets SSH and a shell.
 set -eu
 settings=$(cd "$2" && pwd) output=$3
@@ -34,7 +34,7 @@ cp "$settings/dot1os.conf" "$work/"
 [ -z "${STATE:-}" ] || printf 'DOT1OS_STATE=flash:%s\n' "$STATE" >> "$work/dot1os.conf"
 [ -z "${SLOTS:-}" ] || printf 'DOT1OS_SLOTS=%s\n' "$SLOTS" >> "$work/dot1os.conf"
 printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'device:x:101:101::/:' 'usp:x:102:102::/:' 'dhcp:x:103:103::/:' 'dhcpd:x:104:104::/:' \
-    'wan:x:106:106::/:' 'lan:x:107:107::/:' 'firewall:x:108:108::/:' > "$work/passwd"
+    'network:x:106:106::/:' 'firewall:x:108:108::/:' > "$work/passwd"
 printf 'root:*:0:0:99999:7:::\n' > "$work/shadow"
 printf '/bin/sh\n' > "$work/shells"
 {
@@ -44,7 +44,7 @@ printf '/bin/sh\n' > "$work/shells"
     echo "file /init /work/init 755 0 0"
     for file in passwd shells; do echo "file /etc/$file /work/$file 644 0 0"; done
     : > "$work/resolv.conf"
-    # The WAN manager writes the provider's DNS servers here.
+    # The network manager writes the provider's DNS servers here.
     echo "file /etc/resolv.conf /work/resolv.conf 644 106 106"
     echo "file /etc/shadow /work/shadow 600 0 0"
     echo "file /etc/dot1os.conf /work/dot1os.conf 600 0 0"
@@ -53,9 +53,16 @@ printf '/bin/sh\n' > "$work/shells"
         # Only the USP manager may read it.
         echo "file /etc/usp.password /work/password 400 102 102"
     fi
+    echo "dir /etc/dot1os 755 0 0"
+    # What a new gateway starts with: of this one, or else of its model.
+    for file in "$settings/first.json" "$here/image/routers/$1.first.json"; do
+        [ -e "$file" ] || continue
+        cp "$file" "$work/first.json"
+        echo "file /etc/dot1os/first.json /work/first.json 644 0 0"
+        break
+    done
     if [ -d "$settings/managers" ]; then
         cp -R "$settings/managers" "$work/managers"
-        echo "dir /etc/dot1os 755 0 0"
         echo "dir /etc/dot1os/managers 755 0 0"
         for file in "$work"/managers/*; do
             mode=755

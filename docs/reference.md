@@ -10,12 +10,8 @@ that reads it.
 | Name | Read by | Meaning |
 |---|---|---|
 | `DOT1OS_STATE` | core | Where the configuration is kept: a folder, or `flash:` and a part of the flash. `/var/lib/dot1os` if not set. |
+| `DOT1OS_FIRST` | core | A file with the rows that a new gateway starts with. `/etc/dot1os/first.json` if not set. |
 | `DOT1OS_MANAGERS` | core | A folder with files of more managers. `/etc/dot1os/managers` if not set. |
-| `DOT1OS_WAN` | wan | The port to the provider, such as `eth0`. Without it the network is left alone. |
-| `DOT1OS_LAN` | lan | The ports to the home, such as `eth1 eth2`. They become one network. |
-| `DOT1OS_LAN_ADDRESS` | lan | The gateway's address in the home and the size of its network, such as `192.168.1.1/24`. |
-| `DOT1OS_LAN_POOL` | dhcp-server | The addresses for the home, such as `192.168.1.100-192.168.1.249`. |
-| `DOT1OS_LAN_LEASE` | dhcp-server | How many seconds a computer may keep its address. |
 | `DOT1OS_CONSOLE` | init | `yes` puts a shell on the serial port, in an image that has one. |
 | `DOT1OS_SSH` | core | `yes` runs the SSH server, in an image that has one. |
 | `DOT1OS_PROOF` | proof | Names on the bus that must all be true before a start counts as good. |
@@ -37,15 +33,45 @@ What a controller can see. A parameter that can be changed is configuration, and
 
 | Parameter | Type | Can be changed | At first |
 |---|---|---|---|
-| `Device.DHCPv4.Client.{i}.DHCPServer` | text, up to 15 | no | - |
-| `Device.DHCPv4.Client.{i}.DHCPStatus` | text, up to 16 | no | - |
-| `Device.DHCPv4.Client.{i}.DNSServers` | text, up to 64 | no | - |
-| `Device.DHCPv4.Client.{i}.IPAddress` | text, up to 15 | no | - |
-| `Device.DHCPv4.Client.{i}.IPRouters` | text, up to 15 | no | - |
-| `Device.DHCPv4.Client.{i}.SubnetMask` | text, up to 15 | no | - |
-| `Device.DHCPv4.Server.Pool.{i}.MaxAddress` | text, up to 15 | no | - |
-| `Device.DHCPv4.Server.Pool.{i}.MinAddress` | text, up to 15 | no | - |
-| `Device.DHCPv4.Server.Pool.{i}.Status` | text, up to 16 | no | - |
+| `Device.Bridging.Bridge.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Bridging.Bridge.{i}.Enable` | boolean | yes | `true` |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Enable` | boolean | yes | `true` |
+| `Device.Bridging.Bridge.{i}.Port.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` | yes | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.ManagementPort` | boolean | yes | `false` |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Name` | text, up to 16 | no | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.PVID` | number, 1 to 4094 | yes | `1` |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Status` | one of `Up`, `Down`, `Error`, `Disabled` | no | - |
+| `Device.Bridging.Bridge.{i}.Status` | one of `Up`, `Down`, `Error`, `Disabled` | no | - |
+| `Device.Bridging.Bridge.{i}.VLAN.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Bridging.Bridge.{i}.VLAN.{i}.Enable` | boolean | yes | `true` |
+| `Device.Bridging.Bridge.{i}.VLAN.{i}.Name` | text, up to 64 | yes | - |
+| `Device.Bridging.Bridge.{i}.VLAN.{i}.VLANID` | number, 1 to 4094 | yes | `1` |
+| `Device.Bridging.Bridge.{i}.VLANPort.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Bridging.Bridge.{i}.VLANPort.{i}.Enable` | boolean | yes | `true` |
+| `Device.Bridging.Bridge.{i}.VLANPort.{i}.Port` | row of `Device.Bridging.Bridge.{i}.Port.` | yes | - |
+| `Device.Bridging.Bridge.{i}.VLANPort.{i}.Untagged` | boolean | yes | `false` |
+| `Device.Bridging.Bridge.{i}.VLANPort.{i}.VLAN` | row of `Device.Bridging.Bridge.{i}.VLAN.` | yes | - |
+| `Device.DHCPv4.Client.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.DHCPv4.Client.{i}.DHCPServer` | IPv4 address | no | - |
+| `Device.DHCPv4.Client.{i}.DHCPStatus` | one of `Init`, `Selecting`, `Bound` | no | - |
+| `Device.DHCPv4.Client.{i}.DNSServers` | list of 4 at most: IPv4 address | no | - |
+| `Device.DHCPv4.Client.{i}.Enable` | boolean | yes | `true` |
+| `Device.DHCPv4.Client.{i}.IPAddress` | IPv4 address | no | - |
+| `Device.DHCPv4.Client.{i}.IPRouters` | list of 4 at most: IPv4 address | no | - |
+| `Device.DHCPv4.Client.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.DHCPv4.Client.{i}.SubnetMask` | IPv4 address | no | - |
+| `Device.DHCPv4.Server.Pool.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.DHCPv4.Server.Pool.{i}.Client.{i}.Chaddr` | MAC address | no | - |
+| `Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4Address.{i}.IPAddress` | IPv4 address | no | - |
+| `Device.DHCPv4.Server.Pool.{i}.DNSServers` | list of 4 at most: IPv4 address | yes | - |
+| `Device.DHCPv4.Server.Pool.{i}.Enable` | boolean | yes | `true` |
+| `Device.DHCPv4.Server.Pool.{i}.IPRouters` | list of 4 at most: IPv4 address | yes | - |
+| `Device.DHCPv4.Server.Pool.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.DHCPv4.Server.Pool.{i}.LeaseTime` | number, 60 to 31536000 | yes | `86400` |
+| `Device.DHCPv4.Server.Pool.{i}.MaxAddress` | IPv4 address | yes | - |
+| `Device.DHCPv4.Server.Pool.{i}.MinAddress` | IPv4 address | yes | - |
+| `Device.DHCPv4.Server.Pool.{i}.Status` | one of `Enabled`, `Disabled`, `Error` | no | - |
 | `Device.DeviceInfo.FriendlyName` | text, up to 32 | yes | - |
 | `Device.DeviceInfo.HardwareVersion` | text, up to 64 | no | - |
 | `Device.DeviceInfo.Manufacturer` | text, up to 64 | no | - |
@@ -69,10 +95,29 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Ethernet.Interface.{i}.Stats.PacketsReceived` | large unsigned number | no | - |
 | `Device.Ethernet.Interface.{i}.Stats.PacketsSent` | large unsigned number | no | - |
 | `Device.Ethernet.Interface.{i}.Status` | text, up to 16 | no | - |
+| `Device.Ethernet.VLANTermination.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Ethernet.VLANTermination.{i}.Enable` | boolean | yes | `true` |
+| `Device.Ethernet.VLANTermination.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Bridging.Bridge.{i}.Port.` | yes | - |
+| `Device.Ethernet.VLANTermination.{i}.Name` | text, up to 16 | no | - |
+| `Device.Ethernet.VLANTermination.{i}.Status` | one of `Up`, `Down`, `Error`, `Disabled` | no | - |
+| `Device.Ethernet.VLANTermination.{i}.VLANID` | number, 1 to 4094 | yes | `1` |
 | `Device.Firewall.Enable` | boolean | no | - |
-| `Device.IP.Interface.{i}.IPv4Address.{i}.IPAddress` | text, up to 15 | no | - |
-| `Device.IP.Interface.{i}.IPv4Address.{i}.SubnetMask` | text, up to 15 | no | - |
-| `Device.IP.Interface.{i}.Name` | text, up to 15 | no | - |
+| `Device.Firewall.Policy.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Firewall.Policy.{i}.DestinationInterface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.Firewall.Policy.{i}.Enable` | boolean | yes | `true` |
+| `Device.Firewall.Policy.{i}.SourceInterface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.Firewall.Policy.{i}.Status` | one of `Enabled`, `Disabled`, `Error` | no | - |
+| `Device.Firewall.Policy.{i}.TargetChain` | one of `Accept`, `Drop` | yes | `Drop` |
+| `Device.IP.Interface.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.IP.Interface.{i}.Enable` | boolean | yes | `true` |
+| `Device.IP.Interface.{i}.IPv4Address.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.IP.Interface.{i}.IPv4Address.{i}.Enable` | boolean | yes | `true` |
+| `Device.IP.Interface.{i}.IPv4Address.{i}.IPAddress` | IPv4 address | yes | - |
+| `Device.IP.Interface.{i}.IPv4Address.{i}.Status` | one of `Up`, `Down`, `Error`, `Disabled` | no | - |
+| `Device.IP.Interface.{i}.IPv4Address.{i}.SubnetMask` | IPv4 address | yes | - |
+| `Device.IP.Interface.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Ethernet.VLANTermination.` or `Device.Bridging.Bridge.{i}.Port.` | yes | - |
+| `Device.IP.Interface.{i}.Name` | text, up to 16 | no | - |
+| `Device.IP.Interface.{i}.Status` | one of `Up`, `Down`, `Error`, `Disabled` | no | - |
 | `Device.LocalAgent.Controller.{i}.Enable` | boolean | no | - |
 | `Device.LocalAgent.Controller.{i}.EndpointID` | text, up to 64 | no | - |
 | `Device.LocalAgent.EndpointID` | text, up to 64 | no | - |
@@ -85,4 +130,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.Subscription.{i}.Recipient` | text, up to 256 | yes | `Device.LocalAgent.Controller.1` |
 | `Device.LocalAgent.Subscription.{i}.ReferenceList` | text, up to 16384 | yes | - |
 | `Device.LocalAgent.Subscription.{i}.TimeToLive` | unsigned number | yes | `0` |
-| `Device.NAT.InterfaceSetting.{i}.Status` | text, up to 16 | no | - |
+| `Device.NAT.InterfaceSetting.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.NAT.InterfaceSetting.{i}.Enable` | boolean | yes | `true` |
+| `Device.NAT.InterfaceSetting.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.NAT.InterfaceSetting.{i}.Status` | one of `Enabled`, `Disabled`, `Error` | no | - |

@@ -41,7 +41,7 @@ fn reference() -> String {
         dot1os_dhcp::defs(),
         dot1os_dhcp::server::defs(),
         dot1os_firewall::defs(),
-        dot1os_lan::defs(),
+        dot1os_network::defs(),
         dot1os_management::ssh::defs(),
         dot1os_management::usp::defs(),
     ]
@@ -84,6 +84,8 @@ fn every_setting_the_code_reads_is_listed() {
     }
     // The core makes this one itself, for the device manager.
     found.remove("DOT1OS_STARTED");
+    // And this one comes from `init`, on a gateway that is a whole machine.
+    found.remove("DOT1OS_MACHINE");
     assert_eq!(found.iter().map(String::as_str).collect::<BTreeSet<_>>(), known);
 }
 

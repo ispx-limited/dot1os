@@ -1,53 +1,109 @@
-//! The DHCP manager, in two processes: a client on the port to the provider, here,
-//! and a server on the port to the home. The client asks for an address and says on
-//! the bus what it got. The WAN manager puts it to use, so this one needs no rights
-//! at all.
+//! The DHCP manager, in two processes: clients towards the providers, here, and servers
+//! for the networks at home. There is a client for each row of the table, on the network
+//! that the row points at. Each says on the bus what it got, and the network manager puts
+//! that to use, so this one needs no rights at all.
 
 mod packet;
 pub mod server;
 
-use dot1os_bus::{Def, Hear, Kind, Say, connection, receive, send};
+use dot1os_bus::{Def, Hear, Kind, Say, connection, receive, rows, send};
 use packet::{ACK, DISCOVER, NAK, OFFER, REQUEST, Reply};
 use socket2::{Domain, Socket, Type};
 use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::Arc;
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub const CLIENT: &str = "Device.DHCPv4.Client.1.";
-const PORT: &str = "Device.Ethernet.Interface.1.";
+const CLIENTS: &str = "Device.DHCPv4.Client.";
 /// How long each try waits, and then the last one again and again.
 const WAITS: [u64; 5] = [1, 2, 4, 8, 16];
 
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
-    let text = |name, max| Def::status(&format!("Device.DHCPv4.Client.{{i}}.{name}"), Kind::Text { max });
+    let path = |name: &str| format!("{CLIENTS}{{i}}.{name}");
+    let status = |name, kind| Def::status(&path(name), kind);
     vec![
-        text("DHCPStatus", 16),
-        text("IPAddress", 15),
-        text("SubnetMask", 15),
-        text("IPRouters", 15),
-        text("DNSServers", 64),
-        text("DHCPServer", 15),
+        Def::config(&path("Enable"), Kind::Bool, "true"),
+        Def::config(&path("Alias"), Kind::Text { max: 64 }, ""),
+        Def::config(&path("Interface"), Kind::row(&["Device.IP.Interface."]), ""),
+        status("DHCPStatus", Kind::choice(&["Init", "Selecting", "Bound"])),
+        status("IPAddress", Kind::Ipv4),
+        status("SubnetMask", Kind::Ipv4),
+        status("IPRouters", Kind::List { of: Box::new(Kind::Ipv4), most: 4 }),
+        status("DNSServers", Kind::List { of: Box::new(Kind::Ipv4), most: 4 }),
+        status("DHCPServer", Kind::Ipv4),
     ]
 }
 
-/// A socket that hears and speaks on this port only. Without that, a server for
-/// the home would answer the provider's network, and a computer in the home could
-/// answer our client.
+/// A socket that hears and speaks on this port only. Without that, a server for the home
+/// would answer the provider's network, and a computer in the home could answer our client.
+/// It wakes up now and then, so that whoever reads it can see whether it should stop.
 fn socket(port: &str, number: u16) -> io::Result<UdpSocket> {
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
     socket.bind_device(Some(port.as_bytes()))?;
     socket.set_broadcast(true)?;
+    socket.set_read_timeout(Some(Duration::from_secs(2)))?;
     socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, number).into())?;
     Ok(socket.into())
+}
+
+/// A socket on a port, with a thread that hands on what it hears. It ends with this.
+struct Ear {
+    port: String,
+    socket: UdpSocket,
+    /// Gone when the ear is, and the thread sees that.
+    _alive: Arc<()>,
+}
+
+impl Ear {
+    fn open<T: Send + 'static>(
+        port: &str,
+        number: u16,
+        to: Sender<T>,
+        wrap: impl Fn(Vec<u8>) -> T + Send + 'static,
+    ) -> io::Result<Ear> {
+        let socket = socket(port, number)?;
+        let alive = Arc::new(());
+        let (reader, watch) = (socket.try_clone()?, Arc::downgrade(&alive));
+        thread::spawn(move || {
+            let mut buffer = [0; 1500];
+            while watch.strong_count() > 0 {
+                match reader.recv_from(&mut buffer) {
+                    Ok((length, _)) if to.send(wrap(buffer[..length].to_vec())).is_ok() => {}
+                    Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+                    // A port that is down for a moment gives an error for each try.
+                    Err(_) => thread::sleep(Duration::from_millis(100)),
+                    Ok(_) => return,
+                }
+            }
+        });
+        Ok(Ear { port: port.into(), socket, _alive: alive })
+    }
+}
+
+/// Takes in what changed on the bus.
+fn learn(values: &mut BTreeMap<String, String>, new: BTreeMap<String, Option<String>>) {
+    for (path, value) in new {
+        match value {
+            Some(value) => values.insert(path, value),
+            None => values.remove(&path),
+        };
+    }
 }
 
 enum Event {
     Port(Option<[u8; 6]>),
     Packet(Vec<u8>),
+}
+
+enum Heard {
+    Bus(Hear),
+    /// On the port of this row.
+    Packet(String, Vec<u8>),
+    Gone,
 }
 
 #[derive(Debug, PartialEq)]
@@ -79,71 +135,105 @@ struct Output {
     lease: Option<Option<Reply>>,
 }
 
+/// A row of the table that has a port to work on.
+struct Running {
+    ear: Ear,
+    client: Client,
+}
+
 pub fn run() -> io::Result<()> {
     let mut bus = connection()?;
     let mut reader = bus.try_clone()?;
-    send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
-    send(&mut bus, &Say::Watch { prefixes: vec![PORT.into()] })?;
-    let mut port = BTreeMap::new();
-    let name = loop {
-        if let Some(Some(name)) = port.get(&format!("{PORT}Name")) {
-            break String::clone(name);
-        }
-        if let Hear::Changed { values } = receive(&mut reader)? {
-            port.extend(values);
-        }
-    };
-    let socket = socket(&name, 68)?;
     let (events, inbox) = channel();
-
-    let packets = (socket.try_clone()?, events.clone());
+    let heard = events.clone();
     thread::spawn(move || {
-        let mut buffer = [0; 1500];
-        while let Ok((length, _)) = packets.0.recv_from(&mut buffer) {
-            if packets.1.send(Event::Packet(buffer[..length].to_vec())).is_err() {
-                return;
-            }
-        }
+        while receive(&mut reader).is_ok_and(|hear| heard.send(Heard::Bus(hear)).is_ok()) {}
+        let _ = heard.send(Heard::Gone);
     });
-    thread::spawn(move || {
-        loop {
-            let get = |name: &str| port.get(&format!("{PORT}{name}")).cloned().flatten().unwrap_or_default();
-            let mac = (get("Status") == "Up").then(|| mac(&get("MACAddress"))).flatten();
-            if events.send(Event::Port(mac)).is_err() {
-                return;
-            }
-            match receive(&mut reader) {
-                Ok(Hear::Changed { values }) => port.extend(values),
-                Ok(_) => {}
-                Err(_) => return,
-            }
-        }
-    });
-
-    let mut client = Client { state: State::Idle, mac: [0; 6], id: random()?, tries: 0, due: None };
+    send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
+    send(&mut bus, &Say::Watch { prefixes: vec![CLIENTS.into(), "Device.IP.".into()] })?;
+    let mut values = BTreeMap::new();
+    let mut running = BTreeMap::<String, Running>::new();
     loop {
-        let out = match client.next(&inbox) {
-            Ok(event) => client.event(event, Instant::now()),
-            Err(RecvTimeoutError::Timeout) => client.time(Instant::now()),
-            Err(RecvTimeoutError::Disconnected) => return Ok(()),
-        };
-        if let Some(packet) = out.packet
-            && let Err(error) = socket.send_to(&packet, (Ipv4Addr::BROADCAST, 67))
-        {
-            eprintln!("dhcp: cannot send: {error}");
+        let now = Instant::now();
+        let due = running.values().filter_map(|one| one.client.due).min();
+        let wait = due.map_or(Duration::from_secs(3600), |due| due.saturating_duration_since(now));
+        let mut outputs = Vec::new();
+        match inbox.recv_timeout(wait) {
+            Ok(Heard::Bus(Hear::Changed { values: new })) => {
+                learn(&mut values, new);
+                outputs = follow_rows(&mut running, &values, &events)?;
+            }
+            Ok(Heard::Packet(row, bytes)) => {
+                if let Some(one) = running.get_mut(&row) {
+                    outputs.push((row, one.client.event(Event::Packet(bytes), Instant::now())));
+                }
+            }
+            Ok(Heard::Bus(_)) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(Heard::Gone) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
-        if let Some(lease) = out.lease {
-            send(&mut bus, &Say::Publish { values: describe(lease.as_ref()) })?;
+        let now = Instant::now();
+        for (row, one) in running.iter_mut().filter(|(_, one)| one.client.due.is_some_and(|due| due <= now)) {
+            outputs.push((row.clone(), one.client.time(now)));
+        }
+        for (row, out) in outputs {
+            if let (Some(packet), Some(one)) = (out.packet, running.get(&row))
+                && let Err(error) = one.ear.socket.send_to(&packet, (Ipv4Addr::BROADCAST, 67))
+            {
+                eprintln!("dhcp: {}: cannot send: {error}", one.ear.port);
+            }
+            if let Some(lease) = out.lease {
+                send(&mut bus, &Say::Publish { values: describe(&row, lease.as_ref()) })?;
+            }
         }
     }
 }
 
-impl Client {
-    fn next(&self, inbox: &Receiver<Event>) -> Result<Event, RecvTimeoutError> {
-        let far = Duration::from_secs(3600);
-        inbox.recv_timeout(self.due.map_or(far, |due| due.saturating_duration_since(Instant::now())))
+/// Starts a client for each row that has a network, and ends those that have none.
+fn follow_rows(
+    running: &mut BTreeMap<String, Running>,
+    values: &BTreeMap<String, String>,
+    events: &Sender<Heard>,
+) -> io::Result<Vec<(String, Output)>> {
+    let get = |row: &str, name: &str| values.get(&format!("{row}{name}")).map_or("", String::as_str);
+    let mut outputs = Vec::new();
+    let mut wanted = BTreeMap::new();
+    for row in rows::rows(values, CLIENTS).into_iter().filter(|row| matches!(get(row, "Enable"), "true" | "1")) {
+        let Some(network) = rows::follow(values, get(&row, "Interface")) else { continue };
+        let port = get(&network, "Name");
+        if !port.is_empty() {
+            wanted.insert(row, (port.to_string(), get(&network, "Status") == "Up"));
+        }
     }
+    let gone = running.iter().filter(|(row, one)| wanted.get(*row).is_none_or(|(port, _)| *port != one.ear.port));
+    for row in gone.map(|(row, _)| row.clone()).collect::<Vec<_>>() {
+        running.remove(&row);
+        outputs.push((row, Output { packet: None, lease: Some(None) }));
+    }
+    for (row, (port, up)) in wanted {
+        if !running.contains_key(&row) {
+            let of = row.clone();
+            match Ear::open(&port, 68, events.clone(), move |bytes| Heard::Packet(of.clone(), bytes)) {
+                Ok(ear) => {
+                    let client = Client { state: State::Idle, mac: [0; 6], id: random()?, tries: 0, due: None };
+                    running.insert(row.clone(), Running { ear, client });
+                }
+                Err(error) => {
+                    eprintln!("dhcp: {port}: {error}");
+                    continue;
+                }
+            }
+        }
+        let address = std::fs::read_to_string(format!("/sys/class/net/{port}/address")).unwrap_or_default();
+        let mac = up.then(|| mac(address.trim())).flatten();
+        if let Some(one) = running.get_mut(&row) {
+            outputs.push((row, one.client.event(Event::Port(mac), Instant::now())));
+        }
+    }
+    Ok(outputs)
+}
 
+impl Client {
     fn event(&mut self, event: Event, now: Instant) -> Output {
         match (event, &self.state) {
             (Event::Port(None), State::Idle) => Output::default(),
@@ -230,7 +320,7 @@ impl Client {
     }
 }
 
-fn describe(lease: Option<&Reply>) -> BTreeMap<String, String> {
+fn describe(row: &str, lease: Option<&Reply>) -> BTreeMap<String, String> {
     let text = |address: Option<Ipv4Addr>| address.map(|address| address.to_string()).unwrap_or_default();
     let dns = lease.map(|lease| lease.dns.iter().map(Ipv4Addr::to_string).collect::<Vec<_>>().join(","));
     [
@@ -241,7 +331,7 @@ fn describe(lease: Option<&Reply>) -> BTreeMap<String, String> {
         ("DNSServers", dns.unwrap_or_default()),
         ("DHCPServer", text(lease.map(|lease| lease.server))),
     ]
-    .map(|(name, value)| (format!("{CLIENT}{name}"), value))
+    .map(|(name, value)| (format!("{row}{name}"), value))
     .into()
 }
 

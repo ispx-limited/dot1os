@@ -18,9 +18,10 @@ dependencies = [
  "dot1os-dhcp",
  "dot1os-firewall",
  "dot1os-init",
- "dot1os-lan",
  "dot1os-management",
- "dot1os-wan",
+ "dot1os-network",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -83,14 +84,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dot1os-lan"
-version = "0.0.0"
-dependencies = [
- "dot1os-bus",
- "dot1os-net",
-]
-
-[[package]]
 name = "dot1os-management"
 version = "0.0.0"
 dependencies = [
@@ -108,18 +101,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "dot1os-speed"
-version = "0.0.0"
-dependencies = [
- "dot1os-bus",
-]
-
-[[package]]
-name = "dot1os-wan"
+name = "dot1os-network"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
  "dot1os-net",
+]
+
+[[package]]
+name = "dot1os-speed"
+version = "0.0.0"
+dependencies = [
+ "dot1os-bus",
 ]
 
 [[package]]

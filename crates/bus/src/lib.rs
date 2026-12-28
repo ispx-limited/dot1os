@@ -8,6 +8,8 @@
 //! wants to see, and state arrives when there is some. A commit is answered by
 //! a later `Committed` with the same id.
 
+pub mod rows;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
@@ -78,11 +80,16 @@ impl Kind {
                 value.is_empty() || value.split(':').count() == 6 && value.split(':').all(pair)
             }
             Kind::Row(tables) => {
-                let row = value.trim_end_matches('.').rsplit_once('.');
-                let known = |(table, number): (&str, &str)| {
-                    is_instance(number) && tables.contains(&format!("{}.", template(table)))
+                // By number, or by a key of the row in brackets.
+                let parts = rows::split(value.trim_end_matches('.'));
+                let one = |part: &str| {
+                    is_instance(part) || part.starts_with('[') && part.ends_with(']') && part.contains("==")
                 };
-                value.is_empty() || row.is_some_and(known)
+                let shape =
+                    |part: &&str| if one(part.trim_end_matches('.')) { "{i}.".into() } else { part.to_string() };
+                let known =
+                    |(last, table): (&&str, &[&str])| one(last) && tables.contains(&table.iter().map(shape).collect());
+                value.is_empty() || value.len() <= 256 && parts.split_last().is_some_and(known)
             }
             Kind::List { of, most } => {
                 let parts = value.split(',').map(str::trim);
@@ -93,19 +100,14 @@ impl Kind {
         }
     }
 
-    /// The rows that a value of this kind points at, with a dot at the end.
-    pub fn rows(&self, value: &str) -> Vec<String> {
+    /// What a value of this kind points at, as it is written.
+    pub fn points_at<'a>(&self, value: &'a str) -> Vec<&'a str> {
         match self {
-            Kind::Row(_) if !value.is_empty() => vec![row(value)],
-            Kind::List { of, .. } => value.split(',').flat_map(|part| of.rows(part.trim())).collect(),
+            Kind::Row(_) if !value.is_empty() => vec![value],
+            Kind::List { of, .. } => value.split(',').flat_map(|part| of.points_at(part.trim())).collect(),
             _ => Vec::new(),
         }
     }
-}
-
-/// TR-181 writes a reference without the dot at the end, and some controllers with it.
-fn row(value: &str) -> String {
-    format!("{}.", value.trim_end_matches('.'))
 }
 
 /// One parameter of the data model. `{i}` in the path stands for an instance.
@@ -161,6 +163,8 @@ pub enum Reason {
     NoSuchRow,
     /// Something else points at this row.
     InUse,
+    /// Another row of the table has this name.
+    Taken,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -287,8 +291,22 @@ mod tests {
             (Kind::Mac, vec!["", "02:d1:05:00:00:0A"], vec!["02:d1:05:00:00", "02:d1:05:00:00:0", "02-d1-05-00-00-01"]),
             (
                 table.clone(),
-                vec!["", "Device.IP.Interface.2", "Device.IP.Interface.2.", "Device.Bridging.Bridge.1.Port.12"],
-                vec!["Device.IP.Interface.", "Device.IP.Interface", "Device.IP.Interface.x", "Device.WiFi.SSID.1", "2"],
+                vec![
+                    "",
+                    "Device.IP.Interface.2",
+                    "Device.IP.Interface.2.",
+                    "Device.Bridging.Bridge.1.Port.12",
+                    "Device.Bridging.Bridge.[Alias==\"a.b\"].Port.[Name==\"x\"]",
+                ],
+                vec![
+                    "Device.IP.Interface.",
+                    "Device.IP.Interface",
+                    "Device.IP.Interface.x",
+                    "Device.IP.Interface.[]",
+                    "Device.IP.Interface.*",
+                    "Device.WiFi.SSID.1",
+                    "2",
+                ],
             ),
             (
                 list(Kind::Ipv4),
@@ -299,8 +317,7 @@ mod tests {
             assert!(good.iter().all(|value| kind.accepts(value)), "{kind:?} takes {good:?}");
             assert!(!bad.iter().any(|value| kind.accepts(value)), "{kind:?} does not take {bad:?}");
         }
-        assert_eq!(table.rows("Device.IP.Interface.2"), ["Device.IP.Interface.2."]);
-        assert_eq!(list(table).rows("Device.IP.Interface.2,Device.IP.Interface.3.").len(), 2);
+        assert_eq!(list(table).points_at("Device.IP.Interface.2, Device.IP.Interface.3.").len(), 2);
     }
 
     #[test]
