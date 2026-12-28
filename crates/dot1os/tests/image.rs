@@ -85,6 +85,19 @@ impl Router {
         started.elapsed()
     }
 
+    /// Puts a file in the router's memory.
+    fn send(&self, port: u16, name: &str, bytes: &[u8]) {
+        use std::io::Write;
+        let key = self.folder.join("key");
+        let options = ["StrictHostKeyChecking=no", "UserKnownHostsFile=/dev/null", "LogLevel=ERROR"];
+        let mut ssh = Command::new("ssh");
+        ssh.args(options.iter().flat_map(|option| ["-o", option])).arg("-i").arg(key).args(["-p", &port.to_string()]);
+        ssh.args(["root@127.0.0.1", &format!("cat >/tmp/{name}")]).stdin(std::process::Stdio::piped());
+        let mut sending = ssh.spawn().unwrap();
+        sending.stdin.take().unwrap().write_all(bytes).unwrap();
+        assert!(sending.wait().unwrap().success(), "{name} was not sent");
+    }
+
     fn ssh(&self, port: u16, command: &str) -> String {
         let key = self.folder.join("key");
         let out = run(
@@ -456,17 +469,17 @@ fn a_full_count_of_starts_is_erased_first() {
     the_count_is_reset(22028, 128);
 }
 
+/// What a bootloader keeps, with slot 2 as the next one. The checksum was made with zlib.
+const BOOTLOADER_SETTINGS: &str = r"(printf '\353\160\164\360boot_part_ready=3\000boot_part=2\000auto_recovery=yes\000'; dd if=/dev/zero bs=524236 count=1) 2>/dev/null >/tmp/1
+          dd if=/tmp/1 of=/dev/mtd1 bs=2048 2>/dev/null";
+
 /// The settings are as a WHW03 V2 keeps them. Their checksums were made with zlib.
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn the_bootloader_is_told_which_system_to_start() {
     let (router, _controller) = managed("linksys-whw03v2", 22034);
     assert!(router.ssh(22034, "/init slot 2>&1 || true").contains("nothing was changed"), "the flash is empty");
-    router.ssh(
-        22034,
-        r"(printf '\353\160\164\360boot_part_ready=3\000boot_part=2\000auto_recovery=yes\000'; dd if=/dev/zero bs=524236 count=1) 2>/dev/null >/tmp/1
-          dd if=/tmp/1 of=/dev/mtd1 bs=2048 2>/dev/null",
-    );
+    router.ssh(22034, BOOTLOADER_SETTINGS);
     let first = || router.ssh(22034, "dd if=/dev/mtd1 bs=2048 count=1 2>/dev/null | hexdump -C | head -4");
     assert_eq!(router.ssh(22034, "/init slot"), "the next start is from slot 2\n");
     assert_eq!(router.ssh(22034, "/init slot 1"), "the next start is from slot 1\n");
@@ -477,27 +490,59 @@ fn the_bootloader_is_told_which_system_to_start() {
     assert!(first().contains("eb 70 74 f0"), "{}", first());
 }
 
-/// The system came from slot 2, so that is the one it may write. 150000 bytes are more
-/// than one block of the flash.
+/// An image as `pack.sh` makes it, with nothing in it that starts, for this hardware.
+fn pretend_image(folder: &Path, router: &str) -> Vec<u8> {
+    let tree = format!("/dts-v1/; / {{ compatible = \"{router}\"; }};");
+    std::fs::write(folder.join("hardware.dts"), tree).unwrap();
+    let lab = format!("{}:/lab", folder.to_str().unwrap());
+    let make = "cd /tmp && head -c 150000 /dev/urandom >kernel && dtc -q -o hardware.dtb /lab/hardware.dts &&
+                sh /build/openwrt/scripts/mkits.sh -A arm -C none -a 0 -e 0 -c 1 -v 1 -k kernel -D x -d hardware.dtb -o its &&
+                mkimage -f its image >/dev/null 2>&1 && cat image >/lab/new";
+    let made = run("docker", &["run", "--rm", "-v", &lab, "dot1os-kernel:virt", "sh", "-euc", make]);
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    std::fs::read(folder.join("new")).unwrap()
+}
+
+/// The system came from slot 1. A new image goes in slot 2 and is next, and slot 1 is as
+/// it was. Whatever is wrong with an image, nothing changes.
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
-fn a_new_image_goes_in_the_slot_that_this_one_came_from() {
-    let (router, _controller) = managed("linksys-whw03v2", 22042);
+fn a_new_image_goes_in_the_other_slot() {
+    let (router, mut controller) = managed("linksys-whw03v2", 22042);
     let ssh = |command: &str| router.ssh(22042, command);
-    ssh(r"(printf '\320\015\376\355\000\002\111\360'; dd if=/dev/urandom bs=149992 count=1) 2>/dev/null >/tmp/image
-          dd if=/tmp/image of=/tmp/short bs=140000 count=1 2>/dev/null");
-    let empty = "00000000  ff ff ff ff";
-    assert!(ssh("/init slot write /tmp/image 2>&1 || true").contains("no slots"), "nobody said where it came from");
-    // The first program notes this at the start, from flash that is empty in here.
-    ssh("printf 2 >/run/dot1os/slot");
-    assert!(ssh("/init slot write /tmp/short 2>&1 || true").contains("not a whole image"));
-    assert!(ssh("hexdump -C /dev/mtd3 | head -n 1").starts_with(empty), "nothing was written");
-    for _ in 0..2 {
-        assert!(ssh("/init slot write /tmp/image").contains("slot 2 has the new image"));
-        let written = ssh("dd if=/dev/mtd3 bs=150000 count=1 2>/dev/null | hexdump -C");
-        assert!(written == ssh("hexdump -C /tmp/image"), "what is there is not what was sent");
+    let good = pretend_image(&router.folder, "linux,dummy-virt");
+    let foreign = pretend_image(&router.folder, "maker,another");
+    let mut damaged = good.clone();
+    damaged[90_000] ^= 1;
+    for (name, bytes) in
+        [("good", &good[..]), ("foreign", &foreign), ("damaged", &damaged), ("short", &good[..100_000])]
+    {
+        router.send(22042, name, bytes);
     }
-    assert!(ssh("hexdump -C /dev/mtd2 | head -n 1").starts_with(empty), "the way back was touched");
+    // The first program notes the slot at the start, from flash that is empty in here.
+    ssh("printf 1 >/run/dot1os/slot");
+    ssh(BOOTLOADER_SETTINGS);
+    ssh("/init slot 1; dd if=/dev/urandom of=/dev/mtd2 bs=2048 count=8 2>/dev/null");
+    let running = ssh("hexdump -C /dev/mtd2 | head -n 1000");
+    let refused = |name: &str, why: &str| {
+        let said = ssh(&format!("/init slot write /tmp/{name} 2>&1 || true"));
+        assert!(said.contains(why), "{name}: {said}");
+        assert!(ssh("hexdump -C /dev/mtd3 | head -n 1").starts_with("00000000  ff ff ff ff"), "{name} was written");
+        assert_eq!(ssh("/init slot"), "the next start is from slot 1\n");
+    };
+    refused("good", "not proven good yet");
+    controller.message();
+    controller.message();
+    controller.read("Device.DeviceInfo.SerialNumber");
+    router.good_after();
+    refused("foreign", "for another router");
+    refused("damaged", "damaged");
+    refused("short", "not a whole image");
+
+    assert!(ssh("/init slot write /tmp/good").ends_with("the next start is from slot 2\n"));
+    let written = ssh(&format!("dd if=/dev/mtd3 bs={} count=1 2>/dev/null | hexdump -C", good.len()));
+    assert!(written == ssh("hexdump -C /tmp/good"), "what is there is not what was sent");
+    assert_eq!(ssh("hexdump -C /dev/mtd2 | head -n 1000"), running, "the way back was touched");
 }
 
 #[test]

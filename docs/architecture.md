@@ -142,10 +142,32 @@ Root can choose as well. `/init slot` says which system the bootloader starts ne
 It changes that one setting and its checksum, reads them back, and writes nothing if the settings are not as
 expected.
 
-`/init slot write FILE` puts a new image in the slot that the running system came from. It runs from memory, so it does
-not notice, and the next start uses the new one. The other slot holds the way back and is never written. It checks that
-the image is whole, and reads back what it wrote. **It does not check who made the image**, so it is for root on a
-router in a lab. The signed upgrade that a controller can ask for is in milestone 4.
+### A new image
+
+`/init slot write FILE` puts a new image in the slot that the running system did **not** come from, and has the
+bootloader try it next. The slots take turns, so the last system that worked is always whole:
+
+```mermaid
+flowchart LR
+    running[runs from slot 1, proven good] -->|writes slot 2| try[starts from slot 2]
+    try -->|proven good| new[runs from slot 2, slot 1 is the way back]
+    try -->|three starts without proof| running
+```
+
+Before anything is written it checks that
+
+- the running system is proven good, because it becomes the way back,
+- the image is whole, and each part has the right checksum,
+- the image was made for this router, by the name that the kernel has for it.
+
+While it writes, the next start is still from the running system. The bootloader is told of the new one only after it was
+read back. A system that starts and does not prove itself is ended by its own clock, or by the hardware's if it hangs.
+
+**What this does not cover.** It does not check who made the image, so it is for root on a router in a lab. The signed
+upgrade that a controller can ask for is in milestone 4. A fault that shows only after a start was proven good does not
+go back by itself. The bootloader's settings are one block of flash, and if the power goes in the moment that it is
+rewritten, the bootloader has only the settings it was built with. A kernel that hangs before it has started the watchdog
+needs the power cut by hand.
 
 ## Hardware interface
 

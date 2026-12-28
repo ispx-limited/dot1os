@@ -41,8 +41,9 @@ kernel to managed, most of it waiting for the network port, and 18 MB in use. On
 whole system: under 9.6 s and 14 MB. A restart took under 22 s from the command to managed, with the bootloader in
 it. That was before NAT and the firewall. It has no Wi-Fi yet, so it is not the target for a restart.
 
-**A new image on a router.** On a WHW03 V2, from sending it over the network to a start that is proven good: 24 and 25 s
-in two tries. 3 s of that is the sending and writing.
+**A new image on a router.** On a WHW03 V2, from sending it over the network to a start that is proven good: 24 s,
+in several tries. 3 s of that is the sending and writing. With an image that could never be good, the last good one was
+back 238 s after the restart, after three tries of a minute each, with nobody touching the router.
 
 **Through a gateway, with NAT.** A WHW03 V2 with a computer on its LAN port and another on its WAN side, both at 1 Gbps,
 measured with `iperf3` for 6 to 8 seconds each:

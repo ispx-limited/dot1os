@@ -27,8 +27,8 @@ system, from the kernel up, written in Rust and open source.
 - **Closed from the first moment.** The firewall drops what no rule lets in, and the gateway forwards nothing until
   the rules are in place. A test plays a neighbour on the provider's side who tries to get in.
 - **A new system in 25 seconds.** Send an image, restart, and it is [running and proven](docs/goals.md#measured).
-- **It finds its way back.** A router with two systems that gets a bad image goes back to the one that worked, with
-  nobody touching it.
+- **A bad upgrade undoes itself.** A new system goes beside the one that works, never over it. If it does not prove
+  itself in three starts, the router is back on the last good one, with nobody touching it.
 - **Hard to knock over.** Every feature is a process of its own. Kill one and it comes
   back by itself, with its state, while the rest carry on.
 - **Tested in seconds, at a router's speed.** A fresh clone builds and passes its tests in 4 seconds on a fast

@@ -15,7 +15,7 @@ const CHECKSUM: usize = 4;
 const STARTED: &str = "/run/dot1os/slot";
 
 /// `dot1os slot` says which slot is next, `dot1os slot 2` changes it, and `dot1os slot
-/// write FILE` puts a new image in the slot that this system came from.
+/// write FILE` puts a new image in the slot that this system did not come from.
 pub fn run() -> io::Result<()> {
     let settings = crate::settings(&std::fs::read_to_string(crate::SETTINGS)?);
     let mut arguments = std::env::args().skip(2);
@@ -61,19 +61,30 @@ fn choose(settings: &[(String, String)], slot: Option<&str>) -> io::Result<()> {
     Ok(())
 }
 
-/// Writes an image to the slot that this system came from. It runs from memory, so it
-/// does not notice. The other slot holds the way back, and is never written.
+/// Writes an image to the slot that this system did not come from, and has the
+/// bootloader try it next. The system that is running has shown that it works, and stays
+/// as it is: if the new one does not prove itself, the bootloader comes back to this one.
 fn write(settings: &[(String, String)], file: &Path) -> io::Result<()> {
     let started = std::fs::read_to_string(STARTED).map_err(|_| io::Error::other("this router has no slots"))?;
+    if !Path::new(crate::PROVEN).exists() {
+        return Err(io::Error::other("this start is not proven good yet, so there would be no way back"));
+    }
     let slots = settings.iter().find(|(name, _)| name == "DOT1OS_SLOTS").map_or("", |(_, value)| value.as_str());
-    let index = if started == "1" { 0 } else { 1 };
+    let (index, other) = if started == "1" { (1, "2") } else { (0, "1") };
     let name = slots.split(',').nth(index).ok_or_else(|| io::Error::other("DOT1OS_SLOTS does not name both slots"))?;
     let part = Part::open(name)?;
     let mut image = std::fs::read(file)?;
-    check(&image, part.size)?;
+    let router = std::fs::read_to_string("/proc/device-tree/compatible").unwrap_or_default();
+    crate::image::check(&image, router.split('\0').next().unwrap_or_default())
+        .map_err(|wrong| io::Error::other(format!("{wrong}, so nothing was written")))?;
+    if image.len() > part.size as usize {
+        return Err(io::Error::other("the image does not fit, so nothing was written"));
+    }
     if part.bad_blocks()? > 0 {
         return Err(io::Error::other("the slot has blocks that are worn out, so nothing was written"));
     }
+    // If the power goes while it is written, the next start is still from this system.
+    choose(settings, Some(&started))?;
     image.resize(image.len().next_multiple_of(part.page as usize), 0xff);
     for (index, piece) in image.chunks(part.block as usize).enumerate() {
         let at = index as u32 * part.block;
@@ -82,24 +93,11 @@ fn write(settings: &[(String, String)], file: &Path) -> io::Result<()> {
         let mut written = vec![0; piece.len()];
         part.read(at, &mut written)?;
         if written != piece {
-            return Err(io::Error::other("the image did not take. Do not restart, and write it again"));
+            return Err(io::Error::other("the image did not take. The next start is from this system"));
         }
     }
-    println!("slot {started} has the new image. It is used at the next start");
-    Ok(())
-}
-
-/// An image starts with a mark and its own length. That finds a wrong file and one that
-/// was cut short. It says nothing about who made it.
-fn check(image: &[u8], room: u32) -> io::Result<()> {
-    let word = |at: usize| image.get(at..at + 4).map(|word| u32::from_be_bytes([word[0], word[1], word[2], word[3]]));
-    if word(0) != Some(0xd00d_feed) || word(4) != u32::try_from(image.len()).ok() {
-        return Err(io::Error::other("this is not a whole image, so nothing was written"));
-    }
-    if image.len() > room as usize {
-        return Err(io::Error::other("the image does not fit, so nothing was written"));
-    }
-    Ok(())
+    println!("slot {other} has the new image, and slot {started} is the way back");
+    choose(settings, Some(other))
 }
 
 /// Where the digit of the slot is. An error if anything is not as expected, and
@@ -150,7 +148,7 @@ fn replace(part: &Part, old: &[u8], new: &[u8]) -> io::Result<()> {
 }
 
 /// CRC-32, as in Ethernet and zlib.
-fn checksum(bytes: &[u8]) -> u32 {
+pub fn checksum(bytes: &[u8]) -> u32 {
     !bytes.iter().fold(u32::MAX, |sum, byte| {
         (0..8).fold(sum ^ u32::from(*byte), |sum, _| (sum >> 1) ^ (0xedb8_8320 & (sum & 1).wrapping_neg()))
     })
@@ -179,16 +177,6 @@ mod tests {
         assert_eq!(find(&new, "boot_part").unwrap(), at, "it can be read again");
         let changed = (CHECKSUM..old.len()).filter(|at| old[*at] != new[*at]).collect::<Vec<_>>();
         assert_eq!((changed, old[at], new[at]), (vec![at], b'2', b'1'));
-    }
-
-    #[test]
-    fn only_a_whole_image_is_written() {
-        let mut image = vec![0; 100];
-        image[..8].copy_from_slice(&[0xd0, 0x0d, 0xfe, 0xed, 0, 0, 0, 100]);
-        assert!(check(&image, 100).is_ok());
-        assert!(check(&image, 99).is_err(), "no room");
-        assert!(check(&image[..99], 100).is_err(), "cut short");
-        assert!(check(&[0; 100], 100).is_err() && check(&[], 100).is_err());
     }
 
     #[test]
