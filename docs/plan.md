@@ -154,7 +154,8 @@ Passed means that it came back with nobody touching it.
   [25a9767](https://github.com/openwrt/openwrt/commit/25a9767749316d2b037d950b4675a0cc969cd558).
   Without it, a good image looks like a failed one.
 - One port is WAN and one is LAN. Management uses the WAN port, with an address from DHCP. SSH answers on both.
-- dot1os cannot write a new image to it. That is done from the system in the other slot.
+- The first image is written from the system in the other slot. After that, dot1os writes its own with
+  `/init slot write`.
 
 ### SSH
 

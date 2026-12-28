@@ -140,7 +140,12 @@ uses the other one.
 
 Root can choose as well. `/init slot` says which system the bootloader starts next, and `/init slot 2` changes it.
 It changes that one setting and its checksum, reads them back, and writes nothing if the settings are not as
-expected. An upgrade will need the same. There is no upgrade from within dot1os yet.
+expected.
+
+`/init slot write FILE` puts a new image in the slot that the running system came from. It runs from memory, so it does
+not notice, and the next start uses the new one. The other slot holds the way back and is never written. It checks that
+the image is whole, and reads back what it wrote. **It does not check who made the image**, so it is for root on a
+router in a lab. The signed upgrade that a controller can ask for is in milestone 4.
 
 ## Hardware interface
 

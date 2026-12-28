@@ -26,6 +26,7 @@ system, from the kernel up, written in Rust and open source.
   It runs in 10 MB of memory, kernel included.
 - **Closed from the first moment.** The firewall drops what no rule lets in, and the gateway forwards nothing until
   the rules are in place. A test plays a neighbour on the provider's side who tries to get in.
+- **A new system in 25 seconds.** Send an image, restart, and it is [running and proven](docs/goals.md#measured).
 - **It finds its way back.** A router with two systems that gets a bad image goes back to the one that worked, with
   nobody touching it.
 - **Hard to knock over.** Every feature is a process of its own. Kill one and it comes

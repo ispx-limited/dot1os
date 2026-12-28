@@ -36,6 +36,7 @@ pub const SETTINGS: &[Setting] = &[
         "slot",
         "The part of the flash with the bootloader's settings, and the one that says which system it starts.",
     ),
+    setting("DOT1OS_SLOTS", "slot", "The parts of the flash that hold the two systems, with a comma between them."),
     setting(
         "DOT1OS_PROOF_SECONDS",
         "init",
