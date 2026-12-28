@@ -81,7 +81,7 @@ pub fn run() -> io::Result<()> {
                 eprintln!("usp: the broker is not keeping up, a message was dropped");
             }
         }
-        // Our name comes from the system manager, whenever it has started.
+        // Our name comes from the device manager, whenever it has started.
         if agent.endpoint.is_empty()
             && let Some(endpoint) = endpoint(&agent.model.values)
         {

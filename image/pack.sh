@@ -20,7 +20,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$here/target/armv7-unknown-linux-musleabihf/release/dot1os" "$work/init"
 cp "$settings/dot1os.conf" "$work/"
-printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'system:x:101:101::/:' 'usp:x:102:102::/:' 'dhcp:x:103:103::/:' > "$work/passwd"
+printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'device:x:101:101::/:' 'usp:x:102:102::/:' 'dhcp:x:103:103::/:' > "$work/passwd"
 printf 'root:*:0:0:99999:7:::\n' > "$work/shadow"
 printf '/bin/sh\n' > "$work/shells"
 {

@@ -1,6 +1,6 @@
 //! A controller for tests, with the broker built in.
 
-use dot1os_usp::pb::{Value, Writer, fields, get};
+use dot1os_management::usp::pb::{Value, Writer, fields, get};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};

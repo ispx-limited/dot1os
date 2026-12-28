@@ -38,7 +38,8 @@ setting wins. They are not a lock, and root is not held back by a vendor.
 
 ## Managers and the bus
 
-A manager owns one feature and runs in its own process. It is given the part of the
+A manager owns one domain, such as the WAN or Wi-Fi
+([0017](decisions/0017-managers-are-domains.md)), and runs in its own process. It is given the part of the
 configuration it owns, works out what must change, and makes the change through the hardware
 interface.
 
@@ -61,14 +62,13 @@ change is listed in one place, `crates/dot1os/src/main.rs`.
 |---|---|
 | `bus` | The messages, and how they are sent |
 | `core` | Starts the managers, carries the bus, holds the commits |
-| `dhcp` | The DHCP client. It reads the network, so it has no rights |
+| `device` | The device manager: identity, uptime, memory |
+| `dhcp` | The DHCP manager, so far the client. It reads the network, so it has no rights |
 | `dot1os` | The executable, its settings, and the tests of the whole |
 | `init` | The first program: mounts, the watchdog, and the proof of a good start |
-| `link` | The link manager: puts addresses and routes on the network ports |
+| `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
-| `ssh` | The SSH manager, for images made to find faults with |
-| `system` | The system manager: identity, uptime, memory |
-| `usp` | The USP manager, with its own MQTT client |
+| `wan` | The WAN manager: the port to the provider, its address and its routes |
 <!-- crates end -->
 
 `image/` holds the rest of the system
@@ -95,9 +95,9 @@ that the unit tests use.
 1. The kernel starts `init`, which is dot1os. It mounts what programs expect and starts the hardware
    watchdog's clock.
 2. `init` starts the core, and the core starts the managers.
-3. The link manager brings the port up. The DHCP client, which has no rights, asks for an address and puts it
-   on the bus. The link manager uses it.
-4. The USP manager calls the controller, and asks for an answer.
+3. The WAN manager brings the port up. The DHCP manager, which has no rights, asks for an address and puts it
+   on the bus. The WAN manager uses it.
+4. The management process for USP calls the controller, and asks for an answer.
 5. When SSH answers and the controller has too, the start is marked as good. If that takes longer than
    allowed, the router restarts.
 

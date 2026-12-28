@@ -18,12 +18,11 @@ rustix = { version = "1", features = ["fs", "mount", "net", "process", "system"]
 
 dot1os-bus = { path = "crates/bus" }
 dot1os-core = { path = "crates/core" }
+dot1os-device = { path = "crates/device" }
 dot1os-dhcp = { path = "crates/dhcp" }
 dot1os-init = { path = "crates/init" }
-dot1os-link = { path = "crates/link" }
-dot1os-ssh = { path = "crates/ssh" }
-dot1os-system = { path = "crates/system" }
-dot1os-usp = { path = "crates/usp" }
+dot1os-management = { path = "crates/management" }
+dot1os-wan = { path = "crates/wan" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -3,7 +3,7 @@
 mod controller;
 
 use controller::{Controller, dig, text};
-use dot1os_usp::pb::{Value, fields, get};
+use dot1os_management::usp::pb::{Value, fields, get};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -79,7 +79,7 @@ fn a_change_outlives_a_crash_and_a_restart() {
 
     // One manager dies. The other one does not notice, and the link survives.
     let usp = manager(&gateway, "usp");
-    kill(&gateway, "system");
+    kill(&gateway, "device");
     assert_eq!(controller.read("Device.DeviceInfo.SerialNumber"), "T1", "its last state is kept");
     assert_eq!(manager(&gateway, "usp"), usp);
 

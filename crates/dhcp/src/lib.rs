@@ -1,5 +1,6 @@
-//! The DHCP client. It asks for an address and says on the bus what it got. The
-//! link manager puts it to use, so this one needs no rights at all.
+//! The DHCP manager. So far it is a client on the port to the provider. It asks for
+//! an address and says on the bus what it got. The WAN manager puts it to use, so
+//! this one needs no rights at all.
 
 mod packet;
 

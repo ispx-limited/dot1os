@@ -10,14 +10,14 @@ that reads it.
 | Name | Read by | Meaning |
 |---|---|---|
 | `DOT1OS_STATE` | core | Where the configuration is kept. `/var/lib/dot1os` if not set. |
-| `DOT1OS_WAN` | link | The port to the provider, such as `eth0`. Without it the network is left alone. |
+| `DOT1OS_WAN` | wan | The port to the provider, such as `eth0`. Without it the network is left alone. |
 | `DOT1OS_SSH` | core | `yes` runs the SSH server, in an image that has one. |
 | `DOT1OS_PROOF` | proof | Names on the bus that must all be true before a start counts as good. |
 | `DOT1OS_PROOF_SECONDS` | init | How long a start has to be proven good before the router restarts. 300 if not set. |
-| `DOT1OS_OUI` | system | The maker's six hexadecimal digits, the first part of the gateway's name. |
-| `DOT1OS_SERIAL` | system | The serial number, the second part of the gateway's name. |
-| `DOT1OS_MODEL` | system | The model name. `container` if not set. |
-| `DOT1OS_HARDWARE` | system | The hardware version. |
+| `DOT1OS_OUI` | device | The maker's six hexadecimal digits, the first part of the gateway's name. |
+| `DOT1OS_SERIAL` | device | The serial number, the second part of the gateway's name. |
+| `DOT1OS_MODEL` | device | The model name. `container` if not set. |
+| `DOT1OS_HARDWARE` | device | The hardware version. |
 | `DOT1OS_USP_BROKER` | usp | Host and port of the MQTT broker. No connection is made without it. |
 | `DOT1OS_USP_CONTROLLER` | usp | The endpoint ID of the one controller that is answered. |
 | `DOT1OS_USP_PASSWORD_FILE` | usp | A file with the broker password. The user name is the gateway's name. |

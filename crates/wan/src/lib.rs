@@ -1,4 +1,5 @@
-//! The link manager. It has the right to change the network, so it reads
+//! The WAN manager: how the gateway reaches the provider. So far that is one port
+//! with an address from DHCP. It has the right to change the network, so it reads
 //! nothing from the network: what it does comes from the bus.
 
 mod netlink;
@@ -65,7 +66,7 @@ pub fn run() -> io::Result<()> {
         let next = wanted(&lease);
         if next != now {
             if let Err(error) = apply(&kernel, port, now.as_ref(), next.as_ref()) {
-                eprintln!("link: {name}: {error}");
+                eprintln!("wan: {name}: {error}");
             }
             now = next;
         }

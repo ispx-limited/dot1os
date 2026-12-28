@@ -124,7 +124,7 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
     assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "Lounge");
 
     let users = router.ssh(ssh, "ps w");
-    for (user, name) in [("root", "link"), ("dhcp", "dhcp"), ("usp", "usp"), ("system", "system")] {
+    for (user, name) in [("root", "wan"), ("dhcp", "dhcp"), ("usp", "usp"), ("device", "device")] {
         let runs = |line: &str| line.contains(&format!(" {user} ")) && line.contains(&format!("/init {name}"));
         assert!(users.lines().any(runs), "{name} is not run by {user}:\n{users}");
     }

@@ -19,9 +19,14 @@ fn reference() -> String {
     out += "\n## Data model\n\n\
             What a controller can see. A parameter that can be changed is configuration, and is saved.\n\n\
             | Parameter | Type | Can be changed | At first |\n|---|---|---|---|\n";
-    let mut defs =
-        [dot1os_dhcp::defs(), dot1os_link::defs(), dot1os_ssh::defs(), dot1os_system::defs(), dot1os_usp::defs()]
-            .concat();
+    let mut defs = [
+        dot1os_device::defs(),
+        dot1os_dhcp::defs(),
+        dot1os_management::ssh::defs(),
+        dot1os_management::usp::defs(),
+        dot1os_wan::defs(),
+    ]
+    .concat();
     defs.sort_by(|a, b| a.path.cmp(&b.path));
     for def in defs.iter().filter(|def| def.path.starts_with("Device.")) {
         let kind = match def.kind {
@@ -63,7 +68,7 @@ fn every_setting_the_code_reads_is_listed() {
             }
         }
     }
-    // The core makes this one itself, for the system manager.
+    // The core makes this one itself, for the device manager.
     found.remove("DOT1OS_STARTED");
     assert_eq!(found.iter().map(String::as_str).collect::<BTreeSet<_>>(), known);
 }

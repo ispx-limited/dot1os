@@ -87,12 +87,12 @@ This code is from the repository, and a check keeps it that way.
 
 ### Kill a process, keep the gateway
 
-The system manager is killed. The controller still gets an answer, because the bus keeps the last state,
+The device manager is killed. The controller still gets an answer, because the bus keeps the last state,
 and the USP manager never noticed.
 
 ```rust
 let usp = manager(&gateway, "usp");
-kill(&gateway, "system");
+kill(&gateway, "device");
 assert_eq!(controller.read("Device.DeviceInfo.SerialNumber"), "T1", "its last state is kept");
 assert_eq!(manager(&gateway, "usp"), usp);
 ```
@@ -112,17 +112,17 @@ Def::config("Device.DeviceInfo.ProvisioningCode", Kind::Text { max: 64 }, ""),
 
 ### Grant only what is needed
 
-This is everything the system manager may do: publish under one path. It sees nothing of the others and
+This is everything the device manager may do: publish under one path. It sees nothing of the others and
 cannot change the configuration.
 
 ```rust
 Manager {
-    name: "system",
+    name: "device",
     owns: &["Device.DeviceInfo."],
     reads: &[],
     commits: false,
     user: Some(101),
-    environment: system,
+    environment: device,
 },
 ```
 
