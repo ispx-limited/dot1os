@@ -47,8 +47,7 @@ the firewall, Wi-Fi names and controllers are rows. Code goes through them, and 
 
 ## Consequences
 
-- `DOT1OS_WAN`, `DOT1OS_LAN` and the settings beside them go when the tables are there. They are a step on the way.
-- Settings have to be saved on a router first. Until then a commit is lost at a restart.
+- `DOT1OS_WAN`, `DOT1OS_LAN` and the settings beside them are gone. They were a step on the way.
 - The process with the right to change ports is one and not two. It still reads nothing from the network.
 - What a chip could not take still has to work, through the processor. The controller can see that it does, because that
   is why a gateway is slow.

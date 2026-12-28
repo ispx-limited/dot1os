@@ -25,10 +25,9 @@ dot1os-dhcp = { path = "crates/dhcp" }
 dot1os-firewall = { path = "crates/firewall" }
 dot1os-flash = { path = "crates/flash" }
 dot1os-init = { path = "crates/init" }
-dot1os-lan = { path = "crates/lan" }
 dot1os-management = { path = "crates/management" }
 dot1os-net = { path = "crates/net" }
-dot1os-wan = { path = "crates/wan" }
+dot1os-network = { path = "crates/network" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

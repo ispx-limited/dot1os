@@ -71,6 +71,8 @@ pub fn run() -> ! {
                 .arg("core")
                 .env_clear()
                 .envs(settings.iter().cloned())
+                // Ports, addresses and rules are ours to set. In a container they are not.
+                .env("DOT1OS_MACHINE", "yes")
                 .stdin(Stdio::null())
                 .spawn()
             {

@@ -94,6 +94,31 @@ impl Controller {
         })
     }
 
+    // Only the tests of whole images use these two.
+    /// Adds rows, all in one request. A table is without `Device.` before it.
+    #[allow(dead_code)]
+    pub fn add(&mut self, rows: &[(String, Vec<(&str, String)>)]) -> Vec<u8> {
+        self.ask(5, |w| {
+            for (table, values) in rows {
+                w.msg(2, |w| {
+                    w.str(1, &format!("Device.{table}"));
+                    for (name, value) in values {
+                        w.msg(2, |w| {
+                            w.str(1, name).str(2, value).bool(3, true);
+                        });
+                    }
+                });
+            }
+        })
+    }
+
+    #[allow(dead_code)]
+    pub fn delete(&mut self, row: &str) -> Vec<u8> {
+        self.ask(6, |w| {
+            w.str(2, row);
+        })
+    }
+
     pub fn read(&mut self, path: &str) -> String {
         let answer = self.ask(1, |w| {
             w.str(1, path);

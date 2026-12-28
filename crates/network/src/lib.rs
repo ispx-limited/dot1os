@@ -1,0 +1,232 @@
+//! The network manager: ports, VLANs, bridges, IP interfaces, addresses and routes, any
+//! number of each (decision 0023). It has the right to change the network, so it reads
+//! nothing from the network: what it does comes from the rows on the bus.
+//!
+//! On each change it works out the whole picture again and has it made. That is quick,
+//! and there is no other path that could leave something half done.
+
+mod hardware;
+mod picture;
+
+use dot1os_bus::rows::rows;
+use dot1os_bus::{Def, Hear, Kind, Say, connection, receive, send, template};
+use dot1os_net::{Changes, Port};
+use hardware::{Hardware, Linux, devices, ours};
+use picture::{BRIDGES, CLIENTS, Drawn, NETWORKS, PORTS, VLANS, Values, draw};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+/// Changes that come this close together are made as one.
+const TOGETHER: Duration = Duration::from_millis(20);
+/// How often the counters are read.
+const COUNT_EVERY: Duration = Duration::from_secs(10);
+
+/// The parameters this manager answers for.
+pub fn defs() -> Vec<Def> {
+    let table = |table: &str| template(&format!("{table}1.")).trim_end_matches('.').to_string() + ".";
+    let config =
+        |of: &str, name: &str, kind, default: &str| Def::config(&format!("{}{name}", table(of)), kind, default);
+    let status = |of: &str, name: &str, kind| Def::status(&format!("{}{name}", table(of)), kind);
+    let (text, id) = (|max| Kind::Text { max }, || Kind::Int { min: 1, max: 4094 });
+    let state = || Kind::choice(&["Up", "Down", "Error", "Disabled"]);
+    let (port, member, bridged) =
+        (format!("{BRIDGES}1.Port."), format!("{BRIDGES}1.VLANPort."), format!("{BRIDGES}1.VLAN."));
+    let address = format!("{NETWORKS}1.IPv4Address.");
+    let ports_of_bridges = "Device.Bridging.Bridge.{i}.Port.";
+    let mut defs = dot1os_net::defs();
+    for of in [VLANS, BRIDGES, NETWORKS, &port, &member, &bridged, &address] {
+        defs.push(config(of, "Enable", Kind::Bool, "true"));
+        defs.push(config(of, "Alias", text(64), ""));
+    }
+    for of in [VLANS, BRIDGES, NETWORKS, &port, &address] {
+        defs.push(status(of, "Status", state()));
+    }
+    for of in [VLANS, NETWORKS, &port] {
+        defs.push(status(of, "Name", text(16)));
+    }
+    defs.extend([
+        config(VLANS, "LowerLayers", Kind::row(&[PORTS, ports_of_bridges]), ""),
+        config(VLANS, "VLANID", id(), "1"),
+        config(NETWORKS, "LowerLayers", Kind::row(&[PORTS, VLANS, ports_of_bridges]), ""),
+        config(&address, "IPAddress", Kind::Ipv4, ""),
+        config(&address, "SubnetMask", Kind::Ipv4, ""),
+        config(&port, "ManagementPort", Kind::Bool, "false"),
+        config(&port, "LowerLayers", Kind::row(&[PORTS]), ""),
+        config(&port, "PVID", id(), "1"),
+        config(&bridged, "Name", text(64), ""),
+        config(&bridged, "VLANID", id(), "1"),
+        config(&member, "VLAN", Kind::row(&["Device.Bridging.Bridge.{i}.VLAN."]), ""),
+        config(&member, "Port", Kind::row(&[ports_of_bridges]), ""),
+        config(&member, "Untagged", Kind::Bool, "false"),
+    ]);
+    defs
+}
+
+enum Event {
+    Bus(Hear),
+    /// Something about a port changed.
+    Port,
+}
+
+pub fn run() -> io::Result<()> {
+    let mut bus = connection()?;
+    let mut reader = bus.try_clone()?;
+    let (events, inbox) = channel();
+    let heard = events.clone();
+    let changes = Changes::open()?;
+    thread::spawn(move || {
+        while receive::<Hear>(&mut reader).is_ok_and(|hear| heard.send(Event::Bus(hear)).is_ok()) {}
+        // If the core goes, so do we. The network stays as it is.
+        std::process::exit(0);
+    });
+    thread::spawn(move || while changes.wait().is_ok() && events.send(Event::Port).is_ok() {});
+    send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
+    let ours = ["Device.Ethernet.", "Device.Bridging.", "Device.IP.", CLIENTS];
+    send(&mut bus, &Say::Watch { prefixes: ours.map(String::from).into() })?;
+
+    let mut hardware = Linux::open()?;
+    // Linux answers for each of its addresses on every port. With a home on one side and a
+    // provider on the other, each should hear of its own only.
+    fs::write("/proc/sys/net/ipv4/conf/all/arp_ignore", "1")?;
+    let mut ports = Ports::default();
+    let mut values = Values::new();
+    let mut said = Values::new();
+    let mut made = None;
+    let mut counted = Instant::now();
+    let mut told = false;
+    loop {
+        let wait = COUNT_EVERY.saturating_sub(counted.elapsed());
+        let mut event = inbox.recv_timeout(wait);
+        while let Ok(one) = event {
+            if let Event::Bus(Hear::Changed { values: new }) = one {
+                told = true;
+                for (path, value) in new {
+                    match value {
+                        Some(value) => values.insert(path, value),
+                        None => values.remove(&path),
+                    };
+                }
+            }
+            event = inbox.recv_timeout(TOGETHER);
+        }
+        if matches!(event, Err(RecvTimeoutError::Disconnected)) {
+            return Ok(());
+        }
+        let count = counted.elapsed() >= COUNT_EVERY;
+        if count {
+            counted = Instant::now();
+        }
+        let news = ports.news(count);
+        values.extend(news.clone());
+        let mut out = news;
+        if told {
+            let drawn = draw(&values);
+            // The same picture is made again when a port comes back, and now and then after a fault.
+            // Not on every event, because making it causes events.
+            let now = (drawn.picture.clone(), ports.names());
+            if made.as_ref() != Some(&now) || count && !ports.faults.is_empty() {
+                ports.faults = hardware.make(&drawn.picture);
+                made = Some(now);
+            }
+            let state = state(&values, &drawn, &ports.faults);
+            state.iter().filter(|(path, value)| said.get(*path) != Some(value)).for_each(|(path, value)| {
+                if value == "Error" {
+                    let row = path.trim_end_matches("Status");
+                    let why = drawn.wrong.get(row).or_else(|| ports.faults.get(drawn.names.get(row)?));
+                    eprintln!("network: {}: {}", row.trim_end_matches('.'), why.map_or("", String::as_str));
+                }
+                out.insert(path.clone(), value.clone());
+            });
+            let gone = said.keys().filter(|path| !state.contains_key(*path)).cloned().collect::<Vec<_>>();
+            if !gone.is_empty() {
+                send(&mut bus, &Say::Withdraw { prefixes: gone })?;
+            }
+            said = state;
+        }
+        if !out.is_empty() {
+            send(&mut bus, &Say::Publish { values: out })?;
+        }
+    }
+}
+
+/// What each row has come to.
+fn state(values: &Values, drawn: &Drawn, faults: &BTreeMap<String, String>) -> Values {
+    let mut out = Values::new();
+    let mut say = |row: &str, named: bool, device: Option<&String>| {
+        let on = values.get(&format!("{row}Enable")).is_some_and(|on| on == "true" || on == "1");
+        let status = match device.or(drawn.names.get(row)) {
+            _ if !on => "Disabled",
+            _ if drawn.wrong.contains_key(row) => "Error",
+            None => "Down",
+            Some(device) if faults.contains_key(device) => "Error",
+            Some(device) if carrier(device) => "Up",
+            Some(_) => "Down",
+        };
+        out.insert(format!("{row}Status"), status.into());
+        if named {
+            out.insert(format!("{row}Name"), drawn.names.get(row).cloned().unwrap_or_default());
+        }
+    };
+    for row in rows(values, VLANS) {
+        say(&row, true, None);
+    }
+    for bridge in rows(values, BRIDGES) {
+        say(&bridge, false, None);
+        for port in rows(values, &format!("{bridge}Port.")) {
+            say(&port, true, None);
+        }
+    }
+    for network in rows(values, NETWORKS) {
+        say(&network, true, None);
+        for address in rows(values, &format!("{network}IPv4Address.")) {
+            say(&address, false, drawn.names.get(&network));
+        }
+    }
+    out
+}
+
+fn carrier(device: &str) -> bool {
+    fs::read_to_string(format!("/sys/class/net/{device}/carrier")).is_ok_and(|text| text.trim() == "1")
+}
+
+/// The sockets of the router, each with a row that it keeps.
+#[derive(Default)]
+struct Ports {
+    rows: BTreeMap<String, Port>,
+    faults: BTreeMap<String, String>,
+}
+
+impl Ports {
+    fn news(&mut self, count: bool) -> Values {
+        let mut found = devices().into_iter().filter(|device| is_socket(device)).collect::<Vec<_>>();
+        // `lan2` before `lan10`.
+        found.sort_by_key(|name| {
+            let letters = name.trim_end_matches(|letter: char| letter.is_ascii_digit());
+            (letters.to_string(), name[letters.len()..].parse::<u32>().unwrap_or(0))
+        });
+        for name in found {
+            let next = self.rows.len() as u32 + 1;
+            self.rows.entry(name.clone()).or_insert_with(|| Port::new(&name, next));
+        }
+        self.rows.values_mut().flat_map(|port| port.news(count)).collect()
+    }
+
+    /// Those that are there now.
+    fn names(&self) -> Vec<String> {
+        self.rows.keys().filter(|name| dot1os_net::number(name).is_ok()).cloned().collect()
+    }
+}
+
+/// Whether a cable goes in it. Linux also has ports that stand on others, radios, and the
+/// inner side of a switch chip, which is not a socket.
+fn is_socket(device: &str) -> bool {
+    let folder = format!("/sys/class/net/{device}");
+    let there = |name: &str| fs::exists(format!("{folder}/{name}")).unwrap_or(false);
+    let real = fs::canonicalize(&folder).is_ok_and(|path| !path.to_string_lossy().contains("/virtual/"));
+    let ethernet = fs::read_to_string(format!("{folder}/type")).is_ok_and(|kind| kind.trim() == "1");
+    real && ethernet && !ours(device) && !there("phy80211") && !there("dsa")
+}

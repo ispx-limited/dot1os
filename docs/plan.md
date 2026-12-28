@@ -5,14 +5,14 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: nothing about a home is fixed in the code, and then Wi-Fi.** A laptop is online through a WHW03 V2 by cable, at
-940 Mbps over several connections and about 600 over one ([measured](goals.md#measured)). The next steps are those of
+**Now: models as folders, and Wi-Fi.** A WHW03 V2 has a main network and one for guests on a VLAN, which a controller added
+while it ran. How fast it is, is [measured](goals.md#measured). The next steps are those of
 [milestone 3](#milestone-3-wi-fi). The rest of [milestone 2](#steps-1) follows them.
 Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. Nothing else waits for them.
 
-Which port is which is a setting for now. Working it out is part of milestone 2: the port to the provider is the
-one with a default route that is not the gateway itself and that leads somewhere. An answer from a DHCP server
-alone proves nothing, because there may be one in the home.
+Which socket is for the provider is in the rows of the model. Working it out is part of milestone 2: the one with a
+default route that is not the gateway itself and that leads somewhere. An answer from a DHCP server alone proves nothing,
+because there may be one in the home.
 
 Done:
 
@@ -175,7 +175,7 @@ First what it takes for somebody to use it for a day, and then the rest.
 | 2 | The same on the WHW03 V2 | A laptop uses the internet through it. **Done** |
 | 3 | A computer that never stops asking | [A script](../scripts/home.py) on the laptop does what a home does: pings, names, pages and speed tests. Its times are laid beside the gateway's own counters, so that a fault can be placed on one side or the other. **Done** |
 | 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test |
-| 5 | PPPoE, VLANs, IPv6, a DNS server | Each in a test, and then on a router |
+| 5 | PPPoE, IPv6, a DNS server | Each in a test, and then on a router |
 
 Wi-Fi, in milestone 3, comes between steps 3 and 4. Then a laptop and a phone are behind it, used by a person.
 
@@ -184,7 +184,7 @@ a day or more belongs before a release, such as 1.0.0 or 1.2.0, and holds up not
 
 ### How it works
 
-- WAN by DHCP, and later PPPoE and VLANs. LAN with DHCP and a firewall, and later a DNS server. IPv4, and later IPv6.
+- Towards a provider by DHCP, also on a VLAN, and later PPPoE. At home DHCP and a firewall, and later a DNS server. IPv4, and later IPv6.
 - The gateway never forwards before the firewall is in place.
 - **A change that cuts the gateway off will undo itself.** After a change that could, the gateway waits to
   reach its controller. If it cannot, it goes back and reports it. If the old settings do not reach it
@@ -202,8 +202,8 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 | 1 | The home's network is not in the code: its address, its range, its lease, and as many ports as there are | Emulated routers with different networks and numbers of ports pass. **Done** |
 | 2 | Settings survive a restart of a router | A change is still there after the power was cut, in a test and on a router. **Done**, but for pulling the plug of the real one |
 | | Managers are described by files, a maker's like ours ([0024](decisions/0024-whoever-writes-a-manager-describes-it-the-same-way.md)) | A program that is not ours adds fields, says no to a change, and is started again. **Done** |
-| 3 | `network` takes the place of `wan` and `lan`: ports, VLANs, bridges and networks are rows ([0023](decisions/0023-every-part-of-a-network-is-a-row.md)) | In a test, a router with two connections to a provider and three home networks, some of them on VLANs, and a controller adds a fourth |
-| 4 | Each network has its ranges, and the firewall works between networks | In a test, a guest reaches the internet and not the main network |
+| 3 | `network` takes the place of `wan` and `lan`: ports, VLANs, bridges and networks are rows ([0023](decisions/0023-every-part-of-a-network-is-a-row.md)) | In a test, a router with two connections to a provider and three home networks, some of them on VLANs, and a controller adds a fourth. **Done**, and on a WHW03 V2 with one provider and two networks |
+| 4 | Each network has its ranges, and the firewall works between networks | In a test, a guest reaches the internet and not the main network. **Done**, and on a WHW03 V2 |
 | 5 | A model is a folder that `pack.sh` is given, from anywhere, and it is checked | An image is made from a folder outside this repository, and a wrong one is refused |
 | 6 | Radios say what they can do, and Wi-Fi names are rows on them, with WPA3 | In a test, a client connects in each band that the kernel can pretend, 6 GHz included, and lands in the right network |
 | 7 | The same on a router | A phone and a laptop use the internet over Wi-Fi |

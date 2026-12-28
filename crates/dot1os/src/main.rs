@@ -4,6 +4,7 @@
 
 mod settings;
 
+use dot1os_bus::Op;
 use dot1os_core::Manager;
 use settings::SETTINGS;
 use std::io;
@@ -24,8 +25,7 @@ fn main() -> ExitCode {
         "dhcp" => dot1os_dhcp::run(),
         "dhcp-server" => dot1os_dhcp::server::run(),
         "firewall" => dot1os_firewall::run(),
-        "lan" => dot1os_lan::run(),
-        "wan" => dot1os_wan::run(),
+        "network" => dot1os_network::run(),
         "proof" => dot1os_init::proof(),
         "slot" => dot1os_init::slot::run(),
         "ssh" => dot1os_management::ssh::run(),
@@ -49,13 +49,12 @@ fn main() -> ExitCode {
 }
 
 /// Our own managers. A maker's are in the same form, in a folder.
-const OURS: [&str; 9] = [
+const OURS: [&str; 8] = [
     include_str!("../managers/device.json"),
     include_str!("../managers/usp.json"),
-    include_str!("../managers/wan.json"),
+    include_str!("../managers/network.json"),
     include_str!("../managers/dhcp.json"),
     include_str!("../managers/firewall.json"),
-    include_str!("../managers/lan.json"),
     include_str!("../managers/dhcp-server.json"),
     include_str!("../managers/ssh.json"),
     include_str!("../managers/proof.json"),
@@ -84,15 +83,27 @@ fn core() -> io::Result<()> {
     for manager in &mut managers {
         manager.environment = manager.settings.iter().filter_map(|name| Some((name.clone(), setting(name)?))).collect();
         manager.environment.push(("DOT1OS_STARTED".into(), started.to_string()));
-        if manager.name == "lan" {
-            // The ports to the home are rows of a table that `wan` has the first one of. This
-            // goes when `network` has the whole table (decision 0023).
-            let ports = setting("DOT1OS_LAN").unwrap_or_default();
-            let row = |(_, row)| format!("Device.Ethernet.Interface.{row}.");
-            manager.owns.extend(ports.split_whitespace().zip(2..).map(row));
-        }
     }
-    dot1os_core::run(std::env::current_exe()?, &state, managers)
+    let first = setting("DOT1OS_FIRST").unwrap_or_else(|| "/etc/dot1os/first.json".into());
+    dot1os_core::run(std::env::current_exe()?, &state, managers, first_rows(Path::new(&first)))
+}
+
+/// One of the rows that a model starts with.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Row {
+    table: String,
+    #[serde(default)]
+    values: std::collections::BTreeMap<String, String>,
+}
+
+fn first_rows(file: &Path) -> Vec<Op> {
+    let Ok(text) = std::fs::read_to_string(file) else { return Vec::new() };
+    let rows = serde_json::from_str::<Vec<Row>>(&text).unwrap_or_else(|error| {
+        eprintln!("core: {} is left out: {error}", file.display());
+        Vec::new()
+    });
+    rows.into_iter().map(|row| Op::Add { table: row.table, values: row.values }).collect()
 }
 
 /// The managers that a maker put in the image, by the names of their files. One that is

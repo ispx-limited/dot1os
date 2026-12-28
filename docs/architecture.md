@@ -8,9 +8,9 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> usp & device & ssh & wan & dhcp & firewall & lan & dhcp-server
+        core <--> usp & device & ssh & network & dhcp & firewall & dhcp-server
         linux[Linux: ports, addresses, routes, firewall, NAT]
-        wan & firewall & lan -->|set up| linux
+        network & firewall -->|set up| linux
     end
     provider([provider and internet]) <-->|traffic| linux <-->|traffic| home([home])
 ```
@@ -20,7 +20,7 @@ This is what runs on a router today. `init`, the core and each manager around it
 - **The core is the bus.** Every manager has one connection, to the core, and none to another manager.
 - **`usp` is a manager like the rest.** It is the only one that may commit. It calls the controller through an MQTT
   broker, by way of Linux like any other program.
-- **Managers tell Linux what to do, and Linux does it.** `wan`, `lan` and `firewall` set ports, addresses, routes and
+- **Managers tell Linux what to do, and Linux does it.** `network` and `firewall` set ports, addresses, routes and
   rules. The traffic of the home passes through the kernel and through none of our processes.
 - **`init` is the first program.** It starts the core, and watches whether the start is good. A small manager that is
   not in the picture, `proof`, helps it.
@@ -34,9 +34,8 @@ arrives, becomes a commit: checked as a whole, applied as a whole, and recorded.
 ([0003](decisions/0003-the-configuration-is-declarative-and-changes-are-commits.md),
 [0007](decisions/0007-provider-and-subscriber-settings-are-separate-layers.md))
 
-Today a commit is checked, applied, recorded and saved. The ports, and the addresses for them, are not in the
-configuration yet. They come from [settings](reference.md#settings) in the image, which allow one port to the provider
-and one network at home. Any number of each is [decided](decisions/0023-every-part-of-a-network-is-a-row.md) and next.
+Today a commit is checked, applied, recorded and saved. A new gateway starts with the rows in a file of its model,
+`image/routers/<router>.first.json`. They are ordinary configuration, and a controller can change or delete them.
 
 **Decided and not built:** a change that could cut the gateway off, such as one to the WAN, is applied and then watched.
 If the controller cannot be reached, the gateway goes back to the settings before it and reports that. There is no step
@@ -80,19 +79,45 @@ The core knows the shape of every value: numbers with a range, a choice of words
 tables. A commit that would leave a value pointing at a row that is not there is refused as a whole.
 
 A commit goes past the managers that asked to be asked, and each looks at its own part. If one says no, nothing of the
-commit applies, and the controller hears why. One that does not answer within two seconds counts as a no. They can share a table of status: `wan` answers for the first port, and `lan` for the rest.
+commit applies, and the controller hears why. One that does not answer within two seconds counts as a no.
 
-The ports to the home are in a bridge, so they are one network, and the gateway has its address there. The DHCP client
-hears and speaks on the port to the provider only, and the server in the home's network only. The gateway does not tell the provider's network where the
-home's address is, and does not believe a computer in the home that says it is a router.
+## Networks
+
+Everything about a network is a row that stands on another one ([0023](decisions/0023-every-part-of-a-network-is-a-row.md)):
+
+```mermaid
+flowchart LR
+    pool[DHCP pool] --> main[IP interface: main]
+    guests[DHCP pool] --> guest[IP interface: guest]
+    main --> bridge[bridge, VLAN 1]
+    guest --> vlan[VLAN 20 of the bridge] --> bridge
+    bridge --> lan1([socket]) & lan2([socket])
+    client[DHCP client] --> internet[IP interface: internet] --> wan([socket])
+    policy[firewall policies] -.-> main & guest & internet
+```
+
+- **`network` draws one picture** from all the rows: which bridges, VLANs, addresses and routes there should be. It hands
+  that to the part that makes it real, which is Linux today and can be a chip. It does this again after each change, and
+  changes only what differs. A row that makes no sense is left out and has the status `Error`, and the rest go on.
+- **Linux says when a port changes**, so nothing is asked again and again. Only the counters are read, every ten seconds.
+- **A socket is found by its name**, `Device.Ethernet.Interface.[Name=="wan"]`, or by the number of its row.
+- **What a network is for is in the rows that point at it.** One with a DHCP client and NAT faces a provider. One with a
+  pool gives out addresses. With several providers, the first DHCP client in the table is preferred, and there is no
+  switch to the other one yet when it only stops working further away.
+- **Networks reach each other only where a policy says so.** The first row about a pair counts.
+- **One request can make a whole network.** Its rows call each other by their `Alias`, because they have no numbers yet.
+
+Each DHCP client and server hears and speaks on the port of its own network only. The gateway does not tell one network
+where its address in another one is, and believes a computer that says it is an IPv6 router only on a network with a DHCP
+client. Who has which address is in `Device.DHCPv4.Server.Pool.{i}.Client.`.
 
 The firewall is closed before it is opened. Its first rules let in answers, pings and what DHCP and IPv6 need. The
-rest follows as the ports appear, and each new set replaces the old one in one step. Only when both ports are in the
-rules does the gateway start to forward, and only then does the DHCP server call it a router. The rules are in the
+rest follows as the networks appear, and each new set replaces the old one in one step. Only then does the gateway start
+to forward, and only with a way to a provider does a DHCP server call it a router. The rules are in the
 kernel, so they stay if the process dies. Only IPv4 is forwarded so far.
 
 The first packets of a connection go through the rules. After that it is in the kernel's flowtable, and its packets go
-straight between the home's network and the port to the provider, with NAT. A new set of rules empties the table, so connections that are open are
+straight from one network to the other, with NAT. A new set of rules empties the table, so connections that are open are
 looked at again.
 
 ## The code
@@ -103,16 +128,15 @@ looked at again.
 | `bus` | The messages, and how they are sent |
 | `core` | Starts the managers, carries the bus, holds the commits |
 | `device` | The device manager: identity, uptime, memory |
-| `dhcp` | The DHCP manager: a client for the WAN and a server for the LAN. They read the network, so they have no rights |
+| `dhcp` | The DHCP manager: clients towards the providers and servers for the networks at home. They read the network, so they have no rights |
 | `dot1os` | The executable, its settings, and the tests of the whole |
 | `firewall` | The firewall manager: what may pass, NAT, and forwarding, which it turns on last |
 | `flash` | Reads, writes and erases raw flash. The one crate with unsafe code, for the call that erases |
 | `init` | The first program: mounts, the watchdog, and the proof of a good start |
-| `lan` | The LAN manager: the port to the home, and its address |
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
-| `net` | What `wan` and `lan` share: a port, its state, and the calls to the kernel that change it |
+| `net` | The calls to the kernel that change ports, bridges, VLANs, addresses and routes, and the state of a port |
+| `network` | The network manager: ports, VLANs, bridges, IP interfaces, addresses and routes, any number of each |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
-| `wan` | The WAN manager: the port to the provider, its address and its routes |
 <!-- crates end -->
 
 `image/` holds the rest of the system
@@ -140,10 +164,10 @@ input that the unit tests use.
 1. The kernel starts `init`, which is dot1os. It mounts what programs expect and starts the hardware
    watchdog's clock.
 2. `init` starts the core, and the core starts the managers.
-3. The WAN manager brings the port up. The DHCP manager, which has no rights, asks for an address and puts it
-   on the bus. The WAN manager uses it. At the same time the LAN manager makes the home's network and gives the gateway its address there,
-   and the DHCP server, which has no rights either, starts to answer there. The firewall manager closes the
-   gateway, opens what the ports need, and turns on forwarding.
+3. The network manager finds the sockets and makes the networks. The DHCP clients, which have no rights, ask for
+   addresses and put them on the bus, and the network manager uses them. The DHCP servers, which have no rights either,
+   start to answer in their networks. The firewall manager closes the gateway, opens what the networks need, and turns
+   on forwarding.
 4. The management process for USP calls the controller, and asks for an answer.
 5. When the firewall is in place, SSH answers and the controller has too, the start is good. What has to be true is a
    setting, `DOT1OS_PROOF`. dot1os then sets the bootloader's count of starts back to zero. If the proof takes longer
@@ -186,8 +210,8 @@ needs the power cut by hand.
 ## Hardware interface
 
 **Decided, and only partly built.** It is to be the only way to touch the machine, with three kinds of back end. Today
-the `net`, `firewall` and `flash` crates speak to Linux directly, and there is no simulated or chipset back end. The
-tests use an emulated router with a real kernel instead.
+the `network` manager hands its picture to a back end, and Linux is the only one. `firewall` and `flash` speak to Linux
+directly. There is a pretend chip in the tests of `network` that refuses some things, and no real one.
 
 | Back end | What it does | Used in |
 |---|---|---|

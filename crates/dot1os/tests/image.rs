@@ -3,7 +3,7 @@
 
 mod controller;
 
-use controller::{Controller, text};
+use controller::{Controller, dig, text};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -13,9 +13,39 @@ fn run(program: &str, args: &[&str]) -> Output {
     Command::new(program).args(args).output().unwrap_or_else(|error| panic!("{program}: {error}"))
 }
 
-/// The network of the home in most of these tests.
-const HOME: &str = "DOT1OS_LAN=eth1\nDOT1OS_LAN_ADDRESS=192.168.1.1/24\n\
-                    DOT1OS_LAN_POOL=192.168.1.100-192.168.1.249\nDOT1OS_LAN_LEASE=3600\n";
+/// The rows that a gateway starts with, one on each line: the table, and `name=value`.
+/// `@eth0` is the port of that name.
+fn first(text: &str) -> String {
+    let mut rows = Vec::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let (table, fields) = line.split_once(' ').unwrap_or((line, ""));
+        let value = |value: &str| match value.strip_prefix('@') {
+            Some(port) => format!(r#"Device.Ethernet.Interface.[Name==\"{port}\"]"#),
+            None if value.contains(".Interface.") || value.contains("Bridge.") || value.contains("VLANT") => {
+                format!("Device.{value}")
+            }
+            None => value.into(),
+        };
+        let fields = fields.split_whitespace().filter_map(|field| field.split_once('='));
+        let fields = fields.map(|(name, text)| format!(r#""{name}": "{}""#, value(text))).collect::<Vec<_>>();
+        rows.push(format!(r#"{{"table": "Device.{table}.", "values": {{{}}}}}"#, fields.join(", ")));
+    }
+    format!("[{}]", rows.join(",\n"))
+}
+
+/// One provider and one network at home, for most of these tests.
+const HOME: &str = "
+    IP.Interface LowerLayers=@eth0
+    Bridging.Bridge
+    Bridging.Bridge.1.Port ManagementPort=true
+    Bridging.Bridge.1.Port LowerLayers=@eth1
+    IP.Interface LowerLayers=Bridging.Bridge.1.Port.1
+    IP.Interface.2.IPv4Address IPAddress=192.168.1.1 SubnetMask=255.255.255.0
+    DHCPv4.Client Interface=IP.Interface.1
+    DHCPv4.Server.Pool Interface=IP.Interface.2 MinAddress=192.168.1.100 MaxAddress=192.168.1.249 LeaseTime=3600
+    NAT.InterfaceSetting Interface=IP.Interface.1
+    Firewall.Policy SourceInterface=IP.Interface.2 DestinationInterface=IP.Interface.1 TargetChain=Accept
+";
 
 struct Router {
     name: String,
@@ -27,11 +57,19 @@ impl Router {
     /// that is as fast as `like`.
     /// `wan` says what its first port is connected to. The second one is `lan`.
     fn start(like: &str, settings: &str, ssh: u16, wan: &str) -> Router {
-        Router::start_from(like, settings, ssh, wan, "quick", &[])
+        Router::start_from(like, settings, ssh, wan, "quick", &[], HOME)
     }
 
     /// `how` is `emulated` for one file, as a real router gets it, or `quick`.
-    fn start_from(like: &str, settings: &str, ssh: u16, wan: &str, how: &str, managers: &[(&str, &str)]) -> Router {
+    fn start_from(
+        like: &str,
+        settings: &str,
+        ssh: u16,
+        wan: &str,
+        how: &str,
+        managers: &[(&str, &str)],
+        rows: &str,
+    ) -> Router {
         let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image");
         let script = |name: &str| image.join(name).to_str().unwrap().to_string();
         let name = format!("dot1os-image-{}-{ssh}", std::process::id());
@@ -39,6 +77,7 @@ impl Router {
         std::fs::create_dir_all(&folder).unwrap();
         let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
         std::fs::write(path("dot1os.conf"), settings).unwrap();
+        std::fs::write(path("first.json"), first(rows)).unwrap();
         for (file, text) in managers {
             std::fs::create_dir_all(folder.join("managers")).unwrap();
             std::fs::write(folder.join("managers").join(file), text).unwrap();
@@ -212,7 +251,7 @@ fn managed(like: &str, ssh: u16) -> (Router, Controller) {
 
 fn managed_from(like: &str, ssh: u16, how: &str) -> (Router, Controller) {
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
-    let router = Router::start_from(like, &for_controller(&broker), ssh, &internet(ssh), how, &[]);
+    let router = Router::start_from(like, &for_controller(&broker), ssh, &internet(ssh), how, &[], HOME);
     let controller = Controller::accept(&broker, "os::02D105-E1");
     (router, controller)
 }
@@ -220,7 +259,7 @@ fn managed_from(like: &str, ssh: u16, how: &str) -> (Router, Controller) {
 fn for_controller(broker: &TcpListener) -> String {
     // 10.0.2.2 is this machine, as the emulated router sees it.
     format!(
-        "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E1\nDOT1OS_WAN=eth0\n{HOME}DOT1OS_SSH=yes\n\
+        "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E1\nDOT1OS_SSH=yes\n\
          DOT1OS_USP_BROKER=10.0.2.2:{}\nDOT1OS_USP_CONTROLLER=self::test\n\
          DOT1OS_PROOF=Device.Firewall.Enable,ssh.Listening,usp.ControllerHeard\nDOT1OS_PROOF_SECONDS=60\n",
         broker.local_addr().unwrap().port()
@@ -266,9 +305,8 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
 
     let users = router.ssh(ssh, "ps w");
     for (user, name) in [
-        ("wan", "wan"),
+        ("network", "network"),
         ("dhcp", "dhcp"),
-        ("lan", "lan"),
         ("dhcpd", "dhcp-server"),
         ("firewall", "firewall"),
         ("usp", "usp"),
@@ -283,9 +321,7 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
         "for p in $(ps w | grep '[/]init ' | sed 's/^ *//; s/ .*//'); do
              echo \"$(cat /proc/$p/cmdline | sed 's/.init.//; s/\\x00.*//') $(grep CapEff /proc/$p/status | sed 's/.*0000//')\"; done",
     );
-    for (name, right) in
-        [("wan", " 1000"), ("lan", " 1000"), ("firewall", " 1000"), ("dhcp", ""), ("usp", ""), ("device", "")]
-    {
+    for (name, right) in [("network", " 1000"), ("firewall", " 1000"), ("dhcp", ""), ("usp", ""), ("device", "")] {
         assert!(rights.lines().any(|line| line.trim() == format!("/init{name}{right}")), "{name}:\n{rights}");
     }
     let open = router.ssh(ssh, "netstat -ltn; ls -ld / /run /etc/dot1os.conf; free");
@@ -363,8 +399,8 @@ fn a_computer_at_home_gets_an_address_and_can_log_in() {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn the_server_for_the_home_is_silent_on_the_port_to_the_provider() {
-    let settings = format!("DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E3\nDOT1OS_WAN=eth0\n{HOME}DOT1OS_SSH=yes\n");
-    let router = Router::start("linksys-whw03v2", &settings, 22032, &cable("wan"));
+    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E3\nDOT1OS_SSH=yes\n";
+    let router = Router::start("linksys-whw03v2", settings, 22032, &cable("wan"));
     let (home, provider) = (Computer::start(&router, "lan"), Computer::start(&router, "wan"));
     let (ok, said) = home.dhcp();
     assert!(ok, "it answers at home: {said}");
@@ -381,26 +417,152 @@ fn the_server_for_the_home_is_silent_on_the_port_to_the_provider() {
     assert!(ok, "{said}");
 }
 
-/// Nothing about the home is in the code: another network, of another size, on two ports.
+/// Two providers, one of them on a VLAN, and three networks at home over two sockets: one
+/// without a tag on both, guests with tag 20 on both, and things with tag 30 on the second.
+const MANY: &str = "
+    Ethernet.VLANTermination LowerLayers=@eth0 VLANID=911
+    IP.Interface LowerLayers=Ethernet.VLANTermination.1
+    IP.Interface LowerLayers=@eth0
+    Bridging.Bridge
+    Bridging.Bridge.1.Port ManagementPort=true PVID=1
+    Bridging.Bridge.1.Port LowerLayers=@eth1 PVID=1
+    Bridging.Bridge.1.Port LowerLayers=@eth2 PVID=1
+    Bridging.Bridge.1.VLAN VLANID=1
+    Bridging.Bridge.1.VLAN VLANID=20
+    Bridging.Bridge.1.VLAN VLANID=30
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.1 Port=Bridging.Bridge.1.Port.1 Untagged=true
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.1 Port=Bridging.Bridge.1.Port.2 Untagged=true
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.1 Port=Bridging.Bridge.1.Port.3 Untagged=true
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.2 Port=Bridging.Bridge.1.Port.1
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.2 Port=Bridging.Bridge.1.Port.2
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.2 Port=Bridging.Bridge.1.Port.3
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.3 Port=Bridging.Bridge.1.Port.1
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.3 Port=Bridging.Bridge.1.Port.3
+    Ethernet.VLANTermination LowerLayers=Bridging.Bridge.1.Port.1 VLANID=20
+    Ethernet.VLANTermination LowerLayers=Bridging.Bridge.1.Port.1 VLANID=30
+    IP.Interface LowerLayers=Bridging.Bridge.1.Port.1
+    IP.Interface LowerLayers=Ethernet.VLANTermination.2
+    IP.Interface LowerLayers=Ethernet.VLANTermination.3
+    IP.Interface.3.IPv4Address IPAddress=192.168.1.1 SubnetMask=255.255.255.0
+    IP.Interface.4.IPv4Address IPAddress=192.168.20.1 SubnetMask=255.255.255.0
+    IP.Interface.5.IPv4Address IPAddress=10.30.0.1 SubnetMask=255.255.252.0
+    DHCPv4.Client Interface=IP.Interface.1
+    DHCPv4.Client Interface=IP.Interface.2
+    DHCPv4.Server.Pool Interface=IP.Interface.3 MinAddress=192.168.1.100 MaxAddress=192.168.1.249 LeaseTime=3600
+    DHCPv4.Server.Pool Interface=IP.Interface.4 MinAddress=192.168.20.100 MaxAddress=192.168.20.200 LeaseTime=600
+    DHCPv4.Server.Pool Interface=IP.Interface.5 MinAddress=10.30.3.10 MaxAddress=10.30.3.11 LeaseTime=120
+    NAT.InterfaceSetting Interface=IP.Interface.1
+    NAT.InterfaceSetting Interface=IP.Interface.2
+    Firewall.Policy SourceInterface=IP.Interface.3 DestinationInterface=IP.Interface.2 TargetChain=Accept
+    Firewall.Policy SourceInterface=IP.Interface.3 DestinationInterface=IP.Interface.4 TargetChain=Accept
+    Firewall.Policy SourceInterface=IP.Interface.4 DestinationInterface=IP.Interface.2 TargetChain=Accept
+";
+
+/// Gives a computer a port in this VLAN.
+fn tagged_port(computer: &Computer, id: u16) {
+    let make = format!("ip link add link eth0 name v{id} type vlan id {id} && ip link set v{id} up");
+    let (ok, said) = computer.run(&make);
+    assert!(ok, "{said}");
+}
+
+/// What can be read in an answer.
+fn text_of(answer: &[u8]) -> String {
+    String::from_utf8_lossy(answer).into_owned()
+}
+
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
-fn a_home_can_have_any_network_and_more_than_one_port() {
-    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E5\nDOT1OS_WAN=eth0\nDOT1OS_LAN=eth1 eth2\n\
-                    DOT1OS_LAN_ADDRESS=10.20.0.1/22\nDOT1OS_LAN_POOL=10.20.3.10-10.20.3.11\nDOT1OS_LAN_LEASE=120\n";
-    let router = Router::start("linksys-whw03v2", settings, 22040, &internet(22040));
-    let computers = ["lan", "lan2"].map(|port| Computer::start(&router, port));
-    let addresses = computers.each_ref().map(|computer| {
-        // Until there is a way to the provider a lease is a minute.
-        let (ok, said) = computer.run("for i in 1 2 3 4 5 6; do udhcpc -f -n -q -t 5 -T 1 -i eth0 2>&1 | grep 'lease time 120' && exit 0; sleep 1; done; exit 1");
-        assert!(ok && said.contains("obtained from 10.20.0.1"), "{said}");
-        let (_, address) = computer.run("ip -4 -o address show eth0 | grep -o '10.20.3.1[01]/22'");
-        address.trim().trim_end_matches("/22").to_string()
-    });
-    assert_ne!(addresses[0], addresses[1]);
-    for (computer, other) in computers.iter().zip(addresses.iter().rev()) {
-        let (ok, said) = computer.run(&format!("busybox ping -c 2 -W 2 {other} && busybox ping -c 1 -W 5 10.0.2.2"));
-        assert!(ok, "one network, and online: {said}");
+fn a_home_can_have_many_networks() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker);
+    let router = Router::start_from("linksys-whw03v2", &settings, 22040, &internet(22040), "quick", &[], MANY);
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    assert_eq!(controller.read("Device.IP.Interface.4.Status"), "Up");
+    router.good_after();
+    let sockets = ["lan", "lan2"].map(|port| Computer::start(&router, port));
+    // A computer on each socket for each network: its port, and what it should be given.
+    [(0, 20), (1, 20), (0, 30), (1, 30)].into_iter().for_each(|(socket, id)| tagged_port(&sockets[socket], id));
+    let ask = |socket: usize, port: &str| {
+        let (_, said) = sockets[socket].run(&format!("udhcpc -f -n -q -t 4 -T 1 -i {port} -s /bin/true"));
+        let address = said.split("lease of ").nth(1).and_then(|rest| rest.split(' ').next()).unwrap_or_default();
+        address.to_string()
+    };
+    for (socket, port, network) in [
+        (0, "eth0", "192.168.1."),
+        (1, "eth0", "192.168.1."),
+        (0, "v20", "192.168.20."),
+        (1, "v20", "192.168.20."),
+        (1, "v30", "10.30.3."),
+    ] {
+        let address = ask(socket, port);
+        assert!(address.starts_with(network), "{port} of socket {socket} got {address:?}");
     }
+    assert_eq!(ask(0, "v30"), "", "that network is not on this socket");
+    let taken = router.ssh(22040, "ls /sys/class/net");
+    assert!(["br1", "eth0.911", "br1.20", "br1.30"].iter().all(|port| taken.contains(port)), "{taken}");
+
+    // Main is on the first socket, and a guest on the second one.
+    let set = |socket: usize, port: &str, address: &str, by: &str| {
+        let (ok, said) = sockets[socket]
+            .run(&format!("ip address add {address}/24 dev {port} && ip route replace default via {by} dev {port}"));
+        assert!(ok, "{said}");
+    };
+    set(0, "eth0", "192.168.1.50", "192.168.1.1");
+    set(1, "v20", "192.168.20.50", "192.168.20.1");
+    let reaches = |socket: usize, to: &str| sockets[socket].run(&format!("busybox ping -c 2 -W 2 {to}")).0;
+    assert!(reaches(0, "10.0.2.2") && reaches(1, "10.0.2.2"), "both are online");
+    assert!(reaches(0, "192.168.20.50"), "main reaches a guest");
+    assert!(!reaches(1, "192.168.1.50"), "a guest does not reach main");
+    assert!(reaches(1, "192.168.20.1"), "though it reaches the gateway");
+
+    // A controller adds a network for cameras, with every row of it in one request. They
+    // call each other by name, because none of them has a number yet.
+    let (vlan, tagged, network) = (
+        r#"Bridging.Bridge.1.VLAN.[Alias=="cams"]"#,
+        r#"Ethernet.VLANTermination.[Alias=="cams"]"#,
+        r#"IP.Interface.[Alias=="cams"]"#,
+    );
+    let member = |port: u8| {
+        (
+            "Bridging.Bridge.1.VLANPort.".to_string(),
+            vec![("VLAN", format!("Device.{vlan}")), ("Port", format!("Device.Bridging.Bridge.1.Port.{port}"))],
+        )
+    };
+    let text = |fields: &[(&'static str, &str)]| {
+        fields.iter().map(|(name, value)| (*name, value.to_string())).collect::<Vec<_>>()
+    };
+    let wanted = [
+        ("Bridging.Bridge.1.VLAN.".to_string(), text(&[("Alias", "cams"), ("VLANID", "40")])),
+        member(1),
+        member(2),
+        (
+            "Ethernet.VLANTermination.".into(),
+            text(&[("Alias", "cams"), ("LowerLayers", "Device.Bridging.Bridge.1.Port.1"), ("VLANID", "40")]),
+        ),
+        ("IP.Interface.".into(), text(&[("Alias", "cams"), ("LowerLayers", &format!("Device.{tagged}"))])),
+        (format!("{network}.IPv4Address."), text(&[("IPAddress", "172.16.40.1"), ("SubnetMask", "255.255.255.0")])),
+        (
+            "DHCPv4.Server.Pool.".into(),
+            text(&[
+                ("Interface", &format!("Device.{network}")),
+                ("MinAddress", "172.16.40.10"),
+                ("MaxAddress", "172.16.40.99"),
+            ]),
+        ),
+    ];
+    let answer = controller.add(&wanted);
+    assert!(dig(&answer, &[3]).is_empty(), "{:?}", String::from_utf8_lossy(&answer));
+    tagged_port(&sockets[0], 40);
+    let before = sockets[0].run("busybox ping -c 1 -W 2 192.168.1.1").0;
+    assert!(ask(0, "v40").starts_with("172.16.40."), "the new network gives out addresses");
+    assert!(before && reaches(0, "192.168.20.50"), "the others went on");
+    assert_eq!(controller.read("Device.IP.Interface.6.Status"), "Up");
+    let who = controller.read("Device.DHCPv4.Server.Pool.4.Client.*.IPv4Address.1.IPAddress");
+    assert!(who.starts_with("172.16.40."), "the controller sees who is there: {who:?}");
+    let refused = controller.delete("Device.Ethernet.VLANTermination.4.");
+    assert!(text_of(&refused).contains("points at it"), "{}", text_of(&refused));
 }
 
 /// A large download takes the short way past the firewall, arrives whole, and is counted.
@@ -443,8 +605,8 @@ fn a_connection_that_was_let_through_takes_the_short_way() {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn nothing_gets_in_from_the_provider() {
-    let settings = format!("DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E4\nDOT1OS_WAN=eth0\n{HOME}");
-    let router = Router::start("linksys-whw03v2", &settings, 22036, &cable("wan"));
+    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E4\n";
+    let router = Router::start("linksys-whw03v2", settings, 22036, &cable("wan"));
     let (home, provider) = (Computer::start(&router, "lan"), Computer::start(&router, "wan"));
     // Before there is a way out, the lease is short and names no router.
     let (ok, said) = home.dhcp();
@@ -555,7 +717,7 @@ fn an_image_can_carry_the_managers_of_a_maker() {
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
     let managers = [("heat.json", file), ("heat.sh", script.as_str()), ("wrong.json", "{")];
     let settings = for_controller(&broker);
-    let router = Router::start_from("linksys-whw03v2", &settings, 22046, &internet(22046), "quick", &managers);
+    let router = Router::start_from("linksys-whw03v2", &settings, 22046, &internet(22046), "quick", &managers, HOME);
     let mut controller = Controller::accept(&broker, "os::02D105-E1");
     controller.message();
     controller.message();
@@ -627,7 +789,7 @@ fn a_new_image_goes_in_the_other_slot() {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_start_that_is_not_proven_is_ended() {
-    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E2\nDOT1OS_WAN=eth0\nDOT1OS_SSH=yes\n\
+    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E2\nDOT1OS_SSH=yes\n\
                     DOT1OS_PROOF=ssh.Listening,usp.ControllerHeard\nDOT1OS_PROOF_SECONDS=10\n";
     let router = Router::start("linksys-whw03v2", settings, 22023, &internet(22023));
     router.wait_for("restarting: this start was not proven in time", 90);

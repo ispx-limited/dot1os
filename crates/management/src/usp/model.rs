@@ -1,7 +1,7 @@
 //! What the USP manager has seen of the gateway: a copy kept by the bus.
 
-use dot1os_bus::{Def, is_instance, template, under};
-use std::collections::{BTreeMap, BTreeSet};
+use dot1os_bus::{Def, is_instance, rows, template, under};
+use std::collections::BTreeMap;
 
 /// Set once a controller has been told that the gateway started. The bus keeps
 /// it, so a restart of this manager alone is not reported as one of the gateway.
@@ -43,49 +43,7 @@ impl Model {
 
     /// The real paths meant by one that may hold `*` or `[Name=="value"]`.
     pub fn expand(&self, path: &str) -> Vec<String> {
-        let mut found = vec![String::new()];
-        for part in split(path) {
-            let (name, dot) = part.strip_suffix('.').map_or((part, ""), |name| (name, "."));
-            let filter = match name {
-                "*" => Some(""),
-                _ => name.strip_prefix('[').and_then(|rest| rest.strip_suffix(']')),
-            };
-            let Some(filter) = filter else {
-                found.iter_mut().for_each(|so_far| *so_far += part);
-                continue;
-            };
-            found = found
-                .iter()
-                .flat_map(|table| self.rows(table))
-                .filter(|row| self.matches(row, filter))
-                .map(|row| if dot.is_empty() { row.trim_end_matches('.').into() } else { row })
-                .collect();
-        }
-        found
-    }
-
-    /// The rows directly in a table.
-    pub fn rows(&self, table: &str) -> Vec<String> {
-        let mut rows = BTreeSet::new();
-        for path in self.values.range(table.to_string()..).map(|(path, _)| path).take_while(|p| p.starts_with(table)) {
-            let number = path[table.len()..].split('.').next().unwrap_or_default();
-            if is_instance(number) {
-                rows.insert(format!("{table}{number}."));
-            }
-        }
-        rows.into_iter().collect()
-    }
-
-    fn matches(&self, row: &str, filter: &str) -> bool {
-        filter.split("&&").filter(|test| !test.is_empty()).all(|test| {
-            let (name, wanted, equal) = match (test.split_once("=="), test.split_once("!=")) {
-                (Some((name, wanted)), _) => (name, wanted, true),
-                (_, Some((name, wanted))) => (name, wanted, false),
-                _ => return false,
-            };
-            let value = self.values.get(&format!("{row}{}", name.trim()));
-            value.is_some_and(|value| (value == wanted.trim().trim_matches('"')) == equal)
-        })
+        rows::expand(&self.values, path)
     }
 
     /// Every value at or under a real path.
@@ -108,7 +66,7 @@ impl Model {
     /// The IDs of the subscriptions that want `notif_type` for `path`.
     pub fn subscribers(&self, notif_type: &str, path: &str) -> Vec<String> {
         let get = |row: &str, name| self.values.get(&format!("{row}{name}")).map_or("", String::as_str);
-        self.rows(SUBSCRIPTIONS)
+        rows::rows(&self.values, SUBSCRIPTIONS)
             .iter()
             .filter(|row| matches!(get(row, "Enable"), "true" | "1") && get(row, "NotifType") == notif_type)
             .filter(|row| get(row, "ReferenceList").split([',', ' ']).any(|wanted| covers(wanted, path)))
@@ -136,33 +94,13 @@ fn covers(reference: &str, path: &str) -> bool {
     parts.next().is_none()
 }
 
-/// Splits a path after each dot that is not inside a search.
-fn split(path: &str) -> Vec<&str> {
-    let (mut parts, mut start, mut inside) = (Vec::new(), 0, false);
-    for (at, letter) in path.char_indices() {
-        match letter {
-            '[' => inside = true,
-            ']' => inside = false,
-            '.' if !inside => {
-                parts.push(&path[start..=at]);
-                start = at + 1;
-            }
-            _ => {}
-        }
-    }
-    if start < path.len() {
-        parts.push(&path[start..]);
-    }
-    parts
-}
-
 /// The path with every search and wildcard as `{i}`.
 fn strip(path: &str) -> String {
     let part = |part: &str| match part.strip_suffix('.') {
         Some(name) if name == "*" || name.starts_with('[') => "{i}.".to_string(),
         _ => part.to_string(),
     };
-    split(path).into_iter().map(part).collect()
+    rows::split(path).into_iter().map(part).collect()
 }
 
 #[cfg(test)]

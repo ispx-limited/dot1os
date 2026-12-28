@@ -225,13 +225,15 @@ struct Core {
     asked: VecDeque<Asked>,
     checking: Option<Checking>,
     checks: u64,
+    /// The rows to start with, until they are in.
+    first: Vec<Op>,
     saving: Option<Saving>,
     disk: Sender<Vec<u8>>,
 }
 
 /// Runs until the process is stopped. `program` is started once for each
 /// manager, with the manager's name as its only argument.
-pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>) -> io::Result<()> {
+pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>, first: Vec<Op>) -> io::Result<()> {
     let managers = that_fit(managers);
     let (events, inbox) = channel();
     let count = managers.len();
@@ -260,6 +262,7 @@ pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>) -> io::Result<
         asked: VecDeque::new(),
         checking: None,
         checks: 0,
+        first,
         saving: None,
         disk,
     };
@@ -463,6 +466,12 @@ impl Core {
                     }
                 }
                 self.spread(&changes);
+                if !self.first.is_empty()
+                    && let Some(changes) = self.store.first(&self.first)
+                {
+                    self.first.clear();
+                    self.spread(&changes);
+                }
             }
             Say::Publish { mut values } => {
                 values.retain(|path, _| {
@@ -609,6 +618,7 @@ mod tests {
             asked: VecDeque::new(),
             checking: None,
             checks: 0,
+            first: Vec::new(),
             saving: None,
             disk,
         };

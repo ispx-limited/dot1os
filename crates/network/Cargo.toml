@@ -1,6 +1,6 @@
 [package]
-name = "dot1os-lan"
-description = "The LAN manager: the port to the home, and its address"
+name = "dot1os-network"
+description = "The network manager: ports, VLANs, bridges, IP interfaces, addresses and routes, any number of each"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

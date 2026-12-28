@@ -4,10 +4,9 @@
 mod netlink;
 
 use dot1os_bus::{Def, Kind};
-pub use netlink::{Netlink, attribute, number};
+pub use netlink::{Changes, Member, Netlink, attribute, number};
 use std::collections::BTreeMap;
 use std::fs;
-use std::time::{Duration, Instant};
 
 /// The hardware address of a port.
 pub fn mac(name: &str) -> Option<[u8; 6]> {
@@ -28,9 +27,6 @@ const COUNTERS: [(&str, &str); 8] = [
     ("DiscardPacketsReceived", "rx_dropped"),
 ];
 
-/// How often the counters are read.
-const COUNT_EVERY: Duration = Duration::from_secs(10);
-
 /// What is known about a port. Each manager answers for its own ports.
 pub fn defs() -> Vec<Def> {
     let text = |name, max| Def::status(&format!("Device.Ethernet.Interface.{{i}}.{name}"), Kind::Text { max });
@@ -44,17 +40,17 @@ pub fn defs() -> Vec<Def> {
 pub struct Port {
     name: String,
     row: u32,
-    counted: Option<Instant>,
     said: BTreeMap<String, String>,
 }
 
 impl Port {
     pub fn new(name: &str, row: u32) -> Port {
-        Port { name: name.into(), row, counted: None, said: BTreeMap::new() }
+        Port { name: name.into(), row, said: BTreeMap::new() }
     }
 
-    /// What has changed since the last time. The counters are read now and then only.
-    pub fn news(&mut self) -> BTreeMap<String, String> {
+    /// What has changed since the last time. The counters change always, so they are read
+    /// only when somebody asks, and the first time.
+    pub fn news(&mut self, count: bool) -> BTreeMap<String, String> {
         let read = |file: &str| {
             let text = fs::read_to_string(format!("/sys/class/net/{}/{file}", self.name));
             text.unwrap_or_default().trim().to_string()
@@ -66,8 +62,7 @@ impl Port {
             (path("Status"), status.into()),
             (path("MACAddress"), read("address")),
         ]);
-        if self.counted.is_none_or(|at| at.elapsed() >= COUNT_EVERY) {
-            self.counted = Some(Instant::now());
+        if count || self.said.is_empty() {
             now.extend(
                 COUNTERS.map(|(name, file)| (path(&format!("Stats.{name}")), read(&format!("statistics/{file}")))),
             );
@@ -85,9 +80,9 @@ mod tests {
     #[test]
     fn a_port_says_only_what_is_new() {
         let mut port = Port::new("lo", 7);
-        let first = port.news();
+        let first = port.news(false);
         assert_eq!(first["Device.Ethernet.Interface.7.Name"], "lo");
         assert!(Kind::Ulong.accepts(&first["Device.Ethernet.Interface.7.Stats.BytesReceived"]));
-        assert_eq!(port.news(), BTreeMap::new(), "the counters wait");
+        assert_eq!(port.news(false), BTreeMap::new(), "the counters wait");
     }
 }

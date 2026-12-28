@@ -1,0 +1,8 @@
+{
+  "name": "network",
+  "when": "DOT1OS_MACHINE",
+  "user": 106,
+  "rights": ["network"],
+  "owns": ["Device.Ethernet.", "Device.Bridging.", "Device.IP."],
+  "reads": ["Device.Ethernet.", "Device.Bridging.", "Device.IP.", "Device.DHCPv4.Client."]
+}

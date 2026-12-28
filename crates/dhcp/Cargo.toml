@@ -1,6 +1,6 @@
 [package]
 name = "dot1os-dhcp"
-description = "The DHCP manager: a client for the WAN and a server for the LAN. They read the network, so they have no rights"
+description = "The DHCP manager: clients towards the providers and servers for the networks at home. They read the network, so they have no rights"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

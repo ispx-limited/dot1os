@@ -1,9 +1,0 @@
-{
-  "name": "wan",
-  "when": "DOT1OS_WAN",
-  "user": 106,
-  "rights": ["network"],
-  "owns": ["Device.Ethernet.Interface.1."],
-  "reads": ["Device.DHCPv4.Client."],
-  "settings": ["DOT1OS_WAN"]
-}

@@ -3,7 +3,7 @@
 //! Configuration changes only through `commit`, which applies as a whole or
 //! not at all, and is on disk before anyone hears of it.
 
-use dot1os_bus::{Def, Op, Reason, Refusal, is_instance, template, under};
+use dot1os_bus::{Def, Op, Reason, Refusal, is_instance, rows, template, under};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
@@ -105,13 +105,13 @@ impl Store {
         if new.is_empty() {
             return Changes::new();
         }
-        match self.next(&self.config, owner, new.clone()) {
+        match self.next(&self.config, owner, new.clone(), false) {
             Ok((config, _, changes)) => {
                 self.config = config;
                 self.unsaved = true;
                 // A commit that is being saved was made without them.
                 if let Some(waiting) = &self.waiting {
-                    self.waiting = self.next(waiting, owner, new).ok().map(|(config, _, _)| config);
+                    self.waiting = self.next(waiting, owner, new, false).ok().map(|(config, _, _)| config);
                 }
                 changes
             }
@@ -120,6 +120,43 @@ impl Store {
                 Changes::new()
             }
         }
+    }
+
+    /// The rows that a model of gateway starts with, all or none of them. They wait until
+    /// every table is there, because managers start in any order. `None` is not yet.
+    ///
+    /// Nothing happens on a gateway where one of the tables has ever had a row: it has a
+    /// configuration, and that is not overwritten.
+    pub fn first(&mut self, rows: &[Op]) -> Option<Changes> {
+        let known = |op: &Op| match op {
+            Op::Add { table, values } => {
+                let columns = self.columns(table);
+                let field = |name: &String| columns.iter().any(|def| def.path.ends_with(&format!("{{i}}.{name}")));
+                !columns.is_empty() && values.keys().all(field)
+            }
+            _ => true,
+        };
+        if !rows.iter().all(known) {
+            return None;
+        }
+        let used = |op: &Op| matches!(op, Op::Add { table, .. } if self.config.next.contains_key(table));
+        if rows.iter().any(used) {
+            return Some(Changes::new());
+        }
+        Some(match self.next(&self.config, "model", rows.to_vec(), false) {
+            Ok((config, _, changes)) => {
+                self.config = config;
+                self.unsaved = true;
+                if let Some(waiting) = &self.waiting {
+                    self.waiting = self.next(waiting, "model", rows.to_vec(), false).ok().map(|(config, _, _)| config);
+                }
+                changes
+            }
+            Err(refusal) => {
+                eprintln!("core: the rows to start with are refused: {refusal:?}");
+                Changes::new()
+            }
+        })
     }
 
     /// Records what a manager reports, and returns what is new in it.
@@ -148,7 +185,7 @@ impl Store {
     /// Makes a commit, but does not take it into use. The bytes must be on disk
     /// first, and `settle` says how that went. One at a time.
     pub fn prepare(&mut self, author: &str, ops: Vec<Op>) -> Result<Prepared, Refusal> {
-        let (config, touched, changes) = self.next(&self.config, author, ops)?;
+        let (config, touched, changes) = self.next(&self.config, author, ops, true)?;
         let bytes = encode(&config);
         self.waiting = Some(config);
         Ok(Prepared { touched, changes, bytes })
@@ -166,7 +203,13 @@ impl Store {
     }
 
     /// The configuration that `ops` make of `config`.
-    fn next(&self, config: &Config, author: &str, ops: Vec<Op>) -> Result<(Config, Vec<String>, Changes), Refusal> {
+    fn next(
+        &self,
+        config: &Config,
+        author: &str,
+        ops: Vec<Op>,
+        strict: bool,
+    ) -> Result<(Config, Vec<String>, Changes), Refusal> {
         if ops.len() > OPS_IN_A_COMMIT {
             return Err(Refusal {
                 op: OPS_IN_A_COMMIT,
@@ -187,7 +230,10 @@ impl Store {
             })?;
             touched.push(path);
         }
-        self.point_at_rows(&next, &ops, &changes)?;
+        // Rows that come with the gateway may point at a port that has not been found yet.
+        if strict {
+            self.point_at_rows(&next, &ops, &changes)?;
+        }
         next.last_commit += 1;
         next.commits.push_back(Commit {
             number: next.last_commit,
@@ -213,16 +259,24 @@ impl Store {
             let op = ops.iter().position(about).unwrap_or(0);
             Refusal { op, path: path.into(), reason, why: String::new() }
         };
-        let rows = |path: &str, value: &str| {
-            self.defs.get(&template(path)).map(|def| def.kind.rows(value)).unwrap_or_default()
+        let points = |path: &str, value: &str| -> Vec<String> {
+            let kind = self.defs.get(&template(path)).map(|def| &def.kind);
+            kind.map(|kind| kind.points_at(value).into_iter().map(String::from).collect()).unwrap_or_default()
         };
+        // Every row that there would be, with a value in each, so that one can be found by its name.
+        let mut there = self.status.clone();
+        there.extend(next.values.clone());
         for (path, value) in changes.iter().filter_map(|(path, value)| Some((path, value.as_ref()?))) {
-            let exists = |row: &String| {
-                let status = self.status.range(row.clone()..).next().is_some_and(|(path, _)| under(path, row));
-                next.rows.contains(row) || status
-            };
-            if !rows(path, value).iter().all(exists) {
+            if points(path, value).iter().any(|to| rows::follow(&there, to).is_none()) {
                 return Err(refusal(path, Reason::NoSuchRow));
+            }
+        }
+        // A name has to be the only one, or it names nothing.
+        for (path, name) in changes.iter().filter_map(|(path, value)| Some((path, value.as_ref()?))) {
+            let Some(row) = path.strip_suffix("Alias").filter(|_| !name.is_empty()) else { continue };
+            let others = rows::rows(&next.values, &table_of(row)).into_iter().filter(|other| other != row);
+            if others.into_iter().any(|other| next.values.get(&format!("{other}Alias")) == Some(name)) {
+                return Err(refusal(path, Reason::Taken));
             }
         }
         let gone = ops
@@ -230,9 +284,16 @@ impl Store {
             .filter_map(|op| if let Op::Delete { path } = op { Some(path) } else { None })
             .collect::<Vec<_>>();
         if !gone.is_empty() {
+            // What pointed at one of them before, and still wants to.
+            let mut before = self.status.clone();
+            before.extend(self.config.values.clone());
             for (path, value) in &next.values {
-                if let Some(row) = rows(path, value).iter().find(|row| gone.iter().any(|gone| under(row, gone))) {
-                    return Err(refusal(row, Reason::InUse));
+                let to = points(path, value)
+                    .iter()
+                    .filter_map(|to| rows::follow(&before, to))
+                    .find(|row| gone.iter().any(|gone| under(row, gone)));
+                if let Some(row) = to {
+                    return Err(refusal(&row, Reason::InUse));
                 }
             }
         }
@@ -247,6 +308,13 @@ impl Store {
             }
             Op::Add { table, values } => {
                 let no = |reason| (table.clone(), reason);
+                // A table inside a row that is called by its name. The row may be one that this
+                // commit makes, whose number nobody knows yet.
+                let table = &match table.contains('[').then(|| rows::expand(&config.values, table)).as_deref() {
+                    None => table.clone(),
+                    Some([one]) => one.clone(),
+                    Some(_) => return Err(no(Reason::UnknownPath)),
+                };
                 let columns = self.columns(table);
                 if columns.is_empty() {
                     return Err(no(Reason::UnknownPath));
@@ -569,8 +637,22 @@ mod tests {
             wrong(0, "Device.Lamp.1.On", Reason::NoSuchRow)
         );
         assert_eq!(try_to(&mut store, vec![delete("Device.Lamp.1."), delete("Device.Shelf.1.")]), Ok(()));
+        // Rows that call each other by name, all new.
+        store.own(vec![
+            Def::config("Device.Shelf.{i}.Alias", Kind::Text { max: 9 }, ""),
+            Def::config("Device.Shelf.{i}.Book.{i}.Name", Kind::Text { max: 9 }, ""),
+        ]);
+        let shelf = || add("Device.Shelf.", &[("Alias", "top")]);
+        let book = |of: &str| add(&format!("Device.Shelf.[Alias==\"{of}\"].Book."), &[("Name", "one")]);
+        let lamp = || add("Device.Lamp.", &[("On", "Device.Shelf.[Alias==\"top\"]")]);
+        assert_eq!(try_to(&mut store, vec![lamp(), shelf(), book("top")]), Ok(()));
+        assert_eq!(store.values(&["Device.Shelf.3.Book.1.Name".into()]).len(), 1);
+        assert_eq!(try_to(&mut store, vec![book("low")]).unwrap_err().2, Reason::UnknownPath);
+        assert_eq!(try_to(&mut store, vec![shelf()]).unwrap_err().2, Reason::Taken);
+        assert_eq!(try_to(&mut store, vec![delete("Device.Shelf.3.")]).unwrap_err().2, Reason::InUse);
+        assert_eq!(try_to(&mut store, vec![delete("Device.Lamp.2."), delete("Device.Shelf.3.")]), Ok(()));
         let left = store.values(&["Device.".into()]).into_keys().collect::<Vec<_>>();
-        assert_eq!(left, ["Device.Shelf.2.Name"]);
+        assert_eq!(left, ["Device.Shelf.2.Alias", "Device.Shelf.2.Name"]);
     }
 
     #[test]
