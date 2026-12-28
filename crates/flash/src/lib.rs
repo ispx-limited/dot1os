@@ -1,0 +1,71 @@
+//! Raw flash, as the kernel shows it. A part of it is read freely, written one
+//! page at a time, and written again only after it was erased.
+
+use std::fs::{self, File, OpenOptions};
+use std::io;
+use std::os::unix::fs::FileExt;
+use std::path::Path;
+
+pub struct Part {
+    device: File,
+    pub size: u32,
+    /// The smallest piece that can be written.
+    pub page: u32,
+}
+
+impl Part {
+    /// Opens the part with this name. It is an error if there are two.
+    pub fn open(name: &str) -> io::Result<Part> {
+        let mut found = None;
+        for entry in fs::read_dir("/sys/class/mtd")? {
+            let folder = entry?.path();
+            let device = folder.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_string();
+            // Each has a second device that can only be read, such as `mtd0ro`.
+            if device.ends_with("ro") || read(&folder, "name")? != name {
+                continue;
+            }
+            if found.replace((folder, device)).is_some() {
+                return Err(io::Error::other(format!("two parts of the flash are called {name}")));
+            }
+        }
+        let (folder, device) =
+            found.ok_or_else(|| io::Error::other(format!("no part of the flash is called {name}")))?;
+        let number = |file| read(&folder, file)?.parse().map_err(|_| io::Error::from(io::ErrorKind::InvalidData));
+        Ok(Part {
+            device: OpenOptions::new().read(true).write(true).open(Path::new("/dev").join(device))?,
+            size: number("size")?,
+            page: number("writesize")?,
+        })
+    }
+
+    pub fn read(&self, at: u32, into: &mut [u8]) -> io::Result<()> {
+        self.device.read_exact_at(into, at.into())
+    }
+
+    pub fn write(&self, at: u32, bytes: &[u8]) -> io::Result<()> {
+        self.device.write_all_at(bytes, at.into())
+    }
+
+    /// Erases the whole part.
+    #[allow(unsafe_code)]
+    pub fn erase(&self) -> io::Result<()> {
+        use rustix::ioctl::{Setter, ioctl, opcode};
+        /// `struct erase_info_user` of `mtd/mtd-abi.h`.
+        #[repr(C)]
+        struct EraseInfo {
+            start: u32,
+            length: u32,
+        }
+        const MEMERASE: rustix::ioctl::Opcode = opcode::write::<EraseInfo>(b'M', 2);
+        let info = EraseInfo { start: 0, length: self.size };
+        // SAFETY: MEMERASE reads one `erase_info_user` and writes nothing back, and
+        // `EraseInfo` has its layout. The kernel checks the range against the device
+        // that is open, so it cannot reach another part.
+        unsafe { ioctl(&self.device, Setter::<MEMERASE, EraseInfo>::new(info))? };
+        Ok(())
+    }
+}
+
+fn read(folder: &Path, file: &str) -> io::Result<String> {
+    Ok(fs::read_to_string(folder.join(file))?.trim().to_string())
+}

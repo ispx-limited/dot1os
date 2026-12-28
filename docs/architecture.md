@@ -65,6 +65,7 @@ change is listed in one place, `crates/dot1os/src/main.rs`.
 | `device` | The device manager: identity, uptime, memory |
 | `dhcp` | The DHCP manager, so far the client. It reads the network, so it has no rights |
 | `dot1os` | The executable, its settings, and the tests of the whole |
+| `flash` | Reads, writes and erases raw flash. The one crate with unsafe code, for the call that erases |
 | `init` | The first program: mounts, the watchdog, and the proof of a good start |
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
@@ -98,8 +99,11 @@ that the unit tests use.
 3. The WAN manager brings the port up. The DHCP manager, which has no rights, asks for an address and puts it
    on the bus. The WAN manager uses it.
 4. The management process for USP calls the controller, and asks for an answer.
-5. When SSH answers and the controller has too, the start is marked as good. If that takes longer than
-   allowed, the router restarts.
+5. When SSH answers and the controller has too, the start is good. dot1os sets the bootloader's count of starts
+   back to zero. If the proof takes longer than allowed, the router restarts with the count one higher.
+
+A router with two systems then looks after itself: after too many starts that were not good, its bootloader
+uses the other one.
 
 ## Hardware interface
 
