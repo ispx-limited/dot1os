@@ -53,6 +53,7 @@ pub fn choices(band: &Band, every: impl Fn(u32) -> bool) -> Vec<u32> {
 
 /// The best of these channels at this width. The first of them if several are as good.
 pub fn choose(band: &Band, choices: &[u32], width: u32, heard: &Heard) -> Option<u32> {
+    let heard = &Heard { neighbours: radios(&heard.neighbours), busy: heard.busy.clone() };
     let possible = choices.iter().filter_map(|channel| {
         let covers = block(band, *channel, width, true)?;
         // A wide channel is as bad as all of it. Its own 20 MHz count twice, because every
@@ -61,6 +62,21 @@ pub fn choose(band: &Band, choices: &[u32], width: u32, heard: &Heard) -> Option
         Some((all + trouble(*channel, heard), *channel))
     });
     possible.min_by_key(|(trouble, _)| *trouble).map(|(_, channel)| channel)
+}
+
+/// One of each radio, the loudest. One that has several names sends as if it were several, and
+/// takes the air of one. Their addresses differ in the first or the last byte.
+fn radios(all: &[Neighbour]) -> Vec<Neighbour> {
+    let mut radios = Vec::<Neighbour>::new();
+    for one in all {
+        let same = |other: &&mut Neighbour| other.channel == one.channel && other.mac.0[1..5] == one.mac.0[1..5];
+        match radios.iter_mut().find(same) {
+            Some(known) if known.signal < one.signal => *known = one.clone(),
+            Some(_) => {}
+            None => radios.push(one.clone()),
+        }
+    }
+    radios
 }
 
 /// How much is in the way on 20 MHz around this channel.
@@ -87,12 +103,15 @@ mod tests {
     }
 
     fn heard(all: &[(u32, u32, i32)]) -> Heard {
-        let one = |(first, last, signal): &(u32, u32, i32)| Neighbour {
+        let one = |(index, (first, last, signal)): (usize, &(u32, u32, i32))| Neighbour {
+            // Each is a radio of its own.
+            mac: Mac([2, index as u8, 0, 0, 0, 1]),
+            channel: *first,
             covers: (*first, *last),
             signal: *signal,
             ..Neighbour::default()
         };
-        Heard { neighbours: all.iter().map(one).collect(), ..Heard::default() }
+        Heard { neighbours: all.iter().enumerate().map(one).collect(), ..Heard::default() }
     }
 
     #[test]
@@ -115,6 +134,23 @@ mod tests {
         ] {
             assert_eq!(choose(&two, &apart, 20, &heard(neighbours)), Some(best), "{neighbours:?}");
         }
+    }
+
+    /// As it was heard around a real home: five names of one access point on 6, and two others.
+    #[test]
+    fn one_radio_with_many_names_counts_once() {
+        let two = band(1..=13, true);
+        let mut heard = heard(&[(1, 1, -40), (6, 6, -50), (11, 11, -40)]);
+        for first in [0x8a, 0x92, 0x8e, 0x96] {
+            let mut name = heard.neighbours[1].clone();
+            (name.mac.0[0], name.mac.0[5], name.signal) = (first, first, -51);
+            heard.neighbours.push(name);
+        }
+        assert_eq!(choose(&two, &[1, 6, 11], 20, &heard), Some(6));
+        assert_eq!(radios(&heard.neighbours).iter().map(|one| one.signal).collect::<Vec<_>>(), [-40, -50, -40]);
+        // Another radio on the same channel is one more.
+        heard.neighbours.push(Neighbour { mac: Mac([2, 9, 9, 9, 9, 9]), ..heard.neighbours[1].clone() });
+        assert_eq!(choose(&two, &[1, 6, 11], 20, &heard), Some(1));
     }
 
     #[test]
