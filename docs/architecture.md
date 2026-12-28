@@ -4,22 +4,30 @@ How the parts fit together. Each choice has a [decision record](decisions/README
 with the reasons and what was turned down.
 
 ```
-  USP   local API   apps
-   |        |        |
- ==+========+========+=======================  bus
-   |            |        |       |          |
- core:         WAN      LAN   firewall    Wi-Fi ...
- commits,       |        |       |          |
- TR-181         |        |       |          |
-      +---------+--------+-------+----------+
-      |            hardware interface       |
-      +------------+------------+-----------+
-      | simulated  |   Linux    |  chipset  |
-      +------------+------------+-----------+
++------------------------------------------------------------------------------+
+| core: starts the managers, carries the bus, keeps the state and the commits  |
++--+---------+--------+--------+----------+-------------+-----------+-------+--+
+   |         |        |        |          |             |           |       |
+  usp     device     wan     dhcp     firewall     dhcp-server     lan     ssh
+   |         |        |        |          |             |           |       |
++--+---------+--------+--------+----------+-------------+-----------+-------+--+
+|          Linux: ports, addresses, routes, the firewall's rules, NAT          |
++------------+--------------------------------------------------------------+--+
+             |                                                              |
+  provider and controller                                                 home
 ```
 
-This is the whole shape. USP, WAN, LAN, the firewall, DHCP and device information are there today. The local API, apps,
-Wi-Fi, and the hardware interface as a layer of its own are not.
+This is what runs on a router today. Each name in the middle row is a process.
+
+- **The core is the bus.** Every manager has one connection, to the core, and none to another manager.
+- **`usp` is a manager like the rest.** It is the only one that may commit. It calls the controller through an MQTT
+  broker, by way of Linux like any other program.
+- **Managers tell Linux what to do, and Linux does it.** `wan`, `lan` and `firewall` set ports, addresses, routes and
+  rules. The traffic of the home passes through the kernel and through none of our processes.
+- **`init` is not in the picture.** It is the first program. It starts the core, and watches whether the start is good
+  with the help of a small manager called `proof`.
+
+Decided and not there yet: Wi-Fi, a local API, apps, and [a layer](#hardware-interface) between the managers and Linux.
 
 ## Configuration and commits
 

@@ -138,20 +138,22 @@ Manager {
 ## How it fits together
 
 ```
-  USP   local API   apps
-   |        |        |
- ==+========+========+============  bus
-   |         |        |        |
- core:      WAN      LAN    firewall ...
- commits,    |        |        |
- TR-181      |        |        |
-      +------+--------+--------+--+
-      |           Linux           |
-      +---------------------------+
++--------------------------------------------------------+
+|        core: carries the bus, keeps the commits        |
++--+----------+---------+--------+----------+---------+--+
+   |          |         |        |          |         |
+  usp      device      wan     dhcp     firewall     lan
+   |          |         |        |          |         |
++--+----------+---------+--------+----------+---------+--+
+|          Linux: ports, routes, firewall, NAT           |
++------------+----------------------------------------+--+
+             |                                        |
+  provider and controller                           home
 ```
 
-Managers publish what they know and listen for what they need. None of them waits for another, so they
-all start at once and in any order. USP is there today, and the local API and apps are not.
+In the middle are the managers, one process for each job. They never talk to each other. Each one tells the core what it
+knows and hears from the core what it needs, so they all start at once and in any order. `usp` is the one that a
+controller speaks to. The home's traffic goes through Linux alone, and none of our processes is in its way.
 [Architecture](docs/architecture.md)
 
 ## Where it is going

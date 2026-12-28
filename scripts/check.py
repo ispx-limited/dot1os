@@ -114,6 +114,17 @@ def readme_is_for_everyone():
             errors.append(f"README.md:{number}: names a router or a chip, which belongs in docs/routers.md")
 
 
+def pictures():
+    """The managers in the two pictures are the ones that the code starts."""
+    code = (ROOT / "crates" / "dot1os" / "src" / "main.rs").read_text()
+    managers = set(re.findall(r'^ +name: "([\w-]+)"', code, re.M))
+    for page, left_out in [("README.md", {"dhcp-server", "ssh", "proof"}), ("docs/architecture.md", {"proof"})]:
+        rows = re.findall(r"^  ((?:[\w-]+ +)+[\w-]+)$", (ROOT / page).read_text(), re.M)
+        drawn = next((set(row.split()) for row in rows if "usp" in row.split()), set())
+        if drawn != managers - left_out:
+            errors.append(f"{page}: the picture and the managers differ: {', '.join(sorted(drawn ^ (managers - left_out)))}")
+
+
 def numbers():
     """What the README says about speed and size is what the goals page measured."""
     readme, goals = (ROOT / "README.md").read_text(), (ROOT / "docs" / "goals.md").read_text()
@@ -147,6 +158,7 @@ dependencies()
 links()
 examples()
 numbers()
+pictures()
 readme_is_for_everyone()
 documents_move_with_code()
 print("\n".join(errors) or "ok: decisions, crates, dependencies, links and documents")
