@@ -275,6 +275,12 @@ impl Store {
         changes
     }
 
+    /// Whether there is anything in this row.
+    pub fn has_row(&self, row: &str) -> bool {
+        let status = self.status.range(row.to_string()..).next().is_some_and(|(path, _)| path.starts_with(row));
+        status || self.config.rows.contains(row)
+    }
+
     /// Whether this is an event of the data model, with fields that it has.
     pub fn happens(&self, path: &str, values: &BTreeMap<String, String>) -> bool {
         self.defs.get(&template(path)).is_some_and(|def| match &def.kind {

@@ -2,7 +2,7 @@
 
 A manager is a program that has a part of the gateway. Ours and yours are the same kind of thing
 ([0024](decisions/0024-whoever-writes-a-manager-describes-it-the-same-way.md)). Any language will do, and there is no
-library to link with. [An example in 60 lines of Python](../crates/dot1os/tests/maker/lights.py) is part of the tests.
+library to link with. [An example in 80 lines of Python](../crates/dot1os/tests/maker/lights.py) is part of the tests.
 
 > The messages may still change before 1.0. There is no version in them yet.
 
@@ -75,10 +75,31 @@ change its settings but not add or delete it.
 | Message | Meaning |
 |---|---|
 | `{"Changed": {"values": {"path": "value"}}}` | Values that you watch. `null` means that it is gone |
+| `{"Rows": {"new": ["Device.X.4."], "gone": []}}` | Rows that came or went under what you watch. The values of a new one were in the `Changed` before |
 | `{"Event": {"path": "Device.X.Rang!", "values": {...}}}` | Something happened under what you watch |
 | `{"Check": {"id": 7, "values": {...}}}` | A change that somebody wants, before it is accepted. Answer within two seconds |
 | `{"Place": {"place": "left", "row": "Device.X.2."}}` | The row of a part that you found |
 | `{"Known": {"defs": [...]}}` | Parameters that exist under what you watch |
+
+## Who hears of it
+
+Your table and your events work as ours do. Nothing in dot1os has to know what they are.
+
+```mermaid
+flowchart LR
+    yours[your manager] -->|Publish, Withdraw, Event| core
+    core -->|to whoever watches| other[another manager]
+    core --> usp -->|to whoever subscribed| controller([controller])
+```
+
+- **In the gateway**, a manager names what it wants with `Watch`, as far as the `reads` in its file go.
+- **A controller** adds a row to `Device.LocalAgent.Subscription.`: `ObjectCreation` or `ObjectDeletion` for the rows of a table,
+  `ValueChange` for values, and `Event` for events.
+- **A row is new** when the first value in it is published, and gone when the last one is withdrawn. A new row is told with its
+  `Alias`, or else with its `MACAddress` or `Name`.
+- **A secret** is told to nobody but its owner.
+
+[The example](../crates/dot1os/tests/maker/lights.py) has a table and an event, and a test in which a controller subscribes to them.
 
 ## What you can count on
 

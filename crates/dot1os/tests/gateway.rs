@@ -155,6 +155,35 @@ fn a_maker_brings_its_own_manager() {
     controller.set("FriendlyName", "Lounge");
     assert_eq!(controller.read(NAME), "Lounge", "ours go on as before");
 
+    // A controller subscribes to a table and an event that only the maker knows of.
+    for (id, kind, about) in [
+        ("came", "ObjectCreation", "Device.X_02D105_Lamps.Lamp."),
+        ("went", "ObjectDeletion", "Device.X_02D105_Lamps.Lamp.*."),
+        ("broke", "Event", "Device.X_02D105_Lamps.Broke!"),
+        ("other", "ObjectCreation", "Device.LocalAgent.Controller."),
+    ] {
+        let row = [("ID", id), ("NotifType", kind), ("ReferenceList", about), ("Enable", "true")];
+        let row = row.map(|(name, value)| (name, value.to_string())).to_vec();
+        let answer = controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+        assert!(dig(&answer, &[3]).is_empty(), "{id}: {}", String::from_utf8_lossy(&answer));
+    }
+    // The subscription, and what it is about: field 3 is an event, 5 a new row and 6 one that is gone.
+    let mut told = |colour: &str, count: usize| {
+        controller.set("X_02D105_Colour", colour);
+        let mut told = Vec::new();
+        for _ in 0..count {
+            let message = controller.message();
+            let id = text(&message, &[1, 8, 1]);
+            let row = [5, 6].map(|field| text(&message, &[1, 8, field, 1])).concat();
+            told.push((id, row, String::from_utf8_lossy(&message).contains("disco")));
+        }
+        told
+    };
+    let lamp = "Device.X_02D105_Lamps.Lamp.4.".to_string();
+    assert_eq!(told("party", 1), [("came".into(), lamp.clone(), true)]);
+    assert_eq!(told("night", 2), [("broke".into(), String::new(), true), ("went".into(), lamp, false)]);
+    controller.set("X_02D105_Colour", "green");
+
     // It is held to the same as ours: killed, it comes back, and its setting was saved.
     kill(&gateway, "lights");
     drop(gateway);

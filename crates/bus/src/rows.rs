@@ -16,6 +16,12 @@ pub fn rows(values: &BTreeMap<String, String>, table: &str) -> Vec<String> {
     rows.into_iter().map(|(_, number)| format!("{table}{number}.")).collect()
 }
 
+/// Every row that a real path is in, the outermost first.
+pub fn above(path: &str) -> impl Iterator<Item = &str> {
+    let ends = path.match_indices('.').map(|(dot, _)| dot);
+    ends.filter(|dot| is_instance(path[..*dot].rsplit('.').next().unwrap_or_default())).map(|dot| &path[..=dot])
+}
+
 /// The real paths meant by one that may hold `*` or `[Name=="value"]`.
 pub fn expand(values: &BTreeMap<String, String>, path: &str) -> Vec<String> {
     let mut found = vec![String::new()];

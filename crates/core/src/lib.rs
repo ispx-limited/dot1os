@@ -8,7 +8,7 @@
 mod log;
 mod store;
 
-use dot1os_bus::{Def, Hear, Op, Reason, Refusal, Say, receive, send, template, under};
+use dot1os_bus::{Def, Hear, Op, Reason, Refusal, Say, receive, rows, send, template, under};
 use dot1os_flash::Part;
 use log::Log;
 use rustix::thread::{
@@ -230,6 +230,8 @@ struct Core {
     first: bool,
     saving: Option<Saving>,
     disk: Sender<Vec<u8>>,
+    /// The rows that everybody knows of.
+    rows: BTreeSet<String>,
 }
 
 /// Runs until the process is stopped. `program` is started once for each
@@ -268,6 +270,7 @@ pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>, first: Vec<Fir
         first: has_model,
         saving: None,
         disk,
+        rows: BTreeSet::new(),
     };
     for index in 0..count {
         core.start(index);
@@ -466,6 +469,8 @@ impl Core {
                 // A field that another one adds here is not the owner's of the table.
                 defs.retain(|def| manager.may_own(def) && !others().any(|(_, other)| other.adds(&def.path)));
                 let mut changes = self.store.own(defs.clone());
+                // These have been there all along, and only now does somebody answer for them.
+                self.rows.extend(changes.keys().flat_map(|path| rows::above(path)).map(String::from));
                 changes.extend(self.store.first_rows(&name, first_rows));
                 for watcher in self.running.keys().copied().collect::<Vec<_>>() {
                     let watches = &self.running[&watcher].watches;
@@ -553,7 +558,38 @@ impl Core {
         }
     }
 
+    /// Tells whoever watches, first the values and then which rows are new or gone.
     fn spread(&mut self, changes: &Changes) {
+        self.spread_values(changes);
+        let (mut new, mut gone) = (Vec::new(), Vec::new());
+        for (path, value) in changes {
+            for row in rows::above(path) {
+                let there = value.is_some() || self.store.has_row(row);
+                if there && !self.rows.contains(row) {
+                    self.rows.insert(row.into());
+                    new.push(row.to_string());
+                } else if !there && self.rows.remove(row) {
+                    gone.push(row.to_string());
+                }
+            }
+        }
+        if new.is_empty() && gone.is_empty() {
+            return;
+        }
+        for index in self.running.keys().copied().collect::<Vec<_>>() {
+            let watches = &self.running[&index].watches;
+            let seen = |rows: &[String]| {
+                let seen = |row: &&String| watches.iter().any(|prefix| under(row, prefix));
+                rows.iter().filter(seen).cloned().collect::<Vec<_>>()
+            };
+            let (new, gone) = (seen(&new), seen(&gone));
+            if !new.is_empty() || !gone.is_empty() {
+                self.tell(index, Hear::Rows { new, gone });
+            }
+        }
+    }
+
+    fn spread_values(&mut self, changes: &Changes) {
         for index in self.running.keys().copied().collect::<Vec<_>>() {
             let (watches, manager) = (&self.running[&index].watches, &self.managers[index]);
             let seen = |path: &String, value: &String| self.store.seen(path, value, manager.may_publish(path));
@@ -664,6 +700,7 @@ mod tests {
             first: false,
             saving: None,
             disk,
+            rows: BTreeSet::new(),
         };
         let heard = [0, 1].map(|index| {
             let (queue, heard) = sync_channel(QUEUE);
@@ -837,6 +874,54 @@ mod tests {
         assert_eq!(values(&two), ["Device.Channel=Some(\"44\")"]);
         core.handle(Event::Said(1, publish("1")));
         assert!(values(&two).is_empty(), "only its owner can say");
+    }
+
+    /// A port comes and goes, and people are added and deleted. `two` watches.
+    #[test]
+    fn whoever_watches_hears_of_rows_that_come_and_go() {
+        let (mut core, [_one, two], _written) = core("rows");
+        core.managers[0].owns = paths(&["Device.Person.", "Device.Port."]);
+        let defs = vec![
+            Def::config("Device.Person.{i}.Name", Kind::Text { max: 9 }, ""),
+            Def::status("Device.Port.{i}.Up", Kind::Uint),
+            Def::status("Device.Port.{i}.Peer.{i}.Name", Kind::Text { max: 9 }),
+        ];
+        let rows = |heard: &Receiver<Hear>| {
+            let rows = heard
+                .try_iter()
+                .filter_map(|hear| if let Hear::Rows { new, gone } = hear { Some((new, gone)) } else { None });
+            rows.collect::<Vec<_>>()
+        };
+        let person = |name: &str| Op::Add {
+            table: "Device.Person.".into(),
+            number: None,
+            values: [("Name".to_string(), name.to_string())].into(),
+        };
+        let own = || Event::Said(0, Say::Own { defs: defs.clone(), first_rows: vec![person("old")] });
+        core.handle(own());
+        rows(&two);
+        core.handle(own());
+        assert_eq!(rows(&two), [], "its owner came back, and nothing is new");
+
+        let publish = |path: &str| Event::Said(0, Say::Publish { values: [(path.to_string(), "1".into())].into() });
+        core.handle(publish("Device.Port.3.Up"));
+        assert_eq!(rows(&two), [(paths(&["Device.Port.3."]), vec![])]);
+        core.handle(publish("Device.Port.3.Up"));
+        core.handle(publish("Device.Port.3.Peer.7.Name"));
+        assert_eq!(rows(&two), [(paths(&["Device.Port.3.Peer.7."]), vec![])]);
+        core.handle(Event::Said(0, Say::Withdraw { prefixes: paths(&["Device.Port.3.Up"]) }));
+        assert_eq!(rows(&two), [], "there is still something in it");
+        core.handle(Event::Said(0, Say::Withdraw { prefixes: paths(&["Device.Port.3."]) }));
+        assert_eq!(rows(&two), [(vec![], paths(&["Device.Port.3.", "Device.Port.3.Peer.7."]))]);
+
+        core.handle(Event::Saved(true));
+        core.handle(Event::Said(
+            0,
+            Say::Commit { id: 1, ops: vec![person("me"), Op::Delete { path: "Device.Person.1.".into() }] },
+        ));
+        assert_eq!(rows(&two), [], "nothing before it is saved");
+        core.handle(Event::Saved(true));
+        assert_eq!(rows(&two), [(paths(&["Device.Person.2."]), paths(&["Device.Person.1."]))]);
     }
 
     #[test]

@@ -10,7 +10,7 @@
 
 pub mod rows;
 
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -244,6 +244,9 @@ pub enum Hear {
     /// Values under a watched prefix. `None` means it is gone. The first one
     /// after a `Watch` holds everything there is.
     Changed { values: BTreeMap<String, Option<String>> },
+    /// Rows under a watched prefix that are new, whose values were in the `Changed` before
+    /// this, and rows that are gone. Not those that were there when somebody began to watch.
+    Rows { new: Vec<String>, gone: Vec<String> },
     /// Something happened under a watched prefix.
     Event { path: String, values: BTreeMap<String, String> },
     /// The row of a part of the hardware that this manager found.
@@ -256,8 +259,35 @@ pub enum Hear {
     Committed { id: u64, result: Result<Vec<String>, Refusal> },
 }
 
-pub fn send<T: Serialize>(to: &mut impl Write, message: &T) -> io::Result<()> {
-    let body = serde_json::to_vec(message)?;
+/// What is sent over the bus. These are not generic, so the code for each is in the program
+/// once, and not once for every manager.
+pub trait Message: Sized {
+    fn write(&self) -> io::Result<Vec<u8>>;
+    fn read(body: &[u8]) -> io::Result<Self>;
+}
+
+impl Message for Say {
+    fn write(&self) -> io::Result<Vec<u8>> {
+        Ok(serde_json::to_vec(self)?)
+    }
+
+    fn read(body: &[u8]) -> io::Result<Say> {
+        Ok(serde_json::from_slice(body)?)
+    }
+}
+
+impl Message for Hear {
+    fn write(&self) -> io::Result<Vec<u8>> {
+        Ok(serde_json::to_vec(self)?)
+    }
+
+    fn read(body: &[u8]) -> io::Result<Hear> {
+        Ok(serde_json::from_slice(body)?)
+    }
+}
+
+pub fn send<T: Message>(to: &mut impl Write, message: &T) -> io::Result<()> {
+    let body = message.write()?;
     if body.len() > MAX_MESSAGE {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "message too large"));
     }
@@ -267,7 +297,7 @@ pub fn send<T: Serialize>(to: &mut impl Write, message: &T) -> io::Result<()> {
     to.write_all(&frame)
 }
 
-pub fn receive<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<T> {
+pub fn receive<T: Message>(from: &mut impl Read) -> io::Result<T> {
     let mut length = [0; 4];
     from.read_exact(&mut length)?;
     let length = u32::from_be_bytes(length) as usize;
@@ -276,7 +306,7 @@ pub fn receive<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<T> {
     }
     let mut body = vec![0; length];
     from.read_exact(&mut body)?;
-    Ok(serde_json::from_slice(&body)?)
+    T::read(&body)
 }
 
 /// The connection the core gave this process.
