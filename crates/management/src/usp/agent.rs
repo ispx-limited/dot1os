@@ -119,6 +119,20 @@ impl Agent {
                     }
                 }
             }
+            Hear::Event { path, values } => {
+                let (object, name) = path.split_at(path.rfind('.').map_or(0, |dot| dot + 1));
+                let wanted = if self.linked { self.model.subscribers("Event", &path) } else { Vec::new() };
+                for id in wanted {
+                    out.records.push(self.notify(&id, |w| {
+                        w.msg(3, |w| {
+                            w.str(1, object).str(2, name);
+                            for (name, value) in &values {
+                                w.entry(3, name, value);
+                            }
+                        });
+                    }));
+                }
+            }
             // It does not ask for these.
             Hear::Check { .. } | Hear::Place { .. } => {}
             Hear::Committed { id, result } => {
@@ -298,7 +312,21 @@ impl Agent {
                                     }
                                 });
                             }
-                            for (name, def) in defs.iter().filter(|_| params) {
+                            for (name, def) in &defs {
+                                if let Kind::Event(fields) = &def.kind {
+                                    if events {
+                                        w.msg(5, |w| {
+                                            w.str(1, name);
+                                            for field in fields {
+                                                w.str(2, field);
+                                            }
+                                        });
+                                    }
+                                    continue;
+                                }
+                                if !params {
+                                    continue;
+                                }
                                 let kind = match &def.kind {
                                     Kind::Bool => 2,
                                     Kind::DateTime => 3,

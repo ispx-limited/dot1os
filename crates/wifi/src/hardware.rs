@@ -68,6 +68,17 @@ pub struct Station {
     pub up: Option<u32>,
 }
 
+/// Somebody who tried to join a network and could not.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Refused {
+    /// The port of the network.
+    pub network: String,
+    pub mac: String,
+    /// The numbers that the standard for Wi-Fi has for why. One of them can be 0.
+    pub status: u32,
+    pub reason: u32,
+}
+
 /// Radios are called by their place in all of these. When something changes by itself, a
 /// back end wakes the manager, which then asks again.
 pub trait Hardware {
@@ -85,6 +96,9 @@ pub trait Hardware {
     fn states(&mut self) -> BTreeMap<String, State>;
 
     fn stations(&mut self, network: &str) -> Vec<Station>;
+
+    /// Who could not join since the last time.
+    fn refused(&mut self) -> Vec<Refused>;
 }
 
 /// A gateway without radios.
@@ -106,6 +120,10 @@ impl Hardware for Nothing {
     }
 
     fn stations(&mut self, _: &str) -> Vec<Station> {
+        Vec::new()
+    }
+
+    fn refused(&mut self) -> Vec<Refused> {
         Vec::new()
     }
 }

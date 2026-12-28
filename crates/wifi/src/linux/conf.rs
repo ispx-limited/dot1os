@@ -113,6 +113,8 @@ pub fn network(network: &Network, air: &OnAir, first: bool, found: &Found) -> St
     let mut out = String::new();
     let mut set = |name: &str, value: &str| writeln!(out, "{name}={value}").expect("text has room");
     set(if first { "interface" } else { "bss" }, &network.device);
+    // Only at this level does it say why somebody could not join.
+    set("logger_stdout_level", "1");
     set("bssid", &network.mac.map(|byte| format!("{byte:02x}")).join(":"));
     // As numbers, so that no letter in it can mean something.
     set("ssid2", &network.name.bytes().map(|byte| format!("{byte:02x}")).collect::<String>());

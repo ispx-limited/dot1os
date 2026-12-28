@@ -275,6 +275,14 @@ impl Store {
         changes
     }
 
+    /// Whether this is an event of the data model, with fields that it has.
+    pub fn happens(&self, path: &str, values: &BTreeMap<String, String>) -> bool {
+        self.defs.get(&template(path)).is_some_and(|def| match &def.kind {
+            Kind::Event(fields) => values.keys().all(|name| fields.contains(name)),
+            _ => false,
+        })
+    }
+
     /// What one manager is told of a value: its owner what was asked for, and others what is
     /// in use, and nothing of a secret.
     pub fn seen(&self, path: &str, value: &str, owner: bool) -> String {

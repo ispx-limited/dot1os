@@ -52,6 +52,8 @@ pub enum Kind {
     /// A row of one of these tables, such as `Device.IP.Interface.2`, or nothing. The core
     /// takes only one that exists, and keeps it from being deleted.
     Row(Vec<String>),
+    /// Not a value but something that happens, whose path ends with `!`. It has these fields.
+    Event(Vec<String>),
     /// Up to `most` of the same, with commas between them.
     List {
         of: Box<Kind>,
@@ -81,6 +83,7 @@ impl Kind {
             Kind::Place => value.chars().count() <= 64,
             Kind::Choice(words) => words.iter().any(|word| word == value),
             // Nothing is how a gateway says that there is no address.
+            Kind::Event(_) => false,
             Kind::Ipv4 => value.is_empty() || value.parse::<Ipv4Addr>().is_ok(),
             Kind::Ipv6 => value.is_empty() || value.parse::<Ipv6Addr>().is_ok(),
             Kind::Mac => {
@@ -209,6 +212,11 @@ pub enum Say {
         table: String,
         place: String,
     },
+    /// Something happened, such as `Device.X.Rang!`. Nobody keeps it.
+    Event {
+        path: String,
+        values: BTreeMap<String, String>,
+    },
     /// Status that is no longer there, such as the row of a client that left. Everything
     /// under these goes.
     Withdraw {
@@ -236,6 +244,8 @@ pub enum Hear {
     /// Values under a watched prefix. `None` means it is gone. The first one
     /// after a `Watch` holds everything there is.
     Changed { values: BTreeMap<String, Option<String>> },
+    /// Something happened under a watched prefix.
+    Event { path: String, values: BTreeMap<String, String> },
     /// The row of a part of the hardware that this manager found.
     Place { place: String, row: String },
     /// What a commit would change of what this manager owns, before it is accepted. For a

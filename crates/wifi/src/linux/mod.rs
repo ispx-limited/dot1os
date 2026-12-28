@@ -2,11 +2,13 @@
 //! them. What is special about one band is in here, and nowhere else.
 
 mod conf;
+mod joins;
 mod kernel;
 mod server;
 
-use crate::hardware::{Hardware, Radio, State, Station};
+use crate::hardware::{Hardware, Radio, Refused, State, Station};
 use crate::plan::OnAir;
+use joins::Joins;
 use kernel::{Found, Kernel};
 use server::Server;
 use std::collections::{BTreeMap, BTreeSet};
@@ -32,6 +34,7 @@ pub struct Linux {
     kernel: Kernel,
     found: Vec<Found>,
     servers: BTreeMap<String, Server>,
+    joins: Joins,
     lives: u64,
     /// Why a radio could not be started.
     broken: BTreeMap<String, String>,
@@ -45,13 +48,26 @@ impl Linux {
     pub fn open(wake: Arc<dyn Fn() + Send + Sync>) -> io::Result<Linux> {
         let (sender, inbox) = channel();
         let (kernel, found, servers) = (Kernel::open()?, Vec::new(), BTreeMap::new());
-        Ok(Linux { kernel, found, servers, lives: 0, broken: BTreeMap::new(), sender, inbox, wake })
+        Ok(Linux {
+            kernel,
+            found,
+            servers,
+            joins: Joins::default(),
+            lives: 0,
+            broken: BTreeMap::new(),
+            sender,
+            inbox,
+            wake,
+        })
     }
 
     fn listen(&mut self) {
         while let Ok(Said { place, life, line }) = self.inbox.try_recv() {
             if let Some(server) = self.servers.get_mut(&place).filter(|server| server.life == life) {
                 server.heard(line.as_deref());
+                if let Some(line) = line {
+                    self.joins.heard(&line, Instant::now());
+                }
             }
         }
     }
@@ -142,5 +158,10 @@ impl Hardware for Linux {
     fn stations(&mut self, network: &str) -> Vec<Station> {
         let port = dot1os_net::number(network);
         port.and_then(|port| self.kernel.stations(port)).unwrap_or_default()
+    }
+
+    fn refused(&mut self) -> Vec<Refused> {
+        self.listen();
+        self.joins.refused(Instant::now())
     }
 }

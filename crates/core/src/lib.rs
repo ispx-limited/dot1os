@@ -494,6 +494,16 @@ impl Core {
                 let changes = self.store.publish(values);
                 self.spread(&changes);
             }
+            Say::Event { path, values } => {
+                if !manager.may_publish(&path) || !self.store.happens(&path, &values) {
+                    return eprintln!("core: {name} may not say {path}");
+                }
+                for watcher in self.running.keys().copied().filter(|watcher| *watcher != index).collect::<Vec<_>>() {
+                    if self.running[&watcher].watches.iter().any(|prefix| under(&path, prefix)) {
+                        self.tell(watcher, Hear::Event { path: path.clone(), values: values.clone() });
+                    }
+                }
+            }
             Say::Found { table, place } => {
                 if !manager.owns.iter().any(|prefix| under(&table, prefix)) {
                     return eprintln!("core: {name} may not find {table}");
