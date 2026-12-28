@@ -23,9 +23,13 @@ system, from the kernel up, written in Rust and open source.
   controller adds one to a running gateway in a single request, and the others go on.
 - **Wi-Fi that asks the radio.** Bands, channels and widths come from the hardware and not from a list, with WPA3 from the
   start. Any number of radios, and any number of names on each. In the tests a phone connects in every band, 6 GHz included.
-- **Up in a blink.** 1.6 seconds after the kernel starts, the router has an address, its controller manages it and you
+- **Wi-Fi that looks after itself.** Each radio listens to the neighbours and takes a quiet channel. A phone that holds on
+  to a weak signal is moved to the radio that suits it better, and every move is logged with its reason and what came of it.
+- **A bad change undoes itself.** If a change cuts the gateway off from its controller, it goes back to the settings that
+  worked, by itself, in about a minute and a half. Then it reports what it undid. Nobody has to visit.
+- **Up in a blink.** 1.75 seconds after the kernel starts, the router has an address, its controller manages it and you
   can log in. That is at the speed of a home router, and not of a desktop.
-- **Tiny.** The whole system is one file of 4.1 MB, with Linux, the control plane, Wi-Fi, SSH and a shell in it.
+- **Tiny.** The whole system is one file of 4.2 MB, with Linux, the control plane, Wi-Fi, SSH and a shell in it.
   It runs in 11 MB of memory, kernel included.
 - **Closed from the first moment.** The firewall drops what no rule lets in, and the gateway forwards nothing until
   the rules are in place. A test plays a neighbour on the provider's side who tries to get in.
@@ -34,15 +38,15 @@ system, from the kernel up, written in Rust and open source.
   itself in three starts, the router is back on the last good one, with nobody touching it.
 - **Hard to knock over.** Every feature is a process of its own. Kill one and it comes
   back by itself, with its state, while the rest carry on.
-- **Tested in seconds, at a router's speed.** A fresh clone builds and passes its tests in 4 seconds on a fast
+- **Tested in seconds, at a router's speed.** A fresh clone builds and passes its tests in 9 seconds on a fast
   machine. Whole images then start in emulated routers as slow as real ones, with computers on their ports.
 - **Every change is a commit.** It applies as a whole or not at all, and it is saved before anyone is told. It survives
   restarts and upgrades, and a power cut in the middle of a save leaves the settings from before.
-- **USP, and nothing older.** One live connection to the controller carries every change and event, both ways at
-  once. No port has to be open for it. TR-181 is the data model inside, not a translation on top.
+- **USP, and nothing older.** One live connection to the controller carries every change, event and command, both ways at
+  once. A controller sees devices join and leave as it happens, and can ask who else is on the air. No port has to be open for it. TR-181 is the data model inside, not a translation on top.
 - **Safe by construction.** The compiler refuses unsafe code in every crate but one, which holds a single call. What
   reads from the network has a user of its own and no rights, what changes the network can do that and nothing else, and each process gets only the settings and the data it
-  was granted.
+  was granted. A fuzzer throws made-up input at the code that reads what strangers send.
 - **Built for AI, and people.** Small parts, clear rules and a test loop in seconds. The checks catch a
   change that forgets its documents.
 
@@ -177,11 +181,13 @@ controller speaks to. The home's traffic goes through Linux alone, and none of o
 | One image: kernel, dot1os, SSH | Works now | On real routers, and in emulated ones |
 | Networks, VLANs, DHCP, NAT, firewall | Works now | Any number of each. IPv4, with addresses from DHCP towards the provider |
 | Wi-Fi | Works now | WPA3, any number of radios and names. Tested in every band, and on a router in 2.4 and 5 GHz |
-| A bad change undoes itself | Then | With nobody sent out |
-| PPPoE, IPv6 | Then | |
+| A quiet channel, and devices on the better radio | Works now | On a router too, with a phone carried through a house |
+| A bad change undoes itself | Works now | On a router too, with nobody sent out |
+| PPPoE, IPv6 | Next | |
 | Encryption, signed upgrades | Then | Upgrades without a restart |
 | Your own managers | Works now | In any language, as part of an image |
 | Apps in containers | Then | Installed by the provider, with rights that it can see |
+| Mesh, for homes that need more than one access point | Then | |
 
 The [plan](docs/plan.md) says what each step must prove, and the [goals](docs/goals.md) put numbers on it: 20
 seconds from power to Wi-Fi is one of them.

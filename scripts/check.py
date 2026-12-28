@@ -185,9 +185,13 @@ def documents_move_with_code():
     changed = git("diff", "--name-only", base).splitlines() + git("ls-files", "-o", "--exclude-standard").splitlines()
     code = [name for name in changed if name.startswith("crates/")]
     documents = [name for name in changed if name.endswith(".md")]
-    reason = re.search(r"^Docs-unchanged: \S", git("log", "--format=%B", f"{base}..HEAD"), re.M)
+    said = git("log", "--format=%B", f"{base}..HEAD")
+    reason = re.search(r"^Docs-unchanged: \S", said, re.M)
     if code and not documents and not reason:
         errors.append("The code changed and no document did. See decision 0014.")
+    feature = re.search(r"^feat(\(.*\))?!?: ", git("log", "--format=%s", f"{base}..HEAD"), re.M)
+    if feature and "README.md" not in changed and not re.search(r"^Readme-unchanged: \S", said, re.M):
+        errors.append("There is a new feature and the README is as it was. See decision 0014.")
 
 
 decisions()

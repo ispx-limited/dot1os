@@ -17,6 +17,9 @@ the mistake.
 - **A change to the code changes the documents too.** `make lint` fails when a branch touches the code and
   no document. If there is truly nothing to say, a commit says why, in a line that starts with
   `Docs-unchanged:`.
+- **A feature changes the README too.** It is the page that most people read, and the first to be forgotten. `make lint` fails when a
+  branch has a `feat` commit and the README is as it was. If the feature says nothing to a newcomer, a commit says why, in a line that
+  starts with `Readme-unchanged:`.
 - **One place for each fact.** Other pages link to it.
 - **A number has a date and says how it was measured.** The README repeats a few from the goals page, and `make lint`
   fails when they differ.
