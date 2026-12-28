@@ -5,11 +5,9 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: the WHW03 V2, milestone 1, step 3.** It has no console, so it gets nothing that has not worked on the bench
-router first. Its kernel for the first start is OpenWrt's own configuration, without `SMALL=yes`. The image that
-proves the way back is made: 3.2 MB, with the same load address and configuration name as one that starts on this
-router. The same settings in an emulated router could be logged in to, and ended the start after a minute. The
-[procedure](#proving-the-way-back) is next, and needs a person at the router.
+**Now: the WHW03 V2, milestone 1, step 4.** The real image, that can prove itself good, goes in the same slot as the
+one for step 3 did. It has the same kernel, with OpenWrt's own configuration, and that one has now started on this
+router. There is still no console, and the other slot keeps the system that works.
 
 Which port is which is a setting for now. Working it out is part of milestone 2: the port to the provider is the
 one with a default route that is not the gateway itself and that leads somewhere. An answer from a DHCP server
@@ -40,6 +38,13 @@ Done:
   made anew, and written to the router's USB stick. The router started from the stick by itself, and the laptop got
   a new lease and logged in again. In an emulated router, a client on the port to the provider gets no answer from
   that DHCP server. The gateway does not forward traffic yet, so the server names no router and no DNS server.
+
+- Milestone 1, step 3, on 28 December 2026. On the WHW03 V2, an image that can never be good was written to the spare
+  slot and the bootloader was told to use it. It started three times, for a minute each. In the third one we logged in,
+  19 s after the kernel started, with 13 MB in use. A controller heard from it as well. The bootloader counted to three, then started the
+  other slot and kept that as its choice. The old system was back 5 minutes and 48 seconds after the test began, with
+  nobody touching the router. The count of starts in the flash is as `init` expects it: 1, 2, 3, and then 1 and 0 from
+  the system that was good. The port that the device tree calls `wan` is the one to the provider.
 
 ## What 1.0.0 means
 
@@ -95,9 +100,8 @@ These rules use that:
 7. **A person agrees before each write to the router**, and is there to cut the power.
 
 What can still go wrong: a hang before the watchdog starts needs the power cut by hand, up to three
-times. The bootloader's behaviour is described by others and not yet seen by us, which is why step 3
-exists. If all of this fails, the last way in is the serial port on the board, which needs a case
-opened and a cable soldered.
+times. The bootloader went back by itself in step 3, once. If all of this fails, the last way in is the serial
+port on the board, which needs a case opened and a cable soldered.
 
 ### Steps
 
@@ -105,7 +109,7 @@ opened and a cable soldered.
 |---|---|---|---|
 | 1 | Build for 32-bit ARM, and run the control plane on the system the router has now, from memory | The controller manages it | Runs a program. Writes nothing |
 | 2 | An image: Linux, its drivers for this router, SSH and dot1os, of 6 MB or less | It starts in an emulator, SSH works, and the controller sees it, in a test that runs on every change | No |
-| 3 | Prove the way back | An image that never marks itself good is given up on, and the router returns to the other slot by itself | Writes the spare slot |
+| 3 | Prove the way back | An image that never marks itself good is given up on, and the router returns to the other slot by itself. **Done** | Writes the spare slot |
 | 4 | Start the real image on the router | We can SSH in and the controller manages it | Writes the spare slot |
 | 5 | Prove that it lasts | 20 restarts in a row, 5 of them by cutting the power, with no help. Then a day without a fault | Restarts it |
 
