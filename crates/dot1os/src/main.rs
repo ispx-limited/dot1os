@@ -31,7 +31,7 @@ fn core() -> io::Result<()> {
         found.collect::<Vec<_>>()
     };
     let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
-    let mut system = pass(&["DOT1OS_OUI", "DOT1OS_SERIAL"]);
+    let mut system = pass(&["DOT1OS_OUI", "DOT1OS_SERIAL", "DOT1OS_MODEL", "DOT1OS_HARDWARE"]);
     system.push(("DOT1OS_STARTED".into(), started.to_string()));
 
     let managers = vec![

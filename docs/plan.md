@@ -5,9 +5,16 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: milestone 1, step 1.** Nothing of it is built yet.
+**Now: milestone 1, step 2**, the image. It starts with a decision on where the kernel and drivers come
+from.
 
-Done: milestone 0. The control plane runs in a container and a USP controller can manage it.
+Done:
+
+- Milestone 0. The control plane runs in a container and a USP controller can manage it.
+- Milestone 1, step 1, on 28 December 2026. `make arm` builds a program of 0.75 MB. On a WHW03 V2 it ran
+  from memory as an ordinary user, on the system the router already had. A controller knew it within half a
+  second of the start and managed it as it does the container. All processes together used 1 MB. The USP
+  manager was killed and was back in under a second. Nothing was written to flash.
 
 ## What 1.0.0 means
 

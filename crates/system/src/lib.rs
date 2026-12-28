@@ -41,10 +41,10 @@ pub fn run() -> io::Result<()> {
     let setting = |name: &str, or: &str| std::env::var(name).unwrap_or_else(|_| or.into());
     put("Manufacturer", "ISPX LIMITED".into());
     put("ManufacturerOUI", setting("DOT1OS_OUI", "000000"));
-    put("ModelName", "dot1os container".into());
+    put("ModelName", setting("DOT1OS_MODEL", "container"));
     put("ProductClass", "dot1os".into());
     put("SerialNumber", setting("DOT1OS_SERIAL", "0"));
-    put("HardwareVersion", "container".into());
+    put("HardwareVersion", setting("DOT1OS_HARDWARE", ""));
     put("SoftwareVersion", env!("CARGO_PKG_VERSION").into());
     values.extend(readings());
     send(&mut bus, &Say::Publish { values })?;
