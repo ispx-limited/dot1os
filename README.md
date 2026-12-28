@@ -30,8 +30,8 @@ system, from the kernel up, written in Rust and open source.
   back by itself, with its state, while the rest carry on.
 - **Every change is a commit.** It applies as a whole or not at all, it is on disk before anyone is told,
   and it survives a restart.
-- **Speaks the standards.** TR-181 is the data model inside, not a translation on top. USP manages it
-  today, with TR-069 to come.
+- **USP, and nothing older.** One live connection to the controller carries every change and event, both ways at
+  once. The gateway listens for nothing. TR-181 is the data model inside, not a translation on top.
 - **Safe by construction.** The compiler refuses unsafe code. What reads from the network has a user of its
   own and no rights, and each process gets only the settings and the data it was granted.
 - **Built for AI, and people.** Small parts, clear rules and a test loop in seconds. The checks catch a
@@ -129,9 +129,9 @@ Manager {
 ## How it fits together
 
 ```
-  USP   TR-069   local API   apps
-   |      |          |        |
- ==+======+==========+========+===  bus
+  USP   local API   apps
+   |        |        |
+ ==+========+========+============  bus
    |         |        |       |
  core:      WAN      LAN    Wi-Fi ...
  commits,    |        |       |
@@ -154,7 +154,7 @@ all start at once and in any order. [Architecture](docs/architecture.md)
 | WAN, LAN, firewall | Then | A bad change undoes itself, with nobody sent out |
 | Wi-Fi | Then | Settings from the provider and the subscriber, side by side |
 | Encryption, signed upgrades | Then | Upgrades without a restart |
-| TR-069, apps, an SDK | Then | Your own managers and apps |
+| Apps, an SDK | Then | Your own managers and apps |
 
 The [plan](docs/plan.md) says what each step must prove, and the [goals](docs/goals.md) put numbers on it: 20
 seconds from power to Wi-Fi is one of them.

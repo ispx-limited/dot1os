@@ -34,7 +34,7 @@ feature as working unless a test shows it.
 ## Words
 
 - The **user** is the internet provider. The **subscriber** is their customer.
-- The **controller** manages gateways, over USP or TR-069.
+- The **controller** manages gateways, over USP and nothing else.
 - The **control plane** is our program. The kernel is not part of it.
 
 Write plainly, in short sentences. No em dashes, arrows or emoji.
