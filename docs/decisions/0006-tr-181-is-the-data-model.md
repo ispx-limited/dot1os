@@ -25,6 +25,6 @@ The model is supported part by part. The gateway reports exactly the parts it ha
 
 ## Alternatives
 
-- **Our own model, translated at the edge.** Cleaner inside, and the edge is where such
-  systems go wrong.
+- **Our own model, translated at the edge.** Cleaner inside, and every feature needs a
+  second description that must be kept the same.
 - **YANG.** Good tools, but not how providers manage home gateways.

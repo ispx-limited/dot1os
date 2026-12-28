@@ -1,7 +1,6 @@
 # Goals
 
-What dot1os is trying to achieve, as numbers that can be checked. All of them are
-targets. The first stage has been built, and what has been measured is below the table.
+What a gateway should feel like, as numbers that can be checked.
 
 ## Targets
 
@@ -16,19 +15,24 @@ targets. The first stage has been built, and what has been measured is below the
 | Install a release that does not change the kernel | under 10 seconds, with no reboot | CI, and on a router |
 | A change that cuts the gateway off | undone without a visit | CI, in every run |
 
-Measured on 28 December 2026, on a 24-core x86-64 machine with the control plane in a container.
-It has three processes and very few features, so these numbers will grow:
+## Measured
 
-| Goal | Measured |
-|---|---|
-| Tools and source, with the Rust toolchain and a full build | 2.3 GB |
-| Change the largest manager and run its tests | 0.3 s |
-| Start of the container, to known to a controller | 0.14 s |
-| Memory for all processes | under 2 MB |
-| Size of the image | 0.9 MB |
+On 28 December 2026, with the control plane in a container on a 24-core x86-64 machine. It has three
+processes and few features, so these numbers will grow. The targets are what they must stay under.
 
-The start and the recovery from a crash are tests, and fail if they take over 2 seconds and 1
-second.
+| Goal | Measured | How |
+|---|---|---|
+| Start of the container, to known to a controller | 0.10 to 0.12 s | Five starts, by the controller's clock. 0.14 s the first time ever |
+| Fresh clone, to every test passed | 3 s | `git clone`, then `make test`, with Rust and its packages already downloaded |
+| Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-usp` |
+| Memory for all processes | under 2 MB | The kernel's own count, with shared memory shared out |
+| Size of the image | 0.93 MB | `docker images` |
+| Tools and source, with Rust and a full build | 2.3 GB | `du` |
+
+On a WHW03 V2 home router, all processes together used 1 MB.
+
+The test that kills two managers, waits for them and then restarts the whole gateway takes 0.06 s.
+The start and the recovery from a crash are tests, and fail over 2 seconds and 1 second.
 
 ## Restart time
 
@@ -52,4 +56,4 @@ In [the plan](plan.md).
 
 - Every router. A few, well supported, come first.
 - A web interface for the subscriber. The interfaces to build one come first.
-- Matching every feature of the systems that exist.
+- Every feature on the first day.

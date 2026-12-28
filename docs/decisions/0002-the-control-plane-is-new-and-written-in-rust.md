@@ -6,8 +6,8 @@ Date: 2026-12-28
 ## Context
 
 A gateway faces the internet all day, runs for ten years and parses data from strangers.
-It has little memory and flash. Existing gateway systems do most of their work in C and
-shell script, across many services that depend on each other to start.
+It has little memory and flash. What runs on it should be small, start at once, and be easy to
+change safely in its tenth year.
 
 ## Decision
 
@@ -21,15 +21,15 @@ good.
 
 ## Consequences
 
-- Years of fixes in the existing systems are not inherited. We will meet some of the same
-  bugs again.
+- We do not inherit the years of fixes that established systems have. We will meet some of the
+  same bugs, and should read how they solved them.
 - 32-bit MIPS gateways are out, because stable Rust does not ship a standard library for
   them. The targets are 32-bit and 64-bit ARM, and x86-64 for development.
 - Binary size needs watching. CI will hold a limit.
 
 ## Alternatives
 
-- **Extend an existing gateway system.** The fastest way to a product, and it keeps the
-  build and the test loop this project exists to replace.
+- **Extend an existing gateway system.** The fastest way to a product. We want a test loop of
+  seconds and one configuration, and those have to be designed in from the start.
 - **Go.** Productive, but its runtime costs memory that small gateways do not have.
 - **C.** Small and well known, and the source of the memory faults we want to rule out.

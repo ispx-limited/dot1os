@@ -30,6 +30,6 @@ the mistake.
 
 ## Alternatives
 
-- **Ask people to remember.** That is how it goes wrong today.
+- **Ask people to remember.** Everyone means to.
 - **A documentation sprint before each release.** The pages are wrong in between, which is when they are
   used most.
