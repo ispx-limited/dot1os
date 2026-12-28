@@ -32,11 +32,13 @@ It has few features yet, so these will grow. The bootloader, and the unpacking o
 time.
 
 **Size.** The whole system, with SSH and a shell, is 2.3 MB for the emulated router and 3.2 MB with the kernel
-for a WHW03 V2, which has OpenWrt's own configuration until it has started once. In a container the control plane alone is 1.1 MB.
+for a WHW03 V2, which has OpenWrt's own configuration until it has started once. In a container the
+control plane alone is 1.1 MB.
 
 **On real routers.** On a Ubiquiti USG, two old 500 MHz MIPS cores, as the whole system: 8.6 s from the start of the
-kernel to managed, most of it waiting for the network port, and 18 MB in use. On a WHW03 V2, as a program on the
-system it had: all processes together used 1 MB.
+kernel to managed, most of it waiting for the network port, and 18 MB in use. On a WHW03 V2, as the
+whole system: under 9.6 s and 14 MB. A restart took under 22 s from the command to managed, with the bootloader in
+it. It carries no traffic and has no Wi-Fi yet, so that is not the target for a restart.
 
 **For a developer**, on a 24-core x86-64 machine:
 

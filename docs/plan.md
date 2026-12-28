@@ -5,9 +5,8 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: the WHW03 V2, milestone 1, step 4.** The real image, that can prove itself good, goes in the same slot as the
-one for step 3 did. It has the same kernel, with OpenWrt's own configuration, and that one has now started on this
-router. There is still no console, and the other slot keeps the system that works.
+**Now: the WHW03 V2, milestone 1, step 5.** dot1os starts on it and is managed. Now it has to last: 20 restarts in a
+row, 5 of them by cutting the power, and then a day without a fault.
 
 Which port is which is a setting for now. Working it out is part of milestone 2: the port to the provider is the
 one with a default route that is not the gateway itself and that leads somewhere. An answer from a DHCP server
@@ -45,6 +44,12 @@ Done:
   other slot and kept that as its choice. The old system was back 5 minutes and 48 seconds after the test began, with
   nobody touching the router. The count of starts in the flash is as `init` expects it: 1, 2, 3, and then 1 and 0 from
   the system that was good. The port that the device tree calls `wan` is the one to the provider.
+
+- Milestone 1, step 4, on 28 December 2026. dot1os is the whole system on a WHW03 V2, a home router. The start was
+  marked good less than 9.6 s after the kernel started, and the bootloader's count went back to zero. We logged in over
+  both ports, a laptop on the LAN port got an address, and a controller read it and changed a setting. It used 14 MB.
+  After a normal restart it was good again within 22 s of the command, the bootloader included. Then `/init slot 2` and
+  a restart brought the old system back.
 
 ## What 1.0.0 means
 
@@ -110,7 +115,7 @@ port on the board, which needs a case opened and a cable soldered.
 | 1 | Build for 32-bit ARM, and run the control plane on the system the router has now, from memory | The controller manages it | Runs a program. Writes nothing |
 | 2 | An image: Linux, its drivers for this router, SSH and dot1os, of 6 MB or less | It starts in an emulator, SSH works, and the controller sees it, in a test that runs on every change | No |
 | 3 | Prove the way back | An image that never marks itself good is given up on, and the router returns to the other slot by itself. **Done** | Writes the spare slot |
-| 4 | Start the real image on the router | We can SSH in and the controller manages it | Writes the spare slot |
+| 4 | Start the real image on the router | We can SSH in and the controller manages it. **Done** | Writes the spare slot |
 | 5 | Prove that it lasts | 20 restarts in a row, 5 of them by cutting the power, with no help. Then a day without a fault | Restarts it |
 
 ### Proving the way back
