@@ -5,7 +5,7 @@
 # kernel is a link and not a build.
 FROM debian:trixie-slim AS source
 RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
-    bc bison bzip2 ca-certificates cpio curl device-tree-compiler flex gcc gcc-arm-linux-gnueabihf git \
+    bc bison bzip2 ca-certificates cpio curl device-tree-compiler flex gcc gcc-arm-linux-gnueabihf gcc-mips64-linux-gnuabi64 git \
     libc6-dev libssl-dev make patch python3 u-boot-tools xz-utils >/dev/null
 # One pair of versions, checked by its hashes.
 ENV OPENWRT=9b2171e9c4934faed2e074f9075c26686b55b505 \
@@ -15,21 +15,22 @@ WORKDIR /build
 RUN curl -fsSL "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$LINUX.tar.xz" -o linux.tar.xz \
     && echo "$LINUX_SHA256  linux.tar.xz" | sha256sum -c - && tar xJf linux.tar.xz && mv "linux-$LINUX" linux && rm linux.tar.xz
 RUN git init -q openwrt && cd openwrt && git remote add origin https://github.com/openwrt/openwrt.git \
-    && git sparse-checkout set target/linux/generic target/linux/ipq40xx target/linux/armsr scripts \
+    && git sparse-checkout set target/linux/generic target/linux/ipq40xx target/linux/armsr target/linux/octeon scripts \
     && git fetch -q --depth 1 --filter=blob:none origin "$OPENWRT" && git checkout -q FETCH_HEAD
 
 FROM source AS patched
 ARG CHIP
 COPY kernel/patch.sh kernel/check.sh chips /build/
-RUN sh patch.sh "$(cat "/build/$CHIP/openwrt")"
+RUN . "/build/$CHIP/chip.conf" && sh patch.sh "$OPENWRT"
 
 FROM patched AS built
 ARG CHIP
-COPY kernel/common.config /build/
-ENV ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- KBUILD_BUILD_USER=dot1os KBUILD_BUILD_HOST=dot1os
-RUN from=openwrt/target/linux/$(cat "$CHIP/openwrt") && cd linux && : > .config \
+COPY kernel/common.config kernel/small.config /build/
+ENV KBUILD_BUILD_USER=dot1os KBUILD_BUILD_HOST=dot1os
+RUN . "./$CHIP/chip.conf" && export ARCH CROSS_COMPILE="$CROSS" && from=openwrt/target/linux/$OPENWRT && cd linux && : > .config \
+    && ours="../common.config ${SMALL:+../small.config} ../$CHIP/kernel.config" \
     && for file in "../openwrt/target/linux/generic/config-6.12" "../$from/config-6.12" "../$from/armv7/config-6.12" \
-           ../common.config "../$CHIP/kernel.config"; do \
+           $ours; do \
            [ ! -e "$file" ] || cat "$file" >> .config; done \
-    && make -s olddefconfig && sh ../check.sh ../common.config "../$CHIP/kernel.config" \
-    && make -s -j"$(nproc)" zImage
+    && make -s olddefconfig && sh ../check.sh $ours \
+    && make -s -j"$(nproc)" "$(basename "$KERNEL")"

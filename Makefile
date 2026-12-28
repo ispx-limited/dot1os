@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help docs lint test arm image-parts image-test
+.PHONY: help docs lint test arm mips image-parts image-test
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z]+:.*## / {printf "%-8s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -16,6 +16,8 @@ lint: ## Check the documents, the format and the code
 test: ## Run every test
 	cargo test --locked
 
+MIPS = mips64-unknown-linux-gnuabi64
+
 # The largest the program may be on a router, in bytes. See decision 0013.
 LIMIT = 1000000
 ARM = target/armv7-unknown-linux-musleabihf/release/dot1os
@@ -24,10 +26,17 @@ arm: ## Build the program for a 32-bit ARM router, and check its size
 	cargo build --locked --release --target armv7-unknown-linux-musleabihf -p dot1os
 	@size=$$(wc -c < $(ARM)); echo "$(ARM): $$size bytes of $(LIMIT)"; test $$size -le $(LIMIT)
 
+mips: ## Build the program for a 64-bit MIPS bench router, and run the unit tests as MIPS code
+	docker build -q -t dot1os-program:octeon -f image/program/Dockerfile .
+	docker run --rm -v dot1os-mips:/src/target -v $(CURDIR)/target:/out dot1os-program:octeon sh -euc ' \
+	    cargo test -q --locked -Zbuild-std=std,panic_abort,test --target $(MIPS) --workspace --lib; \
+	    cargo build -q --locked --release -Zbuild-std=std,panic_abort --target $(MIPS) -p dot1os 2>/dev/null; \
+	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS)/release/dot1os /out/$(MIPS)/release/dot1os'
+
 image-parts: ## Build the kernels, the tools and the emulator. Once, and then only when they change
 	for chip in $(notdir $(wildcard image/chips/*)); do \
-	    docker build -q --build-arg CHIP=$$chip -t dot1os-kernel:$$chip -f image/kernel/Dockerfile image || exit 1; done
-	docker build -q -t dot1os-tools image/tools
+	    docker build -q --build-arg CHIP=$$chip -t dot1os-kernel:$$chip -f image/kernel/Dockerfile image || exit 1; \
+	    docker build -q --build-arg CHIP=$$chip -t dot1os-tools:$$chip -f image/tools/Dockerfile image || exit 1; done
 	docker build -q -t dot1os-emulator image/emulator
 
 image-test: arm ## Start whole images in emulated routers, as fast as real ones

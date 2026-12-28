@@ -12,9 +12,9 @@
 </div>
 
 > [!WARNING]
-> **dot1os is early and will change a lot before 1.0.** It starts as a whole system in an emulated router,
-> and a USP controller can manage it. It has not started a real router yet, it carries no traffic, and the
-> link to the controller is not encrypted. **Use it in a lab.**
+> **dot1os is early and will change a lot before 1.0.** It starts as the whole system on a first real router, and
+> a USP controller manages it. It carries no traffic yet, and the link to the controller is not encrypted. **Use
+> it in a lab.**
 
 dot1os is the software inside the router that an internet provider puts in a home. It is the whole
 system, from the kernel up, written in Rust and open source.
@@ -149,8 +149,8 @@ all start at once and in any order. [Architecture](docs/architecture.md)
 | | | |
 |---|---|---|
 | Control plane, commits, USP | Works now | In a container, and on a home router |
-| One image: kernel, dot1os, SSH | Works now | In an emulated router |
-| The same on a real router | Next | It always finds its way back |
+| One image: kernel, dot1os, SSH | Works now | On a bench router with a console, and in emulated ones |
+| The same on a home router | Next | It always finds its way back |
 | WAN, LAN, firewall | Then | A bad change undoes itself, with nobody sent out |
 | Wi-Fi | Then | Settings from the provider and the subscriber, side by side |
 | Encryption, signed upgrades | Then | Upgrades without a restart |

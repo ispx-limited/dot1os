@@ -27,4 +27,5 @@ a new record replaces it.
 | 0016 | [A kernel for each chip, and a small file for each router](0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md) | Accepted |
 | 0017 | [Managers are domains](0017-managers-are-domains.md) | Accepted |
 | 0018 | [USP is the only way to manage a gateway](0018-usp-is-the-only-way-to-manage-a-gateway.md) | Accepted |
+| 0019 | [An old MIPS router is on the bench](0019-an-old-mips-router-is-on-the-bench.md) | Accepted |
 <!-- index end -->

@@ -34,7 +34,9 @@ time.
 **Size.** The whole system, with SSH and a shell, is 2.2 MB for the emulated router and 2.6 MB with the kernel
 for a WHW03 V2. In a container the control plane alone is 1.1 MB.
 
-**On a real WHW03 V2**, as a program on the system it had: all processes together used 1 MB.
+**On real routers.** On a Ubiquiti USG, two old 500 MHz MIPS cores, as the whole system: 9.4 s from the start of the
+kernel to managed, most of it waiting for the network port, and 17 MB in use. On a WHW03 V2, as a program on the
+system it had: all processes together used 1 MB.
 
 **For a developer**, on a 24-core x86-64 machine:
 

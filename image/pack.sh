@@ -17,11 +17,12 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/image/routers/$1.conf"
 if [ "${4:-}" = emulated ]; then
     # The emulated router takes a bare kernel, and has a pretend flash chip.
-    CHIP=virt FIT= START_COUNT="NAND simulator partition 0"
+    CHIP=virt FIT= DEVICE_TREE= START_COUNT="NAND simulator partition 0"
 fi
+. "$here/image/chips/$CHIP/chip.conf"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-cp "$here/target/armv7-unknown-linux-musleabihf/release/dot1os" "$work/init"
+cp "$here/target/$RUST/release/dot1os" "$work/init"
 cp "$settings/dot1os.conf" "$work/"
 [ -z "${START_COUNT:-}" ] || printf '\nDOT1OS_START_COUNT=%s\n' "$START_COUNT" >> "$work/dot1os.conf"
 printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'device:x:101:101::/:' 'usp:x:102:102::/:' 'dhcp:x:103:103::/:' > "$work/passwd"
@@ -42,7 +43,7 @@ printf '/bin/sh\n' > "$work/shells"
     fi
     if [ -e "$settings/authorized_keys" ]; then
         cp "$settings/authorized_keys" "$work/"
-        tools=$(docker create dot1os-tools none)
+        tools=$(docker create "dot1os-tools:$CHIP" none)
         docker cp -q "$tools:/dropbear" "$work/dropbear"
         docker cp -q "$tools:/busybox" "$work/busybox"
         docker rm "$tools" > /dev/null
@@ -58,17 +59,21 @@ printf '/bin/sh\n' > "$work/shells"
     fi
 } > "$work/files"
 # The kernel is linked again with these inside it. Its build tree is in the image.
-docker run --rm -v "$work:/work" -u 0 "dot1os-kernel:$CHIP" sh -eu -c "
+docker run --rm -v "$work:/work" -u 0 -e ARCH="$ARCH" -e CROSS_COMPILE="$CROSS" "dot1os-kernel:$CHIP" sh -eu -c "
     cd linux
     sed -i 's|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE=\"/work/files\"\nCONFIG_INITRAMFS_COMPRESSION_XZ=y|' .config
     make -s olddefconfig
-    make -s -j\$(nproc) zImage
-    cp arch/arm/boot/zImage /work/kernel
+    make -s -j\$(nproc) $(basename "$KERNEL")
+    cp $KERNEL /work/kernel
+    [ -z '${DEVICE_TREE:-}' ] || make -s '${DEVICE_TREE:-}.dtb'
     if [ -n '${FIT:-}' ]; then
-        make -s 'qcom/${DEVICE_TREE:-}.dtb'
         sh ../openwrt/scripts/mkits.sh -A arm -C none -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \$LINUX -D '$1' \
-            -k \$PWD/arch/arm/boot/zImage -d \$PWD/'arch/arm/boot/dts/qcom/${DEVICE_TREE:-}.dtb' -o /tmp/its
+            -k \$PWD/$KERNEL -d \$PWD/arch/arm/boot/dts/${DEVICE_TREE:-}.dtb -o /tmp/its
         mkimage -f /tmp/its /work/kernel > /dev/null
+    elif [ $KERNEL = vmlinux ]; then
+        # The bootloader takes the bare program, without the notes that old ones trip over.
+        ${CROSS}objcopy --update-section .appended_dtb=arch/$ARCH/boot/dts/${DEVICE_TREE:-}.dtb /work/kernel
+        ${CROSS}strip -R .notes /work/kernel
     fi
     chown $(id -u):$(id -g) /work/kernel"
 cp "$work/kernel" "$output"

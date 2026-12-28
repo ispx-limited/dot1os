@@ -1,6 +1,6 @@
 //! One executable for every process. The first argument says which one to be:
-//! `core` starts the others. Without one, and as the first program of a kernel,
-//! it is `init`.
+//! `core` starts the others. As the first program of a kernel it is `init`,
+//! whatever its arguments.
 
 mod settings;
 
@@ -12,10 +12,13 @@ use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() -> ExitCode {
-    let name = std::env::args().nth(1).unwrap_or_default();
-    if name.is_empty() && std::process::id() == 1 {
+    let mut arguments = std::env::args();
+    // The kernel hands its first program every word that the bootloader said and it
+    // did not understand itself, so what follows the name means nothing here.
+    if std::process::id() == 1 && arguments.next().is_some_and(|program| program.ends_with("/init")) {
         dot1os_init::run();
     }
+    let name = std::env::args().nth(1).unwrap_or_default();
     let result = match name.as_str() {
         "core" => core(),
         "dhcp" => dot1os_dhcp::run(),
