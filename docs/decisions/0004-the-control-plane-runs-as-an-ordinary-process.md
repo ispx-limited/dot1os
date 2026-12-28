@@ -5,9 +5,8 @@ Date: 2026-12-28
 
 ## Context
 
-Gateway systems are usually built to own the whole machine, so testing one means booting
-it in a virtual machine or on a router. That takes minutes. The time between a change and
-its result sets the pace of everything, and AI tools need many short rounds.
+The time between a change and its result sets the pace of everything. In seconds, people and AI
+tools can try many small ideas. Starting a virtual machine or a router for each one takes minutes.
 
 ## Decision
 

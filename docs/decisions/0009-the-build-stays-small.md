@@ -5,10 +5,9 @@ Date: 2026-12-28
 
 ## Context
 
-Building an operating system usually means building a compiler, a C library, a kernel and
-hundreds of packages first. That can take tens to hundreds of gigabytes and hours, for a
-change of one line. It keeps new contributors out, and it is a poor fit for AI tools that
-start from a clean machine each time.
+Anyone should be able to clone dot1os and change it within minutes, on a laptop. An AI tool that starts
+from a clean machine each time needs that even more. An operating system also needs a kernel, drivers and
+C programs, and building all of those takes hours and a great deal of disk.
 
 ## Decision
 
@@ -29,7 +28,8 @@ plane and packs the result. Only someone changing the kernel builds the kernel.
 
 ## Alternatives
 
-- **Yocto or Buildroot for everything.** Proven, and the weight this decision is about.
+- **Yocto or Buildroot for everything.** Proven, and made for building a whole system from source.
+  Most changes to dot1os touch none of it.
 - **OpenWrt's image builder.** Close to this idea. It may supply the first kernels and
   drivers, and that is still open.
 - **Nix for everything.** Exact, repeatable builds, but every contributor would need Nix and

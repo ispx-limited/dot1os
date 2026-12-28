@@ -5,10 +5,8 @@ Date: 2026-12-28
 
 ## Context
 
-A gateway system is often built from one long list of features that every router gets. We built an
-existing open source one for a home router and counted: 700 packages, 130 of them kernel modules, and
-130 MB unpacked. It had GPS tools, a barometer service, smart card support, and services for fibre and
-powerline ports. The router has none of those.
+It is easy to keep one list of features and give it to every router. The list only grows, and soon a router
+carries software for ports, sensors and radios it does not have.
 
 Each extra takes flash, may take memory and start time, and has flaws that somebody must follow. Nobody
 adds them on purpose. They arrive in a list and nobody takes them out.

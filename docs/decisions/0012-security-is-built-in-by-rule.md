@@ -5,14 +5,11 @@ Date: 2026-12-28
 
 ## Context
 
-A gateway sits between a home and the internet for ten years. In December 2026 OpenWrt fixed
-[a flaw in its web server](https://github.com/openwrt/uhttpd/security/advisories/GHSA-788h-w5m4-j5xv)
-that let anyone who could reach the web page run commands as root. The code dated from 2013. It
-was a memory error, in a program that read from the network, answered before a login, and ran as
-root.
+A gateway sits between a home and the internet for ten years. One memory error in a program that reads
+from the network, answers before a login and runs as root is enough to lose the whole box.
 
-Care does not prevent this. Good people wrote and read that code. Code written with AI will have
-flaws too, and attackers use the same tools. What helps is a set of rules that a machine checks.
+Care alone does not prevent that. Good people write such errors and good people miss them in review. Code
+written with AI will have flaws too, and attackers use the same tools. What helps is a set of rules that a machine checks.
 
 ## Decision
 
@@ -44,6 +41,6 @@ flaws too, and attackers use the same tools. What helps is a set of rules that a
 
 ## Alternatives
 
-- **Review and good practice alone.** Needed as well. Alone, it let that flaw stand for 13 years.
+- **Review and good practice alone.** Needed as well. Alone, it misses things for years.
 - **Trust in the language.** Rust stops memory errors. It does not stop a wrong permission or a
   command built from user input.

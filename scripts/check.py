@@ -95,6 +95,15 @@ def links():
                 errors.append(f"{page.relative_to(ROOT)}: broken link {''.join(found)}")
 
 
+def examples():
+    """The Rust in the README is in the code, whatever its indentation."""
+    squeeze = lambda text: "".join(text.split())
+    code = "".join(squeeze(path.read_text()) for path in sorted(ROOT.glob("crates/**/*.rs")))
+    for example in re.findall(r"```rust\n(.*?)```", (ROOT / "README.md").read_text(), re.S):
+        if squeeze(example) not in code:
+            errors.append(f"README.md: this example is not in the code: {example.strip().splitlines()[0]}")
+
+
 def documents_move_with_code():
     base = git("merge-base", "HEAD", "origin/main")
     if not base:
@@ -111,6 +120,7 @@ decisions()
 crates()
 dependencies()
 links()
+examples()
 documents_move_with_code()
 print("\n".join(errors) or "ok: decisions, crates, dependencies, links and documents")
 sys.exit(bool(errors))

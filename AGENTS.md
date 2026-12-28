@@ -36,3 +36,7 @@ feature as working unless a test shows it.
 - The **control plane** is our program. The kernel is not part of it.
 
 Write plainly, in short sentences. No em dashes, arrows or emoji.
+
+**Show what dot1os does.** Lead with what works, a number and a way to try it. Do not talk about what is wrong
+with other projects. Name one to give credit, to link to its work, or beside a benchmark that anyone can run
+again. Say what is missing once, where it matters, and never claim what is not built.

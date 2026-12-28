@@ -5,10 +5,9 @@ Date: 2026-12-28
 
 ## Context
 
-Gateway systems split the work between managers: one for the WAN, one for Wi-Fi, one for
-the firewall. That is a good shape. Each can be written, tested, restarted and understood
-alone. What goes wrong is how they meet. One asks another a question and waits, the other is
-busy, and the gateway takes minutes to start or a feature never does.
+A gateway does many jobs: WAN, Wi-Fi, firewall, management. Giving each to a manager of its own is a good
+shape. Each can be written, tested, restarted and understood alone. It stays good only if they meet well. A
+manager that asks another and waits for the answer is as slow as the slowest one it depends on.
 
 We expected separate processes to cost too much memory and start time, so we measured it.
 Twelve pretend managers with the same code were run three ways on a home router with a
