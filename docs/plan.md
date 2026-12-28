@@ -5,8 +5,9 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: the WHW03 V2, milestone 1, step 5.** dot1os starts on it and is managed. Now it has to last: 20 restarts in a
-row, 5 of them by cutting the power, and then a day without a fault.
+**Now: a laptop on the internet through dot1os, by cable.** That is milestone 2, and the steps are [there](#steps-1).
+Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. They are done when that router is free, because it
+serves a home until then, and milestone 2 does not wait for them.
 
 Which port is which is a setting for now. Working it out is part of milestone 2: the port to the provider is the
 one with a default route that is not the gateway itself and that leads somewhere. An answer from a DHCP server
@@ -77,7 +78,7 @@ An internet provider can put dot1os on one supported router, in a real home, and
 | 5 | Ready for a provider | Apps in containers, the SDK, and a second router model |
 | | **1.0.0** | The list above is true |
 
-A milestone starts when the one before it is done.
+A milestone starts when the one before it is done, except where [the steps](#steps-1) say otherwise.
 
 ## Milestone 1: it runs on a real router
 
@@ -116,7 +117,7 @@ port on the board, which needs a case opened and a cable soldered.
 | 2 | An image: Linux, its drivers for this router, SSH and dot1os, of 6 MB or less | It starts in an emulator, SSH works, and the controller sees it, in a test that runs on every change | No |
 | 3 | Prove the way back | An image that never marks itself good is given up on, and the router returns to the other slot by itself. **Done** | Writes the spare slot |
 | 4 | Start the real image on the router | We can SSH in and the controller manages it. **Done** | Writes the spare slot |
-| 5 | Prove that it lasts | 20 restarts in a row, 5 of them by cutting the power, with no help. Then a day without a fault | Restarts it |
+| 5 | Prove that it lasts | 20 restarts in a row, 5 of them by cutting the power, with no help | Restarts it |
 
 ### Proving the way back
 
@@ -138,7 +139,8 @@ Passed means that it came back with nobody touching it.
 ### Known about this router
 
 - The device definition in OpenWrt allows a kernel of 6 MB. The OpenWrt 6.6 kernel for it takes about
-  3.6 MB, so there is room for ours, and not for Wi-Fi firmware. That is milestone 3's problem.
+  3.6 MB, so there is room for ours, and not for Wi-Fi firmware. But the bootloader's own settings say that it loads
+  13 MB, and dot1os does not use the rest of its slot. Whether a larger image starts has to be tried, in milestone 3.
 - The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart. OpenWrt's
   fix is in its commit
   [25a9767](https://github.com/openwrt/openwrt/commit/25a9767749316d2b037d950b4675a0cc969cd558).
@@ -154,7 +156,25 @@ debugging or the provider turns it on
 
 ## Milestone 2: it carries traffic
 
+### Steps
+
+First what it takes for somebody to use it for a day, and then the rest.
+
+| | Step | Done when |
+|---|---|---|
+| 1 | `firewall`: forwarding, NAT, and nothing let in. The DHCP server names the gateway as router, and the provider's DNS servers | In an emulated router, a computer at home reaches the internet, and one on the provider's side reaches nothing at home |
+| 2 | The same on the bench router, and then on the WHW03 V2 | A laptop uses the internet through it |
+| 3 | A computer that never stops asking | A script on the laptop does what a home does: pings, names, pages and speed tests. Its times are laid beside the gateway's own counters, so that a fault can be placed on one side or the other |
+| 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test |
+| 5 | PPPoE, VLANs, IPv6, a DNS server | Each in a test, and then on a router |
+
+Wi-Fi, in milestone 3, comes between steps 3 and 4. Then a laptop and a phone are behind it for a day, used by a
+person. A day with nothing connected would prove little.
+
+### How it works
+
 - WAN by DHCP, then PPPoE and VLANs. LAN with DHCP, DNS and a firewall. IPv4 and IPv6.
+- The gateway never forwards before the firewall is in place.
 - **A change that cuts the gateway off undoes itself.** After a change that could, the gateway waits to
   reach its controller. If it cannot, it goes back and reports it. If the old settings do not reach it
   either, the fault is elsewhere, and it keeps trying both.
