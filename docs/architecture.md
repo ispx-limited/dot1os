@@ -4,18 +4,18 @@ How the parts fit together. Each choice has a [decision record](decisions/README
 with the reasons and what was turned down.
 
 ```
-   USP      TR-069     command line     local API
-     \         |            |             /
-      +--------+------------+------------+
-      |     configuration and commits    |
-      |     TR-181 data model            |
-      +----------------------------------+
-      |  modules: WAN, LAN, Wi-Fi, ...   |
-      +----------------------------------+
-      |     hardware interface           |
-      +----------+-----------+-----------+
-      | simulated|   Linux   |  chipset  |
-      +----------+-----------+-----------+
+  USP   TR-069   command line   local API   apps
+   |      |           |             |         |
+ ==+======+===========+=============+=========+==  bus
+   |            |        |       |          |
+ core:         WAN      LAN    Wi-Fi    firewall ...
+ commits,       |        |       |          |
+ TR-181         |        |       |          |
+      +---------+--------+-------+----------+
+      |            hardware interface       |
+      +------------+------------+-----------+
+      | simulated  |   Linux    |  chipset  |
+      +------------+------------+-----------+
 ```
 
 ## Configuration and commits
@@ -41,15 +41,18 @@ change is confirmed in time. The syntax above is a sketch.
 The provider manages it, and the subscriber can have root on it. Layers settle which
 setting wins. They are not a lock.
 ([0010](decisions/0010-the-subscriber-can-have-root.md),
-[0011](decisions/0011-the-gateway-does-not-watch-the-subscriber.md))
+[0011](decisions/0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md))
 
-## Modules
+## Managers and the bus
 
-A module owns one feature. It is given the part of the configuration it owns, works out
-what must change, and makes the change through the hardware interface. It does not start
-other modules, wait for them or read their files. The core knows what each one needs and
-starts the rest at the same time.
-([0008](decisions/0008-one-core-process-with-modules-behind-an-sdk.md))
+A manager owns one feature and runs in its own process. It is given the part of the
+configuration it owns, works out what must change, and makes the change through the hardware
+interface.
+
+Managers meet only on the bus. They publish state and listen for state. None of them waits
+for another, so they all start at once and in any order, and one that crashes comes back
+without the rest noticing. On a router they ship as one executable, to share memory.
+([0008](decisions/0008-separate-managers-on-one-bus-in-one-executable.md))
 
 ## Hardware interface
 

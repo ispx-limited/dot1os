@@ -1,18 +1,19 @@
 # Goals
 
 What dot1os is trying to achieve, as numbers that can be checked. All of them are
-targets. Nothing has been measured, because nothing has been built.
+targets. Nothing has been built yet.
 
 ## Targets
 
 | Goal | Target | How it is checked |
 |---|---|---|
 | Tools and source to build and test the control plane | under 3 GB on disk, Rust included | CI, on a clean machine |
-| Change one module and see its tests pass | under 10 seconds | CI |
+| Change one manager and see its tests pass | under 10 seconds | CI |
 | Start the control plane in a container, to visible in a controller | under 2 seconds | CI |
 | Memory used by the control plane | under 32 MB | CI, and on a router |
 | Restart of a router, to working internet and Wi-Fi | under 20 seconds on reference hardware | On a router, nightly |
-| Restart of the control plane alone | under 2 seconds, with traffic still flowing | CI, and on a router |
+| Restart of one manager after a crash | under 100 ms, with traffic still flowing | CI, and on a router |
+| Install a release that does not change the kernel | under 10 seconds, with no reboot | CI, and on a router |
 | A change that cuts the gateway off | undone without a visit | CI, in every run |
 
 ## Restart time
@@ -35,7 +36,7 @@ without that rule and move later if it should.
    when a controller sees it within 2 seconds of starting.
 2. WAN and LAN on real Linux networking, still in a container.
 3. One router, with Wi-Fi.
-4. The SDK, once two modules exist to show what it needs.
+4. The SDK, once two managers exist to show what it needs.
 5. TR-069, app containers and firmware upgrades.
 
 A stage starts when the one before it meets its targets.

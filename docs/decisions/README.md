@@ -16,8 +16,8 @@ a new record replaces it.
 | 0005 | [Linux and its drivers stay](0005-linux-and-its-drivers-stay.md) | Accepted |
 | 0006 | [TR-181 is the data model](0006-tr-181-is-the-data-model.md) | Accepted |
 | 0007 | [Provider and subscriber settings are separate layers](0007-provider-and-subscriber-settings-are-separate-layers.md) | Accepted |
-| 0008 | [One core process, with modules behind an SDK](0008-one-core-process-with-modules-behind-an-sdk.md) | Proposed |
+| 0008 | [Separate managers, on one bus, in one executable](0008-separate-managers-on-one-bus-in-one-executable.md) | Proposed |
 | 0009 | [The build stays small](0009-the-build-stays-small.md) | Accepted |
 | 0010 | [The subscriber can have root](0010-the-subscriber-can-have-root.md) | Accepted |
-| 0011 | [The gateway does not watch the subscriber](0011-the-gateway-does-not-watch-the-subscriber.md) | Accepted |
+| 0011 | [Traffic is inspected only for a service the subscriber can see](0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md) | Proposed |
 <!-- index end -->

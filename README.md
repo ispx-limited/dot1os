@@ -35,12 +35,13 @@ can make a small change and see the result in seconds.
   container and on a router.
 - **Declarative.** One configuration describes the whole gateway. A change is
   compared, committed and, if it cuts the gateway off, undone.
-- **Modular, with an SDK.** A feature is a module with a defined interface. It can be
-  written and tested without the rest.
+- **Modular, with an SDK.** A feature is a manager in its own process, on one internal bus.
+  It can be written, tested and restarted without the rest.
 - **Made for the standards.** TR-181 is the data model. USP (TR-369) and TR-069
   manage it.
-- **On the subscriber's side.** They can have root on the box in their home, and see
-  everything it reports. It is not a tool for watching them.
+- **On the subscriber's side.** They can have root on the box in their home. Anything
+  that inspects traffic, such as parental controls or malware blocking, is visible to them
+  and works on the gateway.
 - **Built with AI, checked by machines and people.** See
   [how AI is used](CONTRIBUTING.md#using-ai).
 

@@ -27,7 +27,7 @@ NETCONF and YANG are not used. Providers manage gateways with USP and TR-069.
 
 - USP and TR-069 change single parameters. One request from a controller is one commit, so
   they get the same guarantees.
-- Modules must be able to work out the difference between two configurations and apply only
+- Managers must be able to work out the difference between two configurations and apply only
   that. This is more work than writing a file and restarting a service.
 - Flash wears out, so commits are kept with care and never written for counters or status.
 - Secrets in the history need the same protection as secrets in use.
