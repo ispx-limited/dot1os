@@ -1,7 +1,6 @@
 #!/bin/sh
 # Builds hostapd for a chip whose chip.conf says WIFI=yes: `wifi.sh libraries`, and then
-# `wifi.sh`. The result goes to /wifi, with the rules of each country and the firmware of
-# the radios.
+# `wifi.sh`. The result goes to /wifi, with the rules of each country.
 set -eu
 mkdir -p /wifi
 . "/chips/$CHIP/chip.conf"
@@ -67,10 +66,3 @@ fi
 get https://www.kernel.org/pub/software/network/wireless-regdb "wireless-regdb-$REGDB.tar.xz" "$REGDB_SHA256"
 tar xJf "wireless-regdb-$REGDB.tar.xz"
 cp "wireless-regdb-$REGDB/regulatory.db" "wireless-regdb-$REGDB/regulatory.db.p7s" /wifi/
-
-[ -n "${RADIO_FIRMWARE:-}" ] || exit 0
-mkdir -p "/wifi/$RADIO_FIRMWARE"
-cd "/wifi/$RADIO_FIRMWARE"
-from=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$FIRMWARE/$RADIO_FIRMWARE
-get "$from" firmware-5.bin "$FIRMWARE_SHA256"
-get "$from" board-2.bin "$BOARD_SHA256"

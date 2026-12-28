@@ -57,8 +57,8 @@ most_bytes = 6291456
 ```
 
 **To begin one**, start any image on the router and run `/init parts`. It writes `[ports]` and `[radios]` for you, and you
-put in the labels. The models in `image/routers` show the other sections: `[wifi]` for the firmware that radios need, `[flash]` for a
-router that has two systems, and `[emulator]`.
+put in the labels. The models in `image/routers` show the other sections: `[flash]` for a router that has
+two systems, and `[emulator]`.
 
 **It is checked when an image is made.** Whatever is wrong is said with its line, such as a name that the data model does not
 have, a value that does not fit, or a row that stands on one that is not there. To check without making an image:
@@ -73,6 +73,18 @@ have, a value that does not fit, or a row that stands on one that is not there. 
 - A part that the model does not know gets the lowest number that is free, and never one that the model keeps for another.
 - A part of the model that is not there has the status `NotPresent`.
 - A number that was given stays, also when a later model has another.
+
+**Firmware for radios** is a list, with one of these for each file:
+
+```toml
+[[wifi.firmware]]
+file = "maker/radio.bin"                # Where Linux looks for it, in /lib/firmware
+from = "https://example.com/radio.bin"  # Or a file beside router.toml
+sha256 = "..."                          # Another file than this one is refused
+```
+
+It is fetched once, and kept in `~/.cache/dot1os`. A file for ath10k radios has the data of hundreds of boards, and `board` keeps
+that of one.
 
 **Who made it** is in `[router]`. `maker` and `model` have to be there. `class`, `hardware` and `oui` can be, for the product
 class, the hardware version and the maker's six hexadecimal digits. Without a class it is the model. A line in `dot1os.conf` takes the place of any of them.

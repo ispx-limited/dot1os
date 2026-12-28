@@ -24,7 +24,7 @@ python3 "$here/image/model.py" "$1" "$settings" "$work"
 . "$work/model.sh"
 if [ -n "${4:-}" ]; then
     # The emulated router takes a bare kernel, and has a pretend flash chip.
-    CHIP=virt FIT= DEVICE_TREE= WIFI_FIRMWARE= START_COUNT="NAND simulator partition 0" SLOT_SETTING="NAND simulator partition 1 boot_part"
+    CHIP=virt FIT= DEVICE_TREE= START_COUNT="NAND simulator partition 0" SLOT_SETTING="NAND simulator partition 1 boot_part"
     SLOTS="NAND simulator partition 2,NAND simulator partition 3"
     STATE="NAND simulator partition 4"
 fi
@@ -79,20 +79,8 @@ printf '/bin/sh\n' > "$work/shells"
         echo "dir /lib 755 0 0"
         echo "dir /lib/firmware 755 0 0"
         for file in regulatory.db regulatory.db.p7s; do echo "file /lib/firmware/$file /work/$file 644 0 0"; done
-        for radio in ${WIFI_FIRMWARE:-}; do
-            folder=/lib/firmware
-            for part in $(echo "$radio" | tr / ' '); do
-                folder=$folder/$part
-                echo "dir $folder 755 0 0"
-            done
-            mkdir -p "$work/firmware/$radio"
-            for file in firmware-5.bin board-2.bin; do
-                docker cp -q "$tools:/$radio/$file" "$work/firmware/$radio/$file"
-                echo "file $folder/$file /work/firmware/$radio/$file 644 0 0"
-            done
-            # The one for all boards is large, and this router is one of them.
-            python3 "$here/image/tools/board.py" "$work/firmware/$radio/board-2.bin" "$WIFI_BOARD" >&2
-        done
+        # The emulated radios have none.
+        [ -n "${4:-}" ] || python3 "$here/image/firmware.py" "$work/firmware.json" "$work/firmware"
     fi
     if [ -e "$settings/authorized_keys" ]; then
         cp "$settings/authorized_keys" "$work/"
@@ -138,8 +126,10 @@ cp "$work/kernel" "$output"
 # What is in it, so that an advisory can be matched to an image.
 {
     docker run --rm "dot1os-kernel:$CHIP" sh -c 'echo "linux $LINUX"; echo "openwrt-patches $OPENWRT"'
-    [ ! -e "$work/hostapd" ] || for part in HOSTAPD OPENSSL LIBNL REGDB FIRMWARE; do
+    [ ! -e "$work/hostapd" ] || for part in HOSTAPD OPENSSL LIBNL REGDB; do
         sed -n "s/.*[ ]$part=\\([0-9.]*\\) .*/$(echo $part | tr A-Z a-z) \\1/p" "$here/image/tools/Dockerfile"; done
+    [ ! -d "$work/firmware" ] || python3 -c 'import json, sys
+for one in json.load(open(sys.argv[1])): print("firmware", one["file"], one["from"], one["sha256"])' "$work/firmware.json"
     [ ! -e "$work/dropbear" ] || sed -n 's/.*\(DROPBEAR\)=\([0-9.]*\) .*/dropbear \2/p; s/.*\(BUSYBOX\)=\([0-9.]*\) .*/busybox \2/p' "$here/image/tools/Dockerfile"
     awk -F'"' '/^name/ { name = $2 } /^version/ { print name, $2 }' "$here/Cargo.lock"
 } > "$output.contents"

@@ -17,10 +17,17 @@ memory_mb = 512
 2 = { at = "a800000.wifi" }
 3 = { at = "0000:01:00.0" }
 
-# The firmware of its two main radios, and the name of its own data in there. The third one has
-# another firmware, which is left out until larger images have been tried.
-[wifi]
-firmware = ["ath10k/QCA4019/hw1.0"]
+# The firmware of its two main radios. The third one has another, which is left out until larger
+# images have been tried. The second file is for hundreds of boards, and only this one's is kept.
+[[wifi.firmware]]
+file = "ath10k/QCA4019/hw1.0/firmware-5.bin"
+from = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/ath10k/QCA4019/hw1.0/firmware-5.bin"
+sha256 = "ce5ff248312aef77c620eb93d5bc290ddf68447c5ac9c91c845abab7163a9e70"
+
+[[wifi.firmware]]
+file = "ath10k/QCA4019/hw1.0/board-2.bin"
+from = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/ath10k/QCA4019/hw1.0/board-2.bin"
+sha256 = "100c00b0eec04c4229983797636b670f9ed0cac9168362ba35fb6bb3138b1c1b"
 board = "linksys-whw03v2"
 
 # What a new router starts with, in the names of TR-181. A controller can change all of it.
