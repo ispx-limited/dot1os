@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of model.py. Run by `make test`."""
 
+import hashlib
 import json
 import subprocess
 import sys
@@ -62,6 +63,24 @@ assert not said, said
 assert rows["Device.WiFi.Radio.6"]["values"]["RegulatoryDomain"] == "DE"
 assert rows["Device.IP.Interface.10.IPv4Address.1"]["values"] == {"IPAddress": "198.51.100.1", "SubnetMask": "255.255.255.0"}
 
+# Firmware is named by where Linux looks for it, and comes from anywhere.
+FIRMWARE = f"""[[wifi.firmware]]
+file = "maker/radio.bin"
+from = "https://firmware.example/radio.bin"
+sha256 = "{"ab" * 32}"
+
+[image]"""
+WITH = GOOD.replace("[image]", FIRMWARE)
+assert not run(WITH)[0], run(WITH)[0]
+for old, new, line, why in [
+    ('"maker/radio.bin"', '"../radio.bin"', 17, "where Linux looks for it"),
+    ('from = "https:', 'from = "http:', 18, "an https:// address, or a file beside"),
+    ("abab", "xyz", 19, "64 hexadecimal digits"),
+    ("sha256 =", "sha =", 19, "has no sha"),
+]:
+    said, _, _ = run(WITH.replace(old, new, 1))
+    assert why in said and f"router.toml:{line}: " in said, f"{new}: {said}"
+
 for old, new, line, why in [
     ("[ports]", "[ports", 9, "line 9"),
     ('chip = "virt"', 'chip = "vlrt"', 5, "there is no chip vlrt"),
@@ -116,4 +135,27 @@ with tempfile.TemporaryDirectory() as folder:
     done = users((theirs, "y.json", '{"name": "y", "user": 200}'))
     assert done.returncode and "a and y have the same user, 200" in done.stderr, done.stderr
 
-print("ok: models and users")
+# It is what the model says it is, or there is no image. A folder is made before what is in it.
+with tempfile.TemporaryDirectory() as folder:
+    here = Path(folder)
+    (here / "radio.bin").write_bytes(b"for a radio")
+
+    def firmware(**about):
+        one = {"file": "maker/a/radio.bin", "from": str(here / "radio.bin"), **about}
+        (here / "list").write_text(json.dumps([one]))
+        return subprocess.run([sys.executable, HERE / "firmware.py", here / "list", here / "out"], capture_output=True, text=True)
+
+    right = hashlib.sha256(b"for a radio").hexdigest()
+    done = firmware(sha256=right)
+    assert done.stdout.splitlines() == [
+        "dir /lib/firmware/maker 755 0 0",
+        "dir /lib/firmware/maker/a 755 0 0",
+        "file /lib/firmware/maker/a/radio.bin /work/firmware/maker/a/radio.bin 644 0 0",
+    ], done
+    assert (here / "out" / "maker" / "a" / "radio.bin").read_bytes() == b"for a radio"
+    done = firmware(sha256="0" * 64)
+    assert done.returncode and right in done.stderr, done
+    done = firmware(sha256=right, board="mine")
+    assert done.returncode and "not a file of boards" in done.stderr, done
+
+print("ok: models, users and firmware")

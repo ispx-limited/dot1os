@@ -188,7 +188,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `chips` | One folder for each chip family, with the configuration of its kernel |
 | `routers` | A folder for each [model](routers.md#describe-a-model): its parts, its flash, and what it starts with |
 | `kernel` | How a kernel is built, and what every one of them has |
-| `tools` | hostapd and the firmware of radios. SSH and a shell, for images made to find faults with |
+| `tools` | hostapd. SSH and a shell, for images made to find faults with |
 | `emulator` | An emulated router that is as fast as a real one |
 
 `pack.sh` puts it all in one file for one router.

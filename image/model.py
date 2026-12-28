@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Reads the description of a model of router, and checks it.
 
-model.py <model> <settings folder> <output folder>   for pack.sh: model.sh, model.conf and first.json
+model.py <model> <settings folder> <output folder>   for pack.sh: model.sh, model.conf,
+                                                     firmware.json and first.json
 model.py <model> --shell                             the same model.sh, on standard output
 model.py <model> --check                             only says what is wrong
 
@@ -37,7 +38,7 @@ KEYS = {
         "memory_mb": (int, "MEMORY"),
         "country": (str, None),
     },
-    "wifi": {"firmware": (list, "WIFI_FIRMWARE"), "board": (str, "WIFI_BOARD")},
+    "wifi": {"firmware": (list, None)},
     "image": {"most_bytes": (int, "ROOM"), "fit": (str, "FIT"), "load": (int, "LOAD")},
     "flash": {
         "systems": (list, "SLOTS"),
@@ -75,7 +76,7 @@ class Model:
     def line(self, section, *keys):
         """Where this is written, as well as text can tell."""
         lines = self.text.splitlines()
-        at = next((n for n, line in enumerate(lines) if re.match(rf"\s*\[{re.escape(section)}[\].]", line)), 0)
+        at = next((n for n, line in enumerate(lines) if re.match(rf"\s*\[{{1,2}}{re.escape(section)}[\].]", line)), 0)
         for key in keys:
             same = re.compile(rf"(?<![\w.]){re.escape(str(key))}(?![\w.])")
             at = next((n for n in range(at, len(lines)) if same.search(lines[n].split("#")[0])), at)
@@ -158,6 +159,31 @@ def unfit(known, key, value):
     if not value.strip() or not value.isprintable():
         return "text on one line"
     return None if fits(kind, value) else kind
+
+
+def firmware(model):
+    """The files of [[wifi.firmware]], each with where it is from."""
+    good = []
+    for one in model.data.get("wifi", {}).get("firmware", []):
+        if not isinstance(one, dict) or not all(isinstance(value, str) for value in one.values()):
+            model.say('it is [[wifi.firmware]], with file, from and sha256 in quotes', "wifi", "firmware")
+            continue
+        say = lambda why, key: model.say(why, "wifi", *[one[key]] if key in one else ["firmware"])
+        for key in one:
+            if key not in ("file", "from", "sha256", "board"):
+                model.say(f"[[wifi.firmware]] has no {key}. It has file, from, sha256, board", "wifi", key)
+        name, source = one.get("file", ""), one.get("from", "")
+        if not re.fullmatch(r"\w[\w.+-]*(/\w[\w.+-]*)*", name, re.A):
+            say("file is where Linux looks for it in /lib/firmware, such as maker/radio.bin", "file")
+        if not re.fullmatch(r"[0-9a-f]{64}", one.get("sha256", "")):
+            say("sha256 is the checksum of the file, 64 hexadecimal digits", "sha256")
+        if not source.startswith("https://"):
+            # Beside the file that says so, which a maker can keep with its model.
+            source = str((model.file.parent / source).resolve())
+            if not Path(source).is_file():
+                say("from is an https:// address, or a file beside router.toml", "from")
+        good.append({**one, "from": source})
+    return good
 
 
 def number(model, section, key):
@@ -257,7 +283,7 @@ def merge(below, above):
 
 
 def read(name, settings=None):
-    """The settings for pack.sh, those of the gateway, and the first rows. Ends the program if something is wrong."""
+    """The settings for pack.sh, those of the gateway, the firmware and the first rows. Ends the program if something is wrong."""
     folder = Path(name) if "/" in name else HERE / "routers" / name
     model, known = Model(folder), parameters()
     if settings and (Path(settings) / "router.toml").exists():
@@ -266,6 +292,7 @@ def read(name, settings=None):
         model.wrong += own.wrong
         merge(model.data, own.data)
     out = sections(model, known)
+    files = firmware(model)
     for section, key in NEEDED:
         if key not in model.data.get(section, {}):
             model.say(f"[{section}] has to say {key}", section)
@@ -280,17 +307,18 @@ def read(name, settings=None):
     out["MODEL"] = folder.resolve().name
     conf = "".join(f"{name}={value}\n" for name, value in out.items() if name.startswith("DOT1OS_"))
     shell = "".join(f"{name}={shlex.quote(value)}\n" for name, value in sorted(out.items()) if not name.startswith("DOT1OS_"))
-    return shell, conf, "[\n" + ",\n".join(f"  {json.dumps(row)}" for row in rows) + "\n]\n"
+    return shell, conf, json.dumps(files), "[\n" + ",\n".join(f"  {json.dumps(row)}" for row in rows) + "\n]\n"
 
 
 if __name__ == "__main__":
     if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
     if sys.argv[2] in ("--shell", "--check"):
-        shell, _, _ = read(sys.argv[1])
+        shell, *_ = read(sys.argv[1])
         print(shell if sys.argv[2] == "--shell" else "ok", end="\n" if sys.argv[2] == "--check" else "")
     else:
-        shell, conf, first = read(sys.argv[1], sys.argv[2])
+        shell, conf, files, first = read(sys.argv[1], sys.argv[2])
         (Path(sys.argv[3]) / "model.sh").write_text(shell)
         (Path(sys.argv[3]) / "model.conf").write_text(conf)
+        (Path(sys.argv[3]) / "firmware.json").write_text(files)
         (Path(sys.argv[3]) / "first.json").write_text(first)
