@@ -1,0 +1,107 @@
+# Plan to 1.0.0
+
+Start here. This page says what we are building towards, where we are, and what is next. A pull
+request that finishes a step updates it.
+
+## Where we are
+
+**Now: milestone 1, step 1.** Nothing of it is built yet.
+
+Done: milestone 0. The control plane runs in a container and a USP controller can manage it.
+
+## What 1.0.0 means
+
+An internet provider can put dot1os on one supported router, in a real home, and leave it there.
+
+- The router carries the home's traffic, wired and over Wi-Fi.
+- The provider manages and upgrades it from its own controller.
+- A bad change or a bad upgrade undoes itself.
+- The [targets](goals.md) are met, measured on that router.
+- It has run for 30 days in more than one home without a visit or a power cut to fix it.
+
+## Milestones
+
+| | Milestone | Done when |
+|---|---|---|
+| 0 | Control plane in a container | Done |
+| 1 | It runs on a real router | We can SSH in, a controller manages it, and it always finds its way back |
+| 2 | It carries traffic | A laptop on the LAN port has working internet, and a bad WAN change undoes itself |
+| 3 | Wi-Fi | A phone stays connected all day, with settings from the provider and the subscriber |
+| 4 | Safe to leave alone | Encrypted management, signed upgrades, a user for each manager, fuzzing, a way to report flaws |
+| 5 | Ready for a provider | TR-069, apps in containers, the SDK, and a second router model |
+| | **1.0.0** | The list above is true |
+
+A milestone starts when the one before it is done.
+
+## Milestone 1: it runs on a real router
+
+The router is the Linksys WHW03 V2, a Velop. It is cheap, it is on hand, and OpenWrt supports it.
+
+### It must not be bricked
+
+The router helps. It has two slots, each with a kernel and a file system. The bootloader counts
+starts, and after three that the system did not mark as good it uses the other slot. The bootloader,
+the radio calibration and the device's identity are in areas that the device tree marks read-only, so
+the kernel refuses to write to them.
+
+These rules use that:
+
+1. **One slot always holds a system that works.** It is never written while dot1os is in the other.
+2. **Nothing else is written.** Not the bootloader, not the calibration, not the identity. The one
+   exception is the bootloader's own setting for which slot to use, changed with its own tool.
+3. **dot1os runs from memory.** The image is a kernel with everything inside it. It writes no file
+   system, so a crash cannot leave one damaged.
+4. **A start is good only when it is proven.** dot1os marks it as good after SSH answers and the
+   controller has been reached. If that has not happened in five minutes, it restarts.
+5. **A watchdog runs from the first second.** If the system hangs, the hardware restarts it. Three of
+   these and the router is back on the other slot, with nobody touching it.
+6. **The way back is tested before it is needed.** Step 3 fails on purpose.
+7. **A person agrees before each write to the router**, and is there to cut the power.
+
+What can still go wrong: a hang before the watchdog starts needs the power cut by hand, up to three
+times. The bootloader's behaviour is described by others and not yet seen by us, which is why step 3
+exists. If all of this fails, the last way in is the serial port on the board, which needs a case
+opened and a cable soldered.
+
+### Steps
+
+| | Step | Done when | Touches the router |
+|---|---|---|---|
+| 1 | Build for 32-bit ARM, and run the control plane on the system the router has now, from memory | The controller manages it | Runs a program. Writes nothing |
+| 2 | An image: Linux, its drivers for this router, SSH and dot1os, of 6 MB or less | It starts in an emulator, SSH works, and the controller sees it, in a test that runs on every change | No |
+| 3 | Prove the way back | An image that never marks itself good is given up on, and the router returns to the other slot by itself | Writes the spare slot |
+| 4 | Start the real image on the router | We can SSH in and the controller manages it | Writes the spare slot |
+| 5 | Prove that it lasts | 20 restarts in a row, 5 of them by cutting the power, with no help. Then a day without a fault | Restarts it |
+
+### Known about this router
+
+- The device definition in OpenWrt allows a kernel of 6 MB. The OpenWrt 6.6 kernel for it takes about
+  3.6 MB, so there is room for ours, and not for Wi-Fi firmware. That is milestone 3's problem.
+- The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart. OpenWrt's
+  fix is in its commit
+  [25a9767](https://github.com/openwrt/openwrt/commit/25a9767749316d2b037d950b4675a0cc969cd558).
+  Without it, a good image looks like a failed one.
+- One port is WAN and one is LAN. Management and SSH use the WAN port, with an address from DHCP.
+
+### SSH
+
+It is for finding faults. Keys only, no passwords, and it is off unless the image is built for
+debugging or the provider turns it on
+([0010](decisions/0010-root-is-not-locked-behind-a-vendor.md),
+[0012](decisions/0012-security-is-built-in-by-rule.md)).
+
+### To decide on the way
+
+- Where the kernel and drivers come from: OpenWrt's published parts, or our own build
+  ([0009](decisions/0009-the-build-stays-small.md)). Step 2 needs a decision record.
+- What sits beside dot1os in the image. SSH needs a server and a shell, and neither is Rust.
+
+## Milestone 2: it carries traffic
+
+- WAN by DHCP, then PPPoE and VLANs. LAN with DHCP, DNS and a firewall. IPv4 and IPv6.
+- **A change that cuts the gateway off undoes itself.** After a change that could, the gateway waits to
+  reach its controller. If it cannot, it goes back and reports it. If the old settings do not reach it
+  either, the fault is elsewhere, and it keeps trying both.
+- Tested in a container first, then on the router.
+
+The later milestones get their steps when they are next.

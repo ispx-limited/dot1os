@@ -5,9 +5,11 @@ provider puts in a home. The name comes from the address such a router usually h
 one that ends in `.1`.
 
 **Status: early.** The control plane runs in a container and a USP controller can manage
-it. It moves no traffic yet and does not run on a router. Read
-[the goals](docs/goals.md), [the architecture](docs/architecture.md) and
-[the decisions behind them](docs/decisions/README.md). All three are open to challenge.
+it. It moves no traffic yet and does not run on a router.
+
+- [The plan](docs/plan.md): where it is going, and what is next.
+- [The goals](docs/goals.md), [the architecture](docs/architecture.md) and
+  [the decisions behind them](docs/decisions/README.md), all open to challenge.
 
 ## Why
 
