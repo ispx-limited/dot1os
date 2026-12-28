@@ -31,8 +31,8 @@ these, and fails when one goes over its limit.
 It has few features yet, so these will grow. The bootloader, and the unpacking of the kernel, are not in the
 time.
 
-**Size.** The whole system, with SSH and a shell, is 2.3 MB for the emulated router and 2.6 MB with the kernel
-for a WHW03 V2. In a container the control plane alone is 1.1 MB.
+**Size.** The whole system, with SSH and a shell, is 2.3 MB for the emulated router and 3.2 MB with the kernel
+for a WHW03 V2, which has OpenWrt's own configuration until it has started once. In a container the control plane alone is 1.1 MB.
 
 **On real routers.** On a Ubiquiti USG, two old 500 MHz MIPS cores, as the whole system: 8.6 s from the start of the
 kernel to managed, most of it waiting for the network port, and 18 MB in use. On a WHW03 V2, as a program on the
