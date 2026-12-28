@@ -1,0 +1,68 @@
+#!/bin/sh
+# Puts dot1os and its settings inside a kernel, and leaves one file that starts.
+#
+#   pack.sh <machine> <settings folder> <output file>
+#
+# <output file>.contents lists what is in it, with versions.
+#
+# The settings folder holds what belongs to one gateway or one lab, and never
+# goes into the repository: dot1os.conf, and if they are used, password and
+# authorized_keys. With authorized_keys the image gets SSH and a shell.
+set -eu
+machine=$1 settings=$(cd "$2" && pwd) output=$3
+here=$(cd "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp "$here/target/armv7-unknown-linux-musleabihf/release/dot1os" "$work/init"
+cp "$settings/dot1os.conf" "$work/"
+printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'system:x:101:101::/:' 'usp:x:102:102::/:' 'dhcp:x:103:103::/:' > "$work/passwd"
+printf 'root:*:0:0:99999:7:::\n' > "$work/shadow"
+printf '/bin/sh\n' > "$work/shells"
+{
+    echo "dir / 755 0 0"
+    for folder in /dev /proc /sys /run /tmp /etc /bin /var /var/lib; do echo "dir $folder 755 0 0"; done
+    echo "nod /dev/console 600 0 0 c 5 1"
+    echo "file /init /work/init 755 0 0"
+    for file in passwd shells; do echo "file /etc/$file /work/$file 644 0 0"; done
+    echo "file /etc/shadow /work/shadow 600 0 0"
+    echo "file /etc/dot1os.conf /work/dot1os.conf 600 0 0"
+    if [ -e "$settings/password" ]; then
+        cp "$settings/password" "$work/"
+        # Only the USP manager may read it.
+        echo "file /etc/usp.password /work/password 400 102 102"
+    fi
+    if [ -e "$settings/authorized_keys" ]; then
+        cp "$settings/authorized_keys" "$work/"
+        tools=$(docker create dot1os-tools none)
+        docker cp -q "$tools:/dropbear" "$work/dropbear"
+        docker cp -q "$tools:/busybox" "$work/busybox"
+        docker rm "$tools" > /dev/null
+        echo "dir /etc/dropbear 700 0 0"
+        echo "dir /root 700 0 0"
+        echo "dir /root/.ssh 700 0 0"
+        echo "file /root/.ssh/authorized_keys /work/authorized_keys 600 0 0"
+        echo "file /bin/dropbear /work/dropbear 755 0 0"
+        echo "file /bin/busybox /work/busybox 755 0 0"
+        for name in $(sed -n 's/^#names //p' "$here/image/tools/busybox.config"); do
+            echo "slink /bin/$name busybox 755 0 0"
+        done
+    fi
+} > "$work/files"
+# The kernel is linked again with these inside it. Its build tree is in the image.
+docker run --rm -v "$work:/work" -u 0 "dot1os-kernel:$machine" sh -eu -c "
+    cd linux
+    sed -i 's|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE=\"/work/files\"\nCONFIG_INITRAMFS_COMPRESSION_XZ=y|' .config
+    make -s olddefconfig
+    make -s -j\$(nproc) zImage
+    cp arch/arm/boot/zImage /work/kernel
+    chown $(id -u):$(id -g) /work/kernel"
+cp "$work/kernel" "$output"
+# What is in it, so that an advisory can be matched to an image.
+{
+    docker run --rm "dot1os-kernel:$machine" sh -c 'echo "linux $LINUX"; echo "openwrt-patches $OPENWRT"'
+    [ ! -e "$work/dropbear" ] || sed -n 's/.*\(DROPBEAR\)=\([0-9.]*\) .*/dropbear \2/p; s/.*\(BUSYBOX\)=\([0-9.]*\) .*/busybox \2/p' "$here/image/tools/Dockerfile"
+    awk -F'"' '/^name/ { name = $2 } /^version/ { print name, $2 }' "$here/Cargo.lock"
+} > "$output.contents"
+size=$(wc -c < "$output")
+echo "$output: $size bytes of 6291456"
+test "$size" -le 6291456

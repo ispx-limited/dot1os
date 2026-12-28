@@ -23,4 +23,5 @@ a new record replaces it.
 | 0012 | [Security is built in by rule](0012-security-is-built-in-by-rule.md) | Accepted |
 | 0013 | [An image holds only what its router needs](0013-an-image-holds-only-what-its-router-needs.md) | Accepted |
 | 0014 | [Documents change with the code](0014-documents-change-with-the-code.md) | Accepted |
+| 0015 | [The kernel is OpenWrt's source in our own shape](0015-the-kernel-is-openwrts-source-in-our-own-shape.md) | Accepted |
 <!-- index end -->

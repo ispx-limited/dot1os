@@ -9,6 +9,10 @@ publish.workspace = true
 [dependencies]
 dot1os-bus.workspace = true
 dot1os-core.workspace = true
+dot1os-dhcp.workspace = true
+dot1os-init.workspace = true
+dot1os-link.workspace = true
+dot1os-ssh.workspace = true
 dot1os-system.workspace = true
 dot1os-usp.workspace = true
 

@@ -14,6 +14,14 @@ const fn setting(name: &'static str, reader: &'static str, meaning: &'static str
 
 pub const SETTINGS: &[Setting] = &[
     setting("DOT1OS_STATE", "core", "Where the configuration is kept. `/var/lib/dot1os` if not set."),
+    setting("DOT1OS_WAN", "link", "The port to the provider, such as `eth0`. Without it the network is left alone."),
+    setting("DOT1OS_SSH", "core", "`yes` runs the SSH server, in an image that has one."),
+    setting("DOT1OS_PROOF", "proof", "Names on the bus that must all be true before a start counts as good."),
+    setting(
+        "DOT1OS_PROOF_SECONDS",
+        "init",
+        "How long a start has to be proven good before the router restarts. 300 if not set.",
+    ),
     setting("DOT1OS_OUI", "system", "The maker's six hexadecimal digits, the first part of the gateway's name."),
     setting("DOT1OS_SERIAL", "system", "The serial number, the second part of the gateway's name."),
     setting("DOT1OS_MODEL", "system", "The model name. `container` if not set."),

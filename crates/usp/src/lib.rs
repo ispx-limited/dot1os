@@ -10,7 +10,7 @@ pub mod pb;
 
 use agent::{Agent, Output};
 use dot1os_bus::{Def, Hear, Kind, Op, Say, connection, receive, send};
-use model::{BOOT_SAID, SUBSCRIPTIONS};
+use model::{BOOT_SAID, CONTROLLER_HEARD, SUBSCRIPTIONS};
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::mpsc::{SyncSender, sync_channel};
@@ -55,7 +55,7 @@ pub fn run() -> io::Result<()> {
     let known = [("EndpointID", controller.as_str()), ("Enable", "true")];
     let values = known.map(|(name, value)| (format!("{CONTROLLER}{name}"), value.to_string())).into();
     send(&mut bus, &Say::Publish { values })?;
-    send(&mut bus, &Say::Watch { prefixes: vec!["Device.".into(), BOOT_SAID.into()] })?;
+    send(&mut bus, &Say::Watch { prefixes: vec!["Device.".into(), BOOT_SAID.into(), CONTROLLER_HEARD.into()] })?;
 
     let mut agent = Agent::new(controller);
     let mut link: Option<SyncSender<Vec<u8>>> = None;
@@ -117,6 +117,7 @@ pub fn defs() -> Vec<Def> {
     let row = |name: &str, kind, default: &str| Def::config(&format!("{SUBSCRIPTIONS}{{i}}.{name}"), kind, default);
     vec![
         Def::status(BOOT_SAID, Kind::Bool),
+        Def::status(CONTROLLER_HEARD, Kind::Bool),
         Def::status("Device.LocalAgent.EndpointID", text(64)),
         Def::status("Device.LocalAgent.Controller.{i}.EndpointID", text(64)),
         Def::status("Device.LocalAgent.Controller.{i}.Enable", Kind::Bool),

@@ -1,0 +1,36 @@
+# The SSH server and the shell for images made to find faults with. An image
+# without them is the same in every other way.
+FROM debian:trixie-slim AS build
+RUN dpkg --add-architecture armhf && apt-get update -qq && apt-get install -qqy --no-install-recommends \
+    bzip2 ca-certificates curl gcc gcc-arm-linux-gnueabihf libc6-dev linux-libc-dev-armhf-cross make musl-dev:armhf >/dev/null
+WORKDIR /build
+# musl, so that a static program is small and needs nothing beside it.
+RUN lib=/usr/lib/arm-linux-musleabihf inc=/usr/include/arm-linux-musleabihf && ls $lib/libc.a $inc/stdio.h \
+    && ln -s /usr/arm-linux-gnueabihf/include/linux /usr/arm-linux-gnueabihf/include/asm \
+             /usr/arm-linux-gnueabihf/include/asm-generic /usr/arm-linux-gnueabihf/include/mtd $inc/ \
+    && gcc=$(dirname "$(arm-linux-gnueabihf-gcc -print-libgcc-file-name)") \
+    && printf '%s\n' '#!/bin/sh' \
+       'case " $* " in *" -c "*|*" -E "*|*" -S "*|*" -r "*|*" -nostdlib "*) link= ;; *) link=yes ;; esac' \
+       "set -- -nostdinc -isystem $inc -isystem $gcc/include \"\$@\"" \
+       "[ -z \"\$link\" ] || set -- -static -nostdlib $lib/crt1.o $lib/crti.o $gcc/crtbeginT.o \"\$@\" -L$lib -Wl,--start-group -lc -lgcc -lgcc_eh -Wl,--end-group $gcc/crtend.o $lib/crtn.o" \
+       'exec arm-linux-gnueabihf-gcc -Os "$@"' > /usr/local/bin/arm-musl-gcc && chmod +x /usr/local/bin/arm-musl-gcc \
+    && for tool in ar strip ranlib nm objcopy; do ln -s "$(command -v arm-linux-gnueabihf-$tool)" "/usr/local/bin/arm-musl-$tool"; done
+ENV DROPBEAR=2026.95 DROPBEAR_SHA256=931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36 \
+    BUSYBOX=1.37.0 BUSYBOX_SHA256=3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4
+RUN curl -fsSLO "https://matt.ucc.asn.au/dropbear/releases/dropbear-$DROPBEAR.tar.bz2" \
+    && curl -fsSLO "https://www.busybox.net/downloads/busybox-$BUSYBOX.tar.bz2" \
+    && printf '%s  %s\n' "$DROPBEAR_SHA256" "dropbear-$DROPBEAR.tar.bz2" "$BUSYBOX_SHA256" "busybox-$BUSYBOX.tar.bz2" | sha256sum -c - \
+    && for file in *.tar.bz2; do tar xjf "$file"; done
+COPY busybox.config dropbear.h /build/
+RUN cp dropbear.h "dropbear-$DROPBEAR/localoptions.h" && cd "dropbear-$DROPBEAR" \
+    && ./configure --host=arm-linux-musleabihf CC=arm-musl-gcc AR=arm-musl-ar RANLIB=arm-musl-ranlib --enable-static --disable-zlib --disable-harden --disable-lastlog \
+       --disable-utmp --disable-utmpx --disable-wtmp --disable-wtmpx --disable-pututline --disable-pututxline >/dev/null \
+    && make -s -j"$(nproc)" PROGRAMS=dropbear >log 2>&1 || { tail -30 log; exit 1; }; arm-musl-strip -o /dropbear dropbear
+RUN cd "busybox-$BUSYBOX" && make -s allnoconfig >/dev/null && grep '^CONFIG' ../busybox.config > want \
+    && sed 's/=y/ /' want | while read -r name; do sed -i "/$name /d" .config; done && cat want >> .config \
+    && yes '' 2>/dev/null | make -s oldconfig >/dev/null 2>&1 \
+    && while read -r line; do case "$line" in CONFIG_*) grep -qxF "$line" .config || echo "not taken: $line" ;; esac; done < want \
+    && make -s -j"$(nproc)" CROSS_COMPILE=arm-musl- >log 2>&1 || { tail -30 log; exit 1; }; cp busybox /busybox
+
+FROM scratch
+COPY --from=build /dropbear /busybox /

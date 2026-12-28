@@ -7,6 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// it, so a restart of this manager alone is not reported as one of the gateway.
 /// It is outside `Device.`, where no controller can see it.
 pub const BOOT_SAID: &str = "usp.BootSaid";
+/// Whether the controller has ever answered since the gateway started.
+pub const CONTROLLER_HEARD: &str = "usp.ControllerHeard";
 pub const SUBSCRIPTIONS: &str = "Device.LocalAgent.Subscription.";
 
 #[derive(Default)]
