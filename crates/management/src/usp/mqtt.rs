@@ -241,3 +241,10 @@ mod tests {
         });
     }
 }
+
+#[cfg(fuzzing)]
+pub fn fuzz(mut bytes: &[u8]) {
+    while let Ok((kind, body)) = read(&mut bytes) {
+        let _ = payload(kind, &body);
+    }
+}

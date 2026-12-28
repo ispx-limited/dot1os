@@ -153,3 +153,43 @@ fn noise(rounds: u32, mut check: impl FnMut(&[u8])) {
         check(&bytes);
     }
 }
+
+/// What a broker sends, for `make fuzz`.
+#[cfg(fuzzing)]
+pub fn fuzz_mqtt(bytes: &[u8]) {
+    mqtt::fuzz(bytes);
+}
+
+/// What a controller asks, for `make fuzz`, by an agent that knows the data model and has two
+/// subscriptions. The bytes are a message, in a record that is for us.
+#[cfg(fuzzing)]
+pub fn fuzz_message(bytes: &[u8]) {
+    let mut agent = Agent::new("self::acs".into());
+    agent.endpoint = "os::gateway".into();
+    agent.model.learn(defs());
+    for row in 1..=2 {
+        let dot1os_sdk::Op::Add { values, .. } = boot_subscription().row(SUBSCRIPTIONS) else { return };
+        agent
+            .model
+            .values
+            .extend(values.into_iter().map(|(name, value)| (format!("{SUBSCRIPTIONS}{row}.{name}"), value)));
+    }
+    agent.link_up();
+    let mut record = pb::Writer::default();
+    record.str(2, "os::gateway").str(3, "self::acs").msg(7, |w| {
+        w.bytes(2, bytes);
+    });
+    let out = agent.record(&record.buf);
+    // The core refuses a commit, or takes it.
+    for (id, ops) in out.commits {
+        let refusal = dot1os_bus::Refusal {
+            op: 0,
+            path: "Device.".into(),
+            reason: dot1os_bus::Reason::BadValue,
+            why: String::new(),
+        };
+        let paths = ops.iter().map(|_| format!("{SUBSCRIPTIONS}1.ID")).collect();
+        agent.heard(Hear::Committed { id, result: if id % 2 == 0 { Err(refusal) } else { Ok(paths) } });
+    }
+    agent.record(bytes);
+}

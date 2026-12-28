@@ -212,7 +212,7 @@ fn options<'a>(mut rest: &'a [u8], mut each: impl FnMut(u8, &'a [u8]) -> Option<
 }
 
 /// Says what `read_request` reads, for tests of the server.
-#[cfg(test)]
+#[cfg(any(test, fuzzing))]
 pub fn write_request(request: &Request) -> Vec<u8> {
     let asking = request.wanted.zip(request.server);
     write(request.kind, request.id, request.mac, None, asking)

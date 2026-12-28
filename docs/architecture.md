@@ -196,8 +196,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 The settings and the data model are in [the reference](reference.md).
 
 **Not there yet, and wanted before a home:** encryption to the broker, undoing a change that cuts the gateway off,
-signed upgrades, IPv6 through the gateway, and fuzzing beyond the random
-input that the unit tests use.
+signed upgrades, and IPv6 through the gateway.
 
 ## How a router starts
 
@@ -268,6 +267,9 @@ one.
 |---|---|---|
 | `make test` | Data model, commits, protocols, faults, on any machine | Every change |
 | `make image-test` | Our kernel, start time, memory, flash, DHCP, NAT, the firewall and Wi-Fi, in emulated routers with computers on their ports and phones on their radios | Every change that goes in an image |
+| `make fuzz` | What a stranger can send: MQTT, USP messages, DHCP on both sides, and what hostapd says of who is nearby. It makes up input for 20 s each, and keeps what reaches new code | When one of them changed, and longer before a release |
+| `make advisories` | Known flaws, licences and doubles in the code of others | Every change |
+| `make coverage` | Which part of the code `make test` runs, file by file | To see what is not tested |
 | `make mips` | The unit tests on a processor that keeps numbers the other way round | Before the bench router is used |
 | A real router | Drivers, speed, the bootloader and the way back | By hand, when one of them could have changed |
 
