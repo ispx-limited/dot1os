@@ -1,6 +1,6 @@
 # 0008: Separate managers, on one bus, in one executable
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-28
 
 ## Context

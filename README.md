@@ -39,9 +39,9 @@ can make a small change and see the result in seconds.
   It can be written, tested and restarted without the rest.
 - **Made for the standards.** TR-181 is the data model. USP (TR-369) and TR-069
   manage it.
-- **On the subscriber's side.** They can have root on the box in their home. Anything
-  that inspects traffic, such as parental controls or malware blocking, is visible to them
-  and works on the gateway.
+- **Not built against its users.** Root needs no vendor code and no secret key. Anything
+  that inspects traffic, such as parental controls or malware blocking, is visible to the
+  subscriber and works on the gateway.
 - **Built with AI, checked by machines and people.** See
   [how AI is used](CONTRIBUTING.md#using-ai).
 

@@ -17,8 +17,8 @@ change it. If they may, theirs wins. If not, it is refused with a reason.
 
 The gateway can always show which layer a value came from.
 
-This settles who wins when two people set the same thing. It is not a security boundary: a
-subscriber with root can change anything ([0010](0010-the-subscriber-can-have-root.md)).
+This settles who wins when two people set the same thing. It is not a security boundary:
+anyone with root can change anything ([0010](0010-root-is-not-locked-behind-a-vendor.md)).
 
 ## Consequences
 

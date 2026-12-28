@@ -1,6 +1,6 @@
 # 0011: Traffic is inspected only for a service the subscriber can see
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-28
 
 ## Context

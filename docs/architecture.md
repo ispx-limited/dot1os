@@ -38,9 +38,9 @@ change is confirmed in time. The syntax above is a sketch.
 
 ## Who controls the gateway
 
-The provider manages it, and the subscriber can have root on it. Layers settle which
-setting wins. They are not a lock.
-([0010](decisions/0010-the-subscriber-can-have-root.md),
+The provider manages it, and the subscriber has settings of their own. Layers settle which
+setting wins. They are not a lock, and root is not held back by a vendor.
+([0010](decisions/0010-root-is-not-locked-behind-a-vendor.md),
 [0011](decisions/0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md))
 
 ## Managers and the bus
