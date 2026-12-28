@@ -1,10 +1,12 @@
 #!/bin/sh
 # Puts dot1os and its settings inside a kernel, and leaves one file that starts.
 #
-#   pack.sh <router> <settings folder> <output file> [emulated]
+#   pack.sh <router> <settings folder> <output file> [emulated|quick]
 #
 # The router is a file in image/routers. With `emulated` the image is for the
-# emulated router that is as fast as that one.
+# emulated router that is as fast as that one. `quick` is the same in two files, the
+# kernel as it was built and <output file>.files, because putting one inside the other
+# links the kernel again and writes hundreds of megabytes to disk.
 #
 # <output file>.contents lists what is in it, with versions.
 #
@@ -15,7 +17,7 @@ set -eu
 settings=$(cd "$2" && pwd) output=$3
 here=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/image/routers/$1.conf"
-if [ "${4:-}" = emulated ]; then
+if [ -n "${4:-}" ]; then
     # The emulated router takes a bare kernel, and has a pretend flash chip.
     CHIP=virt FIT= DEVICE_TREE= START_COUNT="NAND simulator partition 0" SLOT_SETTING="NAND simulator partition 1 boot_part"
     SLOTS="NAND simulator partition 2,NAND simulator partition 3"
@@ -63,6 +65,13 @@ printf '/bin/sh\n' > "$work/shells"
         done
     fi
 } > "$work/files"
+if [ "${4:-}" = quick ]; then
+    docker run --rm -v "$work:/work" -u "$(id -u):$(id -g)" "dot1os-kernel:$CHIP" sh -eu -c "
+        cd linux && cp $KERNEL /work/kernel && usr/gen_init_cpio /work/files > /work/kernel.files"
+    mv "$work/kernel" "$output"
+    mv "$work/kernel.files" "$output.files"
+    exit
+fi
 # The kernel is linked again with these inside it. Its build tree is in the image.
 docker run --rm -v "$work:/work" -u 0 -e ARCH="$ARCH" -e CROSS_COMPILE="$CROSS" "dot1os-kernel:$CHIP" sh -eu -c "
     cd linux

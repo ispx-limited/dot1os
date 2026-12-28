@@ -27,7 +27,7 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 1.3 s | 2.4 s | 2 s and 4 s |
+| From the start of the kernel to managed and open to SSH | 1.3 s | 2.3 s | 2 s and 4 s |
 | Memory in use, kernel included | 10 MB | 9 MB | 12 MB |
 
 Wi-Fi is not in it yet, so these will grow. The bootloader, and the unpacking of the kernel, are not in the
@@ -66,7 +66,7 @@ flowtable gave 540, 678, 938 and 935.
 |---|---|---|
 | Fresh clone, to every test passed | 4 s | `make test`, with Rust and its packages already downloaded |
 | Change the largest manager and run its tests | 0.9 s | `cargo test -p dot1os-management` |
-| Build an image, start it at three settings and test it, with computers on its ports | 55 s | `make image-test`, with the kernels already built |
+| Build an image, start it at three settings and test it, with computers on its ports | 64 s | `make image-test`, with the kernels already built |
 | Tools and source, with Rust and a full build | 2.6 GB | `du`, without the three kernels, which are containers of up to 3 GB each |
 
 ## Restart time

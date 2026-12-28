@@ -63,23 +63,28 @@ impl<F: Flash> Log<F> {
         }
         let mut log =
             Log { flash, page, block, start: (size / block - blocks) * block, blocks, number: 0, next: 0, last: 0..0 };
+        // A restart begins a new block, so the newest record is in the run that begins at the
+        // block with the highest number. That is one look at each block, and not at each page.
+        let starts = (0..blocks).map(|index| index * block);
+        let mut starts = starts.filter_map(|at| Some((log.head(at)?.0, at))).collect::<Vec<_>>();
+        starts.sort_unstable_by(|a, b| b.cmp(a));
         let mut found = None;
-        let mut at = 0;
-        while at < blocks * block {
-            let Some((number, length)) = log.head(at).filter(|(number, _)| *number > log.number) else {
-                at += page;
-                continue;
-            };
-            let Some(body) = log.body(at, number, length) else {
-                at += page;
-                continue;
-            };
-            log.number = number;
-            log.last = at..at + log.room(length);
-            at += log.room(length);
-            // The rest of its last block may hold half of a record, so it is not used.
-            log.next = at.next_multiple_of(block);
-            found = Some(body);
+        for (_, start) in starts {
+            let mut at = start;
+            while at < blocks * block
+                && let Some((number, length)) = log.head(at).filter(|(number, _)| *number > log.number)
+                && let Some(body) = log.body(at, number, length)
+            {
+                log.number = number;
+                log.last = at..at + log.room(length);
+                at = log.last.end;
+                // The rest of its last block may hold half of a record, so it is not used.
+                log.next = at.next_multiple_of(block);
+                found = Some(body);
+            }
+            if found.is_some() {
+                break;
+            }
         }
         Ok((log, found))
     }

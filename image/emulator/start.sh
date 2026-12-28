@@ -15,6 +15,7 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 image=$2 name=$3
 shift 3
 folder=$(cd "$(dirname "$image")" && pwd)
+[ ! -e "$image.files" ] || set -- "$@" -initrd "/lab/$(basename "$image").files"
 # The pretend flash chip has pages of 2 KB, and its first two parts are as large as the
 # ones where a WHW03 V2 counts starts and keeps its settings. Two for the systems and one for the
 # configuration follow.

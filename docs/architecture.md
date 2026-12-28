@@ -201,6 +201,9 @@ tests use an emulated router with a real kernel instead.
 names, pages and speed tests. `watch` reads the gateway's load, memory and counters meanwhile. `report` lays the two
 together and says, for each minute with a fault, whether it was before, in or beyond the gateway.
 
+Two of the image tests start one file, as a router does. The others give the emulator the kernel and our files apart,
+because putting one inside the other links the kernel again and writes hundreds of megabytes to disk each time.
+
 An emulator has other drivers than a router. It cannot show a driver fault, so the last stage is
 not optional. ([0004](decisions/0004-the-control-plane-runs-as-an-ordinary-process.md))
 

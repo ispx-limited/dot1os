@@ -9,6 +9,8 @@ use std::io;
 use std::path::Path;
 
 const CHECKSUM: usize = 4;
+/// The texts are in the first of these many bytes. Zeros follow.
+const FIRST: usize = 16384;
 
 /// Which slot this system came from. Kept from the start, because the setting can be
 /// changed after it.
@@ -28,17 +30,29 @@ pub fn run() -> io::Result<()> {
 
 /// Keeps which slot the bootloader used. For the first program, before anything else.
 pub fn remember(settings: &[(String, String)]) {
-    // Most machines have no slots, and that is no fault.
-    if let Ok((_, bytes, at)) = read(settings) {
-        let _ = std::fs::write(STARTED, [bytes[at]]);
+    // Most machines have no slots, and that is no fault. The bootloader checked its settings
+    // a moment ago, and all of them take a fifth of a second to read, so this looks at their
+    // start. Before anything is written they are read and checked whole.
+    let started = || {
+        let (part, name) = place(settings).ok()?;
+        let mut bytes = vec![0; FIRST.min(part.size as usize)];
+        part.read(0, &mut bytes).ok()?;
+        locate(&bytes, name)?.ok().map(|at| bytes[at])
+    };
+    if let Some(slot) = started() {
+        let _ = std::fs::write(STARTED, [slot]);
     }
 }
 
-fn read(settings: &[(String, String)]) -> io::Result<(Part, Vec<u8>, usize)> {
+fn place(settings: &[(String, String)]) -> io::Result<(Part, &str)> {
     let place = settings.iter().find(|(name, _)| name == "DOT1OS_SLOT_SETTING").map(|(_, value)| value.as_str());
     let (part, name) =
         place.and_then(|place| place.rsplit_once(' ')).ok_or_else(|| io::Error::other("this router has no slots"))?;
-    let part = Part::open(part)?;
+    Ok((Part::open(part)?, name))
+}
+
+fn read(settings: &[(String, String)]) -> io::Result<(Part, Vec<u8>, usize)> {
+    let (part, name) = place(settings)?;
     let mut bytes = vec![0; part.size as usize];
     part.read(0, &mut bytes)?;
     let at = find(&bytes, name)?;
@@ -108,17 +122,23 @@ fn find(bytes: &[u8], name: &str) -> io::Result<usize> {
     if sum != checksum(texts).to_le_bytes() {
         return Err(wrong("the checksum of the bootloader's settings is wrong"));
     }
+    match locate(bytes, name) {
+        Some(Ok(at)) => Ok(at),
+        Some(Err(())) => Err(wrong("the slot is neither 1 nor 2")),
+        None => Err(wrong("the bootloader has no setting for the slot")),
+    }
+}
+
+/// Where the value of a setting is, if it is there. `Err` when it is no slot.
+fn locate(bytes: &[u8], name: &str) -> Option<Result<usize, ()>> {
     let mut at = CHECKSUM;
-    for text in texts.split(|byte| *byte == 0).take_while(|text| !text.is_empty()) {
+    for text in bytes.get(CHECKSUM..)?.split(|byte| *byte == 0).take_while(|text| !text.is_empty()) {
         if let Some(value) = text.strip_prefix(name.as_bytes()).and_then(|rest| rest.strip_prefix(b"=")) {
-            return match value {
-                b"1" | b"2" => Ok(at + name.len() + 1),
-                _ => Err(wrong("the slot is neither 1 nor 2")),
-            };
+            return Some(if matches!(value, b"1" | b"2") { Ok(at + name.len() + 1) } else { Err(()) });
         }
         at += text.len() + 1;
     }
-    Err(wrong("the bootloader has no setting for the slot"))
+    None
 }
 
 fn set(bytes: &mut [u8], at: usize, slot: u8) {

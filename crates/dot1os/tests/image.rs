@@ -27,6 +27,11 @@ impl Router {
     /// that is as fast as `like`.
     /// `wan` says what its first port is connected to. The second one is `lan`.
     fn start(like: &str, settings: &str, ssh: u16, wan: &str) -> Router {
+        Router::start_from(like, settings, ssh, wan, "quick")
+    }
+
+    /// `how` is `emulated` for one file, as a real router gets it, or `quick`.
+    fn start_from(like: &str, settings: &str, ssh: u16, wan: &str, how: &str) -> Router {
         let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image");
         let script = |name: &str| image.join(name).to_str().unwrap().to_string();
         let name = format!("dot1os-image-{}-{ssh}", std::process::id());
@@ -36,7 +41,7 @@ impl Router {
         std::fs::write(path("dot1os.conf"), settings).unwrap();
         assert!(run("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", &path("key")]).status.success());
         std::fs::copy(path("key.pub"), path("authorized_keys")).unwrap();
-        let packed = run(&script("pack.sh"), &[like, folder.to_str().unwrap(), &path("image"), "emulated"]);
+        let packed = run(&script("pack.sh"), &[like, folder.to_str().unwrap(), &path("image"), how]);
         assert!(packed.status.success(), "{}", String::from_utf8_lossy(&packed.stderr));
 
         let router = Router { name, folder };
@@ -198,8 +203,12 @@ impl Drop for Router {
 
 /// A router and the controller it called, which has not answered yet.
 fn managed(like: &str, ssh: u16) -> (Router, Controller) {
+    managed_from(like, ssh, "quick")
+}
+
+fn managed_from(like: &str, ssh: u16, how: &str) -> (Router, Controller) {
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
-    let router = Router::start(like, &for_controller(&broker), ssh, &internet(ssh));
+    let router = Router::start_from(like, &for_controller(&broker), ssh, &internet(ssh), how);
     let controller = Controller::accept(&broker, "os::02D105-E1");
     (router, controller)
 }
@@ -242,7 +251,7 @@ fn the_count_is_reset(ssh: u16, starts: u32) {
 /// Starts, is managed and is logged in to, all within these seconds and with
 /// at most this memory in use.
 fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
-    let (router, mut controller) = managed(like, ssh);
+    let (router, mut controller) = managed_from(like, ssh, "emulated");
     assert_eq!(text(&controller.message(), &[1, 8, 8, 3]), "E1");
     assert_eq!(text(&controller.message(), &[1, 8, 3, 2]), "Boot!");
     assert!(!router.console().contains("this start is good"), "the controller has not answered yet");
@@ -348,8 +357,9 @@ fn the_server_for_the_home_is_silent_on_the_port_to_the_provider() {
     assert!(!ok && said.contains("no lease"), "{said}");
     // The cable works: the router itself asks for an address on it.
     provider.run("ip address add 192.168.1.50/24 dev eth0");
-    let (_, heard) = provider.run("cat /sys/class/net/eth0/statistics/rx_packets");
-    assert_ne!(heard.lines().last(), Some("0"), "nothing came through the cable");
+    // It asks less and less often, 16 s apart at most.
+    let heard = "for i in $(seq 40); do [ $(cat /sys/class/net/eth0/statistics/rx_packets) != 0 ] && exit 0; sleep 0.5; done; exit 1";
+    assert!(provider.run(heard).0, "nothing came through the cable");
     let (ok, said) = provider.run("busybox arping -c 3 -I eth0 192.168.1.1");
     assert!(!ok, "the address of the home is not known there: {said}");
     let (ok, said) = home.run("busybox arping -c 3 -I eth0 192.168.1.1");
@@ -534,10 +544,14 @@ fn pretend_image(folder: &Path, router: &str) -> Vec<u8> {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_new_image_goes_in_the_other_slot() {
+    // Made first. The router waits a minute for its proof and no longer.
+    let folder = std::env::temp_dir().join(format!("dot1os-pretend-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let good = pretend_image(&folder, "linux,dummy-virt");
+    let foreign = pretend_image(&folder, "maker,another");
+    let _ = std::fs::remove_dir_all(&folder);
     let (router, mut controller) = managed("linksys-whw03v2", 22042);
     let ssh = |command: &str| router.ssh(22042, command);
-    let good = pretend_image(&router.folder, "linux,dummy-virt");
-    let foreign = pretend_image(&router.folder, "maker,another");
     let mut damaged = good.clone();
     damaged[90_000] ^= 1;
     for (name, bytes) in

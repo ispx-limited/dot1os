@@ -82,10 +82,25 @@ impl Part {
 
 /// CRC-32, as in Ethernet and zlib. Whatever is kept on flash has one.
 pub fn checksum(bytes: &[u8]) -> u32 {
-    !bytes.iter().fold(u32::MAX, |sum, byte| {
-        (0..8).fold(sum ^ u32::from(*byte), |sum, _| (sum >> 1) ^ (0xedb8_8320 & (sum & 1).wrapping_neg()))
-    })
+    !bytes.iter().fold(u32::MAX, |sum, byte| (sum >> 8) ^ SUMS[usize::from(sum as u8 ^ byte)])
 }
+
+/// The checksum of every byte, so that half a megabyte does not take eight steps for each.
+static SUMS: [u32; 256] = {
+    let mut sums = [0; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        let mut sum = byte as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            sum = (sum >> 1) ^ (0xedb8_8320 & (sum & 1).wrapping_neg());
+            bit += 1;
+        }
+        sums[byte] = sum;
+        byte += 1;
+    }
+    sums
+};
 
 fn read(folder: &Path, file: &str) -> io::Result<String> {
     Ok(fs::read_to_string(folder.join(file))?.trim().to_string())
