@@ -44,7 +44,7 @@ TR-181 has both, in the tables for networks of several gateways, with a setting 
 - The numbers here are a first choice. They have to prove themselves in homes. One already does not hold everywhere: a lower band should be
   heard better, and beside a WHW03 V2 one computer was heard 8 dB worse on 2.4 GHz than on 5 GHz.
 - Tried on a WHW03 V2 with that computer, both ways. One that follows is away for less than 0.1 s, and one that is made to for 0.2 to 1.8 s. In
-  2 of 10 forced moves the first try to join 2.4 GHz failed, and it took 3 and 12 s. Joining by itself failed there in the same way.
+  2 of 11 forced moves the first try to join 2.4 GHz failed, and it took 3 and 12 s. Joining by itself failed there in the same way.
 
 ## Alternatives
 
