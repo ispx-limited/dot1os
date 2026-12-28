@@ -14,21 +14,27 @@ dot1os is for the gateway that an internet provider puts in a home.
 
 ## Decision
 
-**What is built, what waits, and what is left out:**
+**Something is built when a home or a provider needs it now.** That TR-181 has it, or that others ship it, is no reason. Each part takes room,
+tests, and care for flaws for as long as the gateway is in use.
 
 | Built | Later, or when a provider asks | Left out |
 |---|---|---|
 | A scan of the neighbours, and a better choice of channel | Mesh and extenders | Logins for companies (802.1X and RADIUS) |
-| Moving devices to the better radio (802.11k and 802.11v) | Links over several bands (Wi-Fi 7) | Passpoint |
-| Transmit power | Fast roaming (802.11r) | Power for outdoors in 6 GHz (AFC) |
-| WPS | A filter by MAC address | Motion sensing |
+| Moving devices to the better radio (802.11v) | Neighbour lists for devices (802.11k), with mesh | Passpoint |
+| | Transmit power | Power for outdoors in 6 GHz (AFC) |
+| | WPS | Motion sensing |
+| | Links over several bands (Wi-Fi 7) | |
+| | Fast roaming (802.11r) | |
+| | A filter by MAC address | |
 | | Open networks with encryption (OWE) | |
 
-- **They are built in the order of the first column.** The scan is first, because the choice of a channel rests on it.
-- **Mesh is the first of those that wait.** Many homes need more than one gateway to cover them. It is as much work as the first column
-  together, so it gets a decision of its own.
+- **The first column is done.** The next thing to build is not Wi-Fi.
+- **802.11k comes with mesh.** With one gateway, a device that is asked to move is told where to anyway.
+- **Transmit power waits.** Nearly every home wants all that the country allows, and has it.
+- **Mesh is the first of those that wait.** Many homes need more than one gateway to cover them. It gets a decision of its own.
 - **Links over several bands wait for a router that has them.** We have none to try them on.
-- **WPS is off until somebody turns it on**, and only by a button and never by a PIN, because a PIN can be guessed.
+- **WPS waits.** A code to scan does the same for most devices. If it is built, it is off until somebody turns it on, and has a button and never a
+  PIN, because a PIN can be guessed.
 - **What is left out is not in the data model.** A controller does not see it, and hostapd is built without it.
 - **A code to join by camera needs nothing from us.** The controller or the provider's app has the name and the password, and can draw it.
 

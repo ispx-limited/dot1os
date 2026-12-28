@@ -21,6 +21,19 @@ impl Drop for Controller {
     }
 }
 
+/// A message to the gateway, as the broker hands it on.
+fn packet_for(gateway: &str, message: &Writer) -> Vec<u8> {
+    let mut record = Writer::default();
+    record.str(2, gateway).str(3, "self::test").msg(7, |w| {
+        w.bytes(2, &message.buf);
+    });
+    let mut body = vec![0, 1, b'x'];
+    body.extend(record.buf);
+    assert!(body.len() < 0x4000);
+    let length = [(body.len() % 128) as u8 | 0x80, (body.len() / 128) as u8];
+    [&[0x30], &length[..], &body].concat()
+}
+
 /// One packet: its kind, and what is in it.
 fn read(stream: &mut TcpStream) -> std::io::Result<(u8, Vec<u8>)> {
     let mut byte = [0];
@@ -42,20 +55,43 @@ fn read(stream: &mut TcpStream) -> std::io::Result<(u8, Vec<u8>)> {
 
 impl Controller {
     pub fn accept(broker: &TcpListener, gateway: &str) -> Controller {
+        Controller::accept_within(broker, gateway, SOON)
+    }
+
+    pub fn accept_within(broker: &TcpListener, gateway: &str, limit: Duration) -> Controller {
         broker.set_nonblocking(true).unwrap();
         let started = Instant::now();
         let stream = loop {
             match broker.accept() {
                 Ok((stream, _)) => break stream,
-                Err(_) if started.elapsed() < SOON => std::thread::sleep(Duration::from_millis(2)),
+                Err(_) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(2)),
                 Err(error) => panic!("the gateway did not connect: {error}"),
             }
         };
         stream.set_nonblocking(false).unwrap();
         let (mut reader, mut writer) = (stream.try_clone().unwrap(), stream.try_clone().unwrap());
         let (heard, packets) = channel();
+        let gateway_name = gateway.to_string();
         std::thread::spawn(move || {
             while let Ok((kind, body)) = read(&mut reader) {
+                // It asks whether we are there, after a change that could have cut it off.
+                if body.windows(12).any(|part| part == b"AreYouThere!") {
+                    let topic = usize::from(u16::from_be_bytes([body[0], body[1]]));
+                    let id = text(&dig(&body[topic + 4..], &[7, 2, 1]), &[1]);
+                    let mut message = Writer::default();
+                    message.msg(1, |w| {
+                        w.str(1, &id);
+                    });
+                    message.msg(2, |w| {
+                        w.msg(2, |w| {
+                            w.msg(8, |_| {});
+                        });
+                    });
+                    if writer.write_all(&packet_for(&gateway_name, &message)).is_err() {
+                        break;
+                    }
+                    continue;
+                }
                 let went =
                     if kind == 0xc0 { writer.write_all(&[0xd0, 0]).is_ok() } else { heard.send((kind, body)).is_ok() };
                 if !went {
@@ -110,15 +146,7 @@ impl Controller {
                 w.msg(field, build);
             });
         });
-        let mut record = Writer::default();
-        record.str(2, &self.1).str(3, "self::test").msg(7, |w| {
-            w.bytes(2, &message.buf);
-        });
-        let mut body = vec![0, 1, b'x'];
-        body.extend(record.buf);
-        assert!(body.len() < 0x4000);
-        let length = [(body.len() % 128) as u8 | 0x80, (body.len() / 128) as u8];
-        self.0.write_all(&[&[0x30], &length[..], &body].concat()).unwrap();
+        self.0.write_all(&packet_for(&self.1, &message)).unwrap();
         // What it tells by itself in the meantime is kept for `message`.
         loop {
             let body = self.next();

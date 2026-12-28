@@ -37,9 +37,16 @@ arrives, becomes a commit: checked as a whole, applied as a whole, and recorded.
 Today a commit is checked, applied, recorded and saved. A new gateway starts with the rows of
 its [model](routers.md#describe-a-model). They are ordinary configuration, and a controller can change or delete them.
 
-**Decided and not built:** a change that could cut the gateway off, such as one to the WAN, is applied and then watched.
-If the controller cannot be reached, the gateway goes back to the settings before it and reports that. There is no step
-for a person, because nobody sits at the command line of a gateway in a home.
+**A change that cuts the gateway off undoes itself.** One to a network, the firewall or a DHCP client counts at once and is on trial.
+The gateway asks the controller whether it is there. Without an answer in 90 seconds it goes back to the last configuration with
+which there was one, and tells the controller what was undone, with the event `Device.LocalAgent.X_ISPX-CO_ChangeUndone!`. There is no
+step for a person, because nobody sits at the command line of a gateway in a home.
+
+- **If the old one does not reach the controller either**, the fault is elsewhere. Both are tried in turn, less and less often, until there is an
+  answer. Whichever is in use then stays.
+- **If the power goes in the middle**, the gateway starts with the old one.
+- **What is on trial** is said by the managers. One whose settings may be the way to the controller has `link` in its file.
+- **What it does not catch:** a change that leaves the controller in reach and the home without internet.
 
 ## Who controls the gateway
 
@@ -210,7 +217,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 
 The settings and the data model are in [the reference](reference.md).
 
-**Not there yet, and wanted before a home:** encryption to the broker, undoing a change that cuts the gateway off,
+**Not there yet, and wanted before a home:** encryption to the broker,
 signed upgrades, and IPv6 through the gateway.
 
 ## How a router starts

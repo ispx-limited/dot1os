@@ -259,6 +259,10 @@ pub enum Say {
         #[serde(default)]
         wrong: Option<String>,
     },
+    /// The controller answered after the change that a `Prove` was about.
+    Proved {
+        id: u64,
+    },
     /// The answer to a `Check`: nothing, or the path that is wrong and why.
     Checked {
         id: u64,
@@ -288,6 +292,11 @@ pub enum Hear {
     Run { id: u64, path: String, values: BTreeMap<String, String> },
     /// What came of a command that this manager asked for.
     Ran { id: u64, values: BTreeMap<String, String>, wrong: Option<String> },
+    /// A change that this manager asked for may cut the gateway off. Whether the controller can
+    /// still be reached has to be shown with a `Proved`, or the change is undone.
+    Prove { id: u64 },
+    /// A change was undone, because the controller could not be reached with it.
+    Undone { paths: Vec<String> },
     /// For each operation of the commit, the path it touched, or why none of
     /// it was applied.
     Committed { id: u64, result: Result<Vec<String>, Refusal> },

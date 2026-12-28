@@ -24,6 +24,11 @@ pub const SETTINGS: &[Setting] = &[
         "A file with the rows that a new gateway starts with. `/etc/dot1os/first.json` if not set.",
     ),
     setting("DOT1OS_MANAGERS", "core", "A folder with files of more managers. `/etc/dot1os/managers` if not set."),
+    setting(
+        "DOT1OS_UNDO_SECONDS",
+        "core",
+        "How long the controller has to answer after a change that may cut the gateway off, before it is undone. 90 if not set.",
+    ),
     setting("DOT1OS_CONSOLE", "init", "`yes` puts a shell on the serial port, in an image that has one."),
     setting("DOT1OS_SSH", "core", "`yes` runs the SSH server, in an image that has one."),
     setting("DOT1OS_PROOF", "proof", "Names on the bus that must all be true before a start counts as good."),

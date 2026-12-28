@@ -37,6 +37,22 @@ struct Config {
     next: BTreeMap<String, u32>,
     commits: VecDeque<Commit>,
     last_commit: u64,
+    /// The last one with which the controller was reached, while it is not known whether it can
+    /// be with this one. A gateway that starts with both takes this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    before: Option<Box<Config>>,
+}
+
+impl Config {
+    /// Notes where the hardware of a row is, in the one before as well.
+    fn stands_for(&mut self, row: &str, place: &str) {
+        if self.rows.contains(row) {
+            self.places.insert(row.into(), place.into());
+        }
+        if let Some(before) = &mut self.before {
+            before.stands_for(row, place);
+        }
+    }
 }
 
 /// One of the rows that a model of gateway starts with.
@@ -68,6 +84,10 @@ pub struct Store {
     counts: BTreeMap<String, String>,
     /// What the model says, which stays true of its hardware for as long as it lives.
     model: Vec<FirstRow>,
+    /// Whether it went back to the configuration before, and `before` is the one that failed.
+    back: bool,
+    /// What was undone because the gateway started in the middle of a trial.
+    undone: Vec<String>,
 }
 
 impl Store {
@@ -96,7 +116,10 @@ impl Store {
             in_use: BTreeMap::new(),
             counts: BTreeMap::new(),
             model: Vec::new(),
-        })
+            back: false,
+            undone: Vec::new(),
+        }
+        .settled())
     }
 
     /// The same from what was saved as one piece. A gateway that cannot read its
@@ -116,7 +139,79 @@ impl Store {
             in_use: BTreeMap::new(),
             counts: BTreeMap::new(),
             model: Vec::new(),
+            back: false,
+            undone: Vec::new(),
         }
+        .settled()
+    }
+
+    /// A gateway that stopped in the middle of a trial starts with what is known to work.
+    fn settled(mut self) -> Store {
+        if self.config.before.is_some() {
+            self.undone = self.swap().into_keys().collect();
+            self.prove();
+        }
+        self
+    }
+
+    /// What was undone at the start, once.
+    pub fn undone(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.undone)
+    }
+
+    /// Whether the controller has still to be reached with this configuration.
+    pub fn on_trial(&self) -> bool {
+        self.config.before.is_some()
+    }
+
+    /// Whether this is the older one, because the newer one did not reach the controller.
+    pub fn is_back(&self) -> bool {
+        self.back
+    }
+
+    /// Goes from the one on trial to the one before it, or the other way round, and returns
+    /// what is different.
+    pub fn swap(&mut self) -> Changes {
+        let Some(other) = self.config.before.take() else { return Changes::new() };
+        let mut other = *other;
+        // Numbers are not used twice, whatever becomes of the rows.
+        for (table, next) in &self.config.next {
+            let own = other.next.entry(table.clone()).or_insert(1);
+            *own = (*own).max(*next);
+        }
+        (other.commits, other.last_commit) = (std::mem::take(&mut self.config.commits), self.config.last_commit);
+        let one = |path: &String| (path.clone(), other.values.get(path).cloned());
+        let mut changes = Vec::new();
+        for path in self.config.values.keys().filter(|path| self.config.values.get(*path) != other.values.get(*path)) {
+            changes.push(one(path));
+        }
+        changes.extend(other.values.keys().filter(|path| !self.config.values.contains_key(*path)).map(one));
+        let left = std::mem::replace(&mut self.config, other);
+        self.config.before = Some(Box::new(left));
+        // What went back is kept, and after that only what is proven.
+        self.unsaved |= !self.back;
+        self.back = !self.back;
+        let changes = changes.into_iter().gather();
+        self.changed(&changes);
+        changes
+    }
+
+    /// The controller was reached. What is in use is good, and the other one is forgotten.
+    pub fn prove(&mut self) {
+        if self.config.before.take().is_none() {
+            return;
+        }
+        if std::mem::take(&mut self.back) {
+            self.config.last_commit += 1;
+            let (number, unix_time) = (self.config.last_commit, now());
+            self.config.commits.push_back(Commit { number, unix_time, author: "the undo".into(), ops: Vec::new() });
+        }
+        self.unsaved = true;
+    }
+
+    /// The bytes to keep. One that failed is not among them.
+    fn encoded(&self, config: &Config) -> Vec<u8> {
+        if self.back { encode(&Config { before: None, ..config.clone() }) } else { encode(config) }
     }
 
     /// Takes over the parameters a manager answers for, and returns the
@@ -154,7 +249,12 @@ impl Store {
     /// Adds rows that nobody asked for. They count at once and are saved when there is time.
     fn add_quietly(&mut self, author: &str, rows: Vec<Op>) -> Changes {
         match self.next(&self.config, author, rows.clone(), false) {
-            Ok((config, _, changes)) => {
+            Ok((mut config, _, changes)) => {
+                // Whichever of the two it will be, the hardware is the same.
+                if let Some(before) = config.before.take() {
+                    let same = self.next(&before, author, rows.clone(), false).map(|(before, _, _)| before);
+                    config.before = Some(same.map_or(before, Box::new));
+                }
                 self.config = config;
                 self.unsaved = true;
                 // A commit that is being saved was made without them.
@@ -204,9 +304,7 @@ impl Store {
         let changes = self.add_quietly(author, vec![Op::Add { table: table.into(), number: Some(number), values }]);
         let row = format!("{table}{number}.");
         for config in [Some(&mut self.config), self.waiting.as_mut()].into_iter().flatten() {
-            if config.rows.contains(&row) {
-                config.places.insert(row.clone(), place.into());
-            }
+            config.stands_for(&row, place);
         }
         (known(&self.config), changes)
     }
@@ -381,8 +479,19 @@ impl Store {
 
     /// Makes a commit, but does not take it into use. The bytes must be on disk
     /// first, and `settle` says how that went. One at a time.
-    pub fn prepare(&mut self, author: &str, ops: Vec<Op>) -> Result<Prepared, Refusal> {
-        let (config, touched, changes) = self.next(&self.config, author, ops, true)?;
+    ///
+    /// `may_cut_off` says whether the changes could keep the gateway from its controller. Then
+    /// it is on trial, and the last one that is proven is kept beside it.
+    pub fn prepare(
+        &mut self,
+        author: &str,
+        ops: Vec<Op>,
+        may_cut_off: impl Fn(&Changes) -> bool,
+    ) -> Result<Prepared, Refusal> {
+        let (mut config, touched, changes) = self.next(&self.config, author, ops, true)?;
+        if config.before.is_none() && may_cut_off(&changes) {
+            config.before = Some(Box::new(Config { commits: VecDeque::new(), ..self.config.clone() }));
+        }
         let bytes = encode(&config);
         self.waiting = Some(config);
         Ok(Prepared { touched, changes, bytes })
@@ -396,7 +505,7 @@ impl Store {
 
     /// The configuration, if there is something in it that is not on disk.
     pub fn unsaved(&mut self) -> Option<Vec<u8>> {
-        std::mem::take(&mut self.unsaved).then(|| encode(&self.config))
+        std::mem::take(&mut self.unsaved).then(|| self.encoded(&self.config))
     }
 
     /// The configuration that `ops` make of `config`.
@@ -437,12 +546,7 @@ impl Store {
             self.point_at_rows(&next, &ops, &changes)?;
         }
         next.last_commit += 1;
-        next.commits.push_back(Commit {
-            number: next.last_commit,
-            unix_time: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
-            author: author.into(),
-            ops,
-        });
+        next.commits.push_back(Commit { number: next.last_commit, unix_time: now(), author: author.into(), ops });
         while next.commits.len() > COMMITS_KEPT {
             next.commits.pop_front();
         }
@@ -635,6 +739,10 @@ pub struct Prepared {
     pub bytes: Vec<u8>,
 }
 
+fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs())
+}
+
 fn encode(config: &Config) -> Vec<u8> {
     serde_json::to_vec(config).expect("text and numbers can always be written as JSON")
 }
@@ -695,7 +803,7 @@ mod tests {
 
     /// A commit with nothing else going on.
     fn commit(path: &Path, store: &mut Store, ops: Vec<Op>) -> Result<(Vec<String>, Changes), Refusal> {
-        let made = store.prepare("test", ops)?;
+        let made = store.prepare("test", ops, |_| false)?;
         let saved = save(path, &made.bytes).is_ok();
         store.settle(saved);
         assert!(saved);
@@ -756,7 +864,9 @@ mod tests {
         let mut store = open(&path);
         let name = |store: &Store| store.values(&["Device.DeviceInfo.FriendlyName".into()]).into_values().next();
         for (saved, after) in [(false, "home"), (true, "x")] {
-            store.prepare("test", vec![set("Device.DeviceInfo.FriendlyName", "x")]).unwrap_or_else(|_| panic!());
+            store
+                .prepare("test", vec![set("Device.DeviceInfo.FriendlyName", "x")], |_| false)
+                .unwrap_or_else(|_| panic!());
             assert_eq!(name(&store), Some(Some("home".into())));
             store.settle(saved);
             assert_eq!(name(&store), Some(Some(after.into())));
@@ -768,7 +878,7 @@ mod tests {
     #[test]
     fn first_rows_are_not_lost_under_a_commit() {
         let mut store = open(&directory("under"));
-        store.prepare("test", vec![set("Device.DeviceInfo.FriendlyName", "x")]).unwrap_or_else(|_| panic!());
+        store.prepare("test", vec![set("Device.DeviceInfo.FriendlyName", "x")], |_| false).unwrap_or_else(|_| panic!());
         store.first_rows("usp", vec![add("boot")]);
         store.settle(true);
         let values = store.values(&["Device.".into()]);

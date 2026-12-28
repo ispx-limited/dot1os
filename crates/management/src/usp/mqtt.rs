@@ -31,6 +31,8 @@ pub enum Event {
     Up(SyncSender<Vec<u8>>),
     Record(Vec<u8>),
     Down,
+    /// Some time went by since the change with this number, which has to be proven.
+    Time(u64),
 }
 
 /// Keeps a connection for as long as the process runs. A word on `wake` says that

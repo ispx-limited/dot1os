@@ -76,6 +76,7 @@ You never write the number of rows of a table. The core counts them all, as `Lam
 | `extends` | Fields that it adds to somebody else's object, such as `Device.WiFi.Radio.{i}.X_02D105_`. They begin with `X_` and your number, or your domain in capitals with hyphens for dots |
 | `reads` | Paths whose values it may see |
 | `checks` | `true` to be asked before a change to what it owns is accepted |
+| `link` | `true` if what it owns may be the way to the controller. A change to it that cuts the gateway off is undone |
 | `commits` | `true` if it may change the configuration and run commands, as `usp` does. Few need it |
 | `settings` | Names from `dot1os.conf` that it is given in its environment |
 | `when` | A setting that has to be there for it to run |
@@ -142,6 +143,8 @@ change its settings but not add or delete it.
 | `{"Event": {"path": "Device.X.Rang!", "values": {...}}}` | Something happened under what you watch |
 | `{"Check": {"id": 7, "values": {...}}}` | A change that somebody wants, before it is accepted. Answer within two seconds |
 | `{"Run": {"id": 7, "path": "Device.X.Blink()", "values": {"Times": "3"}}}` | Somebody wants this command done. Answer with `Ran`, now or later. It fails if you stop, or after five minutes |
+| `{"Prove": {"id": 7}}` | For one that commits. A change that it asked for may have cut the gateway off. Say `{"Proved": {"id": 7}}` once the controller answers, or the change is undone |
+| `{"Undone": {"paths": ["Device.X.Colour"]}}` | That happened, and these are as they were |
 | `{"Place": {"place": "left", "row": "Device.X.2."}}` | The row of a part that you found |
 | `{"Known": {"defs": [...]}}` | Parameters that exist under what you watch |
 
