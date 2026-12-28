@@ -705,7 +705,7 @@ fn a_phone_connects_in_each_band_and_lands_in_its_network() {
     assert_eq!(read(&mut controller, "Radio.2.OperatingFrequencyBand"), "6GHz");
     assert_eq!(read(&mut controller, "AccessPoint.1.Security.KeyPassphrase"), "", "nobody can read a password");
     let chosen = read(&mut controller, "Radio.9.Channel").parse::<u32>().unwrap();
-    assert!((1..=13).contains(&chosen), "{chosen}");
+    assert!([1, 6, 11].contains(&chosen), "{chosen}");
 
     let phone = Phone(&router, 22048, "wlan3");
     for (name, password, how, frequency, network) in [

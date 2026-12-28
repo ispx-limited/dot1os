@@ -206,6 +206,6 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 | 4 | Each network has its ranges, and the firewall works between networks | In a test, a guest reaches the internet and not the main network. **Done**, and on a WHW03 V2 |
 | 5 | A model is a folder that `pack.sh` is given, from anywhere, and it is checked | An image is made from a folder outside this repository, and a wrong one is refused. **Done** |
 | 6 | Radios say what they can do, and Wi-Fi names are rows on them, with WPA3 | In a test, a client connects in each band that the kernel can pretend, 6 GHz included, and lands in the right network. **Done** |
-| 7 | The same on a router | A phone and a laptop use the internet over Wi-Fi |
+| 7 | The same on a router | A phone and a laptop use the internet over Wi-Fi. **A computer does**, on a main network and one for guests |
 
 The later milestones get their steps when they are next.

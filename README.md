@@ -12,8 +12,8 @@
 </div>
 
 > [!WARNING]
-> **dot1os is early and will change a lot before 1.0.** It runs a home router, with several networks, and puts computers online by cable.
-> Wi-Fi works in emulated routers and has not been on a real one, and the link to the controller is not encrypted. **Use it in a lab.**
+> **dot1os is early and will change a lot before 1.0.** It runs a home router, with several networks, and puts computers online by cable and over Wi-Fi.
+> The link to the controller is not encrypted yet. **Use it in a lab.**
 
 dot1os is the software inside the router that an internet provider puts in a home. It is the whole
 system, from the kernel up, written in Rust and open source.
@@ -167,7 +167,7 @@ controller speaks to. The home's traffic goes through Linux alone, and none of o
 | Control plane, commits, USP | Works now | In a container, and on a router |
 | One image: kernel, dot1os, SSH | Works now | On real routers, and in emulated ones |
 | Networks, VLANs, DHCP, NAT, firewall | Works now | Any number of each. IPv4, with addresses from DHCP towards the provider |
-| Wi-Fi | Works in emulated routers | WPA3, any number of radios and names. A real router is next |
+| Wi-Fi | Works now | WPA3, any number of radios and names. Tested in every band, and on a router in 2.4 and 5 GHz |
 | A bad change undoes itself | Then | With nobody sent out |
 | PPPoE, IPv6 | Then | |
 | Encryption, signed upgrades | Then | Upgrades without a restart |

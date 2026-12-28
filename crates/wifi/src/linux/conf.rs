@@ -32,7 +32,12 @@ pub fn radio(air: &OnAir, found: &Found) -> String {
     set("channel", &air.channel.unwrap_or(0).to_string());
     if air.channel.is_none() {
         // It chooses among those where it need not listen for radar for a minute first.
-        let quiet = band.channels.iter().filter(|channel| channel.allowed && !channel.radar);
+        // Where channels lie over each other, only those that do not: 1, 6 and 11. The one at the
+        // far end, which is often the emptiest, is heard badly because radios hold back there.
+        let first = band.channels.first().map_or(1, |channel| channel.number);
+        let last = first + 10;
+        let apart = |number: u32| !band.overlapping || number <= last && (number - first).is_multiple_of(5);
+        let quiet = band.channels.iter().filter(|channel| channel.allowed && !channel.radar && apart(channel.number));
         let quiet = quiet.map(|channel| channel.number.to_string()).collect::<Vec<_>>();
         if !quiet.is_empty() {
             set("chanlist", &quiet.join(" "));
