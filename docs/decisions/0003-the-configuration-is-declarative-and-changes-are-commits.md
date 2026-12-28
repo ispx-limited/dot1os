@@ -38,7 +38,8 @@ NETCONF and YANG are not used. Providers manage gateways with USP and TR-069.
   configuration, and an earlier one can be restored. But it builds a new system for each
   change. A provider changing a Wi-Fi channel over USP needs an answer in a second, from a
   box with little flash and no compiler. We take the idea and apply it to a running system.
-- **[Liminix](https://www.liminix.org/).** Nix used to build a small router system, with
-  nothing of Nix needed on the router. It shows the approach works on this hardware. Its
-  configuration is set when the image is built, and ours has to change on the gateway.
+- **[Liminix](https://www.liminix.org/doc/).** Nix used to build a small system for home
+  routers. It shows the approach can work on this hardware. Its services are defined on a
+  build machine and [cannot be changed while the router runs](https://github.com/telent/liminix/blob/main/doc/admin.adoc),
+  and ours must be.
 - **Settings per service.** What most systems do, and the cause of the problem above.
