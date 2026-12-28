@@ -700,6 +700,7 @@ fn a_change_is_kept_on_flash() {
         let files =
             router.ssh(22044, "ls /var/lib/dot1os; kill -9 $(ps w | grep '[/]init core' | sed 's/^ *//; s/ .*//')");
         assert_eq!(files, "", "nothing is kept anywhere else");
+        controller.wait_for_the_end();
     }
 }
 
