@@ -76,7 +76,7 @@ pub fn md5(bytes: &[u8]) -> [u8; 16] {
     message.resize((message.len() + 8).next_multiple_of(64) - 8, 0);
     message.extend((bytes.len() as u64 * 8).to_le_bytes());
     let mut state = [0x6745_2301u32, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476];
-    for block in message.chunks_exact(64) {
+    for block in message.as_chunks::<64>().0 {
         let word = |at: usize| u32::from_le_bytes([0, 1, 2, 3].map(|byte| block[4 * at + byte]));
         let [mut a, mut b, mut c, mut d] = state;
         for step in 0..64 {
@@ -95,8 +95,8 @@ pub fn md5(bytes: &[u8]) -> [u8; 16] {
         }
     }
     let mut out = [0; 16];
-    for (four, word) in out.chunks_exact_mut(4).zip(state) {
-        four.copy_from_slice(&word.to_le_bytes());
+    for (four, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(state) {
+        *four = word.to_le_bytes();
     }
     out
 }

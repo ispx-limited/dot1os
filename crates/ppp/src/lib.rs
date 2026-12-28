@@ -25,7 +25,8 @@ use dot1os_sdk::{
 use options::Login;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use session::{Act, Fault, Phase, Session, Settings, USUAL};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
+use std::collections::btree_map::{BTreeMap, Entry};
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::Ipv4Addr;
@@ -245,9 +246,9 @@ fn follow_rows(
         }
     }
     for (row, (port, largest, settings)) in wanted {
-        if !lines.contains_key(&row) {
-            match Line::open(&row, &port, largest, settings, tell) {
-                Ok(line) => drop(lines.insert(row, line)),
+        if let Entry::Vacant(place) = lines.entry(row) {
+            match Line::open(place.key(), &port, largest, settings, tell) {
+                Ok(line) => drop(place.insert(line)),
                 Err(error) => eprintln!("ppp: {port}: {error}"),
             }
         }

@@ -114,7 +114,7 @@ flowchart LR
 - **A socket is found by its name**, `Device.Ethernet.Interface.[Name=="wan"]`, or by the number of its row. A model
   can [choose the number](routers.md#describe-a-model), and it stays the same from then on.
 - **What a network is for is in the rows that point at it.** One with a DHCP client and NAT faces a provider. One with a
-  pool gives out addresses. With several providers, the first DHCP client in the table is preferred, and there is no
+  pool gives out addresses. With several providers, the first network in the table is preferred, and there is no
   switch to the other one yet when it only stops working further away.
 - **Networks reach each other only where a policy says so.** The first row about a pair counts.
 - **One request can make a whole network.** Its rows call each other by their `Alias`, because they have no numbers yet.
