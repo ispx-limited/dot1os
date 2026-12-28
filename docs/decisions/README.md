@@ -31,4 +31,5 @@ a new record replaces it.
 | 0020 | [One image for every unit, and each proves who it is](0020-one-image-for-every-unit-and-each-proves-who-it-is.md) | Accepted |
 | 0021 | [A radio says what it can do](0021-a-radio-says-what-it-can-do.md) | Accepted |
 | 0022 | [A model is a description that its maker owns](0022-a-model-is-a-description-that-its-maker-owns.md) | Accepted |
+| 0023 | [Every part of a network is a row in a table](0023-every-part-of-a-network-is-a-row.md) | Accepted |
 <!-- index end -->

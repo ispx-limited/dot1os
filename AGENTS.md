@@ -15,6 +15,9 @@ describe a feature as working unless a test shows it.
 ## Rules
 
 - Follow accepted decisions. If the task goes against one, stop and say so.
+- **There is never one of anything** ([0023](docs/decisions/0023-every-part-of-a-network-is-a-row.md)). Ports, networks,
+  VLANs, ranges, radios, providers and controllers are rows in tables. Look the thing up in TR-181 before you write code
+  for it, and test it with two or more.
 - Do not settle an open question on the way past. Propose a decision record.
 - Do not start a later milestone before the one before it is done, unless the plan says so.
 - Never write to a real router, or restart one, unless a person has agreed to that step. The rules in

@@ -23,6 +23,7 @@ A manager is a domain: a job that somebody who runs a network would name. Each i
 | `management` | USP, TR-069 and SSH |
 | `apps` | Containers, and what each may do |
 
+- **`wan` and `lan` become one manager, `network`.** [0023](0023-every-part-of-a-network-is-a-row.md) says why.
 - **A domain may be more than one process.** What reads from the network runs apart from what has rights.
 - **A manager exists when it does something.** The ones that do are in
   [the list of crates](../architecture.md#the-code).
