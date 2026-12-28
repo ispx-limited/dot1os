@@ -70,3 +70,4 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.Subscription.{i}.Recipient` | text, up to 256 | yes | `Device.LocalAgent.Controller.1` |
 | `Device.LocalAgent.Subscription.{i}.ReferenceList` | text, up to 16384 | yes | - |
 | `Device.LocalAgent.Subscription.{i}.TimeToLive` | unsigned number | yes | `0` |
+| `Device.NAT.InterfaceSetting.{i}.Status` | text, up to 16 | no | - |

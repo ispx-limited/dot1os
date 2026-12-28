@@ -13,8 +13,8 @@
 
 > [!WARNING]
 > **dot1os is early and will change a lot before 1.0.** It starts as the whole system on a first home router, and
-> a USP controller manages it. A computer on its LAN port gets an address, but no internet yet, and the link to
-> the controller is not encrypted. **Use it in a lab.**
+> a USP controller manages it. A computer on its LAN port reaches the internet, so far in emulated routers only, and
+> the link to the controller is not encrypted. **Use it in a lab.**
 
 dot1os is the software inside the router that an internet provider puts in a home. It is the whole
 system, from the kernel up, written in Rust and open source.
@@ -22,7 +22,7 @@ system, from the kernel up, written in Rust and open source.
 - **Up in a blink.** [One second](docs/goals.md#measured) after the kernel starts, the router has an address,
   its controller manages it and you can log in. That is at the speed of a 716 MHz home router, and not of a
   desktop.
-- **Tiny.** The whole system is one file of 2.3 MB, with Linux, the control plane, SSH and a shell in it.
+- **Tiny.** The whole system is one file of 2.4 MB, with Linux, the control plane, SSH and a shell in it.
   It runs in 10 MB of memory, kernel included.
 - **Tested in seconds, at a router's speed.** A fresh clone builds and passes its tests in 3 seconds on a fast
   machine. Whole images then start in emulated routers as slow as real ones, with limits on time and memory.

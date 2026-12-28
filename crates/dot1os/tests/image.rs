@@ -282,7 +282,7 @@ fn a_computer_at_home_gets_an_address_and_can_log_in() {
     std::thread::spawn(move || {
         use std::io::{Read, Write};
         let (mut stream, _) = page.accept().unwrap();
-        stream.read(&mut [0; 1024]).unwrap();
+        let _ = stream.read(&mut [0; 1024]).unwrap();
         stream.write_all(b"HTTP/1.0 200 OK\r\n\r\nhello home").unwrap();
     });
     let (ok, said) = computer.run(&format!("busybox wget -T 10 -qO- http://10.0.2.2:{place}/"));
@@ -343,11 +343,10 @@ fn nothing_gets_in_from_the_provider() {
     let address = home.run("ip -4 -o address show eth0 | grep -o '192.168.1.[0-9]*/' | tr -d /").1.trim().to_string();
 
     // Out works, and the provider sees the gateway's address and not the one at home.
-    provider.start_command("echo seen | busybox nc -l -p 80 -v >/tmp/from 2>&1");
-    let (_, said) = home.run("sleep 1; echo | busybox nc -w 5 198.51.100.1 80");
-    assert_eq!(said, "seen\n");
-    let from = provider.run("cat /tmp/from").1;
-    assert!(from.contains("198.51.100.9") && !from.contains("192.168.1."), "{from}");
+    provider.start_command("busybox nc -l -p 80 -e busybox netstat -tn");
+    let (_, seen) = home.run("sleep 1; busybox nc -w 5 198.51.100.1 80 </dev/null");
+    let to_us = seen.lines().find(|line| line.contains("198.51.100.1:80")).unwrap_or_default();
+    assert!(to_us.contains("198.51.100.9:") && !seen.contains("192.168.1."), "{seen}");
 
     // In does not, not even for a neighbour who knows the way.
     provider.run("ip route add 192.168.1.0/24 via 198.51.100.9");
