@@ -13,6 +13,7 @@ that reads it.
 | `DOT1OS_WAN` | wan | The port to the provider, such as `eth0`. Without it the network is left alone. |
 | `DOT1OS_SSH` | core | `yes` runs the SSH server, in an image that has one. |
 | `DOT1OS_PROOF` | proof | Names on the bus that must all be true before a start counts as good. |
+| `DOT1OS_START_COUNT` | proof | The part of the flash where the bootloader counts starts. Set to zero after a good one. |
 | `DOT1OS_PROOF_SECONDS` | init | How long a start has to be proven good before the router restarts. 300 if not set. |
 | `DOT1OS_OUI` | device | The maker's six hexadecimal digits, the first part of the gateway's name. |
 | `DOT1OS_SERIAL` | device | The serial number, the second part of the gateway's name. |

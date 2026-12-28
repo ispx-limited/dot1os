@@ -102,9 +102,8 @@ impl Drop for Router {
     }
 }
 
-/// Starts, is managed and is logged in to, all within these seconds and with
-/// at most this memory in use.
-fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
+/// A router and the controller it called, which has not answered yet.
+fn managed(like: &str, ssh: u16) -> (Router, Controller) {
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
     // 10.0.2.2 is this machine, as the emulated router sees it.
     let settings = format!(
@@ -114,7 +113,39 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
         broker.local_addr().unwrap().port()
     );
     let router = Router::start(like, &settings, ssh);
-    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    let controller = Controller::accept(&broker, "os::02D105-E1");
+    (router, controller)
+}
+
+/// `starts` is how many times the bootloader has counted before, in a part of
+/// the flash that has room for 128.
+fn the_count_is_reset(ssh: u16, starts: u32) {
+    let (router, mut controller) = managed("linksys-whw03v2", ssh);
+    controller.message();
+    controller.message();
+    // What the bootloader does: a record that says 1, for each start.
+    router.ssh(
+        ssh,
+        &format!(
+            r"(printf '\021\010\021\040\001\000\000\000\022\010\021\040'; dd if=/dev/zero bs=2036 count=1) 2>/dev/null >/tmp/1
+              n=0; while [ $n != {starts} ]; do cat /tmp/1; n=$((n+1)); done >/dev/mtd0"
+        ),
+    );
+    controller.read("Device.DeviceInfo.SerialNumber");
+    router.good_after();
+    // The next record says 0. It is on the first page when the rest was full.
+    let page = starts % 128;
+    let record = |page| {
+        router.ssh(ssh, &format!("dd if=/dev/mtd0 bs=2048 skip={page} count=1 2>/dev/null | hexdump -C | head -1"))
+    };
+    assert!(record(page).contains("11 08 11 20 00 00 00 00  11 08 11 20"), "{}", record(page));
+    assert!(record(page + 1).contains("ff ff ff ff ff ff ff ff"), "{}", record(page + 1));
+}
+
+/// Starts, is managed and is logged in to, all within these seconds and with
+/// at most this memory in use.
+fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
+    let (router, mut controller) = managed(like, ssh);
     assert_eq!(text(&controller.message(), &[1, 8, 8, 3]), "E1");
     assert_eq!(text(&controller.message(), &[1, 8, 3, 2]), "Boot!");
     assert!(!router.console().contains("this start is good"), "the controller has not answered yet");
@@ -152,6 +183,18 @@ fn a_velop_starts_is_managed_and_can_be_logged_in_to() {
 #[ignore = "needs an emulator, see make image-test"]
 fn a_small_and_slow_router_does_too() {
     a_good_start("small", 22024, 4.0, 12);
+}
+
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn the_bootloader_is_told_that_a_start_was_good() {
+    the_count_is_reset(22026, 1);
+}
+
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_full_count_of_starts_is_erased_first() {
+    the_count_is_reset(22028, 128);
 }
 
 #[test]

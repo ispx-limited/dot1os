@@ -5,6 +5,8 @@
 //! watchdog is running from the first second, and a start that is not proven in
 //! time is ended, so that the bootloader can try the other system.
 
+mod count;
+
 use dot1os_bus::{Hear, Say, connection, receive, send};
 use rustix::mount::{MountFlags, mount};
 use rustix::process::{WaitOptions, wait};
@@ -20,8 +22,11 @@ use std::time::{Duration, Instant};
 const SETTINGS: &str = "/etc/dot1os.conf";
 /// Made by the core once everything named in `DOT1OS_PROOF` is true.
 pub const PROVEN: &str = "/run/dot1os/proven";
-/// Watches the bus for the names in `DOT1OS_PROOF`, and leaves a file once all
-/// of them are true.
+/// Watches the bus for the names in `DOT1OS_PROOF`. Once all of them are true it
+/// tells the bootloader that this system works, and leaves a file for `init`.
+///
+/// If the bootloader cannot be told, the start is not good. It would be counted as
+/// failed anyway, and the router should not find that out days later.
 pub fn proof() -> io::Result<()> {
     let names = std::env::var("DOT1OS_PROOF").unwrap_or_default();
     let mut missing = names.split(',').map(str::to_string).collect::<BTreeSet<_>>();
@@ -32,6 +37,10 @@ pub fn proof() -> io::Result<()> {
             missing.retain(|name| values.get(name).is_none_or(|value| value.as_deref() != Some("true")));
         }
         if missing.is_empty() && !Path::new(PROVEN).exists() {
+            if let Ok(part) = std::env::var("DOT1OS_START_COUNT") {
+                count::reset(&part)
+                    .map_err(|error| io::Error::other(format!("cannot reset the count of starts: {error}")))?;
+            }
             fs::write(PROVEN, "")?;
         }
     }

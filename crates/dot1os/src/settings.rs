@@ -18,6 +18,11 @@ pub const SETTINGS: &[Setting] = &[
     setting("DOT1OS_SSH", "core", "`yes` runs the SSH server, in an image that has one."),
     setting("DOT1OS_PROOF", "proof", "Names on the bus that must all be true before a start counts as good."),
     setting(
+        "DOT1OS_START_COUNT",
+        "proof",
+        "The part of the flash where the bootloader counts starts. Set to zero after a good one.",
+    ),
+    setting(
         "DOT1OS_PROOF_SECONDS",
         "init",
         "How long a start has to be proven good before the router restarts. 300 if not set.",

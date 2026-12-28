@@ -5,9 +5,10 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: milestone 1, step 3**, proving the way back on the router. Before it: the image in the form that the
-router's bootloader takes, and a way to mark a start as good in the count that the bootloader keeps. Both
-can be checked without the router.
+**Now: milestone 1, step 3**, proving the way back on the router. Everything that can be done without it is
+done: the image is in the form its bootloader takes, and a good start is recorded where the bootloader looks.
+The next thing is a write to the router, which needs a person to agree and to be there. The
+[procedure](#proving-the-way-back) is below.
 
 Done:
 
@@ -70,7 +71,7 @@ These rules use that:
 3. **dot1os runs from memory.** The image is a kernel with everything inside it. It writes no file
    system, so a crash cannot leave one damaged.
 4. **A start is good only when it is proven.** dot1os marks it as good after SSH answers and the
-   controller has been reached. If that has not happened in five minutes, it restarts.
+   controller has been reached. If the mark cannot be written, the start is not good either. If that has not happened in five minutes, it restarts.
 5. **A watchdog runs from the first second.** If the system hangs, the hardware restarts it. Three of
    these and the router is back on the other slot, with nobody touching it.
 6. **The way back is tested before it is needed.** Step 3 fails on purpose.
@@ -90,6 +91,23 @@ opened and a cable soldered.
 | 3 | Prove the way back | An image that never marks itself good is given up on, and the router returns to the other slot by itself | Writes the spare slot |
 | 4 | Start the real image on the router | We can SSH in and the controller manages it | Writes the spare slot |
 | 5 | Prove that it lasts | 20 restarts in a row, 5 of them by cutting the power, with no help. Then a day without a fault | Restarts it |
+
+### Proving the way back
+
+The image for this is a real one with a proof that can never come true: `DOT1OS_PROOF=never.True` and
+`DOT1OS_PROOF_SECONDS=60`. It can be logged in to while it runs, so the test also shows whether the kernel, the
+port and SSH work.
+
+1. Check which slot the router is running from. The image goes in the other one. Keep a copy of what is there.
+2. Check the image: `pack.sh` says that it fits, and `mkimage -l` lists it as it does one that is known to start.
+3. Write it to the other slot's kernel part with the tools of the system that is running. Read it back and
+   compare.
+4. Tell the bootloader to use that slot, and restart.
+5. The router should start the image, end it after a minute, do that three times, and then be back on the slot
+   that works. That is about five minutes.
+6. If nothing has come back after ten, cut the power for ten seconds, up to three times, with a minute between.
+
+Passed means that it came back with nobody touching it.
 
 ### Known about this router
 

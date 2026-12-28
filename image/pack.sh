@@ -15,11 +15,15 @@ set -eu
 settings=$(cd "$2" && pwd) output=$3
 here=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/image/routers/$1.conf"
-[ "${4:-}" != emulated ] || CHIP=virt
+if [ "${4:-}" = emulated ]; then
+    # The emulated router takes a bare kernel, and has a pretend flash chip.
+    CHIP=virt FIT= START_COUNT="NAND simulator partition 0"
+fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp "$here/target/armv7-unknown-linux-musleabihf/release/dot1os" "$work/init"
 cp "$settings/dot1os.conf" "$work/"
+[ -z "${START_COUNT:-}" ] || printf '\nDOT1OS_START_COUNT=%s\n' "$START_COUNT" >> "$work/dot1os.conf"
 printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'device:x:101:101::/:' 'usp:x:102:102::/:' 'dhcp:x:103:103::/:' > "$work/passwd"
 printf 'root:*:0:0:99999:7:::\n' > "$work/shadow"
 printf '/bin/sh\n' > "$work/shells"
@@ -60,6 +64,12 @@ docker run --rm -v "$work:/work" -u 0 "dot1os-kernel:$CHIP" sh -eu -c "
     make -s olddefconfig
     make -s -j\$(nproc) zImage
     cp arch/arm/boot/zImage /work/kernel
+    if [ -n '${FIT:-}' ]; then
+        make -s 'qcom/${DEVICE_TREE:-}.dtb'
+        sh ../openwrt/scripts/mkits.sh -A arm -C none -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \$LINUX -D '$1' \
+            -k \$PWD/arch/arm/boot/zImage -d \$PWD/'arch/arm/boot/dts/qcom/${DEVICE_TREE:-}.dtb' -o /tmp/its
+        mkimage -f /tmp/its /work/kernel > /dev/null
+    fi
     chown $(id -u):$(id -g) /work/kernel"
 cp "$work/kernel" "$output"
 # What is in it, so that an advisory can be matched to an image.

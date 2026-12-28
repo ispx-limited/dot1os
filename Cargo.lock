@@ -53,10 +53,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dot1os-flash"
+version = "0.0.0"
+dependencies = [
+ "rustix",
+]
+
+[[package]]
 name = "dot1os-init"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
+ "dot1os-flash",
  "rustix",
 ]
 
