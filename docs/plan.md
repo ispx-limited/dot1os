@@ -98,7 +98,8 @@ the kernel refuses to write to them.
 
 These rules use that:
 
-1. **One slot always holds a system that works.** It is never written while dot1os is in the other.
+1. **One slot always holds a system that works.** An image goes in the slot that the running system did not come from,
+   and only when the running one is proven good. For the first image, the system that works is the maker's.
 2. **Nothing else is written.** Not the bootloader, not the calibration, not the identity. The one
    exception is the bootloader's own setting for which slot to use, changed with the tool of the system that is
    running. In dot1os that is
@@ -154,8 +155,8 @@ Passed means that it came back with nobody touching it.
   [25a9767](https://github.com/openwrt/openwrt/commit/25a9767749316d2b037d950b4675a0cc969cd558).
   Without it, a good image looks like a failed one.
 - One port is WAN and one is LAN. Management uses the WAN port, with an address from DHCP. SSH answers on both.
-- The first image is written from the system in the other slot. After that, dot1os writes its own with
-  `/init slot write`.
+- The first image is written from the system in the other slot. After that, dot1os writes it with
+  `/init slot write`, in the slot that it does not run from.
 
 ### SSH
 
