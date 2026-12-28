@@ -15,6 +15,7 @@ const fn setting(name: &'static str, reader: &'static str, meaning: &'static str
 pub const SETTINGS: &[Setting] = &[
     setting("DOT1OS_STATE", "core", "Where the configuration is kept. `/var/lib/dot1os` if not set."),
     setting("DOT1OS_WAN", "wan", "The port to the provider, such as `eth0`. Without it the network is left alone."),
+    setting("DOT1OS_CONSOLE", "init", "`yes` puts a shell on the serial port, in an image that has one."),
     setting("DOT1OS_SSH", "core", "`yes` runs the SSH server, in an image that has one."),
     setting("DOT1OS_PROOF", "proof", "Names on the bus that must all be true before a start counts as good."),
     setting(

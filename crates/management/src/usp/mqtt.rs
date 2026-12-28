@@ -5,7 +5,7 @@
 
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
-use std::sync::mpsc::{RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
 use std::time::Duration;
 
@@ -13,6 +13,7 @@ use std::time::Duration;
 const MAX_PACKET: usize = 256 * 1024;
 const KEEP_ALIVE: Duration = Duration::from_secs(20);
 const QUEUE: usize = 64;
+const FIRST_PAUSE: Duration = Duration::from_millis(100);
 
 pub struct Settings {
     pub broker: String,
@@ -32,12 +33,13 @@ pub enum Event {
     Down,
 }
 
-/// Keeps a connection for as long as the process runs.
-pub fn run<T: From<Event>>(settings: Settings, events: SyncSender<T>) {
-    let mut pause = Duration::from_millis(100);
+/// Keeps a connection for as long as the process runs. A word on `wake` says that
+/// the network has changed, so that a new try is worth making at once.
+pub fn run<T: From<Event>>(settings: Settings, events: SyncSender<T>, wake: Receiver<()>) {
+    let mut pause = FIRST_PAUSE;
     loop {
         match session(&settings, &events) {
-            Ok(()) => pause = Duration::from_millis(100),
+            Ok(()) => pause = FIRST_PAUSE,
             Err(error) => {
                 eprintln!("usp: {}: {error}, trying again in {pause:?}", settings.broker);
             }
@@ -45,8 +47,11 @@ pub fn run<T: From<Event>>(settings: Settings, events: SyncSender<T>) {
         if events.send(Event::Down.into()).is_err() {
             return;
         }
-        thread::sleep(pause);
-        pause = (pause * 2).min(Duration::from_secs(30));
+        pause = match wake.recv_timeout(pause) {
+            Ok(()) => FIRST_PAUSE,
+            Err(_) => (pause * 2).min(Duration::from_secs(30)),
+        };
+        while wake.try_recv().is_ok() {}
     }
 }
 
@@ -206,6 +211,34 @@ mod tests {
     fn a_large_length_is_refused_before_reading_on() {
         assert!(read(&mut [0x30, 0xff, 0xff, 0xff, 0x7f].as_slice()).is_err());
         assert!(read(&mut [0x30, 0xff, 0xff, 0xff, 0xff, 0x01].as_slice()).is_err());
+    }
+
+    #[test]
+    fn a_change_in_the_network_ends_the_wait() {
+        enum Said {
+            Down,
+            Other,
+        }
+        impl From<Event> for Said {
+            fn from(event: Event) -> Said {
+                if matches!(event, Event::Down) { Said::Down } else { Said::Other }
+            }
+        }
+        // Nobody listens here, so each try fails at once and the waits get longer.
+        let broker = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+        let text = String::new;
+        let settings =
+            Settings { broker, client: text(), username: text(), password: text(), inbox: text(), outbox: text() };
+        let (events, heard) = sync_channel::<Said>(16);
+        let (network, wake) = std::sync::mpsc::channel();
+        thread::spawn(move || run(settings, events, wake));
+        let tries = |n| (0..n).for_each(|_| assert!(matches!(heard.recv().unwrap(), Said::Down)));
+        // After 0.1, 0.2 and 0.4 seconds the next wait is 0.8.
+        tries(4);
+        let asked = std::time::Instant::now();
+        network.send(()).unwrap();
+        tries(1);
+        assert!(asked.elapsed() < Duration::from_millis(400), "{:?}", asked.elapsed());
     }
 
     #[test]

@@ -5,10 +5,14 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: milestone 1, step 3**, proving the way back on the router. Everything that can be done without it is
-done: the image is in the form its bootloader takes, and a good start is recorded where the bootloader looks.
-The next thing is a write to the router, which needs a person to agree and to be there. The
-[procedure](#proving-the-way-back) is below.
+**Now: milestone 1.** dot1os has started a real router. The WHW03 V2 waits for two things:
+
+- A console on it. Its serial port is inside, on pins that take a 3.3 V adapter.
+- A port to the home, with an address and a DHCP server, so that a computer on it can log in. Which port is
+  which is a setting for now. Working it out is part of milestone 2: the port to the provider is the one with a
+  default route that is not the gateway itself and that leads somewhere.
+
+Then the [procedure](#proving-the-way-back) for step 3 follows.
 
 Done:
 
@@ -23,6 +27,12 @@ Done:
   logs in, and checks that a start which is not proven good ends itself. The image with the router's own
   kernel is 2.6 MB of the 6 MB allowed, and has not been started. The emulated router is set to the speed
   of the real one, and starts in 1.1 s.
+
+- The first start on a real router, on 28 December 2026: a Ubiquiti USG, for the bench only
+  ([0019](decisions/0019-an-old-mips-router-is-on-the-bench.md)). dot1os was the whole system, loaded into memory
+  over the network. It took an address, answered SSH, was managed by a controller, and brought its USP process
+  back after it was killed. It was good 9.4 s after the kernel started, and used 17 MB. The first try found that
+  a bootloader's words reach the first program as arguments. The emulated routers now do that too.
 
 ## What 1.0.0 means
 

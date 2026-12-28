@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -59,20 +59,38 @@ pub fn run() -> ! {
     // A program without rights may then use the ports that DHCP needs.
     let _ = fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0");
     let _ = fs::write("/proc/sys/kernel/hostname", "dot1os");
+    let console = settings.iter().any(|(name, value)| name == "DOT1OS_CONSOLE" && value == "yes");
+    let (mut core, mut shell) = (None, None);
     loop {
-        let program = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("/init"));
-        let core = Command::new(program).arg("core").env_clear().envs(settings.iter().cloned()).spawn();
-        let core = match core {
-            Ok(core) => core.id(),
-            Err(error) => restart(&format!("cannot start the core: {error}")),
-        };
-        // Whatever loses its parent becomes ours, and must be waited for.
-        while let Ok(Some((process, _))) = wait(WaitOptions::empty()) {
-            if process.as_raw_nonzero().get().unsigned_abs() == core {
-                break;
+        if core.is_none() {
+            let program = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("/init"));
+            match Command::new(program)
+                .arg("core")
+                .env_clear()
+                .envs(settings.iter().cloned())
+                .stdin(Stdio::null())
+                .spawn()
+            {
+                Ok(child) => core = Some(child.id()),
+                Err(error) => restart(&format!("cannot start the core: {error}")),
             }
         }
-        eprintln!("init: the core stopped, starting it again");
+        if console && shell.is_none() {
+            // On the serial port, which only somebody with the router open can reach.
+            let started = Command::new("/bin/sh").env("PATH", "/bin").env("PS1", "dot1os# ").spawn();
+            shell = started.map(|child| child.id()).ok();
+        }
+        // Whatever loses its parent becomes ours, and must be waited for.
+        let Ok(Some((process, _))) = wait(WaitOptions::empty()) else { continue };
+        let ended = Some(process.as_raw_nonzero().get().unsigned_abs());
+        if ended == core {
+            eprintln!("init: the core stopped, starting it again");
+            core = None;
+        } else if ended == shell {
+            shell = None;
+        } else {
+            continue;
+        }
         thread::sleep(Duration::from_millis(200));
     }
 }

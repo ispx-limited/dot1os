@@ -13,7 +13,7 @@ use dot1os_bus::{Def, Hear, Kind, Op, Say, connection, receive, send};
 use model::{BOOT_SAID, CONTROLLER_HEARD, SUBSCRIPTIONS};
 use std::collections::BTreeMap;
 use std::io;
-use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::mpsc::{SyncSender, channel, sync_channel};
 use std::thread;
 
 const CONTROLLER: &str = "Device.LocalAgent.Controller.1.";
@@ -59,9 +59,20 @@ pub fn run() -> io::Result<()> {
 
     let mut agent = Agent::new(controller);
     let mut link: Option<SyncSender<Vec<u8>>> = None;
+    let (network, wake) = channel();
+    let mut wake = Some(wake);
     for event in inbox {
         let out = match event {
-            Event::Bus(hear) => agent.heard(hear),
+            Event::Bus(hear) => {
+                // An address that came is worth another try now, and not at the next one.
+                if link.is_none()
+                    && let Hear::Changed { values } = &hear
+                    && values.iter().any(|(path, value)| path.ends_with(".IPAddress") && value.as_deref() > Some(""))
+                {
+                    let _ = network.send(());
+                }
+                agent.heard(hear)
+            }
             Event::BusClosed => return Ok(()),
             Event::Link(mqtt::Event::Up(queue)) => {
                 link = Some(queue);
@@ -88,7 +99,7 @@ pub fn run() -> io::Result<()> {
             agent.endpoint.clone_from(&endpoint);
             let values = BTreeMap::from([("Device.LocalAgent.EndpointID".to_string(), endpoint.clone())]);
             send(&mut bus, &Say::Publish { values })?;
-            if !broker.is_empty() {
+            if let Some(wake) = wake.take().filter(|_| !broker.is_empty()) {
                 let settings = mqtt::Settings {
                     broker: broker.clone(),
                     client: endpoint.clone(),
@@ -98,7 +109,7 @@ pub fn run() -> io::Result<()> {
                     outbox: format!("usp/v1/controller/{endpoint}/reply-to=usp%2Fv1%2Fagent%2F{endpoint}"),
                 };
                 let events = events.clone();
-                thread::spawn(move || mqtt::run(settings, events));
+                thread::spawn(move || mqtt::run(settings, events, wake));
             }
         }
     }

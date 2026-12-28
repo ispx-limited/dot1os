@@ -11,6 +11,7 @@ that reads it.
 |---|---|---|
 | `DOT1OS_STATE` | core | Where the configuration is kept. `/var/lib/dot1os` if not set. |
 | `DOT1OS_WAN` | wan | The port to the provider, such as `eth0`. Without it the network is left alone. |
+| `DOT1OS_CONSOLE` | init | `yes` puts a shell on the serial port, in an image that has one. |
 | `DOT1OS_SSH` | core | `yes` runs the SSH server, in an image that has one. |
 | `DOT1OS_PROOF` | proof | Names on the bus that must all be true before a start counts as good. |
 | `DOT1OS_START_COUNT` | proof | The part of the flash where the bootloader counts starts. Set to zero after a good one. |
