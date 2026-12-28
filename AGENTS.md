@@ -1,7 +1,8 @@
 # Guide for AI tools
 
-dot1os is an operating system for broadband gateways. It is at the design stage:
-there is no code yet, so do not describe any feature as working.
+dot1os is an operating system for broadband gateways. It is at an early stage: a control
+plane that a USP controller can manage, and nothing that moves traffic. Do not describe a
+feature as working unless a test shows it.
 
 ## Read first
 
@@ -16,7 +17,8 @@ there is no code yet, so do not describe any feature as working.
 - Do not start a later stage of work before the earlier one meets its targets.
 - State only what you measured or can link to. Mark targets and guesses as what they are.
 - Add no dependency without its cost in size and build time.
-- Run `make lint` before you finish.
+- Run `make lint test` before you finish. A fix comes with a test that fails without it.
+- A manager never waits for another, and never blocks its loop on the network.
 
 ## Words
 

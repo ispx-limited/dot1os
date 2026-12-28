@@ -1,7 +1,7 @@
 # Contributing
 
-dot1os is at the design stage. The most useful contribution now is experience:
-where a [decision](docs/decisions/README.md) will not survive real gateways, and why.
+Two things are most useful now: experience, where a [decision](docs/decisions/README.md) will not
+survive real gateways and why, and results from controllers we have not tried.
 
 ## Before you write
 
@@ -14,10 +14,11 @@ where a [decision](docs/decisions/README.md) will not survive real gateways, and
 ## Check your change
 
 ```
-make lint
+make lint test
 ```
 
-It checks the links and that every decision is in the index with the right status.
+You need Rust from [rustup](https://rustup.rs/), which fetches the version this project uses. The
+tests start the whole control plane and need no broker, no container and no root.
 
 ## Using AI
 

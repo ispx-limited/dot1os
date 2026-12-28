@@ -1,0 +1,703 @@
+//! The USP agent: reads a controller's requests, answers from the model, and
+//! turns changes into commits.
+
+use crate::model::{BOOT_SAID, Model};
+use crate::pb::{Value, Writer, all, fields, get};
+use dot1os_bus::{Hear, Kind, Op, Reason, Refusal, Say, is_instance, template, under};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub const VERSION: &str = "1.3";
+
+/// What the agent wants done after an event. It does no input or output itself.
+#[derive(Default)]
+pub struct Output {
+    pub records: Vec<Vec<u8>>,
+    pub bus: Vec<Say>,
+}
+
+pub struct Agent {
+    pub endpoint: String,
+    pub controller: String,
+    pub model: Model,
+    linked: bool,
+    messages: u64,
+    commits: u64,
+    /// Changes that wait for the core, by a number of our own.
+    pending: BTreeMap<u64, Change>,
+    /// For each commit sent, the change it belongs to and the objects in it.
+    asked: BTreeMap<u64, (u64, Vec<usize>)>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Verb {
+    Set,
+    Add,
+    Delete,
+}
+
+/// A Set, Add or Delete on its way through the core.
+struct Change {
+    message: String,
+    verb: Verb,
+    partial: bool,
+    objects: Vec<Object>,
+    waiting: usize,
+}
+
+struct Object {
+    requested: String,
+    ops: Vec<Op>,
+    outcome: Result<Vec<String>, (u32, String)>,
+}
+
+impl Agent {
+    pub fn new(controller: String) -> Agent {
+        Agent {
+            endpoint: String::new(),
+            controller,
+            model: Model::default(),
+            linked: false,
+            messages: 0,
+            commits: 0,
+            pending: BTreeMap::new(),
+            asked: BTreeMap::new(),
+        }
+    }
+
+    /// Says who we are each time the link comes up, and once that the gateway
+    /// started.
+    pub fn link_up(&mut self) -> Output {
+        let mut out = Output::default();
+        let info =
+            |name: &str| self.model.values.get(&format!("Device.DeviceInfo.{name}")).cloned().unwrap_or_default();
+        let (oui, class, serial) = (info("ManufacturerOUI"), info("ProductClass"), info("SerialNumber"));
+        let shown = ["SoftwareVersion", "HardwareVersion", "ProvisioningCode"]
+            .map(|name| (format!("Device.DeviceInfo.{name}"), info(name)));
+        out.records.push(self.notify("", |w| {
+            w.msg(8, |w| {
+                w.str(1, &oui).str(2, &class).str(3, &serial).str(4, VERSION);
+            });
+        }));
+        self.linked = true;
+        if self.model.values.get(BOOT_SAID).is_none_or(|said| said != "true") {
+            let values = BTreeMap::from([(BOOT_SAID.to_string(), "true".to_string())]);
+            self.model.values.extend(values.clone());
+            out.bus.push(Say::Publish { values });
+            let shown = serde_json::json!(BTreeMap::from(shown)).to_string();
+            for id in self.model.subscribers("Event", "Device.Boot!") {
+                out.records.push(self.notify(&id, |w| {
+                    w.msg(3, |w| {
+                        w.str(1, "Device.").str(2, "Boot!");
+                        w.entry(3, "Cause", "LocalReboot").entry(3, "CommandKey", "");
+                        w.entry(3, "FirmwareUpdated", "false").entry(3, "ParameterMap", &shown);
+                    });
+                }));
+            }
+        }
+        out
+    }
+
+    pub fn heard(&mut self, hear: Hear) -> Output {
+        let mut out = Output::default();
+        match hear {
+            Hear::Known { defs } => self.model.learn(defs),
+            Hear::Changed { values } => {
+                self.model.update(&values);
+                if self.linked {
+                    for (path, value) in values.iter().filter_map(|(path, value)| Some((path, value.as_ref()?))) {
+                        for id in self.model.subscribers("ValueChange", path) {
+                            out.records.push(self.notify(&id, |w| {
+                                w.msg(4, |w| {
+                                    w.str(1, path).str(2, value);
+                                });
+                            }));
+                        }
+                    }
+                }
+            }
+            Hear::Committed { id, result } => {
+                if let Some((change, objects)) = self.asked.remove(&id) {
+                    out.records.extend(self.committed(change, &objects, result));
+                }
+            }
+        }
+        out
+    }
+
+    /// Reads one record. Whatever is not a request to us from our controller is
+    /// dropped without an answer.
+    pub fn record(&mut self, bytes: &[u8]) -> Output {
+        self.request(bytes).unwrap_or_default()
+    }
+
+    fn request(&mut self, bytes: &[u8]) -> Option<Output> {
+        let record = fields(bytes).ok()?;
+        let text = |number| get(&record, number).map_or("", Value::str);
+        if text(2) != self.endpoint || text(3) != self.controller {
+            eprintln!("usp: dropped a record from {:?} to {:?}", text(3), text(2));
+            return None;
+        }
+        let payload = fields(get(&record, 7)?.bytes()).ok()?;
+        let message = fields(get(&payload, 2)?.bytes()).ok()?;
+        let header = fields(get(&message, 1)?.bytes()).ok()?;
+        let id = get(&header, 1)?.str().to_string();
+        let body = fields(get(&message, 2)?.bytes()).ok()?;
+        let request = fields(get(&body, 1)?.bytes()).ok()?;
+        let (kind, content) = request.first()?;
+        let Ok(content) = fields(content.bytes()) else {
+            return Some(self.answer(self.error(&id, 7000, "the message cannot be read")));
+        };
+        let paths = |number| all(&content, number).map(Value::str).collect::<Vec<_>>();
+        let flag = |number| get(&content, number).is_some_and(|value| value.uint() != 0);
+        Some(match kind {
+            1 => self.answer(self.get(&id, &paths(1))),
+            2 => self.answer(self.supported(&id, &paths(1), [2, 3, 4, 5].map(flag))),
+            3 => self.answer(self.instances(&id, &paths(1), flag(2))),
+            4 => self.change(id, Verb::Set, flag(1), self.sets(all(&content, 2))),
+            5 => self.change(id, Verb::Add, flag(1), adds(all(&content, 2))),
+            6 => self.change(id, Verb::Delete, flag(1), self.deletes(&paths(2))),
+            7 => {
+                let command = get(&content, 1).map_or("", Value::str);
+                if !flag(3) {
+                    return None;
+                }
+                self.answer(self.response(&id, 7, 7, |w| {
+                    w.msg(1, |w| {
+                        w.str(1, command).msg(4, |w| {
+                            w.fixed32(1, 7022).str(2, "this command is not supported");
+                        });
+                    });
+                }))
+            }
+            9 => self.answer(self.response(&id, 18, 9, |w| {
+                w.str(1, VERSION);
+            })),
+            _ => self.answer(self.error(&id, 7001, "this message is not supported")),
+        })
+    }
+
+    fn get(&self, id: &str, paths: &[&str]) -> Vec<u8> {
+        self.response(id, 2, 1, |w| {
+            for path in paths {
+                w.msg(1, |w| {
+                    w.str(1, path);
+                    if !self.model.supports(path) {
+                        w.fixed32(2, 7026).str(3, "this path is not in the data model");
+                        return;
+                    }
+                    let mut objects = BTreeMap::<&str, Vec<(&str, &str)>>::new();
+                    let real = self.model.expand(path);
+                    for (path, value) in real.iter().flat_map(|path| self.model.under(path)) {
+                        let (object, name) = path.split_at(path.rfind('.').map_or(0, |dot| dot + 1));
+                        objects.entry(object).or_default().push((name, value));
+                    }
+                    for (object, values) in objects {
+                        w.msg(4, |w| {
+                            w.str(1, object);
+                            for (name, value) in values {
+                                w.entry(2, name, value);
+                            }
+                        });
+                    }
+                });
+            }
+        })
+    }
+
+    fn instances(&self, id: &str, paths: &[&str], first_level: bool) -> Vec<u8> {
+        self.response(id, 15, 3, |w| {
+            for path in paths {
+                w.msg(1, |w| {
+                    w.str(1, path);
+                    if !self.model.supports(path) {
+                        w.fixed32(2, 7026).str(3, "this path is not in the data model");
+                        return;
+                    }
+                    let mut rows = BTreeSet::new();
+                    for root in self.model.expand(path) {
+                        for (found, _) in self.model.under(&root) {
+                            let mut end = root.len();
+                            for part in found[root.len()..].split_inclusive('.') {
+                                end += part.len();
+                                if part.ends_with('.') && is_instance(&part[..part.len() - 1]) {
+                                    rows.insert(found[..end].to_string());
+                                }
+                                if first_level {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    for row in rows {
+                        w.msg(4, |w| {
+                            w.str(1, &row);
+                            for (name, value) in self.model.keys(&row) {
+                                w.entry(2, name, value);
+                            }
+                        });
+                    }
+                });
+            }
+        })
+    }
+
+    fn supported(&self, id: &str, paths: &[&str], [first_level, commands, events, params]: [bool; 4]) -> Vec<u8> {
+        let _ = commands; // There are none yet.
+        self.response(id, 13, 2, |w| {
+            for path in paths {
+                w.msg(1, |w| {
+                    w.str(1, path);
+                    if !self.model.supports(path) || !path.ends_with('.') {
+                        w.fixed32(2, 7026).str(3, "this object is not in the data model");
+                        return;
+                    }
+                    w.str(4, "urn:broadband-forum-org:tr-181-2-18-1-usp");
+                    let root = template(path);
+                    let mut objects = BTreeMap::<&str, Vec<_>>::new();
+                    for def in self.model.defs.values().filter(|def| under(&def.path, &root)) {
+                        let mut end = 0;
+                        for part in def.path.split_inclusive('.') {
+                            end += part.len();
+                            let table = def.path[end..].starts_with("{i}.");
+                            if part.ends_with('.') && end >= root.len() && !table {
+                                objects.entry(&def.path[..end]).or_default();
+                            }
+                        }
+                        let (object, name) = def.path.split_at(def.path.rfind('.').map_or(0, |dot| dot + 1));
+                        objects.entry(object).or_default().push((name, def));
+                    }
+                    let depth = |path: &str| path.replace(".{i}.", ".").matches('.').count();
+                    for (object, defs) in objects {
+                        if first_level && depth(object) > depth(&root) + 1 {
+                            continue;
+                        }
+                        let table = object.ends_with("{i}.");
+                        w.msg(5, |w| {
+                            w.str(1, object);
+                            w.uint(2, (table && defs.iter().any(|(_, def)| def.writable)).into()).bool(3, table);
+                            if events && object == "Device." {
+                                w.msg(5, |w| {
+                                    w.str(1, "Boot!");
+                                    for name in ["Cause", "CommandKey", "FirmwareUpdated", "ParameterMap"] {
+                                        w.str(2, name);
+                                    }
+                                });
+                            }
+                            for (name, def) in defs.iter().filter(|_| params) {
+                                let kind = match def.kind {
+                                    Kind::Bool => 2,
+                                    Kind::DateTime => 3,
+                                    Kind::Text { .. } => 8,
+                                    Kind::Uint => 9,
+                                };
+                                w.msg(6, |w| {
+                                    w.str(1, name).bool(2, def.writable).uint(3, kind).uint(4, 1);
+                                });
+                            }
+                        });
+                    }
+                });
+            }
+        })
+    }
+
+    fn sets<'a>(&self, objects: impl Iterator<Item = Value<'a>>) -> Vec<Object> {
+        settings(objects)
+            .map(|(path, values)| {
+                let mut ops = Vec::new();
+                for row in self.model.expand(&path) {
+                    let set = |(name, value): &(String, String)| Op::Set {
+                        path: format!("{row}{name}"),
+                        value: value.clone(),
+                    };
+                    ops.extend(values.iter().map(set));
+                }
+                Object { requested: path, ops, outcome: Ok(Vec::new()) }
+            })
+            .collect()
+    }
+
+    fn deletes(&self, paths: &[&str]) -> Vec<Object> {
+        let ops = |path| self.model.expand(path).into_iter().map(|path| Op::Delete { path }).collect();
+        paths
+            .iter()
+            .map(|path| Object { requested: path.to_string(), ops: ops(path), outcome: Ok(Vec::new()) })
+            .collect()
+    }
+
+    /// Sends a change to the core. With `partial` each object stands alone, so
+    /// each is a commit. Without it they are one commit.
+    fn change(&mut self, message: String, verb: Verb, partial: bool, objects: Vec<Object>) -> Output {
+        let mut out = Output::default();
+        let with_work = (0..objects.len()).filter(|at| !objects[*at].ops.is_empty()).collect::<Vec<_>>();
+        let groups = match (with_work.is_empty(), partial) {
+            (true, _) => Vec::new(),
+            (_, true) => with_work.into_iter().map(|at| vec![at]).collect(),
+            (_, false) => vec![with_work],
+        };
+        let change = Change { message, verb, partial, waiting: groups.len(), objects };
+        if groups.is_empty() {
+            out.records.push(self.changed(&change));
+            return out;
+        }
+        let first = self.commits + 1;
+        for group in groups {
+            self.commits += 1;
+            let ops = group.iter().flat_map(|at| change.objects[*at].ops.clone()).collect();
+            out.bus.push(Say::Commit { id: self.commits, ops });
+            self.asked.insert(self.commits, (first, group));
+        }
+        self.pending.insert(first, change);
+        out
+    }
+
+    fn committed(&mut self, id: u64, group: &[usize], result: Result<Vec<String>, Refusal>) -> Option<Vec<u8>> {
+        let change = self.pending.get_mut(&id)?;
+        change.waiting -= 1;
+        match result {
+            Ok(touched) => {
+                let mut touched = touched.into_iter();
+                for at in group {
+                    let object = &mut change.objects[*at];
+                    object.outcome = Ok(touched.by_ref().take(object.ops.len()).collect());
+                }
+            }
+            Err(refusal) => {
+                let code = code(&refusal, change.verb, self.model.supports(&refusal.path));
+                let why = format!("{}: {}", refusal.path, reason(refusal.reason));
+                if !change.partial {
+                    let message = self.pending.remove(&id)?.message;
+                    return Some(self.error(&message, code, &why));
+                }
+                for at in group {
+                    change.objects[*at].outcome = Err((code, why.clone()));
+                }
+            }
+        }
+        if change.waiting > 0 {
+            return None;
+        }
+        let change = self.pending.remove(&id)?;
+        Some(self.changed(&change))
+    }
+
+    fn changed(&self, change: &Change) -> Vec<u8> {
+        let (kind, field) = match change.verb {
+            Verb::Set => (5, 4),
+            Verb::Add => (9, 5),
+            Verb::Delete => (11, 6),
+        };
+        self.response(&change.message, kind, field, |w| {
+            for object in &change.objects {
+                w.msg(1, |w| {
+                    w.str(1, &object.requested).msg(2, |w| {
+                        let touched = match &object.outcome {
+                            Err((code, why)) => {
+                                w.msg(1, |w| {
+                                    w.fixed32(1, *code).str(2, why);
+                                });
+                                return;
+                            }
+                            Ok(touched) => touched,
+                        };
+                        w.msg(2, |w| match change.verb {
+                            Verb::Add => {
+                                let row = touched.first().map_or("", String::as_str);
+                                w.str(1, row);
+                                for (name, value) in self.model.keys(row) {
+                                    w.entry(3, name, value);
+                                }
+                            }
+                            Verb::Delete => touched.iter().for_each(|path| {
+                                w.str(1, path);
+                            }),
+                            Verb::Set => {
+                                let mut rows = BTreeMap::<&str, Vec<(&str, &str)>>::new();
+                                for path in touched {
+                                    let (row, name) = path.split_at(path.rfind('.').map_or(0, |dot| dot + 1));
+                                    let value = self.model.values.get(path).map_or("", String::as_str);
+                                    rows.entry(row).or_default().push((name, value));
+                                }
+                                for (row, values) in rows {
+                                    w.msg(1, |w| {
+                                        w.str(1, row);
+                                        for (name, value) in values {
+                                            w.entry(3, name, value);
+                                        }
+                                    });
+                                }
+                            }
+                        });
+                    });
+                });
+            }
+        })
+    }
+
+    fn answer(&self, record: Vec<u8>) -> Output {
+        Output { records: vec![record], bus: Vec::new() }
+    }
+
+    fn response(&self, id: &str, kind: u64, field: u32, build: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        self.wrap(id, kind, |w| {
+            w.msg(2, |w| {
+                w.msg(field, build);
+            });
+        })
+    }
+
+    fn error(&self, id: &str, code: u32, why: &str) -> Vec<u8> {
+        self.wrap(id, 0, |w| {
+            w.msg(3, |w| {
+                w.fixed32(1, code).str(2, why);
+            });
+        })
+    }
+
+    fn notify(&mut self, subscription: &str, build: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        self.messages += 1;
+        self.wrap(&format!("notify-{}", self.messages), 3, |w| {
+            w.msg(1, |w| {
+                w.msg(8, |w| {
+                    w.str(1, subscription);
+                    build(w);
+                });
+            });
+        })
+    }
+
+    fn wrap(&self, id: &str, kind: u64, body: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        let mut message = Writer::default();
+        message.msg(1, |w| {
+            w.str(1, id).uint(2, kind);
+        });
+        message.msg(2, body);
+        let mut record = Writer::default();
+        record.str(1, VERSION).str(2, &self.controller).str(3, &self.endpoint).msg(7, |w| {
+            w.bytes(2, &message.buf);
+        });
+        record.buf
+    }
+}
+
+/// The path and values of each object in a Set or an Add.
+fn settings<'a>(objects: impl Iterator<Item = Value<'a>>) -> impl Iterator<Item = (String, Vec<(String, String)>)> {
+    objects.filter_map(|object| {
+        let object = fields(object.bytes()).ok()?;
+        let values = all(&object, 2).filter_map(|setting| {
+            let setting = fields(setting.bytes()).ok()?;
+            let text = |number| get(&setting, number).map_or("", Value::str).to_string();
+            Some((text(1), text(2)))
+        });
+        Some((get(&object, 1).map_or("", Value::str).to_string(), values.collect()))
+    })
+}
+
+fn adds<'a>(objects: impl Iterator<Item = Value<'a>>) -> Vec<Object> {
+    settings(objects)
+        .map(|(table, values)| Object {
+            ops: vec![Op::Add { table: table.clone(), values: values.into_iter().collect() }],
+            requested: table,
+            outcome: Ok(Vec::new()),
+        })
+        .collect()
+}
+
+fn code(refusal: &Refusal, verb: Verb, supported: bool) -> u32 {
+    match refusal.reason {
+        Reason::UnknownPath if supported => 7016,
+        Reason::UnknownPath => 7010,
+        Reason::NotWritable if verb == Verb::Add && refusal.path.ends_with('.') => 7019,
+        Reason::NotWritable => 7013,
+        Reason::BadValue => 7012,
+        Reason::TooMany => 7005,
+        Reason::NotSaved => 7003,
+    }
+}
+
+fn reason(reason: Reason) -> &'static str {
+    match reason {
+        Reason::UnknownPath => "there is no such path",
+        Reason::NotWritable => "this cannot be changed",
+        Reason::BadValue => "this value is not allowed",
+        Reason::TooMany => "there are too many",
+        Reason::NotSaved => "the change could not be saved",
+    }
+}
+
+/// Reads the answers the way a controller would.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::SUBSCRIPTIONS;
+    use crate::pb::map;
+
+    fn agent() -> Agent {
+        let mut agent = Agent::new("self::acs".into());
+        agent.endpoint = "os::gateway".into();
+        agent.model = crate::model::tests::model();
+        agent
+    }
+
+    fn ask(from: &str, field: u32, build: impl FnOnce(&mut Writer)) -> Vec<u8> {
+        let mut message = Writer::default();
+        message.msg(1, |w| {
+            w.str(1, "m1");
+        });
+        message.msg(2, |w| {
+            w.msg(1, |w| {
+                w.msg(field, build);
+            });
+        });
+        let mut record = Writer::default();
+        record.str(2, "os::gateway").str(3, from).msg(7, |w| {
+            w.bytes(2, &message.buf);
+        });
+        record.buf
+    }
+
+    /// The bytes at a trail of field numbers.
+    fn dig<'a>(bytes: &'a [u8], trail: &[u32]) -> &'a [u8] {
+        trail.iter().fold(bytes, |bytes, number| get(&fields(bytes).unwrap(), *number).expect("field").bytes())
+    }
+
+    fn string(bytes: &[u8], trail: &[u32]) -> String {
+        String::from_utf8(dig(bytes, trail).to_vec()).unwrap()
+    }
+
+    const RESPONSE: [u32; 4] = [7, 2, 2, 2];
+
+    #[test]
+    fn a_get_answers_from_the_model() {
+        let out = agent().record(&ask("self::acs", 1, |w| {
+            w.str(1, "Device.DeviceInfo.").str(1, "Device.WiFi.");
+        }));
+        let answer = dig(&out.records[0], &RESPONSE);
+        let results = fields(dig(answer, &[1])).unwrap();
+        let results = all(&results, 1).map(|r| fields(r.bytes()).unwrap()).collect::<Vec<_>>();
+        let resolved = fields(get(&results[0], 4).unwrap().bytes()).unwrap();
+        assert_eq!(get(&resolved, 1).unwrap().str(), "Device.DeviceInfo.");
+        assert_eq!(map(&resolved, 2), [("FriendlyName", "home"), ("UpTime", "5")]);
+        assert_eq!(get(&results[1], 2), Some(Value::Fixed32(7026)));
+    }
+
+    #[test]
+    fn only_our_controller_is_answered() {
+        let request = ask("self::stranger", 1, |w| {
+            w.str(1, "Device.");
+        });
+        assert!(agent().record(&request).records.is_empty());
+    }
+
+    fn set(path: &str, name: &str, value: &str, partial: bool) -> Vec<u8> {
+        ask("self::acs", 4, |w| {
+            w.bool(1, partial).msg(2, |w| {
+                w.str(1, path).msg(2, |w| {
+                    w.str(1, name).str(2, value);
+                });
+            });
+        })
+    }
+
+    #[test]
+    fn a_set_is_answered_once_the_core_has_committed_it() {
+        let mut agent = agent();
+        let out = agent.record(&set("Device.DeviceInfo.", "FriendlyName", "attic", false));
+        assert!(out.records.is_empty(), "nothing is said before it is true");
+        let path = "Device.DeviceInfo.FriendlyName".to_string();
+        assert_eq!(out.bus, [Say::Commit { id: 1, ops: vec![Op::Set { path: path.clone(), value: "attic".into() }] }]);
+        agent.heard(Hear::Changed { values: [(path.clone(), Some("attic".into()))].into() });
+        let out = agent.heard(Hear::Committed { id: 1, result: Ok(vec![path]) });
+        let updated = dig(&out.records[0], &[7, 2, 2, 2, 4, 1, 2, 2, 1]);
+        assert_eq!(map(&fields(updated).unwrap(), 3), [("FriendlyName", "attic")]);
+    }
+
+    #[test]
+    fn a_refused_change_says_why() {
+        for (partial, trail) in [(false, &[7, 2, 2, 3][..]), (true, &[7, 2, 2, 2, 4, 1, 2, 1][..])] {
+            let mut agent = agent();
+            agent.record(&set("Device.DeviceInfo.", "UpTime", "1", partial));
+            let refusal = Refusal { op: 0, path: "Device.DeviceInfo.UpTime".into(), reason: Reason::NotWritable };
+            let out = agent.heard(Hear::Committed { id: 1, result: Err(refusal) });
+            let failure = fields(dig(&out.records[0], trail)).unwrap();
+            assert_eq!(get(&failure, 1), Some(Value::Fixed32(7013)));
+        }
+    }
+
+    #[test]
+    fn an_add_that_is_partial_is_one_commit_for_each_object() {
+        let mut agent = agent();
+        let out = agent.record(&ask("self::acs", 5, |w| {
+            w.bool(1, true);
+            for _ in 0..2 {
+                w.msg(2, |w| {
+                    w.str(1, SUBSCRIPTIONS);
+                });
+            }
+        }));
+        assert_eq!(out.bus.len(), 2);
+        assert!(agent.heard(Hear::Committed { id: 2, result: Ok(vec!["b".into()]) }).records.is_empty());
+        let out = agent.heard(Hear::Committed { id: 1, result: Ok(vec!["a".into()]) });
+        assert_eq!(string(&out.records[0], &[7, 2, 2, 2, 5, 1, 2, 2, 1]), "a");
+        assert!(agent.pending.is_empty() && agent.asked.is_empty());
+    }
+
+    #[test]
+    fn a_change_is_reported_to_who_asked() {
+        let mut agent = agent();
+        let change =
+            |value: &str| Hear::Changed { values: [("Device.DeviceInfo.UpTime".into(), Some(value.into()))].into() };
+        assert!(agent.heard(change("6")).records.is_empty(), "the link is not up yet");
+        let hello = agent.link_up();
+        assert_eq!(hello.records.len(), 2, "who we are, and Boot!");
+        assert_eq!(agent.link_up().records.len(), 1, "Boot! is said once");
+        let out = agent.heard(change("7"));
+        assert_eq!(string(&out.records[0], &[7, 2, 2, 1, 8, 1]), "up");
+        assert_eq!(string(&out.records[0], &[7, 2, 2, 1, 8, 4, 2]), "7");
+    }
+
+    #[test]
+    fn a_table_is_described_once_whatever_it_holds() {
+        let out = agent().record(&ask("self::acs", 2, |w| {
+            w.str(1, "Device.").bool(5, true);
+        }));
+        let result = fields(dig(&out.records[0], &[7, 2, 2, 2, 2, 1])).unwrap();
+        let objects = all(&result, 5).map(|o| string(o.bytes(), &[1])).collect::<Vec<_>>();
+        let expected = ["Device.", "Device.DeviceInfo.", "Device.LocalAgent.", "Device.LocalAgent.Subscription.{i}."];
+        assert_eq!(objects, expected);
+    }
+
+    #[test]
+    fn instances_are_rows() {
+        let out = agent().record(&ask("self::acs", 3, |w| {
+            w.str(1, "Device.");
+        }));
+        let result = fields(dig(&out.records[0], &[7, 2, 2, 2, 3, 1])).unwrap();
+        let rows = all(&result, 4).map(|o| string(o.bytes(), &[1])).collect::<Vec<_>>();
+        assert_eq!(rows, [format!("{SUBSCRIPTIONS}1."), format!("{SUBSCRIPTIONS}12.")]);
+    }
+
+    #[test]
+    fn any_bytes_are_safe_to_read() {
+        let mut agent = agent();
+        crate::noise(50_000, |bytes| {
+            agent.record(bytes);
+        });
+        // Real requests with a few bytes changed reach further in.
+        for request in [
+            set("Device.LocalAgent.Subscription.[ID==\"up\"].", "ID", "x", true),
+            ask("self::acs", 2, |w| {
+                w.str(1, "Device.LocalAgent.").bool(2, true).bool(5, true);
+            }),
+        ] {
+            crate::noise(50_000, |bytes| {
+                let mut damaged = request.clone();
+                for pair in bytes.as_chunks::<2>().0.iter().take(3) {
+                    let at = usize::from(pair[0]) % damaged.len();
+                    damaged[at] = pair[1];
+                }
+                agent.record(&damaged);
+            });
+        }
+    }
+}

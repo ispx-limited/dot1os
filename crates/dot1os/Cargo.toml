@@ -1,0 +1,15 @@
+[package]
+name = "dot1os"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-bus.workspace = true
+dot1os-core.workspace = true
+dot1os-system.workspace = true
+dot1os-usp.workspace = true
+
+[lints]
+workspace = true

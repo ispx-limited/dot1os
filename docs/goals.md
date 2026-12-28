@@ -1,7 +1,7 @@
 # Goals
 
 What dot1os is trying to achieve, as numbers that can be checked. All of them are
-targets. Nothing has been built yet.
+targets. The first stage has been built, and what has been measured is below the table.
 
 ## Targets
 
@@ -15,6 +15,20 @@ targets. Nothing has been built yet.
 | Restart of one manager after a crash | under 100 ms, with traffic still flowing | CI, and on a router |
 | Install a release that does not change the kernel | under 10 seconds, with no reboot | CI, and on a router |
 | A change that cuts the gateway off | undone without a visit | CI, in every run |
+
+Measured on 28 December 2026, on a 24-core x86-64 machine with the control plane in a container.
+It has three processes and very few features, so these numbers will grow:
+
+| Goal | Measured |
+|---|---|
+| Tools and source, with the Rust toolchain and a full build | 2.3 GB |
+| Change the largest manager and run its tests | 0.3 s |
+| Start of the container, to known to a controller | 0.14 s |
+| Memory for all processes | under 2 MB |
+| Size of the image | 0.9 MB |
+
+The start and the recovery from a crash are tests, and fail if they take over 2 seconds and 1
+second.
 
 ## Restart time
 
