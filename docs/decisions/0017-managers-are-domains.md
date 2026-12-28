@@ -24,7 +24,8 @@ A manager is a domain: a job that somebody who runs a network would name. Each i
 | `apps` | Containers, and what each may do |
 
 - **A domain may be more than one process.** What reads from the network runs apart from what has rights.
-- **A manager exists when it does something.** Today these are `wan`, `lan`, `dhcp`, `firewall`, `device` and `management`.
+- **A manager exists when it does something.** The ones that do are in
+  [the list of crates](../architecture.md#the-code).
 - **VLANs and bridges belong to nobody.** `wan` and `lan` both build with them.
 
 ## Consequences

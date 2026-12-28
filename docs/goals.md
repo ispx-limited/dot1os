@@ -4,7 +4,9 @@ What a gateway should feel like, as numbers that can be checked.
 
 ## Targets
 
-| Goal | Target | How it is checked |
+Most of these are not checked by a machine yet. [Measured](#measured) says what has been.
+
+| Goal | Target | How it will be checked |
 |---|---|---|
 | Tools and source to build and test the control plane | under 3 GB on disk, Rust included | CI, on a clean machine |
 | Change one manager and see its tests pass | under 10 seconds | CI |
@@ -28,17 +30,16 @@ these, and fails when one goes over its limit.
 | From the start of the kernel to managed and open to SSH | 1.3 s | 2.4 s | 2 s and 4 s |
 | Memory in use, kernel included | 10 MB | 9 MB | 12 MB |
 
-It has few features yet, so these will grow. The bootloader, and the unpacking of the kernel, are not in the
+Wi-Fi is not in it yet, so these will grow. The bootloader, and the unpacking of the kernel, are not in the
 time.
 
-**Size.** The whole system, with SSH and a shell, is 2.4 MB for the emulated router and 3.2 MB with the kernel
-for a WHW03 V2, which has OpenWrt's own configuration until it has started once. In a container the
-control plane alone is 1.1 MB.
+**Size.** The whole system, with SSH and a shell, is 2.4 MB for the emulated router. It is 3.3 MB for a
+WHW03 V2, whose kernel still has OpenWrt's own configuration. In a container the control plane alone is 1.2 MB.
 
 **On real routers.** On a Ubiquiti USG, two old 500 MHz MIPS cores, as the whole system: 8.6 s from the start of the
 kernel to managed, most of it waiting for the network port, and 18 MB in use. On a WHW03 V2, as the
 whole system: under 9.6 s and 14 MB. A restart took under 22 s from the command to managed, with the bootloader in
-it. It carries no traffic and has no Wi-Fi yet, so that is not the target for a restart.
+it. That was before NAT and the firewall. It has no Wi-Fi yet, so it is not the target for a restart.
 
 **Through a gateway, with NAT.** A WHW03 V2 with a computer on its LAN port and another on its WAN side, both at 1 Gbps,
 measured with `iperf3` for 6 to 8 seconds each:
@@ -58,10 +59,10 @@ flowtable gave 540, 678, 938 and 935.
 
 | | Measured | How |
 |---|---|---|
-| Fresh clone, to every test passed | 3 s | `make test`, with Rust and its packages already downloaded |
-| Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-management` |
+| Fresh clone, to every test passed | 4 s | `make test`, with Rust and its packages already downloaded |
+| Change the largest manager and run its tests | 0.9 s | `cargo test -p dot1os-management` |
 | Build an image, start it at three settings and test it, with computers on its ports | 55 s | `make image-test`, with the kernels already built |
-| Tools and source, with Rust and a full build | 2.3 GB | `du`, without the kernels, which take 5 GB as containers |
+| Tools and source, with Rust and a full build | 2.6 GB | `du`, without the three kernels, which are containers of up to 3 GB each |
 
 ## Restart time
 
