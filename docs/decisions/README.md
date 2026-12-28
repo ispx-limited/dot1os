@@ -35,4 +35,5 @@ a new record replaces it.
 | 0024 | [Whoever writes a manager describes it the same way](0024-whoever-writes-a-manager-describes-it-the-same-way.md) | Accepted |
 | 0025 | [OpenSSL is the one cryptography library](0025-openssl-is-the-one-cryptography-library.md) | Accepted |
 | 0026 | [Everything is built with the SDK that others get](0026-everything-is-built-with-the-sdk.md) | Accepted |
+| 0027 | [Wi-Fi is for homes](0027-wi-fi-is-for-homes.md) | Accepted |
 <!-- index end -->
