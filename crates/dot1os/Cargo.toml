@@ -1,5 +1,6 @@
 [package]
 name = "dot1os"
+description = "The executable, its settings, and the tests of the whole"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

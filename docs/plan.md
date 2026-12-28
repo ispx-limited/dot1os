@@ -18,6 +18,10 @@ Done:
 
 ## What 1.0.0 means
 
+**dot1os is the whole operating system.** The router starts our kernel, our kernel starts dot1os, and
+nothing of another system is underneath. Running it as a program on somebody else's was a test of the
+code, and is over.
+
 An internet provider can put dot1os on one supported router, in a real home, and leave it there.
 
 - The router carries the home's traffic, wired and over Wi-Fi.

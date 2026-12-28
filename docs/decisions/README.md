@@ -21,4 +21,6 @@ a new record replaces it.
 | 0010 | [Root is not locked behind a vendor](0010-root-is-not-locked-behind-a-vendor.md) | Accepted |
 | 0011 | [Traffic is inspected only for a service the subscriber can see](0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md) | Accepted |
 | 0012 | [Security is built in by rule](0012-security-is-built-in-by-rule.md) | Accepted |
+| 0013 | [An image holds only what its router needs](0013-an-image-holds-only-what-its-router-needs.md) | Accepted |
+| 0014 | [Documents change with the code](0014-documents-change-with-the-code.md) | Accepted |
 <!-- index end -->

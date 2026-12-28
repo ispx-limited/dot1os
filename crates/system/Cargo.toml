@@ -1,5 +1,6 @@
 [package]
 name = "dot1os-system"
+description = "The system manager: identity, uptime, memory"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

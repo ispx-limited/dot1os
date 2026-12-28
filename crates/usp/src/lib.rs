@@ -111,7 +111,8 @@ fn endpoint(values: &BTreeMap<String, String>) -> Option<String> {
     Some(format!("os::{oui}-{serial}"))
 }
 
-fn defs() -> Vec<Def> {
+/// The parameters this manager answers for.
+pub fn defs() -> Vec<Def> {
     let text = |max| Kind::Text { max };
     let row = |name: &str, kind, default: &str| Def::config(&format!("{SUBSCRIPTIONS}{{i}}.{name}"), kind, default);
     vec![

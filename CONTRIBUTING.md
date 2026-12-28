@@ -17,6 +17,9 @@ survive real gateways and why, and results from controllers we have not tried.
 make lint test
 ```
 
+If it says that a page is out of date, `make docs` writes the generated ones. The rest are yours to
+update, in the same pull request as the code.
+
 You need Rust from [rustup](https://rustup.rs/), which fetches the version this project uses. The
 tests start the whole control plane and need no broker, no container and no root.
 

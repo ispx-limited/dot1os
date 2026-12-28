@@ -18,23 +18,7 @@ pub fn run() -> io::Result<()> {
     let (heard, inbox) = channel();
     thread::spawn(move || while receive::<Hear>(&mut reader).is_ok_and(|hear| heard.send(hear).is_ok()) {});
 
-    let text = |name, max| Def::status(&format!("Device.DeviceInfo.{name}"), Kind::Text { max });
-    let number = |name| Def::status(&format!("Device.DeviceInfo.{name}"), Kind::Uint);
-    let defs = vec![
-        text("Manufacturer", 64),
-        text("ManufacturerOUI", 6),
-        text("ModelName", 64),
-        text("ProductClass", 64),
-        text("SerialNumber", 64),
-        text("HardwareVersion", 64),
-        text("SoftwareVersion", 64),
-        number("UpTime"),
-        number("MemoryStatus.Total"),
-        number("MemoryStatus.Free"),
-        Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 32 }, ""),
-        Def::config("Device.DeviceInfo.ProvisioningCode", Kind::Text { max: 64 }, ""),
-    ];
-    send(&mut bus, &Say::Own { defs, first_rows: Vec::new() })?;
+    send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
 
     let mut values = BTreeMap::new();
     let mut put = |name: &str, value: String| values.insert(format!("Device.DeviceInfo.{name}"), value);
@@ -56,6 +40,26 @@ pub fn run() -> io::Result<()> {
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
         }
     }
+}
+
+/// The parameters this manager answers for.
+pub fn defs() -> Vec<Def> {
+    let text = |name, max| Def::status(&format!("Device.DeviceInfo.{name}"), Kind::Text { max });
+    let number = |name| Def::status(&format!("Device.DeviceInfo.{name}"), Kind::Uint);
+    vec![
+        text("Manufacturer", 64),
+        text("ManufacturerOUI", 6),
+        text("ModelName", 64),
+        text("ProductClass", 64),
+        text("SerialNumber", 64),
+        text("HardwareVersion", 64),
+        text("SoftwareVersion", 64),
+        number("UpTime"),
+        number("MemoryStatus.Total"),
+        number("MemoryStatus.Free"),
+        Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 32 }, ""),
+        Def::config("Device.DeviceInfo.ProvisioningCode", Kind::Text { max: 64 }, ""),
+    ]
 }
 
 fn readings() -> BTreeMap<String, String> {
