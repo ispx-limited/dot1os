@@ -195,6 +195,13 @@ pub fn read_field<T: Value + Default>(values: &Values, row: &str, name: &str, fi
     text.and_then(|text| T::read(text, values)).or_else(|| T::read(first, values)).unwrap_or_default()
 }
 
+/// Something that can be done, by what it takes and what it gives. Both are the definitions of
+/// objects. One that it gives a number of has a path of its own, such as `"Result.{i}."`.
+pub fn command(path: &str, input: &[Def], output: &[Def]) -> Def {
+    let names = |defs: &[Def]| defs.iter().map(|def| def.path.clone()).collect();
+    Def::status(path, Kind::Command { input: names(input), output: names(output) })
+}
+
 /// Something that can happen, with the fields of this object. Its path ends with `!`.
 pub fn event<T: Object>(path: &str) -> Def {
     Def::status(path, Kind::Event(T::FIELDS.iter().map(|field| field.name.to_string()).collect()))

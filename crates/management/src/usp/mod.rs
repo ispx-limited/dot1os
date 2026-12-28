@@ -8,8 +8,8 @@ mod model;
 mod mqtt;
 pub mod pb;
 
-use agent::{Agent, Output};
-use dot1os_sdk::{Bus, Def, Hear, Object, Text, Word, object};
+use agent::{Agent, Output, Running};
+use dot1os_sdk::{Bus, Def, Hear, Object, Text, Word, choice, object};
 use model::{BOOT_SAID, CONTROLLER_HEARD, SUBSCRIPTIONS};
 use std::collections::BTreeMap;
 use std::io;
@@ -17,6 +17,7 @@ use std::sync::mpsc::{SyncSender, channel};
 use std::thread;
 
 const CONTROLLER: &str = "Device.LocalAgent.Controller.1.";
+const REQUESTS: &str = "Device.LocalAgent.Request.";
 
 pub fn run() -> io::Result<()> {
     let setting = |name: &str| std::env::var(name).unwrap_or_default();
@@ -30,6 +31,10 @@ pub fn run() -> io::Result<()> {
     let mut bus = Bus::<mqtt::Event>::relay(defs(), first, &["Device.", BOOT_SAID, CONTROLLER_HEARD])?;
     bus.say(CONTROLLER, &Controller { EndpointID: controller.as_str().into(), Enable: true })?;
 
+    // Nobody waits for what an earlier life of this manager asked.
+    bus.gone(REQUESTS)?;
+
+    let originator = controller.clone();
     let mut agent = Agent::new(controller);
     let mut link: Option<SyncSender<Vec<u8>>> = None;
     let (network, wake) = channel();
@@ -59,6 +64,25 @@ pub fn run() -> io::Result<()> {
         bus.say("usp.", &agent.said)?;
         for (id, ops) in out.commits {
             bus.commit(id, ops)?;
+        }
+        for (id, Running { command, key, values }) in out.runs {
+            let request = Request {
+                Alias: format!("cpe-{id}").as_str().into(),
+                Originator: originator.as_str().into(),
+                Command: command.as_str().into(),
+                CommandKey: key.as_str().into(),
+                Status: Progress::Active,
+            };
+            let row = format!("{REQUESTS}{id}.");
+            bus.say(&row, &request)?;
+            // The answer names this row, and whoever reads it at once has to find it.
+            agent.model.put(&row, &request);
+            bus.run(id, command, values)?;
+        }
+        for id in out.done {
+            let row = format!("{REQUESTS}{id}.");
+            bus.gone(&row)?;
+            agent.model.take(&row);
         }
         for record in out.records {
             if link.as_ref().is_some_and(|link| link.try_send(record).is_err()) {
@@ -120,9 +144,21 @@ object! {
     }
 }
 
+choice!(Progress { Requested, Active, Success, Error });
+object! {
+    /// A command that is being done. It is gone afterwards.
+    pub status struct Request in "Device.LocalAgent.Request.{i}." by Alias {
+        Alias: Text<64>,
+        Originator: Text<256>,
+        Command: Text<256>,
+        CommandKey: Text<256>,
+        Status: Progress,
+    }
+}
+
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
-    [Said::defs(), LocalAgent::defs(), Controller::defs(), Subscription::defs()].concat()
+    [Said::defs(), LocalAgent::defs(), Controller::defs(), Subscription::defs(), Request::defs()].concat()
 }
 
 /// A new gateway says that it started, so a controller can find it.

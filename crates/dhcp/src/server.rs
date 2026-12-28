@@ -74,7 +74,7 @@ pub fn run() -> io::Result<()> {
         match bus.next(Duration::from_secs(30))? {
             Next::Changed => servers.follow(&bus.values, &tell),
             Next::Own((port, bytes)) => servers.heard(&port, &bytes),
-            Next::Check(..) | Next::Quiet => {}
+            _ => {}
         }
         bus.show(servers.state(Instant::now()))?;
     }

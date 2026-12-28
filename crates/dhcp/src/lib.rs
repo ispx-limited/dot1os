@@ -145,7 +145,7 @@ pub fn run() -> io::Result<()> {
                     outputs.push((row, one.client.event(Event::Packet(bytes), Instant::now())));
                 }
             }
-            Next::Check(..) | Next::Quiet => {}
+            _ => {}
         }
         let now = Instant::now();
         for (row, one) in running.iter_mut().filter(|(_, one)| one.client.due.is_some_and(|due| due <= now)) {

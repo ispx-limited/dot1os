@@ -138,6 +138,12 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.Controller.{i}.EndpointID` | text, up to 64 | no | - |
 | `Device.LocalAgent.ControllerNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.EndpointID` | text, up to 64 | no | - |
+| `Device.LocalAgent.Request.{i}.Alias` | text, up to 64 | no | - |
+| `Device.LocalAgent.Request.{i}.Command` | text, up to 256 | no | - |
+| `Device.LocalAgent.Request.{i}.CommandKey` | text, up to 256 | no | - |
+| `Device.LocalAgent.Request.{i}.Originator` | text, up to 256 | no | - |
+| `Device.LocalAgent.Request.{i}.Status` | one of `Requested`, `Active`, `Success`, `Error` | no | - |
+| `Device.LocalAgent.RequestNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.Subscription.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.LocalAgent.Subscription.{i}.Enable` | boolean | yes | `false` |
 | `Device.LocalAgent.Subscription.{i}.ID` | text, up to 64 | yes | - |
@@ -237,6 +243,7 @@ of each row.
 | `Device.IP.Interface.{i}.` | `Alias`, `Name` |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.` | `Alias`, `IPAddress`, `SubnetMask` |
 | `Device.LocalAgent.Controller.{i}.` | `EndpointID` |
+| `Device.LocalAgent.Request.{i}.` | `Alias` |
 | `Device.LocalAgent.Subscription.{i}.` | `Alias`, `ID`, `Recipient` |
 | `Device.NAT.InterfaceSetting.{i}.` | `Alias`, `Interface` |
 | `Device.WiFi.AccessPoint.{i}.` | `Alias`, `SSIDReference` |

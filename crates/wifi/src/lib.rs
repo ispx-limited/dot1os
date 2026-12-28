@@ -101,7 +101,7 @@ pub fn run() -> io::Result<()> {
                 continue;
             }
             Next::Own(event) => events.push(event),
-            Next::Quiet => {}
+            Next::Run(..) | Next::Quiet => {}
         }
         let (changed, more) = bus.moment()?;
         all |= changed;

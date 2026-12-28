@@ -320,6 +320,28 @@ impl Store {
         })
     }
 
+    /// Whether this command can be done with these fields. If not, why.
+    pub fn can_run(&self, path: &str, values: &BTreeMap<String, String>) -> Result<(), String> {
+        let Some(Kind::Command { input, .. }) = self.defs.get(&template(path)).map(|def| &def.kind) else {
+            return Err("there is no such command".into());
+        };
+        // `{i}` belongs to the definitions.
+        if path.contains('{') || rows::above(path).any(|row| !self.has_row(row)) {
+            return Err("there is no such row".into());
+        }
+        match values.keys().find(|name| !input.contains(name)) {
+            Some(name) => Err(format!("it does not take {name}")),
+            None => Ok(()),
+        }
+    }
+
+    /// Takes out what a command does not say that it gives.
+    pub fn only_output(&self, path: &str, values: &mut BTreeMap<String, String>) {
+        if let Some(Kind::Command { output, .. }) = self.defs.get(&template(path)).map(|def| &def.kind) {
+            values.retain(|name, _| output.contains(&template(name)));
+        }
+    }
+
     /// What one manager is told of a value: its owner what was asked for, and others what is
     /// in use, and nothing of a secret.
     pub fn seen(&self, path: &str, value: &str, owner: bool) -> String {

@@ -54,6 +54,12 @@ pub enum Kind {
     Row(Vec<String>),
     /// Not a value but something that happens, whose path ends with `!`. It has these fields.
     Event(Vec<String>),
+    /// Not a value but something that can be done, whose path ends with `()`. It takes these
+    /// fields, and gives these. `{i}` in one that it gives stands for a number.
+    Command {
+        input: Vec<String>,
+        output: Vec<String>,
+    },
     /// Up to `most` of the same, with commas between them.
     List {
         of: Box<Kind>,
@@ -83,7 +89,7 @@ impl Kind {
             Kind::Place => value.chars().count() <= 64,
             Kind::Choice(words) => words.iter().any(|word| word == value),
             // Nothing is how a gateway says that there is no address.
-            Kind::Event(_) => false,
+            Kind::Event(_) | Kind::Command { .. } => false,
             Kind::Ipv4 => value.is_empty() || value.parse::<Ipv4Addr>().is_ok(),
             Kind::Ipv6 => value.is_empty() || value.parse::<Ipv6Addr>().is_ok(),
             Kind::Mac => {
@@ -238,6 +244,21 @@ pub enum Say {
         id: u64,
         ops: Vec<Op>,
     },
+    /// Has the owner of a command do it. For a manager that may commit. The answer is a `Ran`
+    /// with this id, whenever it is done.
+    Run {
+        id: u64,
+        path: String,
+        values: BTreeMap<String, String>,
+    },
+    /// What a command gave that is done, or what was wrong.
+    Ran {
+        id: u64,
+        #[serde(default)]
+        values: BTreeMap<String, String>,
+        #[serde(default)]
+        wrong: Option<String>,
+    },
     /// The answer to a `Check`: nothing, or the path that is wrong and why.
     Checked {
         id: u64,
@@ -263,6 +284,10 @@ pub enum Hear {
     /// What a commit would change of what this manager owns, before it is accepted. For a
     /// manager that asked for it in its file. `None` means that it would be gone.
     Check { id: u64, values: BTreeMap<String, Option<String>> },
+    /// Somebody wants this command done, which this manager answers for.
+    Run { id: u64, path: String, values: BTreeMap<String, String> },
+    /// What came of a command that this manager asked for.
+    Ran { id: u64, values: BTreeMap<String, String>, wrong: Option<String> },
     /// For each operation of the commit, the path it touched, or why none of
     /// it was applied.
     Committed { id: u64, result: Result<Vec<String>, Refusal> },

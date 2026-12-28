@@ -22,6 +22,12 @@ fn shown(kind: &Kind) -> String {
         Kind::Secret { max } => format!("secret text, up to {max}, reads as nothing"),
         Kind::Place => "where the hardware is".into(),
         Kind::Event(fields) => format!("event with `{}`", fields.join("`, `")),
+        Kind::Command { input, output } => {
+            let names = |names: &[String]| {
+                if names.is_empty() { "nothing".into() } else { format!("`{}`", names.join("`, `")) }
+            };
+            format!("command that takes {} and gives {}", names(input), names(output))
+        }
         Kind::Choice(words) => format!("one of `{}`", words.join("`, `")),
         Kind::Ipv4 => "IPv4 address".into(),
         Kind::Ipv6 => "IPv6 address".into(),

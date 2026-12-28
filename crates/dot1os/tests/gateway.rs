@@ -184,6 +184,30 @@ fn a_maker_brings_its_own_manager() {
     assert_eq!(told("night", 2), [("broke".into(), String::new(), true), ("went".into(), lamp, false)]);
     controller.set("X_02D105_Colour", "green");
 
+    // It has a command, which is answered at once, and again when it is done.
+    let row =
+        [("ID", "blinked"), ("NotifType", "OperationComplete"), ("ReferenceList", "Device.X_02D105_Lamps.Blink()")];
+    let row = row.into_iter().chain([("Enable", "true")]).map(|(name, value)| (name, value.to_string())).collect();
+    controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+    let blink = |controller: &mut Controller, times: &str| {
+        controller.ask(7, |w| {
+            w.str(1, "Device.X_02D105_Lamps.Blink()").str(2, times).bool(3, true).entry(4, "Times", times);
+        })
+    };
+    let request = |answer: &[u8]| text(answer, &[2, 7, 1, 2]);
+    assert_eq!(request(&blink(&mut controller, "3")), "Device.LocalAgent.Request.1");
+    let done = controller.message();
+    assert_eq!((text(&done, &[1, 8, 1]), text(&done, &[1, 8, 7, 3])), ("blinked".into(), "3".into()));
+    assert!(String::from_utf8_lossy(&done).contains("Lamp.4.Times"), "what it gave");
+    blink(&mut controller, "many");
+    assert_eq!(text(&controller.message(), &[1, 8, 7, 5, 2]), "many is not a number");
+    // While it runs there is a row for it. If what does it dies, that is told, and the row is gone.
+    assert_eq!(request(&blink(&mut controller, "forever")), "Device.LocalAgent.Request.3");
+    assert_eq!(controller.read("Device.LocalAgent.Request.3.Status"), "Active");
+    kill(&gateway, "lights");
+    assert!(text(&controller.message(), &[1, 8, 7, 5, 2]).contains("stopped before it was done"));
+    assert_eq!(controller.read("Device.LocalAgent.Request.3.Status"), "");
+
     // It is held to the same as ours: killed, it comes back, and its setting was saved.
     kill(&gateway, "lights");
     drop(gateway);
