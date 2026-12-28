@@ -11,6 +11,7 @@ mod neighbours;
 mod objects;
 mod plan;
 mod refusals;
+mod steer;
 
 use dot1os_net::{Changes, Stats};
 use dot1os_sdk::{Bus, Gather, List, Mac, Next, Number, Object, Picture, Values};
@@ -29,6 +30,7 @@ use std::io;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use steer::{LOOK, Place, Policy, Steering};
 
 pub use objects::defs;
 
@@ -85,6 +87,7 @@ pub fn run() -> io::Result<()> {
             for radio in &mut wifi.radios {
                 radio.row = bus.find(RADIOS, &radio.place)?.unwrap_or_default();
             }
+            wifi.find_nodes(&mut bus)?;
             wifi.make(&bus.values);
             let picture = wifi.picture(&bus.values, count);
             bus.show(picture)?;
@@ -94,7 +97,10 @@ pub fn run() -> io::Result<()> {
                 wifi.device(&mut bus, &port, who)?;
             }
         }
-        let wait = COUNT_EVERY.saturating_sub(counted.elapsed());
+        if wifi.steer(&bus.values, Instant::now()) {
+            bus.say(objects::MOVES, &wifi.moves())?;
+        }
+        let wait = COUNT_EVERY.saturating_sub(counted.elapsed()).min(wifi.until_steering());
         (look, all) = (false, false);
         let mut events = Vec::new();
         match bus.next(wifi.rest().map_or(wait, |rest| rest.min(wait)))? {
@@ -195,6 +201,11 @@ struct Wifi {
     refusals: Refusals,
     counts: BTreeMap<String, Stats>,
     around: Around,
+    steering: Steering,
+    steered: Option<Instant>,
+    /// The row of this gateway among several, and of each radio in it, by its place.
+    node: String,
+    node_radios: BTreeMap<String, String>,
 }
 
 impl Wifi {
@@ -210,7 +221,77 @@ impl Wifi {
             refusals: Refusals::default(),
             counts: BTreeMap::new(),
             around: Around::default(),
+            steering: Steering::default(),
+            steered: None,
+            node: String::new(),
+            node_radios: BTreeMap::new(),
         }
+    }
+
+    /// Finds the rows with what a provider wants of each radio.
+    fn find_nodes(&mut self, bus: &mut Bus<Event>) -> io::Result<()> {
+        self.node = bus.find(objects::NODES, "gateway")?.unwrap_or_default();
+        for radio in self.radios.iter().filter(|_| !self.node.is_empty()) {
+            if let Some(row) = bus.find(&format!("{}Radio.", self.node), &radio.place)? {
+                self.node_radios.insert(radio.place.clone(), row);
+            }
+        }
+        Ok(())
+    }
+
+    /// Every name that is on the air, and where.
+    fn places(&self, values: &Values) -> Vec<Place> {
+        let mut places = Vec::new();
+        for radio in &self.radios {
+            let Some(air) = self.plan.radios.get(&radio.row) else { continue };
+            let Some(State::Up(Some((channel, _)))) = self.states.get(&radio.place) else { continue };
+            let wanted = self.node_radios.get(&radio.place).map(|row| objects::NodeRadio::read(values, row));
+            let wanted = wanted.unwrap_or_else(objects::NodeRadio::first);
+            let policy = match wanted.SteeringPolicy.0 {
+                0 => Policy::Never,
+                1 => Policy::Force,
+                _ => Policy::Ask,
+            };
+            places.extend(air.networks.iter().map(|network| Place {
+                network: network.clone(),
+                band: air.band.name.clone(),
+                frequency: air.band.frequency,
+                channel: *channel,
+                only_wpa3: air.band.only_wpa3,
+                policy,
+                weak: wanted.RCPISteeringThreshold.0 as i32 / 2 - 110,
+            }));
+        }
+        places
+    }
+
+    /// Has devices go to the radio where they belong, now and then. Says whether something came
+    /// of it.
+    fn steer(&mut self, values: &Values, now: Instant) -> bool {
+        let due = self.steering.due().is_some_and(|due| due <= now);
+        if !due && self.steered.is_some_and(|last| now.duration_since(last) < LOOK) {
+            return false;
+        }
+        self.steered = Some(now);
+        let places = self.places(values);
+        let mut found = Vec::new();
+        for place in &places {
+            let port = &place.network.device;
+            let devices = self.hardware.devices(port).into_iter();
+            let heard =
+                devices.filter_map(|device| Some((port.clone(), device.MACAddress, device.SignalStrength?.0 as i32)));
+            found.extend(heard);
+        }
+        let (hardware, before) = (&mut self.hardware, self.steering.counts.clone());
+        let acts = self.steering.look(now, &places, &found, |port, who| hardware.can(port, who));
+        acts.iter().for_each(|act| self.hardware.steer(act));
+        self.steering.counts != before
+    }
+
+    fn until_steering(&self) -> Duration {
+        let look = self.steered.map_or(Duration::ZERO, |last| LOOK.saturating_sub(last.elapsed()));
+        let due = self.steering.due().map(|due| due.saturating_duration_since(Instant::now()));
+        due.map_or(look, |due| due.min(look))
     }
 
     /// Takes in what radios heard. Once all of them are done, and somebody asked, it is what to
@@ -366,6 +447,7 @@ impl Wifi {
             self.point(&row, &asked, values, &mut picture);
         }
         self.refusals.show(&mut picture);
+        self.nodes(&mut picture);
         for (at, why) in complaints.iter().filter(|(at, why)| self.complained.get(*at) != Some(why)) {
             eprintln!("wifi: {}: {why}", at.trim_end_matches('.'));
         }
@@ -418,6 +500,32 @@ impl Wifi {
                     Channel: on.map(|(channel, _)| Number(channel.into())),
                 },
             );
+        }
+    }
+
+    /// What came of the moves.
+    fn moves(&self) -> objects::Moves {
+        let counts = &self.steering.counts;
+        objects::Moves {
+            BTMAttempts: counts.asked,
+            BTMSuccesses: counts.followed,
+            BTMFailures: counts.stayed,
+            BlacklistAttempts: counts.forced,
+            BlacklistSuccesses: counts.gave_in,
+            BlacklistFailures: counts.came_back,
+        }
+    }
+
+    /// How this gateway and its radios are called among several.
+    fn nodes(&self, picture: &mut Picture) {
+        picture.say(objects::MOVES, &self.moves());
+        if let Some(first) = self.radios.first().filter(|_| !self.node.is_empty()) {
+            picture.say(&self.node, &objects::NodeName { ID: Mac(first.mac).to_string().as_str().into() });
+        }
+        for radio in &self.radios {
+            if let Some(row) = self.node_radios.get(&radio.place) {
+                picture.say(row, &objects::NodeName { ID: base64(radio.mac).as_str().into() });
+            }
         }
     }
 
@@ -479,6 +587,16 @@ fn rest(resting: &mut BTreeMap<String, Rest>, at: &str, why: String) {
 }
 
 /// A width as TR-181 has it. The widest one comes in two places.
+/// An address as text for a field that holds bytes.
+fn base64(mac: [u8; 6]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let three = |part: &[u8; 3]| {
+        let all = u32::from_be_bytes([0, part[0], part[1], part[2]]);
+        [18, 12, 6, 0].map(|at| char::from(LETTERS[(all >> at & 63) as usize]))
+    };
+    mac.as_chunks::<3>().0.iter().flat_map(three).collect()
+}
+
 fn shown(width: u32) -> String {
     if width == 320 { "320MHz-1".into() } else { format!("{width}MHz") }
 }
@@ -551,6 +669,7 @@ mod tests {
             standards: vec!["n".into(), "ax".into()],
             widths: vec![20, 40, 80],
             overlapping: name.starts_with('2'),
+            frequency: 0,
             only_wpa3: name.starts_with('6'),
         };
         Radio {

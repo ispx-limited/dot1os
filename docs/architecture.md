@@ -165,6 +165,9 @@ flowchart LR
   the answer has the name, channel, width, strength and security of each access point, the loudest first and 128 at most. Our own are left
   out. A radio cannot listen on another channel and serve its own at once, so whoever is connected may notice short pauses. On a WHW03 V2 it was
   a quarter of a second at most in 5 GHz, with 6 of 700 pings lost, and nothing in 2.4 GHz.
+- **A device is made to use the better radio** ([0028](decisions/0028-a-device-is-made-to-use-the-better-radio.md)). Where two radios have the same
+  network, one that is close goes to the faster radio, and one that is far away to the one that reaches farther. It is asked, and after five
+  seconds disconnected and kept off for ten. `SteeringPolicy` of each radio changes that, in `Device.WiFi.DataElements.Network.Device.`.
 - **One password will do.** If only one of `KeyPassphrase` and `SAEPassphrase` is set, it counts for WPA2 and WPA3.
 
 Links over several bands at once, which came with Wi-Fi 7, are not built.

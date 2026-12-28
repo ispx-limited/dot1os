@@ -11,6 +11,7 @@ use crate::hardware::{Band, Hardware, News, Radio, State};
 use crate::neighbours::{Heard, choose};
 use crate::objects::Device;
 use crate::plan::{OnAir, block};
+use crate::steer::{Act, Can};
 use dot1os_sdk::{Gather, Mac};
 use joins::Joins;
 use kernel::{Found, Kernel};
@@ -178,6 +179,10 @@ impl Linux {
         });
     }
 
+    fn server_of(&self, port: &str) -> Option<&Server> {
+        self.servers.values().find(|server| server.ports().any(|one| one == port))
+    }
+
     /// Takes away the ports of a radio. Linux makes one for each device by itself, and an earlier
     /// hostapd may have left more. Another radio of the same device keeps its own.
     fn clear(&self, found: &Found) -> io::Result<()> {
@@ -295,6 +300,19 @@ impl Hardware for Linux {
             moved: self.joins.moved(),
             refused: self.joins.refused(Instant::now()),
             heard: std::mem::take(&mut self.heard),
+        }
+    }
+
+    fn can(&mut self, network: &str, who: Mac) -> Can {
+        let about = self.server_of(network).and_then(|server| server.ask(&format!("IFNAME={network} STA {who}")).ok());
+        conf::can(&about.unwrap_or_default())
+    }
+
+    fn steer(&mut self, act: &Act) {
+        let (port, what) = conf::step(act);
+        let Some(server) = self.server_of(port) else { return };
+        if let Err(error) = server.tell(&format!("IFNAME={port} {what}")) {
+            eprintln!("wifi: {port}: {error}, for {what}");
         }
     }
 

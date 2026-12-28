@@ -106,29 +106,34 @@ impl Server {
         let same = |device: &String, text: &String, all: &BTreeMap<String, String>| all.get(device) == Some(text);
         for device in self.others.iter().filter(|(device, text)| !same(device, text, &wanted)).map(|(device, _)| device)
         {
-            self.ask(&format!("REMOVE {device}"))?;
+            self.tell(&format!("REMOVE {device}"))?;
         }
         for (device, text) in wanted.iter().filter(|(device, text)| !same(device, text, &self.others)) {
             let text = text.replacen("bss=", "interface=", 1);
             let file = write(device, &[settings.as_str(), &text].concat())?;
-            self.ask(&format!("ADD bss_config={}:{}", self.radio.name, file.display()))?;
+            self.tell(&format!("ADD bss_config={}:{}", self.radio.name, file.display()))?;
         }
         self.others = wanted;
         Ok(())
     }
 
-    fn ask(&self, what: &str) -> io::Result<()> {
+    /// Has it do something, which it says that it did.
+    pub fn tell(&self, what: &str) -> io::Result<()> {
+        match self.ask(what)?.as_str() {
+            "OK\n" => Ok(()),
+            _ => Err(io::Error::other(format!("hostapd would not {}", what.split(' ').next().unwrap_or_default()))),
+        }
+    }
+
+    pub fn ask(&self, what: &str) -> io::Result<String> {
         let own = PathBuf::from(FOLDER).join("asking");
         let _ = fs::remove_file(&own);
         let socket = UnixDatagram::bind(&own)?;
         socket.set_read_timeout(Some(Duration::from_secs(1)))?;
         socket.send_to(what.as_bytes(), control(&self.radio))?;
-        let mut answer = [0; 64];
+        let mut answer = vec![0; 4096];
         let length = socket.recv(&mut answer)?;
-        match &answer[..length] {
-            b"OK\n" => Ok(()),
-            _ => Err(io::Error::other(format!("hostapd would not {}", what.split(' ').next().unwrap_or_default()))),
-        }
+        Ok(String::from_utf8_lossy(&answer[..length]).into_owned())
     }
 
     /// Takes in a line that hostapd wrote, or that it ended. Says whether the radio is in another state.

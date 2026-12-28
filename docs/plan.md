@@ -208,6 +208,7 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 | 6 | Radios say what they can do, and Wi-Fi names are rows on them, with WPA3 | In a test, a client connects in each band that the kernel can pretend, 6 GHz included, and lands in the right network. **Done** |
 | 7 | The same on a router | A phone and a laptop use the internet over Wi-Fi. **A computer does**, on a main network and one for guests |
 | 8 | A scan of the neighbours, and a channel chosen by it ([0027](decisions/0027-wi-fi-is-for-homes.md)) | In a test, a radio avoids the channel of a neighbour. A controller reads who is nearby. **Done**, and on a WHW03 V2 |
-| 9 | Devices move to the better radio, transmit power, WPS | Each in a test, and then on a router |
+| 9 | Devices move to the better radio ([0028](decisions/0028-a-device-is-made-to-use-the-better-radio.md)) | In a test, one that follows and one that does not both end up there. **Done**, and not yet on a router |
+| 10 | Transmit power, WPS | Each in a test, and then on a router |
 
 The later milestones get their steps when they are next.

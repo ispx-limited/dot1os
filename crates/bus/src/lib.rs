@@ -40,7 +40,7 @@ pub enum Kind {
     Secret {
         max: u32,
     },
-    /// The `Alias` of a row that stands for a part of the hardware, such as what is printed
+    /// The name of a row that stands for a part of the hardware, mostly its `Alias`, such as what is printed
     /// beside it. Such rows come from `Found`, and a commit can neither add nor delete them.
     Place,
     /// One of these words.

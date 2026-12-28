@@ -199,7 +199,8 @@ impl Store {
         let about = self.model.iter().find(|row| row.table == table && row.place.as_deref() == Some(place)).cloned();
         let number = self.number(table, about.as_ref());
         let mut values = about.map(|row| row.values).unwrap_or_default();
-        values.entry("Alias".into()).or_insert_with(|| format!("cpe-{place}").chars().take(64).collect());
+        let field = self.place_field(table).unwrap_or_default();
+        values.entry(field).or_insert_with(|| format!("cpe-{place}").chars().take(64).collect());
         let changes = self.add_quietly(author, vec![Op::Add { table: table.into(), number: Some(number), values }]);
         let row = format!("{table}{number}.");
         for config in [Some(&mut self.config), self.waiting.as_mut()].into_iter().flatten() {
@@ -212,7 +213,14 @@ impl Store {
 
     /// Whether the rows of this table stand for parts of the hardware.
     fn is_hardware(&self, table: &str) -> bool {
-        self.defs.get(&format!("{}{{i}}.Alias", template(table))).is_some_and(|def| def.kind == Kind::Place)
+        self.place_field(table).is_some()
+    }
+
+    /// The field that says where the hardware of a row is. Most tables call it `Alias`.
+    fn place_field(&self, table: &str) -> Option<String> {
+        let row = format!("{}{{i}}.", template(table));
+        let names = self.columns(table).into_iter().filter(|def| def.kind == Kind::Place);
+        names.filter_map(|def| def.path.strip_prefix(&row)).find(|name| !name.contains('.')).map(String::from)
     }
 
     /// Whether only the hardware or the model decides about this.

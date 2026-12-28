@@ -5,6 +5,7 @@
 use crate::neighbours::Heard;
 use crate::objects::Device;
 use crate::plan::OnAir;
+use crate::steer::{Act, Can};
 use dot1os_sdk::Mac;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -37,6 +38,8 @@ pub struct Band {
     pub widths: Vec<u32>,
     /// Whether channels of 20 MHz lie over each other.
     pub overlapping: bool,
+    /// Where it begins, in MHz. A higher one carries more, and does not reach as far.
+    pub frequency: u32,
     /// Whether the standard allows nothing older than WPA3 here.
     pub only_wpa3: bool,
 }
@@ -106,6 +109,14 @@ pub trait Hardware {
     fn device(&mut self, network: &str, who: Mac) -> Option<Device>;
 
     fn news(&mut self) -> News;
+
+    /// What a device that is connected says that it can do.
+    fn can(&mut self, _network: &str, _who: Mac) -> Can {
+        Can::default()
+    }
+
+    /// Has a device go to another radio, or a step of that.
+    fn steer(&mut self, _act: &Act) {}
 
     /// Has each radio that is on listen for the neighbours, and returns their places. What they
     /// hear is in the `news` of later. Whoever is connected may notice a short pause.

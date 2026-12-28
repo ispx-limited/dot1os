@@ -1,0 +1,47 @@
+# 0028: A device is made to use the better radio
+
+Status: Accepted
+Date: 2026-12-28
+
+## Context
+
+A gateway has several radios with the same name on them, and the device chooses. Many choose badly: a phone beside the gateway
+stays on 2.4 GHz, and one that was carried away holds on to 5 GHz until nothing gets through.
+
+A gateway has two ways to change that. It can ask, which the standard has since 802.11v. The device may say no, and older ones do not
+know the question. Or it can disconnect the device and not let it back on that radio for a moment, so that it has to join another one.
+That also moves devices that do not listen. It breaks off what the device was doing, such as a call, and some devices may then avoid the
+network for a while.
+
+TR-181 has both, in the tables for networks of several gateways, with a setting for each radio: never, ask, or make it go.
+
+## Decision
+
+- **A device is asked first, and then made to go.** It has five seconds to follow. If it stays, or cannot be asked, it is disconnected and
+  kept off that radio for ten seconds.
+- **A provider can soften that** for each radio, with `SteeringPolicy` of TR-181: 1 is as above and is what a new gateway does, 2 only
+  asks, and 0 leaves everybody where they are.
+- **Only between radios with the same network**, by name and password.
+- **Only to where the device can go.** It says which bands it has when it joins, or it was seen there before.
+- **Towards the faster radio** when it would still be heard well there: 8 dB better than weak. **Towards the one that reaches farther** when it
+  is weaker than `RCPISteeringThreshold`, -75 dBm at first.
+- **Not back and forth.** It has to be in the wrong place at two looks, five seconds apart. After a move it is left alone for a minute, after a
+  failed one for five, and after three failed ones for a day.
+- **A controller sees what came of it**, in the counters that TR-181 has: how many were asked and followed, and how many were
+  kept off and gave in.
+- **Nothing depends on the name of a band.** A higher frequency carries more and reaches less far, and that is the whole rule
+  ([0021](0021-a-radio-says-what-it-can-do.md)).
+
+## Consequences
+
+- A call can break off when a device is moved that does not follow by itself. It is the price of moving those too.
+- The same tables serve mesh, when it comes: another gateway is one more row.
+- A device that says nothing about its bands is moved only to one where it was seen since the gateway started.
+- Neither how busy a radio is nor what a device is doing plays a part yet.
+- The numbers here are a first choice. They have to prove themselves in homes.
+
+## Alternatives
+
+- **Only ask.** Kinder, and the devices that need it most are those that do not listen. It is one setting away.
+- **Do not answer a device on 2.4 GHz at first.** It slows down every join, and devices that have only that band suffer.
+- **One name for each band.** The subscriber then has to choose, and chooses once.

@@ -1,0 +1,419 @@
+//! Which device belongs on another radio, and how it is made to go (decision 0028). It touches
+//! nothing: it is told who is where, and says what to do about it.
+//!
+//! No band has a name here. A higher frequency carries more and does not reach as far, and that
+//! is all there is to it.
+
+use crate::plan::Network;
+use dot1os_sdk::Mac;
+use std::time::{Duration, Instant};
+
+/// How often it is looked who is where. A device has to be in the wrong place twice.
+pub const LOOK: Duration = Duration::from_secs(5);
+/// How long a device has to follow when it is asked.
+pub const ASKED: Duration = Duration::from_secs(5);
+/// How long it is then kept off the radio that it would not leave.
+const KEPT_OFF: Duration = Duration::from_secs(10);
+/// How long a device is left alone after a move, after one that failed, and after several.
+const MOVED: Duration = Duration::from_secs(60);
+const FAILED: Duration = Duration::from_secs(300);
+const GIVEN_UP: Duration = Duration::from_secs(24 * 3600);
+const TRIES: u32 = 3;
+/// How much better than weak it has to be on a faster radio, in dB. Without room between the two
+/// a device would go back and forth.
+const ROOM: i32 = 8;
+const MOST: usize = 256;
+
+/// What the provider wants of a radio, by the numbers that TR-181 has.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Policy {
+    /// Nobody is moved away from it.
+    Never,
+    /// A device is asked, and may stay.
+    Ask,
+    Force,
+}
+
+/// One name on one radio that is on the air.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    pub network: Network,
+    pub band: String,
+    /// In MHz.
+    pub frequency: u32,
+    pub channel: u32,
+    pub only_wpa3: bool,
+    pub policy: Policy,
+    /// Below this, in dBm, a device is better off elsewhere.
+    pub weak: i32,
+}
+
+/// What a device says that it can do.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Can {
+    pub bands: Vec<String>,
+    /// Whether it joined with WPA3.
+    pub wpa3: bool,
+    /// Whether it can be asked to move.
+    pub be_asked: bool,
+}
+
+/// What to do. The first of each is the port that the device is on.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Act {
+    /// Ask it to go there, and say that it will be disconnected if it is to be forced.
+    Ask {
+        port: String,
+        who: Mac,
+        to: Box<Place>,
+        force: bool,
+    },
+    /// Disconnect it, and do not let it back for now.
+    KeepOff {
+        port: String,
+        who: Mac,
+    },
+    LetBack {
+        port: String,
+        who: Mac,
+    },
+    /// It is somewhere else, and did not say goodbye here.
+    Forget {
+        port: String,
+        who: Mac,
+    },
+}
+
+/// How often it was tried, and what came of it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Counts {
+    pub asked: u64,
+    pub followed: u64,
+    pub stayed: u64,
+    pub forced: u64,
+    pub gave_in: u64,
+    pub came_back: u64,
+}
+
+struct Move {
+    from: Place,
+    to: Place,
+    until: Instant,
+    kept_off: bool,
+}
+
+struct Device {
+    who: Mac,
+    can: Option<(String, Can)>,
+    /// The bands that it was seen on, for one that does not say what it can do.
+    seen: Vec<String>,
+    /// Where it should go, by the last look.
+    should: Option<String>,
+    moving: Option<Move>,
+    failures: u32,
+    rests: Option<Instant>,
+}
+
+#[derive(Default)]
+pub struct Steering {
+    devices: Vec<Device>,
+    pub counts: Counts,
+}
+
+/// Whether a device on one finds the same network on the other. It joins with the same
+/// password, or it would have to ask somebody.
+fn same_network(one: &Network, other: &Network) -> bool {
+    let same = |a: &Option<String>, b: &Option<String>| a.is_some() && a == b;
+    one.name == other.name && (same(&one.wpa2, &other.wpa2) || same(&one.wpa3, &other.wpa3))
+}
+
+/// How loud a device would be there, by how much sooner a higher frequency fades.
+fn there(signal: i32, from: &Place, to: &Place) -> i32 {
+    signal + (20.0 * (from.frequency as f32 / to.frequency as f32).log10()).round() as i32
+}
+
+/// The better place for a device, if there is one.
+fn better<'a>(at: &Place, signal: i32, places: &'a [Place], usable: impl Fn(&Place) -> bool) -> Option<&'a Place> {
+    let others = places.iter().filter(|to| to.band != at.band && same_network(&at.network, &to.network));
+    let others = others.filter(|to| usable(to));
+    if signal >= at.weak {
+        let faster = others.filter(|to| to.frequency > at.frequency && there(signal, at, to) >= to.weak + ROOM);
+        return faster.max_by_key(|to| to.frequency);
+    }
+    // The fastest of those that reach it, or else the one that reaches farthest.
+    let farther = others.filter(|to| to.frequency < at.frequency).collect::<Vec<_>>();
+    let good = farther.iter().filter(|to| there(signal, at, to) >= to.weak).max_by_key(|to| to.frequency);
+    good.or(farther.iter().min_by_key(|to| to.frequency)).copied()
+}
+
+impl Steering {
+    /// When the next step of a move is due.
+    pub fn due(&self) -> Option<Instant> {
+        self.devices.iter().filter_map(|device| Some(device.moving.as_ref()?.until)).min()
+    }
+
+    /// Takes in who is where and how loud, by the port, and says what to do. `can` asks what a
+    /// device can do, once for each port that it joins.
+    pub fn look(
+        &mut self,
+        now: Instant,
+        places: &[Place],
+        found: &[(String, Mac, i32)],
+        mut can: impl FnMut(&str, Mac) -> Can,
+    ) -> Vec<Act> {
+        let mut acts = Vec::new();
+        for (port, who, _) in found {
+            let Some(place) = places.iter().find(|place| place.network.device == *port) else { continue };
+            let at = match self.devices.iter().position(|device| device.who == *who) {
+                Some(at) => at,
+                None if self.devices.len() >= MOST => continue,
+                None => {
+                    let (seen, who) = (Vec::new(), *who);
+                    let device = Device { who, can: None, seen, should: None, moving: None, failures: 0, rests: None };
+                    self.devices.push(device);
+                    self.devices.len() - 1
+                }
+            };
+            let device = &mut self.devices[at];
+            if !device.seen.contains(&place.band) {
+                device.seen.push(place.band.clone());
+            }
+        }
+        for device in &mut self.devices {
+            let at = found.iter().filter(|(_, who, _)| *who == device.who).collect::<Vec<_>>();
+            if let Some(moving) = device.moving.take() {
+                device.moving = go_on(moving, device, now, places, &at, &mut self.counts, &mut acts);
+                continue;
+            }
+            // In two places, one of them is old, and it is not known which.
+            let [(port, who, signal)] = at[..] else {
+                device.should = None;
+                continue;
+            };
+            let Some(place) = places.iter().find(|place| place.network.device == *port) else { continue };
+            if place.policy == Policy::Never || device.rests.is_some_and(|until| now < until) {
+                device.should = None;
+                continue;
+            }
+            if device.can.as_ref().is_none_or(|(at, _)| at != port) {
+                device.can = Some((port.clone(), can(port, *who)));
+            }
+            let can = device.can.as_ref().map(|(_, can)| can.clone()).unwrap_or_default();
+            let usable = |to: &Place| {
+                let band = can.bands.contains(&to.band) || device.seen.contains(&to.band);
+                band && (can.wpa3 || !to.only_wpa3)
+            };
+            let Some(to) = better(place, *signal, places, usable) else {
+                device.should = None;
+                continue;
+            };
+            // Once can be somebody who walks past a door.
+            if device.should.replace(to.network.device.clone()).as_ref() != Some(&to.network.device) {
+                continue;
+            }
+            device.should = None;
+            let force = place.policy == Policy::Force;
+            let (from, port, who) = (place.clone(), port.clone(), *who);
+            let kept_off = !can.be_asked;
+            if can.be_asked {
+                self.counts.asked += 1;
+                acts.push(Act::Ask { port, who, to: Box::new(to.clone()), force });
+            } else if force {
+                self.counts.forced += 1;
+                acts.push(Act::KeepOff { port, who });
+            } else {
+                continue;
+            }
+            let until = now + if kept_off { KEPT_OFF } else { ASKED };
+            device.moving = Some(Move { from, to: to.clone(), until, kept_off });
+        }
+        let known = |device: &Device| {
+            let here = found.iter().any(|(_, who, _)| *who == device.who);
+            here || device.moving.is_some() || device.rests.is_some_and(|until| now < until)
+        };
+        self.devices.retain(known);
+        acts
+    }
+}
+
+/// The next step of a move, and what it became if that is not its end.
+fn go_on(
+    mut moving: Move,
+    device: &mut Device,
+    now: Instant,
+    places: &[Place],
+    at: &[&(String, Mac, i32)],
+    counts: &mut Counts,
+    acts: &mut Vec<Act>,
+) -> Option<Move> {
+    let (from, who) = (moving.from.network.device.clone(), device.who);
+    let still_here = at.iter().any(|(port, ..)| *port == from);
+    // Any other radio with this network will do.
+    let elsewhere = at.iter().any(|(port, ..)| {
+        let place = places.iter().find(|place| place.network.device == *port);
+        *port != from && place.is_some_and(|place| same_network(&place.network, &moving.to.network))
+    });
+    if elsewhere {
+        *if moving.kept_off { &mut counts.gave_in } else { &mut counts.followed } += 1;
+        if moving.kept_off {
+            acts.push(Act::LetBack { port: from, who });
+        } else if still_here {
+            acts.push(Act::Forget { port: from, who });
+        }
+        (device.failures, device.rests) = (0, Some(now + MOVED));
+        return None;
+    }
+    if now < moving.until {
+        return Some(moving);
+    }
+    if moving.kept_off {
+        counts.came_back += 1;
+        acts.push(Act::LetBack { port: from, who });
+    } else {
+        counts.stayed += 1;
+        if moving.from.policy == Policy::Force {
+            counts.forced += 1;
+            acts.push(Act::KeepOff { port: from, who });
+            (moving.kept_off, moving.until) = (true, now + KEPT_OFF);
+            return Some(moving);
+        }
+    }
+    device.failures += 1;
+    let given_up = device.failures >= TRIES;
+    device.rests = Some(now + if given_up { GIVEN_UP } else { FAILED });
+    if given_up {
+        device.failures = 0;
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PHONE: Mac = Mac([2, 0, 0, 0, 0, 9]);
+
+    fn place(port: &str, frequency: u32, policy: Policy) -> Place {
+        let network = Network {
+            device: port.into(),
+            name: "Home".into(),
+            wpa2: Some("password".into()),
+            wpa3: Some("password".into()),
+            ..Network::default()
+        };
+        let band = format!("{}GHz", frequency / 1000);
+        Place { network, band, frequency, channel: 1, only_wpa3: frequency > 5900, policy, weak: -75 }
+    }
+
+    fn can(bands: &[&str], be_asked: bool) -> Can {
+        Can { bands: bands.iter().map(|band| band.to_string()).collect(), wpa3: false, be_asked }
+    }
+
+    /// Looks every five seconds, with the phone on these ports, and returns what was done.
+    struct Home(Steering, Vec<Place>, Can, Instant);
+
+    impl Home {
+        fn new(policy: Policy, can: Can) -> Home {
+            let places = [("two", 2412), ("five", 5180), ("six", 6115)].map(|(port, at)| place(port, at, policy));
+            Home(Steering::default(), places.into(), can, Instant::now())
+        }
+
+        fn at(&mut self, seconds: u64, all: &[(&str, i32)]) -> Vec<Act> {
+            let found = all.iter().map(|(port, signal)| (port.to_string(), PHONE, *signal)).collect::<Vec<_>>();
+            let can = self.2.clone();
+            self.0.look(self.3 + Duration::from_secs(seconds), &self.1, &found, |_, _| can.clone())
+        }
+    }
+
+    fn keep_off(port: &str) -> Act {
+        Act::KeepOff { port: port.into(), who: PHONE }
+    }
+
+    fn let_back(port: &str) -> Act {
+        Act::LetBack { port: port.into(), who: PHONE }
+    }
+
+    #[test]
+    fn a_device_goes_where_it_belongs() {
+        let all = [2412, 5180, 6115].map(|at| place(&at.to_string(), at, Policy::Force));
+        let to = |at: usize, signal, wpa3: bool| {
+            better(&all[at], signal, &all, |to| wpa3 || !to.only_wpa3).map(|to| to.frequency)
+        };
+        // Close by, and then farther away.
+        assert_eq!((to(0, -40, false), to(0, -40, true)), (Some(5180), Some(6115)));
+        assert_eq!((to(0, -59, false), to(0, -62, false)), (Some(5180), None));
+        assert_eq!((to(1, -70, false), to(1, -76, false), to(1, -90, false)), (None, Some(2412), Some(2412)));
+        // Weak in the highest band, the middle one is hardly better, and the lowest one is.
+        assert_eq!((to(2, -76, true), to(2, -78, true)), (Some(5180), Some(2412)));
+        // Wherever it was sent, it does not come straight back.
+        for signal in -95..-75 {
+            assert_eq!(to(0, there(signal, &all[1], &all[0]), false), None, "{signal}");
+        }
+        let mut other = all.clone();
+        other[1].network.name = "Guest".into();
+        assert_eq!(better(&other[0], -40, &other, |to| !to.only_wpa3), None);
+        other[1] = all[1].clone();
+        (other[1].network.wpa2, other[1].network.wpa3) = (Some("another".into()), None);
+        assert_eq!(better(&other[0], -40, &other, |to| !to.only_wpa3), None, "it has not that password");
+    }
+
+    #[test]
+    fn it_is_asked_and_then_forced() {
+        let mut home = Home::new(Policy::Force, can(&["5GHz"], true));
+        assert_eq!(home.at(0, &[("two", -40)]), [], "once is not enough");
+        let asked = home.at(5, &[("two", -40)]);
+        assert!(matches!(&asked[..], [Act::Ask { to, force: true, .. }] if to.network.device == "five"), "{asked:?}");
+        assert_eq!(home.at(8, &[("two", -40)]), [], "it has time");
+        assert_eq!(home.at(10, &[("two", -40)]), [keep_off("two")]);
+        assert_eq!(home.at(12, &[]), []);
+        assert_eq!(home.at(13, &[("five", -48)]), [let_back("two")]);
+        assert_eq!(home.0.counts, Counts { asked: 1, stayed: 1, forced: 1, gave_in: 1, ..Counts::default() });
+        assert_eq!((home.at(18, &[("five", -90)]), home.at(23, &[("five", -90)])), (vec![], vec![]), "it rests");
+        assert_eq!(home.at(80, &[("five", -90)]), []);
+        assert_eq!(home.at(85, &[("five", -90)]).len(), 1);
+        let forget = Act::Forget { port: "five".into(), who: PHONE };
+        assert_eq!(home.at(87, &[("five", -90), ("two", -83)]), [forget], "it followed, and said nothing");
+        assert_eq!(home.0.counts.followed, 1);
+    }
+
+    #[test]
+    fn one_that_will_not_go_is_let_back_and_left_alone() {
+        let mut home = Home::new(Policy::Force, can(&["5GHz"], false));
+        let mut now = 0;
+        for _ in 0..TRIES {
+            home.at(now, &[("two", -40)]);
+            assert_eq!(home.at(now + 5, &[("two", -40)]), [keep_off("two")], "it cannot be asked");
+            assert_eq!(home.at(now + 15, &[]), [let_back("two")]);
+            now += 15 + FAILED.as_secs();
+        }
+        for later in [now, now + 5, now + 3600] {
+            assert_eq!(home.at(later, &[("two", -40)]), []);
+        }
+        assert_eq!(home.0.counts.came_back, 3);
+        assert_eq!(home.at(now + 90_000, &[("two", -40)]), []);
+        assert_eq!(home.at(now + 90_005, &[("two", -40)]), [keep_off("two")], "a day later");
+    }
+
+    #[test]
+    fn a_provider_can_have_it_ask_only_or_not_at_all() {
+        let mut home = Home::new(Policy::Ask, can(&["5GHz"], true));
+        home.at(0, &[("two", -40)]);
+        assert!(matches!(home.at(5, &[("two", -40)])[..], [Act::Ask { force: false, .. }]));
+        assert_eq!((home.at(10, &[("two", -40)]), home.0.counts.stayed), (vec![], 1));
+        for (policy, able) in [(Policy::Never, can(&["5GHz"], true)), (Policy::Ask, can(&["5GHz"], false))] {
+            let mut home = Home::new(policy, able);
+            assert_eq!((home.at(0, &[("two", -40)]), home.at(5, &[("two", -40)])), (vec![], vec![]));
+        }
+    }
+
+    #[test]
+    fn only_a_device_that_can_is_moved() {
+        let mut home = Home::new(Policy::Force, can(&["2GHz"], true));
+        assert_eq!((home.at(0, &[("two", -40)]), home.at(5, &[("two", -40)])), (vec![], vec![]));
+        // It does not say so, and was seen there before.
+        let mut home = Home::new(Policy::Force, can(&[], true));
+        home.at(0, &[("five", -60)]);
+        home.at(5, &[("two", -40)]);
+        assert_eq!(home.at(10, &[("two", -40)]).len(), 1);
+    }
+}

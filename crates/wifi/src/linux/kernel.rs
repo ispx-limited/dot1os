@@ -108,6 +108,7 @@ impl RawBand {
             standards: self.standards().into_iter().map(String::from).collect(),
             widths: self.widths(),
             overlapping: self.kind == GHZ_2,
+            frequency: self.channels.first().map_or(0, |(frequency, _)| *frequency),
             only_wpa3: self.kind == GHZ_6,
         }
     }

@@ -670,7 +670,9 @@ impl Phone<'_> {
 /// What a file of the test tools has in it.
 fn tool(name: &str) -> Vec<u8> {
     let container = String::from_utf8(run("docker", &["create", "dot1os-tools:virt", "none"]).stdout).unwrap();
-    let place = std::env::temp_dir().join(format!("dot1os-tool-{}-{name}", std::process::id()));
+    // By the container too, because several tests may want the same one.
+    let own = &container.trim()[..12];
+    let place = std::env::temp_dir().join(format!("dot1os-tool-{own}-{name}"));
     let copied = run("docker", &["cp", &format!("{}:/{name}", container.trim()), place.to_str().unwrap()]);
     run("docker", &["rm", container.trim()]);
     assert!(copied.status.success(), "{name}: {}", String::from_utf8_lossy(&copied.stderr));
@@ -708,6 +710,15 @@ fn a_phone_connects_in_each_band_and_lands_in_its_network() {
     let chosen = read(&mut controller, "Radio.9.Channel").parse::<u32>().unwrap();
     assert!([1, 6, 11].contains(&chosen), "{chosen}");
 
+    // The phones here stay on the band that they are told, so nobody is to move them.
+    let answer = controller.ask(4, |w| {
+        w.msg(2, |w| {
+            w.str(1, "Device.WiFi.DataElements.Network.Device.1.Radio.*.").msg(2, |w| {
+                w.str(1, "SteeringPolicy").str(2, "0");
+            });
+        });
+    });
+    assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
     let phone = Phone(&router, 22048, "wlan3");
     for (name, password, how, frequency, network) in [
         ("Main", "main-password", "WPA-PSK", 2407 + 5 * chosen, "192.168.1."),
@@ -891,6 +902,79 @@ fn a_radio_keeps_away_from_the_neighbours() {
     }
     let ports = router.ssh(22054, "ls /sys/class/net");
     assert!(!ports.contains("look"), "the port that it listened with is gone: {ports}");
+}
+
+/// Two phones are on 2.4 GHz, close to the router, and belong on 5 GHz. One goes when it is asked.
+/// The other one cannot be asked, and is made to.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_device_is_moved_to_the_better_radio() {
+    let rows = format!(
+        "{HOME}
+         WiFi.Radio#1 place=hwsim0 RegulatoryDomain=GB OperatingFrequencyBand=2.4GHz AutoChannelEnable=false Channel=1
+         WiFi.Radio#2 place=hwsim1 RegulatoryDomain=GB OperatingFrequencyBand=5GHz AutoChannelEnable=false Channel=36
+         WiFi.SSID SSID=Main LowerLayers=WiFi.Radio.1
+         WiFi.SSID SSID=Main LowerLayers=WiFi.Radio.2
+         WiFi.AccessPoint SSIDReference=WiFi.SSID.1 Security.KeyPassphrase=main-password
+         WiFi.AccessPoint SSIDReference=WiFi.SSID.2 Security.KeyPassphrase=main-password"
+    );
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker);
+    let client = tool("wpa_supplicant");
+    let tools = [("client", &client[..])];
+    let router = Router::start_from("linksys-whw03v2", &settings, 22056, &internet(22056), "quick", &tools, &rows);
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    let until = |controller: &mut Controller, path: &str, wanted: &str| {
+        let started = Instant::now();
+        loop {
+            let is = controller.read(&format!("Device.WiFi.{path}"));
+            if is == wanted {
+                return;
+            }
+            let late = started.elapsed() > Duration::from_secs(60);
+            let said = || router.ssh(22056, "cat /tmp/wlan3.log /tmp/wlan4.log 2>/dev/null; true");
+            assert!(!late, "{path} is {is:?} and not {wanted}\n{}\n{}", router.console(), said());
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    };
+    until(&mut controller, "Radio.1.Status", "Up");
+    until(&mut controller, "Radio.2.Status", "Up");
+    let node = "DataElements.Network.Device.1.";
+    until(&mut controller, &format!("{node}ID"), "02:00:00:00:00:00");
+    until(&mut controller, &format!("{node}Radio.2.SteeringPolicy"), "1");
+    let join = |port: &str, more: &str| {
+        let settings = format!(
+            "sae_pwe=2\n{more}network={{\nssid=\"Main\"\npsk=\"main-password\"\n\
+             key_mgmt=SAE WPA-PSK\nieee80211w=1\n}}\n"
+        );
+        router.send(22056, &format!("{port}.conf"), settings.as_bytes());
+        let start = "/etc/dot1os/managers/client -i PORT -c /tmp/PORT.conf >/tmp/PORT.log 2>&1 &";
+        router.ssh(22056, &start.replace("PORT", port));
+    };
+    // Only 2.4 GHz is on the air for them at first.
+    let radio = |controller: &mut Controller, yes: &str| {
+        let answer = controller.ask(4, |w| {
+            w.msg(2, |w| {
+                w.str(1, "Device.WiFi.Radio.2.").msg(2, |w| {
+                    w.str(1, "Enable").str(2, yes);
+                });
+            });
+        });
+        assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
+    };
+    radio(&mut controller, "false");
+    join("wlan3", "");
+    join("wlan4", "disable_btm=1\n");
+    until(&mut controller, "AccessPoint.1.AssociatedDeviceNumberOfEntries", "2");
+    radio(&mut controller, "true");
+    until(&mut controller, "AccessPoint.2.AssociatedDeviceNumberOfEntries", "2");
+    until(&mut controller, "AccessPoint.1.AssociatedDeviceNumberOfEntries", "0");
+    // Whoever was asked counts under the first two, and whoever was made to under the others.
+    for name in ["BTMAttempts", "BTMSuccesses", "BlacklistAttempts", "BlacklistSuccesses"] {
+        until(&mut controller, &format!("DataElements.Network.MultiAPSteeringSummaryStats.{name}"), "1");
+    }
 }
 
 /// The model of a maker, in a folder of its own: sockets where the maker wants them, with one
