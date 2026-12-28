@@ -46,7 +46,7 @@ An internet provider can put dot1os on one supported router, in a real home, and
 | 2 | It carries traffic | A laptop on the LAN port has working internet, and a bad WAN change undoes itself |
 | 3 | Wi-Fi | A phone stays connected all day, with settings from the provider and the subscriber |
 | 4 | Safe to leave alone | Encrypted management, signed upgrades, a user for each manager, fuzzing, a way to report flaws |
-| 5 | Ready for a provider | TR-069, apps in containers, the SDK, and a second router model |
+| 5 | Ready for a provider | Apps in containers, the SDK, and a second router model |
 | | **1.0.0** | The list above is true |
 
 A milestone starts when the one before it is done.

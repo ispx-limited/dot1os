@@ -4,9 +4,9 @@ How the parts fit together. Each choice has a [decision record](decisions/README
 with the reasons and what was turned down.
 
 ```
-  USP   TR-069   command line   local API   apps
-   |      |           |             |         |
- ==+======+===========+=============+=========+==  bus
+  USP   local API   apps
+   |        |        |
+ ==+========+========+=======================  bus
    |            |        |       |          |
  core:         WAN      LAN    Wi-Fi    firewall ...
  commits,       |        |       |          |
