@@ -17,16 +17,19 @@ What a gateway should feel like, as numbers that can be checked.
 
 ## Measured
 
-On 28 December 2026, with the control plane in a container on a 24-core x86-64 machine. It has three
-processes and few features, so these numbers will grow. The targets are what they must stay under.
+On 28 December 2026, on a 24-core x86-64 machine. It has few
+features, so these numbers will grow. The targets are what they must stay under.
 
 | Goal | Measured | How |
 |---|---|---|
+| Emulated router switched on, to known to a controller | 1.03 s | The whole image, 32-bit ARM in QEMU, with DHCP. No bootloader. One start, by the controller's clock |
+| Size of that image, with SSH and a shell | 2.2 MB | 2.6 MB with the kernel for a WHW03 V2 |
+| Memory in use in that router, kernel included | 7 MB | `free` |
 | Start of the container, to known to a controller | 0.10 to 0.12 s | Five starts, by the controller's clock. 0.14 s the first time ever |
 | Fresh clone, to every test passed | 3 s | `git clone`, then `make test`, with Rust and its packages already downloaded |
 | Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-usp` |
 | Memory for all processes | under 2 MB | The kernel's own count, with shared memory shared out |
-| Size of the image | 0.93 MB | `docker images` |
+| Size of the container image | 1.13 MB | `docker images` |
 | Tools and source, with Rust and a full build | 2.3 GB | `du` |
 
 On a WHW03 V2 home router, all processes together used 1 MB.

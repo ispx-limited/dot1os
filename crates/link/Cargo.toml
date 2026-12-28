@@ -1,0 +1,14 @@
+[package]
+name = "dot1os-link"
+description = "The link manager: puts addresses and routes on the network ports"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-bus.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

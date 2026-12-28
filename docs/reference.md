@@ -10,6 +10,10 @@ that reads it.
 | Name | Read by | Meaning |
 |---|---|---|
 | `DOT1OS_STATE` | core | Where the configuration is kept. `/var/lib/dot1os` if not set. |
+| `DOT1OS_WAN` | link | The port to the provider, such as `eth0`. Without it the network is left alone. |
+| `DOT1OS_SSH` | core | `yes` runs the SSH server, in an image that has one. |
+| `DOT1OS_PROOF` | proof | Names on the bus that must all be true before a start counts as good. |
+| `DOT1OS_PROOF_SECONDS` | init | How long a start has to be proven good before the router restarts. 300 if not set. |
 | `DOT1OS_OUI` | system | The maker's six hexadecimal digits, the first part of the gateway's name. |
 | `DOT1OS_SERIAL` | system | The serial number, the second part of the gateway's name. |
 | `DOT1OS_MODEL` | system | The model name. `container` if not set. |
@@ -24,6 +28,12 @@ What a controller can see. A parameter that can be changed is configuration, and
 
 | Parameter | Type | Can be changed | At first |
 |---|---|---|---|
+| `Device.DHCPv4.Client.{i}.DHCPServer` | text, up to 15 | no | - |
+| `Device.DHCPv4.Client.{i}.DHCPStatus` | text, up to 16 | no | - |
+| `Device.DHCPv4.Client.{i}.DNSServers` | text, up to 64 | no | - |
+| `Device.DHCPv4.Client.{i}.IPAddress` | text, up to 15 | no | - |
+| `Device.DHCPv4.Client.{i}.IPRouters` | text, up to 15 | no | - |
+| `Device.DHCPv4.Client.{i}.SubnetMask` | text, up to 15 | no | - |
 | `Device.DeviceInfo.FriendlyName` | text, up to 32 | yes | - |
 | `Device.DeviceInfo.HardwareVersion` | text, up to 64 | no | - |
 | `Device.DeviceInfo.Manufacturer` | text, up to 64 | no | - |
@@ -36,6 +46,9 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DeviceInfo.SerialNumber` | text, up to 64 | no | - |
 | `Device.DeviceInfo.SoftwareVersion` | text, up to 64 | no | - |
 | `Device.DeviceInfo.UpTime` | unsigned number | no | - |
+| `Device.Ethernet.Interface.{i}.MACAddress` | text, up to 17 | no | - |
+| `Device.Ethernet.Interface.{i}.Name` | text, up to 16 | no | - |
+| `Device.Ethernet.Interface.{i}.Status` | text, up to 16 | no | - |
 | `Device.LocalAgent.Controller.{i}.Enable` | boolean | no | - |
 | `Device.LocalAgent.Controller.{i}.EndpointID` | text, up to 64 | no | - |
 | `Device.LocalAgent.EndpointID` | text, up to 64 | no | - |

@@ -1,0 +1,143 @@
+//! The first program the kernel starts.
+//!
+//! It mounts what every program expects, starts the core, and brings it back
+//! if it dies. It also decides whether this start is any good. The hardware
+//! watchdog is running from the first second, and a start that is not proven in
+//! time is ended, so that the bootloader can try the other system.
+
+use dot1os_bus::{Hear, Say, connection, receive, send};
+use rustix::mount::{MountFlags, mount};
+use rustix::process::{WaitOptions, wait};
+use rustix::system::{RebootCommand, reboot};
+use std::collections::BTreeSet;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
+
+const SETTINGS: &str = "/etc/dot1os.conf";
+/// Made by the core once everything named in `DOT1OS_PROOF` is true.
+pub const PROVEN: &str = "/run/dot1os/proven";
+/// Watches the bus for the names in `DOT1OS_PROOF`, and leaves a file once all
+/// of them are true.
+pub fn proof() -> io::Result<()> {
+    let names = std::env::var("DOT1OS_PROOF").unwrap_or_default();
+    let mut missing = names.split(',').map(str::to_string).collect::<BTreeSet<_>>();
+    let mut bus = connection()?;
+    send(&mut bus, &Say::Watch { prefixes: missing.iter().cloned().collect() })?;
+    loop {
+        if let Hear::Changed { values } = receive(&mut bus)? {
+            missing.retain(|name| values.get(name).is_none_or(|value| value.as_deref() != Some("true")));
+        }
+        if missing.is_empty() && !Path::new(PROVEN).exists() {
+            fs::write(PROVEN, "")?;
+        }
+    }
+}
+
+const PET_EVERY: Duration = Duration::from_secs(5);
+
+/// Runs as the first program. It never returns.
+pub fn run() -> ! {
+    mounts();
+    let settings = settings(&fs::read_to_string(SETTINGS).unwrap_or_default());
+    let limit =
+        settings.iter().find(|(name, _)| name == "DOT1OS_PROOF_SECONDS").and_then(|(_, value)| value.parse().ok());
+    thread::spawn(move || watch(Duration::from_secs(limit.unwrap_or(300))));
+
+    // A program without rights may then use the ports that DHCP needs.
+    let _ = fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0");
+    let _ = fs::write("/proc/sys/kernel/hostname", "dot1os");
+    loop {
+        let program = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("/init"));
+        let core = Command::new(program).arg("core").env_clear().envs(settings.iter().cloned()).spawn();
+        let core = match core {
+            Ok(core) => core.id(),
+            Err(error) => restart(&format!("cannot start the core: {error}")),
+        };
+        // Whatever loses its parent becomes ours, and must be waited for.
+        while let Ok(Some((process, _))) = wait(WaitOptions::empty()) {
+            if process.as_raw_nonzero().get().unsigned_abs() == core {
+                break;
+            }
+        }
+        eprintln!("init: the core stopped, starting it again");
+        thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn mounts() {
+    let quiet = MountFlags::NOSUID | MountFlags::NOEXEC | MountFlags::NODEV;
+    for (kind, place, flags, data) in [
+        ("proc", "/proc", quiet, None),
+        ("sysfs", "/sys", quiet, None),
+        ("devtmpfs", "/dev", MountFlags::NOSUID | MountFlags::NOEXEC, None),
+        ("devpts", "/dev/pts", MountFlags::NOSUID | MountFlags::NOEXEC, None),
+        ("tmpfs", "/run", quiet, Some(c"mode=755")),
+        ("tmpfs", "/tmp", quiet, None),
+    ] {
+        let _ = fs::create_dir_all(place);
+        if let Err(error) = mount(kind, place, kind, flags, data) {
+            eprintln!("init: cannot mount {place}: {error}");
+        }
+    }
+    for place in ["/run/dot1os", "/var/lib/dot1os"] {
+        let _ = fs::create_dir_all(place);
+    }
+}
+
+/// Lines of `NAME=value`. The rest is ignored.
+fn settings(text: &str) -> Vec<(String, String)> {
+    let line =
+        |line: &str| line.split_once('=').map(|(name, value)| (name.trim().to_string(), value.trim().to_string()));
+    text.lines().filter(|text| !text.trim_start().starts_with('#')).filter_map(line).collect()
+}
+
+/// Keeps the watchdog quiet while there is hope, and after that only if the
+/// start was proven.
+fn watch(limit: Duration) {
+    let started = Instant::now();
+    let mut watchdog = OpenOptions::new().write(true).open("/dev/watchdog");
+    if let Err(error) = &watchdog {
+        eprintln!("init: no watchdog: {error}");
+    }
+    let mut proven = false;
+    loop {
+        if let Ok(watchdog) = &mut watchdog {
+            let _ = watchdog.write_all(b".");
+        }
+        if !proven && Path::new(PROVEN).exists() {
+            proven = true;
+            println!("init: this start is good, after {:.1} s", started.elapsed().as_secs_f32());
+        }
+        if !proven && started.elapsed() > limit {
+            restart("this start was not proven in time");
+        }
+        thread::sleep(PET_EVERY.min(limit.saturating_sub(started.elapsed()).max(Duration::from_millis(500))));
+    }
+}
+
+/// Restarts the router. If the kernel will not, the watchdog does, because
+/// nobody pets it after this.
+fn restart(why: &str) -> ! {
+    eprintln!("init: restarting: {why}");
+    rustix::fs::sync();
+    let _ = reboot(RebootCommand::Restart);
+    loop {
+        thread::sleep(Duration::from_secs(60));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_lines_with_an_equals_sign() {
+        let text = "# lab\nDOT1OS_OUI=02D105\n\nOTHER = a=b \nnonsense\n";
+        let expected = [("DOT1OS_OUI", "02D105"), ("OTHER", "a=b")];
+        assert_eq!(settings(text), expected.map(|(name, value)| (name.to_string(), value.to_string())));
+    }
+}

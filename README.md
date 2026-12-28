@@ -12,16 +12,17 @@
 </div>
 
 > [!WARNING]
-> **dot1os is early and will change a lot before 1.0.** The control plane works and a USP controller can
-> manage it. It carries no traffic yet, there is no image to put on a router, and the link to the
-> controller is not encrypted. **Use it in a lab.**
+> **dot1os is early and will change a lot before 1.0.** It starts as a whole system in an emulated router,
+> and a USP controller can manage it. It has not started a real router yet, it carries no traffic, and the
+> link to the controller is not encrypted. **Use it in a lab.**
 
 dot1os is the software inside the router that an internet provider puts in a home. It is the whole
 system, from the kernel up, written in Rust and open source.
 
-- **Up in a blink.** A gateway is up and known to its controller
-  [a tenth of a second](docs/goals.md#measured) after its container starts.
-- **Tiny.** The control plane is one file of less than a megabyte. All of it runs in under 2 MB of memory.
+- **Up in a blink.** An emulated router is known to its controller
+  [one second](docs/goals.md#measured) after it is switched on. In a container it takes a tenth of one.
+- **Tiny.** The whole system is one file of 2.2 MB, with Linux, the control plane, SSH and a shell in it.
+  It runs in 7 MB of memory, kernel included.
 - **Tested in seconds.** From a fresh clone, 3 seconds builds it and runs every test, on a 24-core
   machine. No board, no virtual machine, no cross-compiler.
 - **Hard to knock over.** Every feature is a process of its own. Kill one and it is back in under a
@@ -30,8 +31,8 @@ system, from the kernel up, written in Rust and open source.
   and it survives a restart.
 - **Speaks the standards.** TR-181 is the data model inside, not a translation on top. USP manages it
   today, with TR-069 to come.
-- **Safe by construction.** The compiler refuses unsafe code, nothing needs root, and each process gets
-  only the settings and the data it was granted.
+- **Safe by construction.** The compiler refuses unsafe code. What reads from the network has a user of its
+  own and no rights, and each process gets only the settings and the data it was granted.
 - **Built for AI, and people.** Small parts, clear rules and a test loop in seconds. The checks catch a
   change that forgets its documents.
 
@@ -65,16 +66,18 @@ docker run --rm --init \
   dot1os
 ```
 
-It introduces itself as `os::02D105-0001`. It is the same program a router runs, not a simulation. The [reference](docs/reference.md) has every setting and everything a controller can
-read and change.
+It introduces itself as `os::02D105-0001`. It is the same program a router runs, not a simulation. The
+[reference](docs/reference.md) has every setting and everything a controller can read and change.
 
-### Build it for a router
+### Start the whole system
+
+With Docker, this builds a kernel, puts dot1os inside, starts it in an emulated 32-bit ARM router, manages
+it and logs in to it. The first line takes a few minutes, once. The second takes under half a minute.
 
 ```sh
-make arm
+make image-parts
+make image-test
 ```
-
-One file for 32-bit ARM, linked by Rust alone. It has run on a real home router, with a real controller.
 
 ## See it work
 
@@ -107,11 +110,18 @@ Def::config("Device.DeviceInfo.ProvisioningCode", Kind::Text { max: 64 }, ""),
 
 ### Grant only what is needed
 
-This line is everything the system manager may do: publish under one path. It sees nothing of the others and
+This is everything the system manager may do: publish under one path. It sees nothing of the others and
 cannot change the configuration.
 
 ```rust
-Manager { name: "system", owns: &["Device.DeviceInfo."], reads: &[], commits: false, environment: system },
+Manager {
+    name: "system",
+    owns: &["Device.DeviceInfo."],
+    reads: &[],
+    commits: false,
+    user: Some(101),
+    environment: system,
+},
 ```
 
 ## How it fits together
@@ -137,7 +147,8 @@ all start at once and in any order. [Architecture](docs/architecture.md)
 | | | |
 |---|---|---|
 | Control plane, commits, USP | Works now | In a container, and on a home router |
-| One image: kernel, dot1os, SSH | Next | Starts on a real router, and always finds its way back |
+| One image: kernel, dot1os, SSH | Works now | In an emulated router |
+| The same on a real router | Next | It always finds its way back |
 | WAN, LAN, firewall | Then | A bad change undoes itself, with nobody sent out |
 | Wi-Fi | Then | Settings from the provider and the subscriber, side by side |
 | Encryption, signed upgrades | Then | Upgrades without a restart |

@@ -19,7 +19,9 @@ fn reference() -> String {
     out += "\n## Data model\n\n\
             What a controller can see. A parameter that can be changed is configuration, and is saved.\n\n\
             | Parameter | Type | Can be changed | At first |\n|---|---|---|---|\n";
-    let mut defs = [dot1os_system::defs(), dot1os_usp::defs()].concat();
+    let mut defs =
+        [dot1os_dhcp::defs(), dot1os_link::defs(), dot1os_ssh::defs(), dot1os_system::defs(), dot1os_usp::defs()]
+            .concat();
     defs.sort_by(|a, b| a.path.cmp(&b.path));
     for def in defs.iter().filter(|def| def.path.starts_with("Device.")) {
         let kind = match def.kind {

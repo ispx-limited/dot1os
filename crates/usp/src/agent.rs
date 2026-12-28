@@ -1,7 +1,7 @@
 //! The USP agent: reads a controller's requests, answers from the model, and
 //! turns changes into commits.
 
-use crate::model::{BOOT_SAID, Model};
+use crate::model::{BOOT_SAID, CONTROLLER_HEARD, Model};
 use crate::pb::{Value, Writer, all, fields, get};
 use dot1os_bus::{Hear, Kind, Op, Reason, Refusal, Say, is_instance, template, under};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +20,8 @@ pub struct Agent {
     pub controller: String,
     pub model: Model,
     linked: bool,
+    /// A first word from the controller, not yet on the bus.
+    heard_controller: bool,
     messages: u64,
     commits: u64,
     /// Changes that wait for the core, by a number of our own.
@@ -57,6 +59,7 @@ impl Agent {
             controller,
             model: Model::default(),
             linked: false,
+            heard_controller: false,
             messages: 0,
             commits: 0,
             pending: BTreeMap::new(),
@@ -73,8 +76,9 @@ impl Agent {
         let (oui, class, serial) = (info("ManufacturerOUI"), info("ProductClass"), info("SerialNumber"));
         let shown = ["SoftwareVersion", "HardwareVersion", "ProvisioningCode"]
             .map(|name| (format!("Device.DeviceInfo.{name}"), info(name)));
+        // It asks for an answer, which is how we know that the controller is there.
         out.records.push(self.notify("", |w| {
-            w.msg(8, |w| {
+            w.bool(2, true).msg(8, |w| {
                 w.str(1, &oui).str(2, &class).str(3, &serial).str(4, VERSION);
             });
         }));
@@ -127,7 +131,12 @@ impl Agent {
     /// Reads one record. Whatever is not a request to us from our controller is
     /// dropped without an answer.
     pub fn record(&mut self, bytes: &[u8]) -> Output {
-        self.request(bytes).unwrap_or_default()
+        let mut out = self.request(bytes).unwrap_or_default();
+        if std::mem::take(&mut self.heard_controller) {
+            let values = BTreeMap::from([(CONTROLLER_HEARD.to_string(), "true".to_string())]);
+            out.bus.push(Say::Publish { values });
+        }
+        out
     }
 
     fn request(&mut self, bytes: &[u8]) -> Option<Output> {
@@ -136,6 +145,10 @@ impl Agent {
         if text(2) != self.endpoint || text(3) != self.controller {
             eprintln!("usp: dropped a record from {:?} to {:?}", text(3), text(2));
             return None;
+        }
+        if self.model.values.get(CONTROLLER_HEARD).is_none_or(|heard| heard != "true") {
+            self.model.values.insert(CONTROLLER_HEARD.into(), "true".into());
+            self.heard_controller = true;
         }
         let payload = fields(get(&record, 7)?.bytes()).ok()?;
         let message = fields(get(&payload, 2)?.bytes()).ok()?;
@@ -536,6 +549,7 @@ mod tests {
         let mut agent = Agent::new("self::acs".into());
         agent.endpoint = "os::gateway".into();
         agent.model = crate::model::tests::model();
+        agent.model.values.insert(CONTROLLER_HEARD.into(), "true".into());
         agent
     }
 
@@ -579,6 +593,21 @@ mod tests {
         assert_eq!(get(&resolved, 1).unwrap().str(), "Device.DeviceInfo.");
         assert_eq!(map(&resolved, 2), [("FriendlyName", "home"), ("UpTime", "5")]);
         assert_eq!(get(&results[1], 2), Some(Value::Fixed32(7026)));
+    }
+
+    #[test]
+    fn the_first_word_from_the_controller_is_passed_on() {
+        let mut agent = agent();
+        agent.model.values.remove(CONTROLLER_HEARD);
+        let get = |from| {
+            ask(from, 1, |w| {
+                w.str(1, "Device.DeviceInfo.");
+            })
+        };
+        assert!(agent.record(&get("self::stranger")).bus.is_empty(), "a stranger proves nothing");
+        let values = BTreeMap::from([(CONTROLLER_HEARD.to_string(), "true".to_string())]);
+        assert_eq!(agent.record(&get("self::acs")).bus, [Say::Publish { values }]);
+        assert!(agent.record(&get("self::acs")).bus.is_empty(), "said once");
     }
 
     #[test]

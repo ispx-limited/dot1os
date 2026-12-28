@@ -12,7 +12,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Sender, SyncSender, channel, sync_channel};
@@ -33,6 +35,8 @@ pub struct Manager {
     /// It may see values under these.
     pub reads: &'static [&'static str],
     pub commits: bool,
+    /// The user it runs as, when the core is root. `None` stays root.
+    pub user: Option<u32>,
     /// Its whole environment. Nothing else is passed on.
     pub environment: Vec<(String, String)>,
 }
@@ -182,12 +186,13 @@ impl Core {
     fn try_start(&mut self, index: usize) -> io::Result<()> {
         let manager = &self.managers[index];
         let (ours, theirs) = UnixStream::pair()?;
-        let mut child = Command::new(&self.program)
-            .arg(manager.name)
-            .env_clear()
-            .envs(manager.environment.iter().cloned())
-            .stdin(Stdio::from(OwnedFd::from(theirs)))
-            .spawn()?;
+        let mut command = Command::new(&self.program);
+        command.arg(manager.name).env_clear().envs(manager.environment.iter().cloned());
+        command.stdin(Stdio::from(OwnedFd::from(theirs)));
+        if let Some(user) = manager.user.filter(|_| std::fs::metadata("/proc/self").is_ok_and(|me| me.uid() == 0)) {
+            command.uid(user).gid(user);
+        }
+        let mut child = command.spawn()?;
 
         let (queue, outbox) = sync_channel::<Hear>(QUEUE);
         let mut writer = ours.try_clone()?;
@@ -327,8 +332,14 @@ mod tests {
     /// A core with two managers that are only queues, and a disk that is a queue.
     fn core(name: &str) -> (Core, [Receiver<Hear>; 2], Receiver<Vec<u8>>) {
         let directory = std::env::temp_dir().join(format!("dot1os-core-{}-{name}", std::process::id()));
-        let manager =
-            |name, commits| Manager { name, owns: &["Device."], reads: &["Device."], commits, environment: vec![] };
+        let manager = |name, commits| Manager {
+            name,
+            owns: &["Device."],
+            reads: &["Device."],
+            commits,
+            user: None,
+            environment: vec![],
+        };
         let (disk, written) = channel();
         let mut core = Core {
             program: PathBuf::new(),

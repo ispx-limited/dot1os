@@ -5,8 +5,9 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: milestone 1, step 2**, the image. It starts with a decision on where the kernel and drivers come
-from.
+**Now: milestone 1, step 3**, proving the way back on the router. Before it: the image in the form that the
+router's bootloader takes, and a way to mark a start as good in the count that the bootloader keeps. Both
+can be checked without the router.
 
 Done:
 
@@ -15,6 +16,11 @@ Done:
   from memory as an ordinary user, on the system the router already had. A controller knew it within half a
   second of the start and managed it as it does the container. All processes together used 1 MB. The USP
   manager was killed and was back in under a second. Nothing was written to flash.
+
+- Milestone 1, step 2, on 28 December 2026. One file with Linux 6.12, dot1os as the first program, SSH and
+  a shell. `make image-test` starts it in an emulated 32-bit ARM router on every change to it, manages it,
+  logs in, and checks that a start which is not proven good ends itself. The image with the router's own
+  kernel is 2.6 MB of the 6 MB allowed, and has not been started.
 
 ## What 1.0.0 means
 
@@ -100,12 +106,6 @@ It is for finding faults. Keys only, no passwords, and it is off unless the imag
 debugging or the provider turns it on
 ([0010](decisions/0010-root-is-not-locked-behind-a-vendor.md),
 [0012](decisions/0012-security-is-built-in-by-rule.md)).
-
-### To decide on the way
-
-- Where the kernel and drivers come from: OpenWrt's published parts, or our own build
-  ([0009](decisions/0009-the-build-stays-small.md)). Step 2 needs a decision record.
-- What sits beside dot1os in the image. SSH needs a server and a shell, and neither is Rust.
 
 ## Milestone 2: it carries traffic
 

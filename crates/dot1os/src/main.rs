@@ -1,5 +1,6 @@
 //! One executable for every process. The first argument says which one to be:
-//! `core` starts the others.
+//! `core` starts the others. Without one, and as the first program of a kernel,
+//! it is `init`.
 
 mod settings;
 
@@ -12,8 +13,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() -> ExitCode {
     let name = std::env::args().nth(1).unwrap_or_default();
+    if name.is_empty() && std::process::id() == 1 {
+        dot1os_init::run();
+    }
     let result = match name.as_str() {
         "core" => core(),
+        "dhcp" => dot1os_dhcp::run(),
+        "link" => dot1os_link::run(),
+        "proof" => dot1os_init::proof(),
+        "ssh" => dot1os_ssh::run(),
         "system" => dot1os_system::run(),
         "usp" => dot1os_usp::run(),
         _ => {
@@ -43,15 +51,62 @@ fn core() -> io::Result<()> {
     let mut system = pass("system");
     system.push(("DOT1OS_STARTED".into(), started.to_string()));
 
-    let managers = vec![
-        Manager { name: "system", owns: &["Device.DeviceInfo."], reads: &[], commits: false, environment: system },
+    let mut managers = vec![
+        Manager {
+            name: "system",
+            owns: &["Device.DeviceInfo."],
+            reads: &[],
+            commits: false,
+            user: Some(101),
+            environment: system,
+        },
         Manager {
             name: "usp",
             owns: &["Device.LocalAgent.", "usp."],
             reads: &["Device.", "usp."],
             commits: true,
+            user: Some(102),
             environment: pass("usp"),
         },
     ];
+    // The rest is for a gateway that is a whole machine, and starts when asked for.
+    if std::env::var_os("DOT1OS_WAN").is_some() {
+        managers.push(Manager {
+            name: "link",
+            owns: &["Device.Ethernet."],
+            reads: &["Device.DHCPv4."],
+            commits: false,
+            user: None,
+            environment: pass("link"),
+        });
+        managers.push(Manager {
+            name: "dhcp",
+            owns: &["Device.DHCPv4."],
+            reads: &["Device.Ethernet."],
+            commits: false,
+            user: Some(103),
+            environment: pass("dhcp"),
+        });
+    }
+    if std::env::var("DOT1OS_SSH").is_ok_and(|ssh| ssh == "yes") {
+        managers.push(Manager {
+            name: "ssh",
+            owns: &["ssh."],
+            reads: &[],
+            commits: false,
+            user: None,
+            environment: pass("ssh"),
+        });
+    }
+    if std::env::var_os("DOT1OS_PROOF").is_some() {
+        managers.push(Manager {
+            name: "proof",
+            owns: &[],
+            reads: &["usp.", "ssh."],
+            commits: false,
+            user: None,
+            environment: pass("proof"),
+        });
+    }
     dot1os_core::run(std::env::current_exe()?, &PathBuf::from(state), managers)
 }

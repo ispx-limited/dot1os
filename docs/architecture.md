@@ -61,16 +61,34 @@ change is listed in one place, `crates/dot1os/src/main.rs`.
 |---|---|
 | `bus` | The messages, and how they are sent |
 | `core` | Starts the managers, carries the bus, holds the commits |
+| `dhcp` | The DHCP client. It reads the network, so it has no rights |
 | `dot1os` | The executable, its settings, and the tests of the whole |
+| `init` | The first program: mounts, the watchdog, and the proof of a good start |
+| `link` | The link manager: puts addresses and routes on the network ports |
+| `ssh` | The SSH manager, for images made to find faults with |
 | `system` | The system manager: identity, uptime, memory |
 | `usp` | The USP manager, with its own MQTT client |
 <!-- crates end -->
 
+`image/` holds the rest of the system: the kernel's configuration and patches, the tools for images made to
+find faults with, the emulated router, and `pack.sh`, which puts it all in one file
+([0015](decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md)).
+
 The settings and the data model are in [the reference](reference.md).
 
-Not there yet, and wanted before a router: encryption to the broker, separate users for each
-manager, undoing a change that cuts the gateway off, and fuzzing beyond the random input
+Not there yet, and wanted before a home: encryption to the broker, undoing a change that cuts the gateway off, and fuzzing beyond the random input
 that the unit tests use.
+
+## How a router starts
+
+1. The kernel starts `init`, which is dot1os. It mounts what programs expect and starts the hardware
+   watchdog's clock.
+2. `init` starts the core, and the core starts the managers.
+3. The link manager brings the port up. The DHCP client, which has no rights, asks for an address and puts it
+   on the bus. The link manager uses it.
+4. The USP manager calls the controller, and asks for an answer.
+5. When SSH answers and the controller has too, the start is marked as good. If that takes longer than
+   allowed, the router restarts.
 
 ## Hardware interface
 
@@ -100,7 +118,5 @@ not optional. ([0004](decisions/0004-the-control-plane-runs-as-an-ordinary-proce
 
 - Which router is the reference hardware for the restart time? The first router is in
   [the plan](plan.md).
-- How are the kernel and the C programs built once and reused safely? Nix and OpenWrt's
-  image builder are the two candidates.
 - What does the configuration file look like, and how does each part map to TR-181?
 - How does a chipset vendor ship a back end it cannot open?
