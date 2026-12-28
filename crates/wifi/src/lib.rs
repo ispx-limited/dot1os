@@ -153,6 +153,8 @@ struct Wifi {
     states: BTreeMap<String, State>,
     resting: BTreeMap<String, Rest>,
     said: Values,
+    /// The paths of the data model that are configuration.
+    asked_for: BTreeSet<String>,
     complained: BTreeMap<String, String>,
     devices: Devices,
     counts: Values,
@@ -171,6 +173,7 @@ impl Wifi {
             states: BTreeMap::new(),
             resting: BTreeMap::new(),
             said: Values::new(),
+            asked_for: defs().into_iter().filter(|def| def.writable).map(|def| def.path).collect(),
             complained: BTreeMap::new(),
             devices: Devices::default(),
             counts: Values::new(),
@@ -227,8 +230,11 @@ impl Wifi {
 
     fn changed(&mut self, values: BTreeMap<String, Option<String>>) {
         for (path, value) in values {
-            // Others now see what was asked for, until they are told again what is in use.
-            self.said.remove(&path);
+            // Others now see what was asked for, until they are told again what is in use. Status is
+            // only an echo of what was said here, and has to be known when it is to be taken away.
+            if self.asked_for.contains(&template(&path)) {
+                self.said.remove(&path);
+            }
             match value {
                 Some(value) => self.values.insert(path, value),
                 None => self.values.remove(&path),
@@ -534,6 +540,8 @@ mod tests {
         radios: Vec<Radio>,
         country: String,
         does: BTreeMap<String, OnAir>,
+        /// Whether the one device that there is has left.
+        left: bool,
     }
 
     struct Shared(Rc<RefCell<Chip>>);
@@ -563,7 +571,7 @@ mod tests {
 
         fn stations(&mut self, network: &str) -> Vec<Station> {
             let one = Station { mac: "02:00:00:00:00:09".into(), signal: Some(-50), down: None, up: None };
-            if network == "wifi7" { vec![one] } else { Vec::new() }
+            if network == "wifi7" && !self.0.borrow().left { vec![one] } else { Vec::new() }
         }
     }
 
@@ -673,6 +681,31 @@ mod tests {
         );
         assert_eq!((said("SSID.7.Name"), said("AccessPoint.4.AssociatedDevice.1.SignalStrength")), ("wifi7", "-50"));
         assert!(!wifi.said.keys().any(|path| ["Radio.1.", "Radio.3."].iter().any(|row| path.contains(row))));
+    }
+
+    /// The core tells the manager its own status again, and it still knows what to take away.
+    #[test]
+    fn nothing_is_left_of_a_device_that_left() {
+        let (mut wifi, chip, mut core) = odd();
+        let plan = wifi.make();
+        wifi.publish(&plan, true).unwrap();
+        let echo = wifi.said.iter().map(|(path, value)| (path.clone(), Some(value.clone())));
+        let echo = echo.filter(|(path, _)| path.contains("AssociatedDevice.")).collect();
+        wifi.changed(echo);
+        chip.borrow_mut().left = true;
+        let plan = wifi.make();
+        wifi.publish(&plan, true).unwrap();
+        drop(wifi);
+        let mut gone = Vec::new();
+        while let Ok(say) = receive::<Say>(&mut core) {
+            if let Say::Withdraw { prefixes } = say {
+                gone.extend(prefixes);
+            }
+        }
+        for field in ["MACAddress", "Active", "SignalStrength"] {
+            let path = format!("Device.WiFi.AccessPoint.4.AssociatedDevice.1.{field}");
+            assert!(gone.contains(&path), "{field} stays: {gone:?}");
+        }
     }
 
     #[test]
