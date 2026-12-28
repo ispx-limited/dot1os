@@ -12,7 +12,7 @@
 </div>
 
 > [!WARNING]
-> **dot1os is early and will change a lot before 1.0.** It starts as the whole system on a first real router, and
+> **dot1os is early and will change a lot before 1.0.** It starts as the whole system on a first home router, and
 > a USP controller manages it. A computer on its LAN port gets an address, but no internet yet, and the link to
 > the controller is not encrypted. **Use it in a lab.**
 
@@ -149,8 +149,8 @@ all start at once and in any order. [Architecture](docs/architecture.md)
 | | | |
 |---|---|---|
 | Control plane, commits, USP | Works now | In a container, and on a home router |
-| One image: kernel, dot1os, SSH | Works now | On a bench router with a console, and in emulated ones |
-| The same on a home router | Next | It always finds its way back |
+| One image: kernel, dot1os, SSH | Works now | On a home router, a bench router, and emulated ones |
+| It lasts | Next | 20 restarts in a row, and it always finds its way back |
 | WAN, LAN, firewall | Then | A bad change undoes itself, with nobody sent out |
 | Wi-Fi | Then | Settings from the provider and the subscriber, side by side |
 | Encryption, signed upgrades | Then | Upgrades without a restart |
