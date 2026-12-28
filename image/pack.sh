@@ -25,7 +25,7 @@ trap 'rm -rf "$work"' EXIT
 cp "$here/target/$RUST/release/dot1os" "$work/init"
 cp "$settings/dot1os.conf" "$work/"
 [ -z "${START_COUNT:-}" ] || printf '\nDOT1OS_START_COUNT=%s\n' "$START_COUNT" >> "$work/dot1os.conf"
-printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'device:x:101:101::/:' 'usp:x:102:102::/:' 'dhcp:x:103:103::/:' > "$work/passwd"
+printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'device:x:101:101::/:' 'usp:x:102:102::/:' 'dhcp:x:103:103::/:' 'dhcpd:x:104:104::/:' > "$work/passwd"
 printf 'root:*:0:0:99999:7:::\n' > "$work/shadow"
 printf '/bin/sh\n' > "$work/shells"
 {

@@ -1,14 +1,17 @@
-//! The DHCP manager. So far it is a client on the port to the provider. It asks for
-//! an address and says on the bus what it got. The WAN manager puts it to use, so
-//! this one needs no rights at all.
+//! The DHCP manager, in two processes: a client on the port to the provider, here,
+//! and a server on the port to the home. The client asks for an address and says on
+//! the bus what it got. The WAN manager puts it to use, so this one needs no rights
+//! at all.
 
 mod packet;
+pub mod server;
 
 use dot1os_bus::{Def, Hear, Kind, Say, connection, receive, send};
 use packet::{ACK, DISCOVER, NAK, OFFER, REQUEST, Reply};
+use socket2::{Domain, Socket, Type};
 use std::collections::BTreeMap;
 use std::io::{self, Read};
-use std::net::{Ipv4Addr, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,6 +32,17 @@ pub fn defs() -> Vec<Def> {
         text("DNSServers", 64),
         text("DHCPServer", 15),
     ]
+}
+
+/// A socket that hears and speaks on this port only. Without that, a server for
+/// the home would answer the provider's network, and a computer in the home could
+/// answer our client.
+fn socket(port: &str, number: u16) -> io::Result<UdpSocket> {
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, None)?;
+    socket.bind_device(Some(port.as_bytes()))?;
+    socket.set_broadcast(true)?;
+    socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, number).into())?;
+    Ok(socket.into())
 }
 
 enum Event {
@@ -68,8 +82,18 @@ struct Output {
 pub fn run() -> io::Result<()> {
     let mut bus = connection()?;
     let mut reader = bus.try_clone()?;
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 68))?;
-    socket.set_broadcast(true)?;
+    send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
+    send(&mut bus, &Say::Watch { prefixes: vec![PORT.into()] })?;
+    let mut port = BTreeMap::new();
+    let name = loop {
+        if let Some(Some(name)) = port.get(&format!("{PORT}Name")) {
+            break String::clone(name);
+        }
+        if let Hear::Changed { values } = receive(&mut reader)? {
+            port.extend(values);
+        }
+    };
+    let socket = socket(&name, 68)?;
     let (events, inbox) = channel();
 
     let packets = (socket.try_clone()?, events.clone());
@@ -82,21 +106,20 @@ pub fn run() -> io::Result<()> {
         }
     });
     thread::spawn(move || {
-        let mut port = BTreeMap::new();
-        while let Ok(hear) = receive(&mut reader) {
-            if let Hear::Changed { values } = hear {
-                port.extend(values);
-                let get = |name: &str| port.get(&format!("{PORT}{name}")).cloned().flatten().unwrap_or_default();
-                let mac = (get("Status") == "Up").then(|| mac(&get("MACAddress"))).flatten();
-                if events.send(Event::Port(mac)).is_err() {
-                    return;
-                }
+        loop {
+            let get = |name: &str| port.get(&format!("{PORT}{name}")).cloned().flatten().unwrap_or_default();
+            let mac = (get("Status") == "Up").then(|| mac(&get("MACAddress"))).flatten();
+            if events.send(Event::Port(mac)).is_err() {
+                return;
+            }
+            match receive(&mut reader) {
+                Ok(Hear::Changed { values }) => port.extend(values),
+                Ok(_) => {}
+                Err(_) => return,
             }
         }
     });
 
-    send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
-    send(&mut bus, &Say::Watch { prefixes: vec![PORT.into()] })?;
     let mut client = Client { state: State::Idle, mac: [0; 6], id: random()?, tries: 0, due: None };
     loop {
         let out = match client.next(&inbox) {

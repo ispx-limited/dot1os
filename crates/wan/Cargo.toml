@@ -8,7 +8,7 @@ publish.workspace = true
 
 [dependencies]
 dot1os-bus.workspace = true
-rustix.workspace = true
+dot1os-net.workspace = true
 
 [lints]
 workspace = true

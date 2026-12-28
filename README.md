@@ -13,8 +13,8 @@
 
 > [!WARNING]
 > **dot1os is early and will change a lot before 1.0.** It starts as the whole system on a first real router, and
-> a USP controller manages it. It carries no traffic yet, and the link to the controller is not encrypted. **Use
-> it in a lab.**
+> a USP controller manages it. A computer on its LAN port gets an address, but no internet yet, and the link to
+> the controller is not encrypted. **Use it in a lab.**
 
 dot1os is the software inside the router that an internet provider puts in a home. It is the whole
 system, from the kernel up, written in Rust and open source.
@@ -22,8 +22,8 @@ system, from the kernel up, written in Rust and open source.
 - **Up in a blink.** [One second](docs/goals.md#measured) after the kernel starts, the router has an address,
   its controller manages it and you can log in. That is at the speed of a 716 MHz home router, and not of a
   desktop.
-- **Tiny.** The whole system is one file of 2.2 MB, with Linux, the control plane, SSH and a shell in it.
-  It runs in 7 MB of memory, kernel included.
+- **Tiny.** The whole system is one file of 2.3 MB, with Linux, the control plane, SSH and a shell in it.
+  It runs in 9 MB of memory, kernel included.
 - **Tested in seconds, at a router's speed.** A fresh clone builds and passes its tests in 3 seconds on a fast
   machine. Whole images then start in emulated routers as slow as real ones, with limits on time and memory.
 - **Hard to knock over.** Every feature is a process of its own. Kill one and it comes
@@ -73,7 +73,7 @@ It introduces itself as `os::02D105-0001`. It is the same program a router runs,
 ### Start the whole system
 
 With Docker, this builds a kernel, puts dot1os inside, starts it in emulated 32-bit ARM routers as slow as
-real ones, manages it and logs in to it. The first line takes a few minutes, once. The second takes under half a
+real ones, manages it and logs in to it. The first line takes a few minutes, once. The second takes under a
 minute.
 
 ```sh

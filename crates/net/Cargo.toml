@@ -1,0 +1,14 @@
+[package]
+name = "dot1os-net"
+description = "What `wan` and `lan` share: a port, its state, and the calls to the kernel that change it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-bus.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

@@ -22,9 +22,10 @@ fn reference() -> String {
     let mut defs = [
         dot1os_device::defs(),
         dot1os_dhcp::defs(),
+        dot1os_dhcp::server::defs(),
+        dot1os_lan::defs(),
         dot1os_management::ssh::defs(),
         dot1os_management::usp::defs(),
-        dot1os_wan::defs(),
     ]
     .concat();
     defs.sort_by(|a, b| a.path.cmp(&b.path));

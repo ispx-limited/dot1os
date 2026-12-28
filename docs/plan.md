@@ -5,13 +5,14 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: the port to the home, on the bench router.** A computer on it should get an address and log in. Nothing
-of it is built: today dot1os uses only the port to the provider. The steps:
+**Now: the port to the home, on the bench router.** A computer on it should get an address and log in.
+That works in an emulated router. The gateway does not forward traffic yet, so its DHCP server names no router and
+no DNS server. The steps:
 
 | | Step | Done when |
 |---|---|---|
-| 1 | `lan`: a port with a fixed address, 192.168.1.1. `dhcp`: a server for it | An ordinary DHCP client gets an address in an emulated router, and logs in over that port |
-| 2 | The server answers on that port only | A client on the port to the provider gets no answer, in a test |
+| 1 | `lan`: a port with a fixed address, 192.168.1.1. `dhcp`: a server for it | An ordinary DHCP client gets an address in an emulated router, and logs in over that port. **Done** |
+| 2 | The server answers on that port only | A client on the port to the provider gets no answer, in a test. **Done** |
 | 3 | The same on the USG | A laptop on its LAN port gets an address and can log in |
 | 4 | A fresh build | From a clean clone, the image starts the USG from its USB stick, and all of the above still holds |
 
