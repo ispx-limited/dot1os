@@ -25,13 +25,13 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 1.1 s | 2.0 s | 2 s and 4 s |
-| Memory in use, kernel included | 7 MB | 6 MB | 12 MB |
+| From the start of the kernel to managed and open to SSH | 1.1 s | 2.1 s | 2 s and 4 s |
+| Memory in use, kernel included | 9 MB | 8 MB | 12 MB |
 
 It has few features yet, so these will grow. The bootloader, and the unpacking of the kernel, are not in the
 time.
 
-**Size.** The whole system, with SSH and a shell, is 2.2 MB for the emulated router and 2.6 MB with the kernel
+**Size.** The whole system, with SSH and a shell, is 2.3 MB for the emulated router and 2.6 MB with the kernel
 for a WHW03 V2. In a container the control plane alone is 1.1 MB.
 
 **On real routers.** On a Ubiquiti USG, two old 500 MHz MIPS cores, as the whole system: 9.4 s from the start of the
@@ -44,7 +44,7 @@ system it had: all processes together used 1 MB.
 |---|---|---|
 | Fresh clone, to every test passed | 3 s | `make test`, with Rust and its packages already downloaded |
 | Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-management` |
-| Build an image, start it at three settings and test it | 25 s | `make image-test`, with the kernels already built |
+| Build an image, start it at three settings and test it, with computers on its ports | 37 s | `make image-test`, with the kernels already built |
 | Tools and source, with Rust and a full build | 2.3 GB | `du`, without the kernels, which take 5 GB as containers |
 
 ## Restart time

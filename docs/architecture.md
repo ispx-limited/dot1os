@@ -53,7 +53,11 @@ only once it is safe. Status and everything else carry on in the meantime.
 
 The core starts each manager with its end of the connection already in place. There is no
 socket on disk to find, and a manager cannot claim to be another. What each one may own, see and
-change is listed in one place, `crates/dot1os/src/main.rs`.
+change is listed in one place, `crates/dot1os/src/main.rs`. No two may own the same thing, and the core does not
+start if they do. They can share a table of status: `wan` answers for the first port, and `lan` for the second.
+
+Each DHCP process hears and speaks on one port only. The gateway does not tell the provider's network where the
+home's address is, and does not believe a computer in the home that says it is a router.
 
 ## The code
 
@@ -63,11 +67,13 @@ change is listed in one place, `crates/dot1os/src/main.rs`.
 | `bus` | The messages, and how they are sent |
 | `core` | Starts the managers, carries the bus, holds the commits |
 | `device` | The device manager: identity, uptime, memory |
-| `dhcp` | The DHCP manager, so far the client. It reads the network, so it has no rights |
+| `dhcp` | The DHCP manager: a client for the WAN and a server for the LAN. They read the network, so they have no rights |
 | `dot1os` | The executable, its settings, and the tests of the whole |
 | `flash` | Reads, writes and erases raw flash. The one crate with unsafe code, for the call that erases |
 | `init` | The first program: mounts, the watchdog, and the proof of a good start |
+| `lan` | The LAN manager: the port to the home, and its address |
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
+| `net` | What `wan` and `lan` share: a port, its state, and the calls to the kernel that change it |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
 | `wan` | The WAN manager: the port to the provider, its address and its routes |
 <!-- crates end -->
@@ -97,7 +103,8 @@ that the unit tests use.
    watchdog's clock.
 2. `init` starts the core, and the core starts the managers.
 3. The WAN manager brings the port up. The DHCP manager, which has no rights, asks for an address and puts it
-   on the bus. The WAN manager uses it.
+   on the bus. The WAN manager uses it. At the same time the LAN manager gives the port to the home its address,
+   and the DHCP server, which has no rights either, starts to answer there.
 4. The management process for USP calls the controller, and asks for an answer.
 5. When SSH answers and the controller has too, the start is good. dot1os sets the bootloader's count of starts
    back to zero. If the proof takes longer than allowed, the router restarts with the count one higher.

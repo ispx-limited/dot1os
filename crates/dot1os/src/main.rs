@@ -22,6 +22,8 @@ fn main() -> ExitCode {
     let result = match name.as_str() {
         "core" => core(),
         "dhcp" => dot1os_dhcp::run(),
+        "dhcp-server" => dot1os_dhcp::server::run(),
+        "lan" => dot1os_lan::run(),
         "wan" => dot1os_wan::run(),
         "proof" => dot1os_init::proof(),
         "ssh" => dot1os_management::ssh::run(),
@@ -76,19 +78,37 @@ fn core() -> io::Result<()> {
     if std::env::var_os("DOT1OS_WAN").is_some() {
         managers.push(Manager {
             name: "wan",
-            owns: &["Device.Ethernet."],
-            reads: &["Device.DHCPv4."],
+            owns: &["Device.Ethernet.Interface.1."],
+            reads: &["Device.DHCPv4.Client."],
             commits: false,
             user: None,
             environment: pass("wan"),
         });
         managers.push(Manager {
             name: "dhcp",
-            owns: &["Device.DHCPv4."],
-            reads: &["Device.Ethernet."],
+            owns: &["Device.DHCPv4.Client."],
+            reads: &["Device.Ethernet.Interface.1."],
             commits: false,
             user: Some(103),
             environment: pass("dhcp"),
+        });
+    }
+    if std::env::var_os("DOT1OS_LAN").is_some() {
+        managers.push(Manager {
+            name: "lan",
+            owns: &["Device.Ethernet.Interface.2.", "Device.IP.Interface.2."],
+            reads: &[],
+            commits: false,
+            user: None,
+            environment: pass("lan"),
+        });
+        managers.push(Manager {
+            name: "dhcp-server",
+            owns: &["Device.DHCPv4.Server."],
+            reads: &["Device.Ethernet.Interface.2.", "Device.IP.Interface.2."],
+            commits: false,
+            user: Some(104),
+            environment: vec![],
         });
     }
     if std::env::var("DOT1OS_SSH").is_ok_and(|ssh| ssh == "yes") {

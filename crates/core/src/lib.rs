@@ -7,7 +7,7 @@
 
 mod store;
 
-use dot1os_bus::{Hear, Op, Reason, Refusal, Say, receive, send, under};
+use dot1os_bus::{Def, Hear, Op, Reason, Refusal, Say, receive, send, template, under};
 use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::Shutdown;
@@ -30,7 +30,8 @@ const SETTLED: Duration = Duration::from_secs(30);
 /// A manager and what it is granted.
 pub struct Manager {
     pub name: &'static str,
-    /// It may answer for parameters under these.
+    /// It may answer for parameters under these. No two managers may share one. Of a
+    /// table that is only status it may own single rows, `Device.A.2.`.
     pub owns: &'static [&'static str],
     /// It may see values under these.
     pub reads: &'static [&'static str],
@@ -39,6 +40,24 @@ pub struct Manager {
     pub user: Option<u32>,
     /// Its whole environment. Nothing else is passed on.
     pub environment: Vec<(String, String)>,
+}
+
+impl Manager {
+    fn may_own(&self, def: &Def) -> bool {
+        // Rows of configuration come and go, so nobody can be given one of them.
+        let row = |prefix| !def.writable && under(&def.path, &template(prefix));
+        self.owns.iter().any(|prefix| under(&def.path, prefix) || row(prefix))
+    }
+}
+
+/// Two managers that were granted the same thing.
+fn overlap(managers: &[Manager]) -> Option<(&'static str, &'static str)> {
+    let share =
+        |a: &Manager, b: &Manager| a.owns.iter().any(|one| b.owns.iter().any(|two| under(one, two) || under(two, one)));
+    managers
+        .iter()
+        .enumerate()
+        .find_map(|(index, a)| managers[index + 1..].iter().find(|b| share(a, b)).map(|b| (a.name, b.name)))
 }
 
 enum Event {
@@ -86,6 +105,9 @@ struct Core {
 /// Runs until the process is stopped. `program` is started once for each
 /// manager, with the manager's name as its only argument.
 pub fn run(program: PathBuf, state: &Path, managers: Vec<Manager>) -> io::Result<()> {
+    if let Some((one, two)) = overlap(&managers) {
+        return Err(io::Error::other(format!("{one} and {two} may not own the same parameters")));
+    }
     let (events, inbox) = channel();
     let count = managers.len();
     let (disk, work) = channel::<Vec<u8>>();
@@ -249,8 +271,8 @@ impl Core {
         let name = manager.name;
         match say {
             Say::Own { mut defs, first_rows } => {
-                defs.retain(|def| manager.owns.iter().any(|prefix| under(&def.path, prefix)));
-                let mut changes = self.store.own(name, defs.clone());
+                defs.retain(|def| manager.may_own(def));
+                let mut changes = self.store.own(defs.clone());
                 changes.extend(self.store.first_rows(name, first_rows));
                 for watcher in self.running.keys().copied().collect::<Vec<_>>() {
                     let watches = &self.running[&watcher].watches;
@@ -262,8 +284,15 @@ impl Core {
                 }
                 self.spread(&changes);
             }
-            Say::Publish { values } => {
-                let changes = self.store.publish(name, values);
+            Say::Publish { mut values } => {
+                values.retain(|path, _| {
+                    let granted = manager.owns.iter().any(|prefix| under(path, prefix));
+                    if !granted {
+                        eprintln!("core: {name} may not publish {path}");
+                    }
+                    granted
+                });
+                let changes = self.store.publish(values);
                 self.spread(&changes);
             }
             Say::Watch { mut prefixes } => {
@@ -326,24 +355,21 @@ fn pause(failures: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dot1os_bus::{Def, Kind};
+    use dot1os_bus::Kind;
     use std::sync::mpsc::Receiver;
 
     /// A core with two managers that are only queues, and a disk that is a queue.
     fn core(name: &str) -> (Core, [Receiver<Hear>; 2], Receiver<Vec<u8>>) {
         let directory = std::env::temp_dir().join(format!("dot1os-core-{}-{name}", std::process::id()));
-        let manager = |name, commits| Manager {
-            name,
-            owns: &["Device."],
-            reads: &["Device."],
-            commits,
-            user: None,
-            environment: vec![],
-        };
+        let manager =
+            |name, owns, commits| Manager { name, owns, reads: &["Device."], commits, user: None, environment: vec![] };
         let (disk, written) = channel();
         let mut core = Core {
             program: PathBuf::new(),
-            managers: vec![manager("one", true), manager("two", false)],
+            managers: vec![
+                manager("one", &["Device.Name", "Device.Up", "Device.Port.1."], true),
+                manager("two", &["Device.Port.2."], false),
+            ],
             running: BTreeMap::new(),
             started: vec![None; 2],
             failures: vec![0; 2],
@@ -392,6 +418,28 @@ mod tests {
             if let Hear::Committed { id, result } = hear { Some((id, result.is_ok())) } else { None }
         });
         assert_eq!(answers.collect::<Vec<_>>(), [(1, true), (2, false)]);
+    }
+
+    #[test]
+    fn a_manager_answers_only_for_what_it_was_granted() {
+        let (mut core, [_one, two], _written) = core("grants");
+        assert_eq!(overlap(&core.managers), None);
+        let port = || vec![Def::status("Device.Port.{i}.Up", Kind::Uint)];
+        let publish = |by, path: &str| Event::Said(by, Say::Publish { values: [(path.into(), "1".into())].into() });
+        let own = |by, defs| Event::Said(by, Say::Own { defs, first_rows: vec![] });
+        core.handle(own(0, [port(), vec![Def::status("Device.Up", Kind::Uint)]].concat()));
+        core.handle(own(1, port()));
+        for (by, path) in [(0, "Device.Port.1.Up"), (1, "Device.Port.2.Up"), (0, "Device.Port.2.Up"), (1, "Device.Up")]
+        {
+            core.handle(publish(by, path));
+        }
+        assert_eq!(values(&two), ["Device.Port.1.Up=Some(\"1\")", "Device.Port.2.Up=Some(\"1\")"]);
+
+        let two = &core.managers[1];
+        assert!(!two.may_own(&Def::status("Device.Up", Kind::Uint)));
+        assert!(!two.may_own(&Def::config("Device.Port.{i}.Name", Kind::Uint, "")), "a row of configuration");
+        core.managers[0].owns = &["Device.Port."];
+        assert_eq!(overlap(&core.managers), Some(("one", "two")));
     }
 
     #[test]

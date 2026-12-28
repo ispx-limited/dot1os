@@ -21,7 +21,8 @@ struct Router {
 impl Router {
     /// Packs an image with these settings and starts it in an emulated router
     /// that is as fast as `like`.
-    fn start(like: &str, settings: &str, ssh: u16) -> Router {
+    /// `wan` says what its first port is connected to. The second one is `lan`.
+    fn start(like: &str, settings: &str, ssh: u16, wan: &str) -> Router {
         let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image");
         let script = |name: &str| image.join(name).to_str().unwrap().to_string();
         let name = format!("dot1os-image-{}-{ssh}", std::process::id());
@@ -35,9 +36,11 @@ impl Router {
         assert!(packed.status.success(), "{}", String::from_utf8_lossy(&packed.stderr));
 
         let router = Router { name, folder };
-        let net = format!("user,id=wan,hostfwd=tcp:127.0.0.1:{ssh}-:22");
         let image = router.folder.join("image");
-        let device = ["-netdev", &net, "-device", "virtio-net-device,netdev=wan"];
+        // The kernel finds the last one first.
+        let lan = cable("lan");
+        let device = ["-netdev", &lan, "-device", "virtio-net-device,netdev=lan", "-netdev", wan];
+        let device = [&device[..], &["-device", "virtio-net-device,netdev=wan"]].concat();
         let started =
             run(&script("emulator/start.sh"), &[&[like, image.to_str().unwrap(), &router.name], &device[..]].concat());
         assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
@@ -95,6 +98,64 @@ impl Router {
     }
 }
 
+/// The internet as QEMU has it, with a way in to the router's SSH.
+fn internet(ssh: u16) -> String {
+    format!("user,id=wan,hostfwd=tcp:127.0.0.1:{ssh}-:22")
+}
+
+/// A cable from a port of the router to a `Computer`.
+fn cable(port: &str) -> String {
+    format!(
+        "dgram,id={port},local.type=unix,local.path=/lab/{port}.router,remote.type=unix,remote.path=/lab/{port}.computer"
+    )
+}
+
+/// A computer at the other end of a cable, with a network of its own.
+struct Computer(String);
+
+impl Computer {
+    fn start(router: &Router, port: &str) -> Computer {
+        let name = format!("{}-{port}", router.name);
+        let lab = format!("{}:/lab", router.folder.to_str().unwrap());
+        let tap = "TUN,tun-type=tap,tun-name=eth0,iff-no-pi,up";
+        let socket = format!("UNIX-SENDTO:/lab/{port}.router,bind=/lab/{port}.computer");
+        let started = run(
+            "docker",
+            &[
+                &["run", "-d", "--name", &name, "--network", "none", "--cap-add", "NET_ADMIN"][..],
+                &["--device", "/dev/net/tun", "-v", &lab, "dot1os-emulator", "socat", tap, &socket],
+            ]
+            .concat(),
+        );
+        assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
+        let computer = Computer(name);
+        let started = Instant::now();
+        while !computer.run("ip link show eth0").0 {
+            let said = run("docker", &["logs", &computer.0]).stderr;
+            assert!(started.elapsed() < Duration::from_secs(10), "no cable: {}", String::from_utf8_lossy(&said));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        computer
+    }
+
+    /// Whether the command went well, and what it said.
+    fn run(&self, command: &str) -> (bool, String) {
+        let out = run("docker", &["exec", &self.0, "sh", "-c", &format!("{{ {command}; }} 2>&1")]);
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+    }
+
+    /// Asks for an address, as an ordinary computer does.
+    fn dhcp(&self) -> (bool, String) {
+        self.run("udhcpc -f -n -q -t 5 -T 1 -i eth0")
+    }
+}
+
+impl Drop for Computer {
+    fn drop(&mut self) {
+        run("docker", &["rm", "-f", &self.0]);
+    }
+}
+
 impl Drop for Router {
     fn drop(&mut self) {
         run("docker", &["rm", "-f", &self.name]);
@@ -107,12 +168,12 @@ fn managed(like: &str, ssh: u16) -> (Router, Controller) {
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
     // 10.0.2.2 is this machine, as the emulated router sees it.
     let settings = format!(
-        "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E1\nDOT1OS_WAN=eth0\nDOT1OS_SSH=yes\n\
+        "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E1\nDOT1OS_WAN=eth0\nDOT1OS_LAN=eth1\nDOT1OS_SSH=yes\n\
          DOT1OS_USP_BROKER=10.0.2.2:{}\nDOT1OS_USP_CONTROLLER=self::test\n\
          DOT1OS_PROOF=ssh.Listening,usp.ControllerHeard\nDOT1OS_PROOF_SECONDS=60\n",
         broker.local_addr().unwrap().port()
     );
-    let router = Router::start(like, &settings, ssh);
+    let router = Router::start(like, &settings, ssh, &internet(ssh));
     let controller = Controller::accept(&broker, "os::02D105-E1");
     (router, controller)
 }
@@ -155,7 +216,14 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
     assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "Lounge");
 
     let users = router.ssh(ssh, "ps w");
-    for (user, name) in [("root", "wan"), ("dhcp", "dhcp"), ("usp", "usp"), ("device", "device")] {
+    for (user, name) in [
+        ("root", "wan"),
+        ("dhcp", "dhcp"),
+        ("root", "lan"),
+        ("dhcpd", "dhcp-server"),
+        ("usp", "usp"),
+        ("device", "device"),
+    ] {
         let runs = |line: &str| line.contains(&format!(" {user} ")) && line.contains(&format!("/init {name}"));
         assert!(users.lines().any(runs), "{name} is not run by {user}:\n{users}");
     }
@@ -187,6 +255,53 @@ fn a_small_and_slow_router_does_too() {
 
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
+fn a_computer_at_home_gets_an_address_and_can_log_in() {
+    let (router, mut controller) = managed("linksys-whw03v2", 22030);
+    controller.message();
+    controller.message();
+    assert_eq!(controller.read("Device.Ethernet.Interface.1.Name"), "eth0");
+    assert_eq!(controller.read("Device.Ethernet.Interface.2.Name"), "eth1");
+    router.good_after();
+    let computer = Computer::start(&router, "lan");
+    let (ok, said) = computer.dhcp();
+    assert!(ok && said.contains("obtained from 192.168.1.1, lease time 3600"), "{said}");
+    let (_, address) = computer.run("ip -4 -o address show eth0");
+    assert!(address.contains("inet 192.168.1.") && address.contains("/24"), "{address}");
+    assert_eq!(computer.run("ip route show default").1, "", "it is not a router yet");
+    let ssh =
+        "ssh -i /lab/key -o StrictHostKeyChecking=no -o LogLevel=ERROR root@192.168.1.1 cat /proc/sys/kernel/hostname";
+    assert_eq!(computer.run(ssh), (true, "dot1os\n".into()));
+    // The server forgets who had what. The computer asks again and keeps its address.
+    router.ssh(22030, "kill -9 $(ps w | grep '[/]init dhcp-server' | sed 's/^ *//; s/ .*//')");
+    computer.dhcp();
+    assert_eq!(computer.run("ip -4 -o address show eth0 | grep -o 'inet [0-9.]*'").1.trim(), {
+        let start = address.find("inet ").unwrap();
+        address[start..].split('/').next().unwrap()
+    });
+}
+
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn the_server_for_the_home_is_silent_on_the_port_to_the_provider() {
+    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E3\nDOT1OS_WAN=eth0\nDOT1OS_LAN=eth1\nDOT1OS_SSH=yes\n";
+    let router = Router::start("linksys-whw03v2", settings, 22032, &cable("wan"));
+    let (home, provider) = (Computer::start(&router, "lan"), Computer::start(&router, "wan"));
+    let (ok, said) = home.dhcp();
+    assert!(ok, "it answers at home: {said}");
+    let (ok, said) = provider.dhcp();
+    assert!(!ok && said.contains("no lease"), "{said}");
+    // The cable works: the router itself asks for an address on it.
+    provider.run("ip address add 192.168.1.50/24 dev eth0");
+    let (_, heard) = provider.run("cat /sys/class/net/eth0/statistics/rx_packets");
+    assert_ne!(heard.lines().last(), Some("0"), "nothing came through the cable");
+    let (ok, said) = provider.run("busybox arping -c 3 -I eth0 192.168.1.1");
+    assert!(!ok, "the address of the home is not known there: {said}");
+    let (ok, said) = home.run("busybox arping -c 3 -I eth0 192.168.1.1");
+    assert!(ok, "{said}");
+}
+
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
 fn the_bootloader_is_told_that_a_start_was_good() {
     the_count_is_reset(22026, 1);
 }
@@ -202,7 +317,7 @@ fn a_full_count_of_starts_is_erased_first() {
 fn a_start_that_is_not_proven_is_ended() {
     let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E2\nDOT1OS_WAN=eth0\nDOT1OS_SSH=yes\n\
                     DOT1OS_PROOF=ssh.Listening,usp.ControllerHeard\nDOT1OS_PROOF_SECONDS=10\n";
-    let router = Router::start("linksys-whw03v2", settings, 22023);
+    let router = Router::start("linksys-whw03v2", settings, 22023, &internet(22023));
     router.wait_for("restarting: this start was not proven in time", 90);
     router.wait_for("reboot: Restarting system", 20);
     assert!(!router.console().contains("this start is good"));

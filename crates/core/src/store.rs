@@ -41,7 +41,7 @@ pub struct Store {
     /// A commit on its way to the disk.
     waiting: Option<Config>,
     unsaved: bool,
-    defs: BTreeMap<String, (String, Def)>,
+    defs: BTreeMap<String, Def>,
     status: BTreeMap<String, String>,
 }
 
@@ -66,21 +66,17 @@ impl Store {
     }
 
     /// Takes over the parameters a manager answers for, and returns the
-    /// configuration it now has. A path that has another owner is left alone.
-    pub fn own(&mut self, owner: &str, defs: Vec<Def>) -> Changes {
+    /// configuration it now has. Whether it may is checked before this.
+    pub fn own(&mut self, defs: Vec<Def>) -> Changes {
         let mut changes = Changes::new();
         for def in defs {
-            if self.defs.get(&def.path).is_some_and(|(other, _)| other != owner) {
-                eprintln!("core: {owner} may not take {} from its owner", def.path);
-                continue;
-            }
             if def.writable {
                 for path in self.instances(&def.path) {
                     let saved = self.config.values.get(&path).filter(|v| def.kind.accepts(v));
                     changes.insert(path, Some(saved.unwrap_or(&def.default).clone()));
                 }
             }
-            self.defs.insert(def.path.clone(), (owner.into(), def));
+            self.defs.insert(def.path.clone(), def);
         }
         changes
     }
@@ -116,15 +112,12 @@ impl Store {
     }
 
     /// Records what a manager reports, and returns what is new in it.
-    pub fn publish(&mut self, owner: &str, values: BTreeMap<String, String>) -> Changes {
+    pub fn publish(&mut self, values: BTreeMap<String, String>) -> Changes {
         let mut changes = Changes::new();
         for (path, value) in values {
-            let known = self
-                .defs
-                .get(&template(&path))
-                .is_some_and(|(by, def)| by == owner && !def.writable && def.kind.accepts(&value));
+            let known = self.defs.get(&template(&path)).is_some_and(|def| !def.writable && def.kind.accepts(&value));
             if !known {
-                eprintln!("core: {owner} may not publish {path}, or its value is wrong");
+                eprintln!("core: {path} is not status, or its value is wrong");
             } else if self.status.get(&path) != Some(&value) {
                 self.status.insert(path.clone(), value.clone());
                 changes.insert(path, Some(value));
@@ -243,7 +236,7 @@ impl Store {
         let no = |reason| (path.to_string(), reason);
         // `{i}` belongs to the definitions. In a real path it is a mistake.
         let known = Some(path).filter(|path| !path.contains('{'));
-        let (_, def) = known.and_then(|path| self.defs.get(&template(path))).ok_or(no(Reason::UnknownPath))?;
+        let def = known.and_then(|path| self.defs.get(&template(path))).ok_or(no(Reason::UnknownPath))?;
         if parent_row(path).is_some_and(|row| def.writable && !config.rows.contains(&row)) {
             return Err(no(Reason::UnknownPath));
         }
@@ -259,16 +252,12 @@ impl Store {
     }
 
     pub fn known(&self, prefixes: &[String]) -> Vec<Def> {
-        self.defs
-            .values()
-            .filter(|(_, def)| prefixes.iter().any(|p| under(&def.path, &template(p))))
-            .map(|(_, def)| def.clone())
-            .collect()
+        self.defs.values().filter(|def| prefixes.iter().any(|p| under(&def.path, &template(p)))).cloned().collect()
     }
 
     pub fn values(&self, prefixes: &[String]) -> Changes {
         let mut all: Changes = self.status.iter().map(|(p, v)| (p.clone(), Some(v.clone()))).collect();
-        for (_, def) in self.defs.values().filter(|(_, def)| def.writable) {
+        for def in self.defs.values().filter(|def| def.writable) {
             for path in self.instances(&def.path) {
                 let saved = self.config.values.get(&path).filter(|v| def.kind.accepts(v));
                 all.insert(path, Some(saved.unwrap_or(&def.default).clone()));
@@ -280,7 +269,7 @@ impl Store {
 
     fn columns(&self, table: &str) -> Vec<&Def> {
         let row = format!("{}{{i}}.", template(table));
-        self.defs.range(row.clone()..).map(|(_, (_, def))| def).take_while(|def| def.path.starts_with(&row)).collect()
+        self.defs.range(row.clone()..).map(|(_, def)| def).take_while(|def| def.path.starts_with(&row)).collect()
     }
 
     /// The real paths of a writable parameter: itself, or one in each row.
@@ -347,20 +336,14 @@ mod tests {
 
     fn open(path: &Path) -> Store {
         let mut store = Store::open(path).unwrap();
-        store.own(
-            "usp",
-            vec![
-                Def::config("Device.LocalAgent.Subscription.{i}.ID", Kind::Text { max: 64 }, ""),
-                Def::config("Device.LocalAgent.Subscription.{i}.Enable", Kind::Bool, "false"),
-            ],
-        );
-        store.own(
-            "system",
-            vec![
-                Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 8 }, "home"),
-                Def::status("Device.DeviceInfo.UpTime", Kind::Uint),
-            ],
-        );
+        store.own(vec![
+            Def::config("Device.LocalAgent.Subscription.{i}.ID", Kind::Text { max: 64 }, ""),
+            Def::config("Device.LocalAgent.Subscription.{i}.Enable", Kind::Bool, "false"),
+        ]);
+        store.own(vec![
+            Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 8 }, "home"),
+            Def::status("Device.DeviceInfo.UpTime", Kind::Uint),
+        ]);
         store
     }
 
@@ -492,15 +475,14 @@ mod tests {
     }
 
     #[test]
-    fn a_manager_publishes_only_what_it_owns() {
+    fn only_status_of_the_right_kind_is_published() {
         let path = directory("owner");
         let mut store = open(&path);
         let up = |v: &str| BTreeMap::from([("Device.DeviceInfo.UpTime".to_string(), v.to_string())]);
-        assert!(store.publish("usp", up("5")).is_empty());
-        assert!(store.publish("system", up("soon")).is_empty());
-        assert_eq!(store.publish("system", up("5")).len(), 1);
-        assert!(store.publish("system", up("5")).is_empty(), "nothing new");
-        store.own("usp", vec![Def::status("Device.DeviceInfo.UpTime", Kind::Uint)]);
-        assert_eq!(store.publish("system", up("6")).len(), 1, "the owner did not change");
+        let name = BTreeMap::from([("Device.DeviceInfo.FriendlyName".to_string(), "x".to_string())]);
+        assert!(store.publish(name).is_empty(), "configuration changes by a commit");
+        assert!(store.publish(up("soon")).is_empty());
+        assert_eq!(store.publish(up("5")).len(), 1);
+        assert!(store.publish(up("5")).is_empty(), "nothing new");
     }
 }

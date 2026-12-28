@@ -4,6 +4,8 @@
 #
 #   start.sh <router> <image> <name> [more for QEMU]
 #
+# The folder of the image is /lab in there, for sockets that stand for cables.
+#
 # QEMU counts instructions and makes each one take the same time, so the result
 # does not depend on the machine it runs on. It knows nothing of the speed of
 # memory or flash. Only a router does.
@@ -17,6 +19,6 @@ folder=$(cd "$(dirname "$image")" && pwd)
 # where a WHW03 V2 counts starts.
 # The first two words stand for what real bootloaders say to other systems.
 # With -no-reboot the emulator ends when the router restarts.
-docker run -d --network host --name "$name" -v "$folder:/lab:ro" dot1os-emulator qemu-system-arm -M virt -cpu cortex-a7 \
+docker run -d --network host --name "$name" -v "$folder:/lab" dot1os-emulator qemu-system-arm -M virt -cpu cortex-a7 \
     -m "$MEMORY" -icount "shift=$SPEED,sleep=on" -nographic -no-reboot -kernel "/lab/$(basename "$image")" \
     -append "numcores rootdelay=1 nandsim.id_bytes=0x20,0xa2,0x00,0x15 nandsim.parts=2" "$@"

@@ -2,10 +2,8 @@
 //! with an address from DHCP. It has the right to change the network, so it reads
 //! nothing from the network: what it does comes from the bus.
 
-mod netlink;
-
-use dot1os_bus::{Def, Hear, Kind, Say, connection, receive, send};
-use netlink::{Netlink, number};
+use dot1os_bus::{Hear, Say, connection, receive, send};
+use dot1os_net::{Netlink, number, port_state};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -17,12 +15,6 @@ use std::time::Duration;
 const LEASE: &str = "Device.DHCPv4.Client.1.";
 const RESOLVER: &str = "/etc/resolv.conf";
 const LOOK_EVERY: Duration = Duration::from_millis(250);
-
-/// The parameters this manager answers for.
-pub fn defs() -> Vec<Def> {
-    let text = |name, max| Def::status(&format!("Device.Ethernet.Interface.{{i}}.{name}"), Kind::Text { max });
-    vec![text("Name", 16), text("Status", 16), text("MACAddress", 17)]
-}
 
 /// What a lease asks for.
 #[derive(Debug, Clone, PartialEq)]
@@ -39,7 +31,7 @@ pub fn run() -> io::Result<()> {
     let mut reader = bus.try_clone()?;
     let (heard, inbox) = channel();
     thread::spawn(move || while receive::<Hear>(&mut reader).is_ok_and(|hear| heard.send(hear).is_ok()) {});
-    send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
+    send(&mut bus, &Say::Own { defs: dot1os_net::defs(), first_rows: Vec::new() })?;
     send(&mut bus, &Say::Watch { prefixes: vec![LEASE.into()] })?;
 
     let kernel = Netlink::open()?;
@@ -70,7 +62,7 @@ pub fn run() -> io::Result<()> {
             }
             now = next;
         }
-        let state = describe(&name);
+        let state = port_state(&name, 1);
         if state != said {
             send(&mut bus, &Say::Publish { values: state.clone() })?;
             said = state;
@@ -104,15 +96,6 @@ fn wanted(lease: &BTreeMap<String, Option<String>>) -> Option<Wanted> {
         router: get("IPRouters").parse().ok(),
         dns: get("DNSServers").split(',').filter_map(|server| server.parse().ok()).collect(),
     })
-}
-
-fn describe(name: &str) -> BTreeMap<String, String> {
-    let read =
-        |file: &str| fs::read_to_string(format!("/sys/class/net/{name}/{file}")).unwrap_or_default().trim().to_string();
-    let status = if read("carrier") == "1" { "Up" } else { "Down" };
-    [("Name", name.to_string()), ("Status", status.to_string()), ("MACAddress", read("address"))]
-        .map(|(field, value)| (format!("Device.Ethernet.Interface.1.{field}"), value))
-        .into()
 }
 
 #[cfg(test)]

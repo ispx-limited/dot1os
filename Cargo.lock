@@ -17,6 +17,7 @@ dependencies = [
  "dot1os-device",
  "dot1os-dhcp",
  "dot1os-init",
+ "dot1os-lan",
  "dot1os-management",
  "dot1os-wan",
 ]
@@ -50,6 +51,7 @@ name = "dot1os-dhcp"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
+ "socket2",
 ]
 
 [[package]]
@@ -69,12 +71,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "dot1os-lan"
+version = "0.0.0"
+dependencies = [
+ "dot1os-bus",
+ "dot1os-net",
+]
+
+[[package]]
 name = "dot1os-management"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
  "rustix",
  "serde_json",
+]
+
+[[package]]
+name = "dot1os-net"
+version = "0.0.0"
+dependencies = [
+ "dot1os-bus",
+ "rustix",
 ]
 
 [[package]]
@@ -89,7 +107,7 @@ name = "dot1os-wan"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
- "rustix",
+ "dot1os-net",
 ]
 
 [[package]]
@@ -198,6 +216,16 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "socket2"
+version = "0.6.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6c82ecb6d3ec0fdcb95f7888314ae961077031c05fb6977ed0f27dab5433f17b"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

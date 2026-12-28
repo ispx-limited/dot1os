@@ -28,6 +28,7 @@ arm: ## Build the program for a 32-bit ARM router, and check its size
 
 mips: ## Build the program for a 64-bit MIPS bench router, and run the unit tests as MIPS code
 	docker build -q -t dot1os-program:octeon -f image/program/Dockerfile .
+	@mkdir -p target/$(MIPS)/release # or Docker makes them, as root
 	docker run --rm -v dot1os-mips:/src/target -v $(CURDIR)/target:/out dot1os-program:octeon sh -euc ' \
 	    cargo test -q --locked -Zbuild-std=std,panic_abort,test --target $(MIPS) --workspace --lib; \
 	    cargo build -q --locked --release -Zbuild-std=std,panic_abort --target $(MIPS) -p dot1os 2>/dev/null; \

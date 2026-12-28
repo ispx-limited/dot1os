@@ -11,6 +11,7 @@ that reads it.
 |---|---|---|
 | `DOT1OS_STATE` | core | Where the configuration is kept. `/var/lib/dot1os` if not set. |
 | `DOT1OS_WAN` | wan | The port to the provider, such as `eth0`. Without it the network is left alone. |
+| `DOT1OS_LAN` | lan | The port to the home, such as `eth1`. It gets 192.168.1.1 and a DHCP server. |
 | `DOT1OS_CONSOLE` | init | `yes` puts a shell on the serial port, in an image that has one. |
 | `DOT1OS_SSH` | core | `yes` runs the SSH server, in an image that has one. |
 | `DOT1OS_PROOF` | proof | Names on the bus that must all be true before a start counts as good. |
@@ -36,6 +37,9 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DHCPv4.Client.{i}.IPAddress` | text, up to 15 | no | - |
 | `Device.DHCPv4.Client.{i}.IPRouters` | text, up to 15 | no | - |
 | `Device.DHCPv4.Client.{i}.SubnetMask` | text, up to 15 | no | - |
+| `Device.DHCPv4.Server.Pool.{i}.MaxAddress` | text, up to 15 | no | - |
+| `Device.DHCPv4.Server.Pool.{i}.MinAddress` | text, up to 15 | no | - |
+| `Device.DHCPv4.Server.Pool.{i}.Status` | text, up to 16 | no | - |
 | `Device.DeviceInfo.FriendlyName` | text, up to 32 | yes | - |
 | `Device.DeviceInfo.HardwareVersion` | text, up to 64 | no | - |
 | `Device.DeviceInfo.Manufacturer` | text, up to 64 | no | - |
@@ -51,6 +55,8 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Ethernet.Interface.{i}.MACAddress` | text, up to 17 | no | - |
 | `Device.Ethernet.Interface.{i}.Name` | text, up to 16 | no | - |
 | `Device.Ethernet.Interface.{i}.Status` | text, up to 16 | no | - |
+| `Device.IP.Interface.{i}.IPv4Address.{i}.IPAddress` | text, up to 15 | no | - |
+| `Device.IP.Interface.{i}.IPv4Address.{i}.SubnetMask` | text, up to 15 | no | - |
 | `Device.LocalAgent.Controller.{i}.Enable` | boolean | no | - |
 | `Device.LocalAgent.Controller.{i}.EndpointID` | text, up to 64 | no | - |
 | `Device.LocalAgent.EndpointID` | text, up to 64 | no | - |
