@@ -41,7 +41,7 @@ for a WHW03 V2. In a container the control plane alone is 1.1 MB.
 | | Measured | How |
 |---|---|---|
 | Fresh clone, to every test passed | 3 s | `make test`, with Rust and its packages already downloaded |
-| Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-usp` |
+| Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-management` |
 | Build an image, start it at three settings and test it | 25 s | `make image-test`, with the kernels already built |
 | Tools and source, with Rust and a full build | 2.3 GB | `du`, without the kernels, which take 5 GB as containers |
 

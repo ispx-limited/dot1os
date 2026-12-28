@@ -1,8 +1,8 @@
 //! The USP agent: reads a controller's requests, answers from the model, and
 //! turns changes into commits.
 
-use crate::model::{BOOT_SAID, CONTROLLER_HEARD, Model};
-use crate::pb::{Value, Writer, all, fields, get};
+use super::model::{BOOT_SAID, CONTROLLER_HEARD, Model};
+use super::pb::{Value, Writer, all, fields, get};
 use dot1os_bus::{Hear, Kind, Op, Reason, Refusal, Say, is_instance, template, under};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -542,13 +542,13 @@ fn reason(reason: Reason) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::SUBSCRIPTIONS;
-    use crate::pb::map;
+    use crate::usp::model::SUBSCRIPTIONS;
+    use crate::usp::pb::map;
 
     fn agent() -> Agent {
         let mut agent = Agent::new("self::acs".into());
         agent.endpoint = "os::gateway".into();
-        agent.model = crate::model::tests::model();
+        agent.model = crate::usp::model::tests::model();
         agent.model.values.insert(CONTROLLER_HEARD.into(), "true".into());
         agent
     }
@@ -709,7 +709,7 @@ mod tests {
     #[test]
     fn any_bytes_are_safe_to_read() {
         let mut agent = agent();
-        crate::noise(50_000, |bytes| {
+        crate::usp::noise(50_000, |bytes| {
             agent.record(bytes);
         });
         // Real requests with a few bytes changed reach further in.
@@ -719,7 +719,7 @@ mod tests {
                 w.str(1, "Device.LocalAgent.").bool(2, true).bool(5, true);
             }),
         ] {
-            crate::noise(50_000, |bytes| {
+            crate::usp::noise(50_000, |bytes| {
                 let mut damaged = request.clone();
                 for pair in bytes.as_chunks::<2>().0.iter().take(3) {
                     let at = usize::from(pair[0]) % damaged.len();

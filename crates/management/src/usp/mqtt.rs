@@ -210,7 +210,7 @@ mod tests {
 
     #[test]
     fn any_bytes_are_safe_to_read() {
-        crate::noise(100_000, |bytes| {
+        crate::usp::noise(100_000, |bytes| {
             if let Ok((kind, body)) = read(&mut &*bytes) {
                 let _ = payload(kind, &body);
             }

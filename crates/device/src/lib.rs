@@ -1,4 +1,4 @@
-//! The system manager: who the gateway is and how it is doing.
+//! The device manager: who the gateway is and how it is doing.
 //!
 //! Identity comes from the environment for now. On a router it will come from
 //! the hardware interface.

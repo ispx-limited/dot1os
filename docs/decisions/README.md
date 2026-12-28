@@ -25,4 +25,5 @@ a new record replaces it.
 | 0014 | [Documents change with the code](0014-documents-change-with-the-code.md) | Accepted |
 | 0015 | [The kernel is OpenWrt's source in our own shape](0015-the-kernel-is-openwrts-source-in-our-own-shape.md) | Accepted |
 | 0016 | [A kernel for each chip, and a small file for each router](0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md) | Accepted |
+| 0017 | [Managers are domains](0017-managers-are-domains.md) | Accepted |
 <!-- index end -->

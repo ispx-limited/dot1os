@@ -19,11 +19,11 @@ fn main() -> ExitCode {
     let result = match name.as_str() {
         "core" => core(),
         "dhcp" => dot1os_dhcp::run(),
-        "link" => dot1os_link::run(),
+        "wan" => dot1os_wan::run(),
         "proof" => dot1os_init::proof(),
-        "ssh" => dot1os_ssh::run(),
-        "system" => dot1os_system::run(),
-        "usp" => dot1os_usp::run(),
+        "ssh" => dot1os_management::ssh::run(),
+        "device" => dot1os_device::run(),
+        "usp" => dot1os_management::usp::run(),
         _ => {
             eprintln!("usage: dot1os core\n\nSettings, from the environment:");
             for setting in SETTINGS {
@@ -48,17 +48,17 @@ fn core() -> io::Result<()> {
         names.filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?))).collect::<Vec<_>>()
     };
     let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
-    let mut system = pass("system");
-    system.push(("DOT1OS_STARTED".into(), started.to_string()));
+    let mut device = pass("device");
+    device.push(("DOT1OS_STARTED".into(), started.to_string()));
 
     let mut managers = vec![
         Manager {
-            name: "system",
+            name: "device",
             owns: &["Device.DeviceInfo."],
             reads: &[],
             commits: false,
             user: Some(101),
-            environment: system,
+            environment: device,
         },
         Manager {
             name: "usp",
@@ -72,12 +72,12 @@ fn core() -> io::Result<()> {
     // The rest is for a gateway that is a whole machine, and starts when asked for.
     if std::env::var_os("DOT1OS_WAN").is_some() {
         managers.push(Manager {
-            name: "link",
+            name: "wan",
             owns: &["Device.Ethernet."],
             reads: &["Device.DHCPv4."],
             commits: false,
             user: None,
-            environment: pass("link"),
+            environment: pass("wan"),
         });
         managers.push(Manager {
             name: "dhcp",
