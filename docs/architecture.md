@@ -81,6 +81,10 @@ tables. A commit that would leave a value pointing at a row that is not there is
 A commit goes past the managers that asked to be asked, and each looks at its own part. If one says no, nothing of the
 commit applies, and the controller hears why. One that does not answer within two seconds counts as a no.
 
+A manager can offer commands, such as `Device.X.Blink()`. The core passes one on to whoever answers for it, and the result back,
+however long it takes, and waits for neither. A controller is told at once where its request is, in `Device.LocalAgent.Request.`, and
+what came of it when it is done. If the manager dies or needs more than five minutes, that is told as a failure.
+
 ## Networks
 
 Everything about a network is a row that stands on another one ([0023](decisions/0023-every-part-of-a-network-is-a-row.md)):

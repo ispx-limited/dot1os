@@ -2,7 +2,7 @@
 
 A manager is a program that has a part of the gateway. Ours and yours are the same kind of thing
 ([0024](decisions/0024-whoever-writes-a-manager-describes-it-the-same-way.md)). Any language will do, and there is no
-library to link with. [An example in 80 lines of Python](../crates/dot1os/tests/maker/lights.py) is part of the tests.
+library to link with. [An example in 90 lines of Python](../crates/dot1os/tests/maker/lights.py) is part of the tests.
 
 > The messages may still change before 1.0. There is no version in them yet.
 
@@ -52,10 +52,12 @@ fn main() -> std::io::Result<()> {
 | Have rows that come and go | `say_in` and `gone_from`. Each is known by its keys, and gets and keeps a number |
 | Tell of something that happened | `bus.event` |
 | Find a part of the hardware | `bus.find` |
+| Offer a command | `command` in the definitions, then `Next::Run`, and `bus.ran` when it is done |
 | Refuse a change, with the reason | `Next::Check`, and `bus.answer` |
 | Hear from your own threads | `bus.teller` |
 | Hear every word as it comes, such as events and new rows of others, and keep no picture | `Bus::relay`, and `bus.hear` |
 | Change the configuration, if your file says `commits` | `bus.commit`. The answer is a `Committed` |
+| Have the command of another manager done, if your file says `commits` | `bus.run`. The answer is a `Ran` |
 
 You never write the number of rows of a table. The core counts them all, as `LampNumberOfEntries`.
 
@@ -73,7 +75,7 @@ You never write the number of rows of a table. The core counts them all, as `Lam
 | `extends` | Fields that it adds to somebody else's object, such as `Device.WiFi.Radio.{i}.X_02D105_`. They begin with `X_` and your number |
 | `reads` | Paths whose values it may see |
 | `checks` | `true` to be asked before a change to what it owns is accepted |
-| `commits` | `true` if it may change the configuration, as `usp` does. Few need it |
+| `commits` | `true` if it may change the configuration and run commands, as `usp` does. Few need it |
 | `settings` | Names from `dot1os.conf` that it is given in its environment |
 | `when` | A setting that has to be there for it to run |
 
@@ -100,6 +102,7 @@ then JSON, up to 1 MB. When the socket closes, the core has gone, and so should 
 | `{"Publish": {"values": {"path": "value"}}}` | Status that changed. All values are text. For configuration of yours it is what is in use, such as the channel that was chosen. Others see that until the configuration changes |
 | `{"Found": {"table": "Device.X.", "place": "left"}}` | A part of the hardware is there. If it has no row yet, the core makes one. The answer is a `Place` |
 | `{"Event": {"path": "Device.X.Rang!", "values": {"By": "me"}}}` | Something happened. Whoever watches hears it, and a controller that subscribed to it. Nobody keeps it |
+| `{"Ran": {"id": 7, "values": {"Lamp.4.Times": "3"}}}` | A command is done, and this is what it gave. If it could not be, `wrong` says why |
 | `{"Withdraw": {"prefixes": ["Device.X.2."]}}` | Status that is gone, such as the row of a client that left |
 | `{"Checked": {"id": 7, "wrong": null}}` | A change is right. If not, `wrong` is `[path, why]`, and the controller sees why |
 
@@ -118,6 +121,7 @@ table is known by it, and a controller is told it of each row. Every table shoul
 | `"Ipv4"`, `"Ipv6"`, `"Mac"` | An address, or nothing |
 | `{"Row": ["Device.IP.Interface."]}` | A row of one of these tables, such as `Device.IP.Interface.2`, or nothing |
 | `{"Event": ["By"]}` | Not a value: something that can happen, with these fields. Its path ends with `!` |
+| `{"Command": {"input": ["Times"], "output": ["Lamp.{i}.Times"]}}` | Not a value: something that can be done, with what it takes and gives. Its path ends with `()` |
 | `{"List": {"of": "Ipv4", "most": 4}}` | Up to four of the same, with commas |
 
 The core refuses a value that does not fit, before you hear of it. A `Row` has to exist, and it cannot be deleted while
@@ -136,6 +140,7 @@ change its settings but not add or delete it.
 | `{"Rows": {"new": ["Device.X.4."], "gone": []}}` | Rows that came or went under what you watch. The values of a new one were in the `Changed` before |
 | `{"Event": {"path": "Device.X.Rang!", "values": {...}}}` | Something happened under what you watch |
 | `{"Check": {"id": 7, "values": {...}}}` | A change that somebody wants, before it is accepted. Answer within two seconds |
+| `{"Run": {"id": 7, "path": "Device.X.Blink()", "values": {"Times": "3"}}}` | Somebody wants this command done. Answer with `Ran`, now or later. It fails if you stop, or after five minutes |
 | `{"Place": {"place": "left", "row": "Device.X.2."}}` | The row of a part that you found |
 | `{"Known": {"defs": [...]}}` | Parameters that exist under what you watch |
 
@@ -152,12 +157,12 @@ flowchart LR
 
 - **In the gateway**, a manager names what it wants with `Watch`, as far as the `reads` in its file go.
 - **A controller** adds a row to `Device.LocalAgent.Subscription.`: `ObjectCreation` or `ObjectDeletion` for the rows of a table,
-  `ValueChange` for values, and `Event` for events.
+  `ValueChange` for values, `Event` for events, and `OperationComplete` for what came of a command.
 - **A row is new** when the first value in it is published, and gone when the last one is withdrawn. A new row is told with its
   keys, as far as they are known by then.
 - **A secret** is told to nobody but its owner.
 
-[The example](../crates/dot1os/tests/maker/lights.py) has a table and an event, and a test in which a controller subscribes to them.
+[The example](../crates/dot1os/tests/maker/lights.py) has a table, an event and a command, and a test in which a controller uses them.
 
 ## What you can count on
 

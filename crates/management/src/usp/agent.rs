@@ -1,6 +1,7 @@
 //! The USP agent: reads a controller's requests, answers from the model, and
 //! turns changes into commits.
 
+use super::REQUESTS;
 use super::Said;
 use super::model::{BOOT_SAID, CONTROLLER_HEARD, Model};
 use super::pb::{Value, Writer, all, fields, get};
@@ -15,6 +16,10 @@ pub struct Output {
     pub records: Vec<Vec<u8>>,
     /// Changes for the core, each with a number.
     pub commits: Vec<(u64, Vec<Op>)>,
+    /// Commands to run, each with a number, which is that of its row in the table of requests.
+    pub runs: Vec<(u64, Running)>,
+    /// The numbers of those that are done.
+    pub done: Vec<u64>,
 }
 
 pub struct Agent {
@@ -31,6 +36,17 @@ pub struct Agent {
     pending: BTreeMap<u64, Change>,
     /// For each commit sent, the change it belongs to and the objects in it.
     asked: BTreeMap<u64, (u64, Vec<usize>)>,
+    running: Vec<(u64, Running)>,
+    runs: u64,
+}
+
+/// A command that a controller asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Running {
+    pub command: String,
+    /// What the controller calls this one.
+    pub key: String,
+    pub values: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -67,6 +83,8 @@ impl Agent {
             commits: 0,
             pending: BTreeMap::new(),
             asked: BTreeMap::new(),
+            running: Vec::new(),
+            runs: 0,
         }
     }
 
@@ -166,7 +184,8 @@ impl Agent {
                 }
             }
             // It does not ask for these.
-            Hear::Check { .. } | Hear::Place { .. } => {}
+            Hear::Check { .. } | Hear::Place { .. } | Hear::Run { .. } => {}
+            Hear::Ran { id, values, wrong } => self.ran(id, &values, wrong.as_deref(), &mut out),
             Hear::Committed { id, result } => {
                 if let Some((change, objects)) = self.asked.remove(&id) {
                     out.records.extend(self.committed(change, &objects, result));
@@ -213,17 +232,13 @@ impl Agent {
             5 => self.change(id, Verb::Add, flag(1), adds(all(&content, 2))),
             6 => self.change(id, Verb::Delete, flag(1), self.deletes(&paths(2))),
             7 => {
-                let command = get(&content, 1).map_or("", Value::str);
-                if !flag(3) {
-                    return None;
-                }
-                self.answer(self.response(&id, 7, 7, |w| {
-                    w.msg(1, |w| {
-                        w.str(1, command).msg(4, |w| {
-                            w.fixed32(1, 7022).str(2, "this command is not supported");
-                        });
-                    });
-                }))
+                let values = all(&content, 4).filter_map(|entry| {
+                    let entry = fields(entry.bytes()).ok()?;
+                    let text = |number| get(&entry, number).map_or("", Value::str).to_string();
+                    Some((text(1), text(2)))
+                });
+                let text = |number| get(&content, number).map_or("", Value::str);
+                self.operate(&id, text(1), text(2), flag(3), values.gather())
             }
             9 => self.answer(self.response(&id, 18, 9, |w| {
                 w.str(1, VERSION);
@@ -298,7 +313,6 @@ impl Agent {
     }
 
     fn supported(&self, id: &str, paths: &[&str], [first_level, commands, events, params]: [bool; 4]) -> Vec<u8> {
-        let _ = commands; // There are none yet.
         self.response(id, 13, 2, |w| {
             for path in paths {
                 w.msg(1, |w| {
@@ -347,6 +361,22 @@ impl Agent {
                                             for field in fields {
                                                 w.str(2, field);
                                             }
+                                        });
+                                    }
+                                    continue;
+                                }
+                                if let Kind::Command { input, output } = &def.kind {
+                                    if commands {
+                                        w.msg(4, |w| {
+                                            w.str(1, name);
+                                            for field in input {
+                                                w.str(2, field);
+                                            }
+                                            for field in output {
+                                                w.str(3, field);
+                                            }
+                                            // It is done later, and not at once.
+                                            w.uint(4, 2);
                                         });
                                     }
                                     continue;
@@ -507,8 +537,66 @@ impl Agent {
         })
     }
 
+    /// Has a command done, in each row that its path means. The answer says where each request
+    /// is, and what comes of it is told later to whoever subscribed.
+    fn operate(&mut self, id: &str, asked: &str, key: &str, answer: bool, values: BTreeMap<String, String>) -> Output {
+        let mut out = Output::default();
+        let known = matches!(self.model.def(asked).map(|def| &def.kind), Some(Kind::Command { .. }));
+        let commands = if known { self.model.expand(asked) } else { Vec::new() };
+        for command in commands {
+            self.runs += 1;
+            let running = Running { command, key: key.into(), values: values.clone() };
+            self.running.push((self.runs, running.clone()));
+            out.runs.push((self.runs, running));
+        }
+        if answer {
+            out.records.push(self.response(id, 7, 7, |w| {
+                for (number, running) in &out.runs {
+                    w.msg(1, |w| {
+                        w.str(1, &running.command).str(2, &format!("{REQUESTS}{number}"));
+                    });
+                }
+                if out.runs.is_empty() {
+                    let (code, why) =
+                        if known { (7016, "there is no such row") } else { (7022, "this command is not supported") };
+                    w.msg(1, |w| {
+                        w.str(1, asked).msg(4, |w| {
+                            w.fixed32(1, code).str(2, why);
+                        });
+                    });
+                }
+            }));
+        }
+        out
+    }
+
+    fn ran(&mut self, number: u64, values: &BTreeMap<String, String>, wrong: Option<&str>, out: &mut Output) {
+        let Some(at) = self.running.iter().position(|(one, _)| *one == number) else { return };
+        let (_, Running { command, key, .. }) = self.running.remove(at);
+        out.done.push(number);
+        let wanted = if self.linked { self.model.subscribers("OperationComplete", &command) } else { Vec::new() };
+        let (object, name) = command.split_at(command.rfind('.').map_or(0, |dot| dot + 1));
+        for id in wanted {
+            out.records.push(self.notify(&id, |w| {
+                w.msg(7, |w| {
+                    w.str(1, object).str(2, name).str(3, &key);
+                    match wrong {
+                        None => w.msg(4, |w| {
+                            for (name, value) in values {
+                                w.entry(1, name, value);
+                            }
+                        }),
+                        Some(why) => w.msg(5, |w| {
+                            w.fixed32(1, 7022).str(2, why);
+                        }),
+                    };
+                });
+            }));
+        }
+    }
+
     fn answer(&self, record: Vec<u8>) -> Output {
-        Output { records: vec![record], commits: Vec::new() }
+        Output { records: vec![record], ..Output::default() }
     }
 
     fn response(&self, id: &str, kind: u64, field: u32, build: impl FnOnce(&mut Writer)) -> Vec<u8> {
@@ -777,6 +865,44 @@ mod tests {
         let result = fields(dig(&out.records[0], &[7, 2, 2, 2, 3, 1])).unwrap();
         let rows = all(&result, 4).map(|o| string(o.bytes(), &[1])).collect::<Vec<_>>();
         assert_eq!(rows, [format!("{SUBSCRIPTIONS}1."), format!("{SUBSCRIPTIONS}12.")]);
+    }
+
+    #[test]
+    fn a_command_is_answered_twice() {
+        let mut agent = agent();
+        let kind = Kind::Command { input: vec!["Times".into()], output: vec!["Seen".into()] };
+        agent.model.learn(vec![dot1os_sdk::Def::status("Device.Lamp.Blink()", kind)]);
+        let row = format!("{SUBSCRIPTIONS}20.");
+        for (name, value) in [
+            ("ID", "blinks"),
+            ("Enable", "true"),
+            ("NotifType", "OperationComplete"),
+            ("ReferenceList", "Device.Lamp."),
+        ] {
+            agent.model.values.insert(format!("{row}{name}"), value.into());
+        }
+        agent.link_up();
+        let operate = |command: &str| {
+            ask("self::acs", 7, |w| {
+                w.str(1, command).str(2, "mine").bool(3, true).entry(4, "Times", "3");
+            })
+        };
+        let out = agent.record(&operate("Device.Lamp.Blink()"));
+        assert_eq!(string(&out.records[0], &[7, 2, 2, 2, 7, 1, 2]), "Device.LocalAgent.Request.1");
+        let (number, running) = &out.runs[0];
+        assert_eq!((*number, running.values["Times"].as_str()), (1, "3"));
+        let values = BTreeMap::from([("Seen".to_string(), "yes".to_string())]);
+        let out = agent.heard(Hear::Ran { id: 1, values: values.clone(), wrong: None });
+        let told = fields(dig(&out.records[0], &[7, 2, 2, 1, 8, 7])).unwrap();
+        let text = |number| get(&told, number).unwrap().str();
+        assert_eq!((text(1), text(2), text(3)), ("Device.Lamp.", "Blink()", "mine"));
+        assert_eq!(map(&fields(get(&told, 4).unwrap().bytes()).unwrap(), 1), [("Seen", "yes")]);
+        assert_eq!(out.done, [1]);
+        assert!(agent.heard(Hear::Ran { id: 1, values, wrong: None }).records.is_empty(), "once");
+        let out = agent.record(&operate("Device.Lamp.Sing()"));
+        assert!(out.runs.is_empty());
+        let failure = fields(dig(&out.records[0], &[7, 2, 2, 2, 7, 1, 4])).unwrap();
+        assert_eq!(get(&failure, 1), Some(Value::Fixed32(7022)));
     }
 
     #[test]

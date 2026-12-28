@@ -29,6 +29,9 @@ pub enum Next<E> {
     Changed,
     /// Somebody wants these values instead. `Bus::answer` says whether they can be.
     Check(u64, Values),
+    /// Somebody wants a command done: its path, and what it is given. `Bus::ran` says what came
+    /// of it, now or later.
+    Run(u64, String, Values),
     /// Something of the manager's own.
     Own(E),
     /// Nothing, for as long as it was told to wait.
@@ -90,6 +93,7 @@ enum Taken {
     Nothing,
     Changed,
     Check(u64, Values),
+    Run(u64, String, Values),
 }
 
 /// The numbers of rows that come and go. One keeps its number while it is there.
@@ -199,6 +203,7 @@ impl<E: Send + PartialEq + 'static> Bus<E> {
                         continue;
                     }
                     Taken::Check(id, wanted) => Next::Check(id, wanted),
+                    Taken::Run(id, path, values) => Next::Run(id, path, values),
                 },
                 Err(RecvTimeoutError::Timeout) => Next::Quiet,
                 Err(RecvTimeoutError::Disconnected) => return Err(io::ErrorKind::BrokenPipe.into()),
@@ -215,7 +220,7 @@ impl<E: Send + PartialEq + 'static> Bus<E> {
     }
 
     /// The manager's own events that come together with the last one, for those that only say
-    /// that something is worth a look, and whether values changed too. A `Check` is still to come.
+    /// that something is worth a look, and whether values changed too. A `Check` or `Run` is still to come.
     pub fn moment(&mut self) -> io::Result<(bool, Vec<E>)> {
         let (mut changed, mut events) = (false, Vec::new());
         loop {
@@ -268,6 +273,7 @@ impl Line {
                 merge(&mut wanted, values);
                 Taken::Check(id, wanted)
             }
+            Hear::Run { id, path, values } => Taken::Run(id, path, values),
             _ => Taken::Nothing,
         }
     }
@@ -281,6 +287,27 @@ impl Line {
     /// answered by a `Committed` with this number.
     pub fn commit(&mut self, id: u64, ops: Vec<Op>) -> io::Result<()> {
         self.send(&Say::Commit { id, ops })
+    }
+
+    /// Says what came of a command, or why it could not be done.
+    pub fn ran(&mut self, id: u64, result: Result<Picture, String>) -> io::Result<()> {
+        let (values, wrong) = match result {
+            Ok(picture) => (picture.values, None),
+            Err(why) => (Values::new(), Some(why)),
+        };
+        self.send(&Say::Ran { id, values, wrong })
+    }
+
+    /// Has the owner of a command do it, for a manager that may commit. The answer is a `Ran`
+    /// with this number.
+    pub fn run(&mut self, id: u64, path: String, values: Values) -> io::Result<()> {
+        self.send(&Say::Run { id, path, values })
+    }
+
+    /// Everything that was said of this row or table is gone, also by a life before this one.
+    pub fn gone(&mut self, path: &str) -> io::Result<()> {
+        self.said.retain(|said, _| !said.starts_with(path));
+        self.send(&Say::Withdraw { prefixes: vec![path.into()] })
     }
 
     /// Says how one object is, and nothing about the others. What is the same as before is not said.

@@ -39,6 +39,10 @@ const SETTLED: Duration = Duration::from_secs(30);
 /// How long the owner of a parameter has to say whether a change is right.
 const ANSWER: Duration = Duration::from_secs(2);
 
+/// How long a command may take, and how many may be on their way.
+const LONGEST_COMMAND: Duration = Duration::from_secs(300);
+const COMMANDS: usize = 16;
+
 /// Something that only root may do, for a manager that is not root.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -183,6 +187,8 @@ enum Event {
     Saved(bool),
     /// The owners had long enough to answer this check.
     Late(u64),
+    /// This command took too long.
+    Endless(u64),
 }
 
 /// A commit that somebody asked for.
@@ -209,6 +215,15 @@ struct Checking {
     waiting: BTreeSet<usize>,
 }
 
+/// A command on its way.
+struct Doing {
+    number: u64,
+    owner: usize,
+    /// Who asked, and their number for it.
+    asker: (usize, u64),
+    path: String,
+}
+
 struct Running {
     stream: UnixStream,
     queue: SyncSender<Hear>,
@@ -226,6 +241,9 @@ struct Core {
     asked: VecDeque<Asked>,
     checking: Option<Checking>,
     checks: u64,
+    /// By a number of our own.
+    doing: Vec<Doing>,
+    commands: u64,
     /// Whether the rows of the model are still to come.
     first: bool,
     saving: Option<Saving>,
@@ -267,6 +285,8 @@ pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>, first: Vec<Fir
         asked: VecDeque::new(),
         checking: None,
         checks: 0,
+        doing: Vec::new(),
+        commands: 0,
         first: has_model,
         saving: None,
         disk,
@@ -288,6 +308,7 @@ impl Core {
             Event::Said(index, say) => self.said(index, say),
             Event::Gone(index) => self.gone(index),
             Event::Saved(ok) => self.saved(ok),
+            Event::Endless(number) => self.done(number, BTreeMap::new(), Some("it took too long".into())),
             Event::Late(number) => {
                 if self.checking.as_ref().is_some_and(|checking| checking.number == number) {
                     self.refuse(Refusal { op: 0, path: String::new(), reason: Reason::NoAnswer, why: String::new() });
@@ -447,6 +468,11 @@ impl Core {
         if let Some(saving) = &mut self.saving {
             saving.asker = saving.asker.filter(|(by, _)| *by != index);
         }
+        self.doing.retain(|doing| doing.asker.0 != index);
+        while let Some(lost) = self.doing.iter().find(|doing| doing.owner == index) {
+            let why = "what does it stopped before it was done";
+            self.done(lost.number, BTreeMap::new(), Some(why.into()));
+        }
         if self.started[index].is_some_and(|at| at.elapsed() > SETTLED) {
             self.failures[index] = 0;
         }
@@ -549,6 +575,20 @@ impl Core {
                 }
                 self.asked.push_back(Asked { by: index, id, ops });
             }
+            Say::Run { id, path, values } => {
+                if !manager.commits {
+                    eprintln!("core: {name} may not run commands");
+                    return self.cut(index);
+                }
+                if let Err(why) = self.run((index, id), path, values) {
+                    self.tell(index, Hear::Ran { id, values: BTreeMap::new(), wrong: Some(why) });
+                }
+            }
+            Say::Ran { id, values, wrong } => {
+                if self.doing.iter().any(|doing| doing.number == id && doing.owner == index) {
+                    self.done(id, values, wrong);
+                }
+            }
             Say::Checked { id, wrong } => {
                 let Some(checking) = self.checking.as_mut().filter(|checking| checking.number == id) else { return };
                 if !checking.waiting.remove(&index) {
@@ -560,6 +600,33 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// Has the owner of a command do it, or says why not.
+    fn run(&mut self, asker: (usize, u64), path: String, values: BTreeMap<String, String>) -> Result<(), String> {
+        self.store.can_run(&path, &values)?;
+        let owner = self.running.keys().copied().find(|index| self.managers[*index].may_publish(&path));
+        let owner = owner.ok_or("what does it is not running")?;
+        if self.doing.len() >= COMMANDS {
+            return Err("there are too many commands at once".into());
+        }
+        self.commands += 1;
+        let number = self.commands;
+        self.doing.push(Doing { number, owner, asker, path: path.clone() });
+        self.tell(owner, Hear::Run { id: number, path, values });
+        let events = self.events.clone();
+        thread::spawn(move || {
+            thread::sleep(LONGEST_COMMAND);
+            let _ = events.send(Event::Endless(number));
+        });
+        Ok(())
+    }
+
+    fn done(&mut self, number: u64, mut values: BTreeMap<String, String>, wrong: Option<String>) {
+        let Some(at) = self.doing.iter().position(|doing| doing.number == number) else { return };
+        let Doing { asker: (by, id), path, .. } = self.doing.remove(at);
+        self.store.only_output(&path, &mut values);
+        self.tell(by, Hear::Ran { id, values, wrong });
     }
 
     /// Counts the rows of these tables again.
@@ -724,6 +791,8 @@ mod tests {
             asked: VecDeque::new(),
             checking: None,
             checks: 0,
+            doing: Vec::new(),
+            commands: 0,
             first: false,
             saving: None,
             disk,
@@ -957,6 +1026,45 @@ mod tests {
         assert_eq!(rows(&two), [], "nothing before it is saved");
         core.handle(Event::Saved(true));
         assert_eq!(rows(&two), [(paths(&["Device.Person.2."]), paths(&["Device.Person.1."]))]);
+    }
+
+    #[test]
+    fn a_command_goes_to_its_owner_and_back() {
+        let (mut core, [one, two], _written) = core("commands");
+        core.managers[0].owns = paths(&["Device.Lamp."]);
+        core.managers[1].commits = true;
+        let fields = |fields: &[&str]| fields.iter().map(|field| field.to_string()).collect::<Vec<_>>();
+        let kind = Kind::Command { input: fields(&["Times"]), output: fields(&["Seen.{i}.By"]) };
+        let defs = vec![Def::status("Device.Lamp.Blink()", kind)];
+        core.handle(Event::Said(0, Say::Own { defs, first_rows: vec![] }));
+        let given = |name: &str| BTreeMap::from([(name.to_string(), "3".to_string())]);
+        let run = |id, path: &str, name: &str| Event::Said(1, Say::Run { id, path: path.into(), values: given(name) });
+        let ran = |heard: &Receiver<Hear>| {
+            heard.try_iter().find_map(|hear| {
+                if let Hear::Ran { id, values, wrong } = hear { Some((id, values, wrong)) } else { None }
+            })
+        };
+        let asked = |heard: &Receiver<Hear>| {
+            heard.try_iter().find_map(|hear| if let Hear::Run { id, .. } = hear { Some(id) } else { None })
+        };
+        core.handle(run(7, "Device.Lamp.Blink()", "Times"));
+        let number = asked(&one).expect("its owner is asked");
+        core.handle(Event::Said(1, Say::Ran { id: number, values: BTreeMap::new(), wrong: None }));
+        assert_eq!(ran(&two), None, "only its owner can answer");
+        let values = BTreeMap::from([("Seen.2.By".to_string(), "me".into()), ("Secret".to_string(), "x".into())]);
+        core.handle(Event::Said(0, Say::Ran { id: number, values, wrong: None }));
+        assert_eq!(ran(&two), Some((7, BTreeMap::from([("Seen.2.By".into(), "me".into())]), None)));
+        for (path, name, why) in [
+            ("Device.Lamp.Sing()", "Times", "there is no such command"),
+            ("Device.Lamp.Blink()", "Colour", "it does not take Colour"),
+        ] {
+            core.handle(run(8, path, name));
+            assert_eq!(ran(&two), Some((8, BTreeMap::new(), Some(why.into()))));
+        }
+        core.handle(run(9, "Device.Lamp.Blink()", "Times"));
+        core.handle(Event::Gone(0));
+        assert!(matches!(ran(&two), Some((9, _, Some(why))) if why.contains("stopped")));
+        assert!(core.doing.is_empty());
     }
 
     #[test]

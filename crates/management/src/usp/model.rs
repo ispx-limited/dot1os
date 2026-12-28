@@ -1,6 +1,7 @@
 //! What the USP manager has seen of the gateway: a copy kept by the bus.
 
-use dot1os_bus::{Def, is_instance, rows, template, under};
+use dot1os_bus::{Def, Op, is_instance, rows, template, under};
+use dot1os_sdk::Object;
 use std::collections::BTreeMap;
 
 /// Set once a controller has been told that the gateway started. The bus keeps
@@ -31,6 +32,18 @@ impl Model {
         }
     }
 
+    /// Takes in a row of our own, before the core has repeated it.
+    pub fn put<T: Object>(&mut self, row: &str, object: &T) {
+        if let Op::Add { values, .. } = object.row(row) {
+            self.values.extend(values.into_iter().map(|(name, value)| (format!("{row}{name}"), value)));
+        }
+    }
+
+    /// The same for one that is gone.
+    pub fn take(&mut self, row: &str) {
+        self.values.retain(|path, _| !path.starts_with(row));
+    }
+
     /// Whether the data model has this path at all, whatever rows exist.
     pub fn supports(&self, path: &str) -> bool {
         if !path.starts_with("Device.") {
@@ -39,6 +52,11 @@ impl Model {
         let wanted = template(&strip(path));
         self.defs.contains_key(&wanted)
             || wanted.ends_with('.') && self.defs.range(wanted.clone()..).next().is_some_and(|(p, _)| under(p, &wanted))
+    }
+
+    /// The definition of a path, which may hold `*` or a search.
+    pub fn def(&self, path: &str) -> Option<&Def> {
+        self.defs.get(&template(&strip(path)))
     }
 
     /// The real paths meant by one that may hold `*` or `[Name=="value"]`.
