@@ -116,6 +116,8 @@ def fits(kind, value):
         return len(value) <= int(found[1])
     if kind.startswith("one of "):
         return value in re.findall(r"`([^`]*)`", kind)
+    if found := re.match(r"bytes in hexadecimal, up to (\d+)", kind):
+        return re.fullmatch(r"([0-9a-fA-F]{2})*", value) is not None and len(value) <= 2 * int(found[1])
     if kind in ("IPv4 address", "IPv6 address"):
         try:
             return ipaddress.ip_address(value).version == int(kind[3])

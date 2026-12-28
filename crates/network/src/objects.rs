@@ -118,11 +118,11 @@ object! {
     pub view struct Lease in "Device.DHCPv4.Client.{i}." {
         Enable: bool,
         Interface: Link<dot1os_sdk::common::Networks>,
-        DHCPStatus: Text<16>,
         IPAddress: Option<Ipv4Addr>,
         SubnetMask: Option<Ipv4Addr>,
         IPRouters: List<Ipv4Addr, 4>,
         DNSServers: List<Ipv4Addr, 4>,
+        Routes as "X_ISPX-CO_Routes": List<Text<34>, 16>,
     }
 }
 

@@ -118,6 +118,7 @@ table is known by it, and a controller is told it of each row. Every table shoul
 | `{"Int": {"min": 1, "max": 4094}}` | A whole number in this range |
 | `{"Text": {"max": 64}}` | Text of so many characters |
 | `{"Secret": {"max": 63}}` | The same, for a password. Only you are told it. A controller can set it, and reads nothing |
+| `{"Hex": {"max": 255}}` | Up to so many bytes, as two hexadecimal digits each |
 | `"Place"` | The `Alias` of a row that stands for a part of the hardware. See below |
 | `{"Choice": ["Low", "High"]}` | One of these words |
 | `"Ipv4"`, `"Ipv6"`, `"Mac"` | An address, or nothing |

@@ -20,6 +20,7 @@ fn shown(kind: &Kind) -> String {
         Kind::DateTime => "date and time".into(),
         Kind::Text { max } => format!("text, up to {max}"),
         Kind::Secret { max } => format!("secret text, up to {max}, reads as nothing"),
+        Kind::Hex { max } => format!("bytes in hexadecimal, up to {max}"),
         Kind::Place => "where the hardware is".into(),
         Kind::Event(fields) => format!("event with `{}`", fields.join("`, `")),
         Kind::Command { input, output } => {

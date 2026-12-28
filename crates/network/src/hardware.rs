@@ -1,7 +1,7 @@
 //! What makes a picture of the network real. Linux does it here. A chip can do it in a
 //! crate of its own, with the same picture, and say what it did not take.
 
-use crate::picture::{Picture, WayOut};
+use crate::picture::{Picture, Way};
 use dot1os_net::{Member, Netlink, mac, number};
 use dot1os_sdk::Gather;
 use std::collections::{BTreeMap, BTreeSet};
@@ -9,6 +9,9 @@ use std::fs;
 use std::io;
 use std::net::Ipv4Addr;
 
+/// The ways of one provider have this in the kernel, and those of the next twice as much. What
+/// the kernel adds itself, for an address, has nothing.
+const ORDER: u32 = 100;
 const RESOLVER: &str = "/etc/resolv.conf";
 
 pub trait Hardware {
@@ -116,22 +119,24 @@ impl Linux {
         Ok(())
     }
 
-    fn ways_out(&self, wanted: &[WayOut]) -> io::Result<()> {
-        let order = |index: usize| 100 * (index as u32 + 1);
-        for (index, way) in wanted.iter().enumerate() {
-            self.kernel.add_way_out(number(&way.port)?, way.router, order(index))?;
+    fn ways(&self, wanted: &BTreeSet<Way>) -> io::Result<()> {
+        let there = ways(&fs::read_to_string("/proc/net/route")?);
+        // One that does not work leaves the others alone.
+        let mut fault = Ok(());
+        for way in there.difference(wanted) {
+            let gone = number(&way.port).and_then(|port| self.kernel.remove_way(port, &told(way)));
+            fault = fault.and(gone);
         }
-        for (port, router, metric) in routes(&fs::read_to_string("/proc/net/route")?) {
-            let kept = wanted
-                .iter()
-                .enumerate()
-                .any(|(index, way)| way.port == port && way.router == router && order(index) == metric);
-            if !kept {
-                self.kernel.remove_way_out(number(&port)?, router, metric)?;
-            }
+        // Again also those that are there, because the kernel drops one with the address it needs.
+        for way in wanted {
+            fault = fault.and(number(&way.port).and_then(|port| self.kernel.add_way(port, &told(way))));
         }
-        Ok(())
+        fault
     }
+}
+
+fn told(way: &Way) -> dot1os_net::Way {
+    dot1os_net::Way { to: way.to, prefix: way.prefix, router: way.router, order: ORDER * (way.order as u32 + 1) }
 }
 
 impl Hardware for Linux {
@@ -182,8 +187,8 @@ impl Hardware for Linux {
         if let Err(error) = self.addresses(picture, &mut wrong) {
             eprintln!("network: cannot read the addresses: {error}");
         }
-        if let Err(error) = self.ways_out(&picture.ways_out) {
-            eprintln!("network: cannot set the way out: {error}");
+        if let Err(error) = self.ways(&picture.ways) {
+            eprintln!("network: cannot set the ways: {error}");
         }
         if self.dns.as_ref() != Some(&picture.dns) {
             let servers = picture.dns.iter().map(|server| format!("nameserver {server}\n")).collect::<String>();
@@ -218,17 +223,23 @@ pub fn devices() -> Vec<String> {
     names
 }
 
-/// The ways out in `/proc/net/route`: the port, the router and the order.
-fn routes(text: &str) -> Vec<(String, Ipv4Addr, u32)> {
-    let route = |line: &str| {
+/// Those in `/proc/net/route` that were made here.
+fn ways(text: &str) -> BTreeSet<Way> {
+    let way = |line: &str| {
         let fields = line.split_whitespace().collect::<Vec<_>>();
-        let (to, mask) = (fields.get(1)?, fields.get(7)?);
         // An address is there as the number that it is in memory.
-        let router = Ipv4Addr::from(u32::from_str_radix(fields.get(2)?, 16).ok()?.to_ne_bytes());
-        let away = *to == "00000000" && *mask == "00000000" && !router.is_unspecified();
-        away.then(|| Some((fields[0].to_string(), router, fields.get(6)?.parse().ok()?))).flatten()
+        let address = |at: usize| Some(Ipv4Addr::from(u32::from_str_radix(fields.get(at)?, 16).ok()?.to_ne_bytes()));
+        let order = fields.get(6)?.parse::<u32>().ok()?;
+        (order >= ORDER).then_some(())?;
+        Some(Way {
+            order: (order / ORDER - 1) as usize,
+            port: fields[0].into(),
+            to: address(1)?,
+            prefix: u32::from(address(7)?).leading_ones() as u8,
+            router: address(2).filter(|router| !router.is_unspecified()),
+        })
     };
-    text.lines().skip(1).filter_map(route).collect()
+    text.lines().skip(1).filter_map(way).gather()
 }
 
 #[cfg(test)]
@@ -270,12 +281,19 @@ mod tests {
     }
 
     #[test]
-    fn ways_out_are_read() {
+    fn ways_are_read() {
         let one = u32::from_ne_bytes([192, 0, 2, 1]);
+        let ten = u32::from_ne_bytes([10, 0, 0, 0]);
+        let mask = u32::from_ne_bytes([255, 0, 0, 0]);
         let text = format!(
             "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT\n\
-             wan 00000000 {one:08X} 0003 0 0 100 00000000 0 0 0\nbr1 0001A8C0 00000000 0001 0 0 0 00FFFFFF 0 0 0\n"
+             wan 00000000 {one:08X} 0003 0 0 200 00000000 0 0 0\nwan {ten:08X} 00000000 0001 0 0 100 {mask:08X} 0 0 0\n\
+             br1 0001A8C0 00000000 0001 0 0 0 00FFFFFF 0 0 0\n"
         );
-        assert_eq!(routes(&text), [("wan".to_string(), Ipv4Addr::new(192, 0, 2, 1), 100)]);
+        let port = String::from("wan");
+        let out =
+            Way { order: 1, port: port.clone(), to: [0; 4].into(), prefix: 0, router: Some([192, 0, 2, 1].into()) };
+        let near = Way { order: 0, port, to: [10, 0, 0, 0].into(), prefix: 8, router: None };
+        assert_eq!(ways(&text), [out, near].into());
     }
 }

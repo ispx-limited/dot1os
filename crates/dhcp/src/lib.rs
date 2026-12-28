@@ -1,49 +1,21 @@
-//! The DHCP manager, in two processes: clients towards the providers, here, and servers
-//! for the networks at home. There is a client for each row of the table, on the network
-//! that the row points at. Each says on the bus what it got, and the network manager puts
-//! that to use, so this one needs no rights at all.
+//! The DHCP manager, in two processes: clients towards the providers and servers for the
+//! networks at home. What they learn goes on the bus, and the network manager puts it to use.
+//! So these two, which read what strangers send, need no rights at all.
 
+mod client;
 mod packet;
 pub mod server;
 
-use dot1os_sdk::common::{Network, Networks};
-use dot1os_sdk::{Bus, Def, Link, List, Mac, Next, Object, Text, Values, choice, object};
-use packet::{ACK, DISCOVER, NAK, OFFER, REQUEST, Reply};
+pub use client::{defs, run};
 use socket2::{Domain, Socket, Type};
-use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-/// How long each try waits, and then the last one again and again.
-const WAITS: [u64; 5] = [1, 2, 4, 8, 16];
-
-choice!(Progress { Selecting, Bound });
-object! {
-    pub config struct Asked in "Device.DHCPv4.Client.{i}." by Alias, Interface {
-        Enable: bool = "true",
-        Alias: Text<64> = "",
-        Interface: Link<Networks> = "",
-    }
-}
-object! {
-    /// What the provider gave.
-    pub status struct Got in "Device.DHCPv4.Client.{i}." {
-        DHCPStatus: Progress,
-        IPAddress: Option<Ipv4Addr>,
-        SubnetMask: Option<Ipv4Addr>,
-        IPRouters: List<Ipv4Addr, 4>,
-        DNSServers: List<Ipv4Addr, 4>,
-        DHCPServer: Option<Ipv4Addr>,
-    }
-}
-
-/// The parameters this manager answers for.
-pub fn defs() -> Vec<Def> {
-    [Asked::defs(), Got::defs()].concat()
-}
+/// A packet, on the port of this row.
+type Heard = (String, Vec<u8>);
 
 /// A socket that hears and speaks on this port only. Without that, a server for the home
 /// would answer the provider's network, and a computer in the home could answer our client.
@@ -87,298 +59,10 @@ impl Ear {
     }
 }
 
-enum Event {
-    Port(Option<[u8; 6]>),
-    Packet(Vec<u8>),
-}
-
-/// A packet, on the port of this row.
-type Heard = (String, Vec<u8>);
-
-#[derive(Debug, PartialEq)]
-enum State {
-    /// The port is down.
-    Idle,
-    Asking,
-    /// Offered, and asked for.
-    Taking(Reply),
-    Bound {
-        lease: Reply,
-        since: Instant,
-    },
-}
-
-struct Client {
-    state: State,
-    mac: [u8; 6],
-    id: u32,
-    tries: usize,
-    due: Option<Instant>,
-}
-
-/// What to do about an event.
-#[derive(Default)]
-struct Output {
-    packet: Option<Vec<u8>>,
-    /// The lease changed. `None` inside means that there is none.
-    lease: Option<Option<Reply>>,
-}
-
-/// A row of the table that has a port to work on.
-struct Running {
-    ear: Ear,
-    client: Client,
-}
-
-pub fn run() -> io::Result<()> {
-    let mut bus = Bus::<Heard>::open(defs(), &["Device.DHCPv4.Client.", "Device.IP."], || {})?;
-    let tell = bus.teller();
-    let mut running = BTreeMap::<String, Running>::new();
-    loop {
-        let due = running.values().filter_map(|one| one.client.due).min();
-        let wait = due.map_or(Duration::from_secs(3600), |due| due.saturating_duration_since(Instant::now()));
-        let mut outputs = Vec::new();
-        match bus.next(wait)? {
-            Next::Changed => outputs = follow_rows(&mut running, &bus.values, &tell)?,
-            Next::Own((row, bytes)) => {
-                if let Some(one) = running.get_mut(&row) {
-                    outputs.push((row, one.client.event(Event::Packet(bytes), Instant::now())));
-                }
-            }
-            _ => {}
-        }
-        let now = Instant::now();
-        for (row, one) in running.iter_mut().filter(|(_, one)| one.client.due.is_some_and(|due| due <= now)) {
-            outputs.push((row.clone(), one.client.time(now)));
-        }
-        for (row, out) in outputs {
-            if let (Some(packet), Some(one)) = (out.packet, running.get(&row))
-                && let Err(error) = one.ear.socket.send_to(&packet, (Ipv4Addr::BROADCAST, 67))
-            {
-                eprintln!("dhcp: {}: cannot send: {error}", one.ear.port);
-            }
-            if let Some(lease) = out.lease {
-                bus.say(&row, &got(lease.as_ref()))?;
-            }
-        }
-    }
-}
-
-/// Starts a client for each row that has a network, and ends those that have none.
-fn follow_rows(
-    running: &mut BTreeMap<String, Running>,
-    values: &Values,
-    tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static),
-) -> io::Result<Vec<(String, Output)>> {
-    let mut outputs = Vec::new();
-    let mut wanted = BTreeMap::new();
-    for (row, asked) in Asked::all(values).into_iter().filter(|(_, asked)| asked.Enable) {
-        if let (Some(port), Some(network)) = (asked.Interface.port(values), &asked.Interface.0) {
-            wanted.insert(row, (port, &*Network::read(values, network).Status == "Up"));
-        }
-    }
-    let gone = running.iter().filter(|(row, one)| wanted.get(*row).is_none_or(|(port, _)| *port != one.ear.port));
-    for row in gone.map(|(row, _)| row.clone()).collect::<Vec<_>>() {
-        running.remove(&row);
-        outputs.push((row, Output { packet: None, lease: Some(None) }));
-    }
-    for (row, (port, up)) in wanted {
-        if !running.contains_key(&row) {
-            let (of, tell) = (row.clone(), tell.clone());
-            match Ear::open(&port, 68, move |bytes| tell((of.clone(), bytes))) {
-                Ok(ear) => {
-                    let client = Client { state: State::Idle, mac: [0; 6], id: random()?, tries: 0, due: None };
-                    running.insert(row.clone(), Running { ear, client });
-                }
-                Err(error) => {
-                    eprintln!("dhcp: {port}: {error}");
-                    continue;
-                }
-            }
-        }
-        let address = std::fs::read_to_string(format!("/sys/class/net/{port}/address")).unwrap_or_default();
-        let mac = up.then(|| Mac::parse(&address)).flatten().map(|mac| mac.0);
-        if let Some(one) = running.get_mut(&row) {
-            outputs.push((row, one.client.event(Event::Port(mac), Instant::now())));
-        }
-    }
-    Ok(outputs)
-}
-
-impl Client {
-    fn event(&mut self, event: Event, now: Instant) -> Output {
-        match (event, &self.state) {
-            (Event::Port(None), State::Idle) => Output::default(),
-            (Event::Port(None), _) => {
-                self.state = State::Idle;
-                self.due = None;
-                Output { packet: None, lease: Some(None) }
-            }
-            (Event::Port(Some(mac)), State::Idle) => {
-                self.mac = mac;
-                self.ask(now)
-            }
-            (Event::Port(Some(_)), _) => Output::default(),
-            (Event::Packet(bytes), _) => match packet::read(&bytes, self.id, self.mac) {
-                Some(reply) => self.reply(reply, now),
-                None => Output::default(),
-            },
-        }
-    }
-
-    fn reply(&mut self, reply: Reply, now: Instant) -> Output {
-        match (&self.state, reply.kind) {
-            (State::Asking, OFFER) => {
-                self.tries = 0;
-                self.state = State::Taking(reply);
-                self.repeat(now)
-            }
-            (State::Taking(_) | State::Bound { .. }, ACK) => {
-                self.tries = 0;
-                self.due = Some(now + Duration::from_secs(u64::from(reply.seconds / 2)).max(Duration::from_secs(1)));
-                self.state = State::Bound { lease: reply.clone(), since: now };
-                Output { packet: None, lease: Some(Some(reply)) }
-            }
-            (State::Taking(_) | State::Bound { .. }, NAK) => {
-                let had = matches!(self.state, State::Bound { .. });
-                let mut out = self.ask(now);
-                out.lease = had.then_some(None);
-                out
-            }
-            _ => Output::default(),
-        }
-    }
-
-    /// Nothing came in time, or it is time to renew.
-    fn time(&mut self, now: Instant) -> Output {
-        match &self.state {
-            State::Idle => Output::default(),
-            State::Taking(_) if self.tries >= WAITS.len() => self.ask(now),
-            State::Bound { lease, since } if now >= *since + Duration::from_secs(lease.seconds.into()) => {
-                let mut out = self.ask(now);
-                out.lease = Some(None);
-                out
-            }
-            _ => self.repeat(now),
-        }
-    }
-
-    fn ask(&mut self, now: Instant) -> Output {
-        self.state = State::Asking;
-        self.tries = 0;
-        self.id = self.id.wrapping_add(1);
-        self.repeat(now)
-    }
-
-    /// Says what this state has to say, again.
-    fn repeat(&mut self, now: Instant) -> Output {
-        let mut wait = Duration::from_secs(WAITS[self.tries.min(WAITS.len() - 1)]);
-        self.tries += 1;
-        let packet = match &self.state {
-            State::Idle => return Output::default(),
-            State::Asking => packet::write(DISCOVER, self.id, self.mac, None, None),
-            State::Taking(offer) => {
-                packet::write(REQUEST, self.id, self.mac, None, Some((offer.address, offer.server)))
-            }
-            State::Bound { lease, since } => {
-                // Never past the end, so that a lease which was lost is noticed.
-                let left = (*since + Duration::from_secs(lease.seconds.into())).saturating_duration_since(now);
-                wait = (left / 2).max(Duration::from_secs(1)).min(left.max(Duration::from_millis(1)));
-                packet::write(REQUEST, self.id, self.mac, Some(lease.address), None)
-            }
-        };
-        self.due = Some(now + wait);
-        Output { packet: Some(packet), lease: None }
-    }
-}
-
-fn got(lease: Option<&Reply>) -> Got {
-    Got {
-        DHCPStatus: if lease.is_some() { Progress::Bound } else { Progress::Selecting },
-        IPAddress: lease.map(|lease| lease.address),
-        SubnetMask: lease.map(|lease| lease.mask),
-        IPRouters: lease.and_then(|lease| lease.router).into_iter().collect(),
-        DNSServers: lease.iter().flat_map(|lease| lease.dns.iter().copied()).collect(),
-        DHCPServer: lease.map(|lease| lease.server),
-    }
-}
-
 fn random() -> io::Result<u32> {
     let mut bytes = [0; 4];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
     Ok(u32::from_ne_bytes(bytes))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use packet::tests::{MAC, answer};
-
-    fn kind(out: &Output) -> Option<u8> {
-        out.packet.as_ref().map(|packet| packet[242])
-    }
-
-    fn bound(now: Instant) -> Client {
-        let mut client = Client { state: State::Idle, mac: [0; 6], id: 6, tries: 0, due: None };
-        assert_eq!(kind(&client.event(Event::Port(Some(MAC)), now)), Some(DISCOVER));
-        assert_eq!(kind(&client.event(Event::Packet(answer(OFFER, 7, 9, 100)), now)), Some(REQUEST));
-        let out = client.event(Event::Packet(answer(ACK, 7, 9, 100)), now);
-        assert_eq!(out.lease.unwrap().unwrap().address, Ipv4Addr::new(192, 0, 2, 9));
-        client
-    }
-
-    #[test]
-    fn a_lease_is_renewed_and_then_lost() {
-        let now = Instant::now();
-        let at = |seconds| now + Duration::from_secs(seconds);
-        let mut client = bound(now);
-        assert_eq!(client.due, Some(at(50)));
-        let out = client.time(at(50));
-        assert_eq!((kind(&out), &out.packet.unwrap()[12..16]), (Some(REQUEST), &[192, 0, 2, 9][..]));
-        client.event(Event::Packet(answer(ACK, 7, 9, 100)), at(51));
-        assert_eq!(client.due, Some(at(101)), "from the start again");
-        assert!(client.time(at(140)).lease.is_none(), "still ours");
-        let out = client.time(at(151));
-        assert_eq!((kind(&out), out.lease), (Some(DISCOVER), Some(None)));
-    }
-
-    #[test]
-    fn a_refusal_starts_over() {
-        let now = Instant::now();
-        let mut client = bound(now);
-        let out = client.event(Event::Packet(answer(NAK, 7, 9, 0)), now);
-        assert_eq!((kind(&out), out.lease), (Some(DISCOVER), Some(None)));
-    }
-
-    #[test]
-    fn a_cable_that_is_pulled_ends_the_lease() {
-        let now = Instant::now();
-        let mut client = bound(now);
-        assert_eq!(client.event(Event::Port(None), now).lease, Some(None));
-        assert_eq!(client.due, None);
-        assert_eq!(kind(&client.event(Event::Port(Some(MAC)), now)), Some(DISCOVER));
-    }
-
-    #[test]
-    fn a_server_that_is_away_is_asked_less_and_less() {
-        let mut now = Instant::now();
-        let mut client = Client { state: State::Idle, mac: [0; 6], id: 6, tries: 0, due: None };
-        client.event(Event::Port(Some(MAC)), now);
-        let waits = [0; 7].map(|_| {
-            let wait = client.due.unwrap() - now;
-            now += wait;
-            assert_eq!(kind(&client.time(now)), Some(DISCOVER));
-            wait.as_secs()
-        });
-        assert_eq!(waits, [1, 2, 4, 8, 16, 16, 16]);
-    }
-
-    #[test]
-    fn a_mac_address_is_six_bytes() {
-        assert_eq!(Mac::parse("02:d1:05:00:00:01"), Some(Mac(MAC)));
-        assert_eq!(Mac::parse("02:d1:05:00:00"), None);
-        assert_eq!(Mac::parse(""), None);
-    }
 }
 
 /// Both sides of DHCP, for `make fuzz`. The first bytes are the number and the address that the
@@ -388,7 +72,7 @@ pub fn fuzz(bytes: &[u8]) {
     let part = |from: usize, to: usize| bytes.get(from..to);
     if let (Some(id), Some(mac)) = (part(4, 8), part(28, 34)) {
         let id = u32::from_be_bytes(id.try_into().unwrap());
-        let _ = packet::read(bytes, id, mac.try_into().unwrap());
+        let _ = packet::read(bytes, id, mac.try_into().unwrap(), None);
     }
     if let Some(request) = packet::read_request(bytes) {
         assert_eq!(packet::read_request(&packet::write_request(&request)).map(|same| same.kind), Some(request.kind));

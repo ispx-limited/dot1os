@@ -1,5 +1,6 @@
-# A 32-bit ARM machine to start images in, and what a computer beside it needs: a cable
-# (socat), an ordinary DHCP client and SSH.
+# A 32-bit ARM machine to start images in, and what is beside it: a cable (socat), an ordinary
+# computer with a DHCP client and SSH, and a provider with the servers that real ones use.
 FROM debian:trixie-slim
 RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
-    qemu-system-arm openssh-client socat iproute2 busybox udhcpc >/dev/null
+    qemu-system-arm openssh-client socat iproute2 busybox udhcpc tcpdump \
+    kea-dhcp4-server kea-dhcp6-server >/dev/null

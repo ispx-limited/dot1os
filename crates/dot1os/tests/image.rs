@@ -86,7 +86,7 @@ impl Router {
         let script = |name: &str| image.join(name).to_str().unwrap().to_string();
         let name = format!("dot1os-image-{}-{ssh}", std::process::id());
         let folder = std::env::temp_dir().join(&name);
-        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir(&folder).expect("two tests have the same port");
         let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
         std::fs::write(path("dot1os.conf"), settings).unwrap();
         // Without any, it starts with those of its model.
@@ -1200,6 +1200,61 @@ fn nothing_gets_in_from_the_provider() {
     }
     let (ok, said) = provider.run(&format!("busybox ping -c 2 -W 1 {address}"));
     assert!(!ok, "a ping got in: {said}");
+}
+
+/// A server that others wrote, and set up as providers do: a mask with room for one address, so
+/// that the router is outside of it, routes beside the way out, and only for who says what it is
+/// and has the name that RFC 4361 asks for.
+const KEA: &str = r#"{"Dhcp4": {
+    "interfaces-config": {"interfaces": ["eth0"]},
+    "lease-database": {"type": "memfile", "persist": false},
+    "renew-timer": 6, "rebind-timer": 12, "valid-lifetime": 20,
+    "client-classes": [{"name": "ours", "test": "option[60].text == 'dot1os' and substring(option[61].hex, 0, 9) == 0xff0000000100030001"}],
+    "subnet4": [{"id": 1, "subnet": "198.51.100.0/24", "client-class": "ours",
+        "pools": [{"pool": "198.51.100.9 - 198.51.100.9"}],
+        "option-data": [
+            {"name": "subnet-mask", "data": "255.255.255.255"},
+            {"name": "routers", "data": "198.51.100.66"},
+            {"name": "classless-static-route", "data": "0.0.0.0/0 - 198.51.100.1, 10.9.0.0/16 - 198.51.100.1"},
+            {"name": "domain-name-servers", "data": "198.51.100.1"}
+        ]}]
+}}"#;
+
+/// RFC 2131, from the first question to a lease that ends, as the provider sees it.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_provider_with_another_server_is_understood() {
+    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E5\nDOT1OS_SSH=yes\n";
+    let rows = format!("{HOME}\nDHCPv4.Client.1.SentOption Tag=60 Value=646f74316f73");
+    let router = Router::start_from("linksys-whw03v2", settings, 22080, &cable("wan"), "quick", &[], &rows);
+    let provider = Computer::start(&router, "wan");
+    std::fs::write(router.folder.join("kea.json"), KEA).unwrap();
+    let kea = "KEA_LOCKFILE_DIR=none KEA_PIDFILE_DIR=/tmp kea-dhcp4 -c /lab/kea.json >>/tmp/kea.log 2>&1";
+    assert_eq!(provider.run("ip address add 198.51.100.1/24 dev eth0"), (true, String::new()));
+    provider.start_command("tcpdump -lntvi eth0 udp port 67 >/tmp/said 2>&1");
+    provider.start_command(kea);
+    let wait = |what: &str| {
+        let (ok, _) =
+            provider.run(&format!("for i in $(seq 100); do {{ {what}; }} && exit 0; sleep 0.4; done; exit 1"));
+        assert!(ok, "never: {what}\n{}", provider.run("cat /tmp/kea.log; tail -60 /tmp/said").1);
+    };
+    let ssh =
+        "ssh -i /lab/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR 198.51.100.9";
+    wait(&format!("{ssh} true"));
+    let routes = provider.run(&format!("{ssh} ip route")).1;
+    for route in ["default via 198.51.100.1 dev eth0", "10.9.0.0/16 via 198.51.100.1 dev eth0"] {
+        assert!(routes.contains(route), "{routes}");
+    }
+    assert!(!routes.contains("198.51.100.66"), "RFC 3442: {routes}");
+
+    // It asks its own server for more time, and with that away it asks anybody.
+    wait("grep -q '198.51.100.9.68 > 198.51.100.1.67' /tmp/said");
+    provider.run("kill $(cat /proc/[0-9]*/stat | sed -n 's/^\\([0-9]*\\) (kea-dhcp4).*/\\1/p')");
+    wait("grep -q '198.51.100.9.68 > 255.255.255.255.67' /tmp/said");
+    assert!(provider.run(&format!("{ssh} true")).0, "the address is good until the end");
+    // Then it has none, and starts over with a new question.
+    wait("grep -A20 '198.51.100.9.68 > 255.255.255.255.67' /tmp/said | grep -q '0.0.0.0.68 > 255.255.255.255.67'");
+    assert!(!provider.run("busybox ping -c 1 -W 1 198.51.100.9").0, "nobody uses an address that ended");
 }
 
 #[test]

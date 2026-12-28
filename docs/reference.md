@@ -61,13 +61,19 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Bridging.BridgeNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Client.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.DHCPv4.Client.{i}.DHCPServer` | IPv4 address | no | - |
-| `Device.DHCPv4.Client.{i}.DHCPStatus` | one of `Selecting`, `Bound` | no | - |
+| `Device.DHCPv4.Client.{i}.DHCPStatus` | one of `Init`, `Selecting`, `Requesting`, `Bound`, `Renewing`, `Rebinding` | no | - |
 | `Device.DHCPv4.Client.{i}.DNSServers` | list of 4 at most: IPv4 address | no | - |
 | `Device.DHCPv4.Client.{i}.Enable` | boolean | yes | `true` |
 | `Device.DHCPv4.Client.{i}.IPAddress` | IPv4 address | no | - |
 | `Device.DHCPv4.Client.{i}.IPRouters` | list of 4 at most: IPv4 address | no | - |
 | `Device.DHCPv4.Client.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.DHCPv4.Client.{i}.SentOption.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.DHCPv4.Client.{i}.SentOption.{i}.Enable` | boolean | yes | `true` |
+| `Device.DHCPv4.Client.{i}.SentOption.{i}.Tag` | number, 1 to 254 | yes | `60` |
+| `Device.DHCPv4.Client.{i}.SentOption.{i}.Value` | bytes in hexadecimal, up to 255 | yes | - |
+| `Device.DHCPv4.Client.{i}.SentOptionNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Client.{i}.SubnetMask` | IPv4 address | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_Routes` | list of 16 at most: text, up to 34 | no | - |
 | `Device.DHCPv4.ClientNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Server.Pool.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.Chaddr` | MAC address | no | - |
@@ -266,6 +272,7 @@ of each row.
 | `Device.Bridging.Bridge.{i}.VLAN.{i}.` | `Alias`, `VLANID` |
 | `Device.Bridging.Bridge.{i}.VLANPort.{i}.` | `Alias`, `Port`, `VLAN` |
 | `Device.DHCPv4.Client.{i}.` | `Alias`, `Interface` |
+| `Device.DHCPv4.Client.{i}.SentOption.{i}.` | `Alias`, `Tag` |
 | `Device.DHCPv4.Server.Pool.{i}.` | `Alias` |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.` | `Chaddr` |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4Address.{i}.` | `IPAddress` |
