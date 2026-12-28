@@ -112,7 +112,7 @@ that the unit tests use.
    on the bus. The WAN manager uses it. At the same time the LAN manager gives the port to the home its address,
    and the DHCP server, which has no rights either, starts to answer there.
 4. The management process for USP calls the controller, and asks for an answer.
-5. When SSH answers and the controller has too, the start is good. dot1os sets the bootloader's count of starts
+5. When the firewall is in place, SSH answers and the controller has too, the start is good. dot1os sets the bootloader's count of starts
    back to zero. If the proof takes longer than allowed, the router restarts with the count one higher.
 
 A router with two systems then looks after itself: after too many starts that were not good, its bootloader
@@ -142,6 +142,10 @@ The only way to touch the machine. It has three kinds of back end:
 | Container | Real DHCP, DNS, firewall and routing | Every change |
 | Virtual machine | Our kernel, app containers, firmware upgrade | Before a merge |
 | Router | Wi-Fi, switch chips, start time, flash | Every night |
+
+`scripts/home.py` is for long runs on a router. `use` runs on a computer in the home and does what people do: pings,
+names, pages and speed tests. `watch` reads the gateway's load, memory and counters meanwhile. `report` lays the two
+together and says, for each minute with a fault, whether it was before, in or beyond the gateway.
 
 A container shares its host's kernel. It cannot show a driver fault, so the last stage is
 not optional. ([0004](decisions/0004-the-control-plane-runs-as-an-ordinary-process.md))

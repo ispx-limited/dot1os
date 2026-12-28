@@ -55,7 +55,16 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DeviceInfo.UpTime` | unsigned number | no | - |
 | `Device.Ethernet.Interface.{i}.MACAddress` | text, up to 17 | no | - |
 | `Device.Ethernet.Interface.{i}.Name` | text, up to 16 | no | - |
+| `Device.Ethernet.Interface.{i}.Stats.BytesReceived` | large unsigned number | no | - |
+| `Device.Ethernet.Interface.{i}.Stats.BytesSent` | large unsigned number | no | - |
+| `Device.Ethernet.Interface.{i}.Stats.DiscardPacketsReceived` | large unsigned number | no | - |
+| `Device.Ethernet.Interface.{i}.Stats.DiscardPacketsSent` | large unsigned number | no | - |
+| `Device.Ethernet.Interface.{i}.Stats.ErrorsReceived` | large unsigned number | no | - |
+| `Device.Ethernet.Interface.{i}.Stats.ErrorsSent` | large unsigned number | no | - |
+| `Device.Ethernet.Interface.{i}.Stats.PacketsReceived` | large unsigned number | no | - |
+| `Device.Ethernet.Interface.{i}.Stats.PacketsSent` | large unsigned number | no | - |
 | `Device.Ethernet.Interface.{i}.Status` | text, up to 16 | no | - |
+| `Device.Firewall.Enable` | boolean | no | - |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.IPAddress` | text, up to 15 | no | - |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.SubnetMask` | text, up to 15 | no | - |
 | `Device.LocalAgent.Controller.{i}.Enable` | boolean | no | - |

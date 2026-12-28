@@ -96,7 +96,7 @@ fn core() -> io::Result<()> {
         });
         managers.push(Manager {
             name: "firewall",
-            owns: &["Device.NAT."],
+            owns: &["Device.Firewall.", "Device.NAT."],
             reads: &["Device.Ethernet.", "ssh."],
             commits: false,
             user: None,
@@ -135,7 +135,7 @@ fn core() -> io::Result<()> {
         managers.push(Manager {
             name: "proof",
             owns: &[],
-            reads: &["usp.", "ssh."],
+            reads: &["usp.", "ssh.", "Device.Firewall."],
             commits: false,
             user: None,
             environment: pass("proof"),

@@ -2,8 +2,7 @@
 //! a fixed address. The DHCP server hears of both on the bus.
 
 use dot1os_bus::{Def, Hear, Kind, Say, connection, receive, send};
-use dot1os_net::{Netlink, number, port_state};
-use std::collections::BTreeMap;
+use dot1os_net::{Netlink, Port, number};
 use std::fs;
 use std::io;
 use std::net::Ipv4Addr;
@@ -33,7 +32,7 @@ pub fn run() -> io::Result<()> {
 
     let kernel = Netlink::open()?;
     let mut ready = false;
-    let mut said = BTreeMap::new();
+    let mut state = Port::new(&name, 2);
     loop {
         // A port may take a while to appear.
         if let Ok(port) = number(&name) {
@@ -41,15 +40,15 @@ pub fn run() -> io::Result<()> {
                 keep_apart(&name)?;
                 kernel.up(port)?;
                 kernel.add_address(port, ADDRESS, PREFIX)?;
+                let path = |field| format!("Device.IP.Interface.2.IPv4Address.1.{field}");
+                let values = [("IPAddress", ADDRESS), ("SubnetMask", MASK)];
+                let values = values.map(|(field, value)| (path(field), value.to_string())).into();
+                send(&mut bus, &Say::Publish { values })?;
                 ready = true;
             }
-            let mut state = port_state(&name, 2);
-            for (field, value) in [("IPAddress", ADDRESS), ("SubnetMask", MASK)] {
-                state.insert(format!("Device.IP.Interface.2.IPv4Address.1.{field}"), value.to_string());
-            }
-            if state != said {
-                send(&mut bus, &Say::Publish { values: state.clone() })?;
-                said = state;
+            let values = state.news();
+            if !values.is_empty() {
+                send(&mut bus, &Say::Publish { values })?;
             }
         }
         match inbox.recv_timeout(LOOK_EVERY) {

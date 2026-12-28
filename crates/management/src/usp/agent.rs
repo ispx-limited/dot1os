@@ -302,6 +302,7 @@ impl Agent {
                                     Kind::DateTime => 3,
                                     Kind::Text { .. } => 8,
                                     Kind::Uint => 9,
+                                    Kind::Ulong => 10,
                                 };
                                 w.msg(6, |w| {
                                     w.str(1, name).bool(2, def.writable).uint(3, kind).uint(4, 1);

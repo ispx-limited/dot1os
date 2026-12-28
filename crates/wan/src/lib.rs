@@ -3,7 +3,7 @@
 //! nothing from the network: what it does comes from the bus.
 
 use dot1os_bus::{Hear, Say, connection, receive, send};
-use dot1os_net::{Netlink, number, port_state};
+use dot1os_net::{Netlink, Port, number};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -40,7 +40,7 @@ pub fn run() -> io::Result<()> {
     let mut lease = BTreeMap::new();
     let mut now: Option<Wanted> = None;
     let mut ready = false;
-    let mut said = BTreeMap::new();
+    let mut state = Port::new(&name, 1);
     loop {
         match inbox.recv_timeout(LOOK_EVERY) {
             Ok(Hear::Changed { values }) => lease.extend(values),
@@ -62,10 +62,9 @@ pub fn run() -> io::Result<()> {
             }
             now = next;
         }
-        let state = port_state(&name, 1);
-        if state != said {
-            send(&mut bus, &Say::Publish { values: state.clone() })?;
-            said = state;
+        let values = state.news();
+        if !values.is_empty() {
+            send(&mut bus, &Say::Publish { values })?;
         }
     }
 }
