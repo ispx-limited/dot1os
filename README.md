@@ -137,21 +137,19 @@ Manager {
 
 ## How it fits together
 
-```
-+--------------------------------------------------------+
-|        core: carries the bus, keeps the commits        |
-+--+----------+---------+--------+----------+---------+--+
-   |          |         |        |          |         |
-  usp      device      wan     dhcp     firewall     lan
-   |          |         |        |          |         |
-+--+----------+---------+--------+----------+---------+--+
-|          Linux: ports, routes, firewall, NAT           |
-+------------+----------------------------------------+--+
-             |                                        |
-  provider and controller                           home
+```mermaid
+flowchart TB
+    controller([controller]) <-->|USP| usp
+    subgraph gateway
+        core[core: the bus and the commits]
+        core <--> usp & device & wan & dhcp & firewall & lan
+        linux[Linux: ports, routes, firewall, NAT]
+        wan & firewall & lan -->|set up| linux
+    end
+    internet([internet]) <-->|traffic| linux <-->|traffic| home([home])
 ```
 
-In the middle are the managers, one process for each job. They never talk to each other. Each one tells the core what it
+Around the core are the managers, one process for each job. They never talk to each other. Each one tells the core what it
 knows and hears from the core what it needs, so they all start at once and in any order. `usp` is the one that a
 controller speaks to. The home's traffic goes through Linux alone, and none of our processes is in its way.
 [Architecture](docs/architecture.md)
