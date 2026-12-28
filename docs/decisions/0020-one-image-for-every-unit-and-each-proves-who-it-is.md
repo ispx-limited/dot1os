@@ -1,6 +1,6 @@
 # 0020: One image for every unit, and each proves who it is
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-28
 
 ## Context
