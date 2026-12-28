@@ -17,7 +17,7 @@ use discovery::Mac;
 use door::Door;
 pub use door::{DOOR, door};
 use dot1os_net::Stats;
-use dot1os_pppox::{DISCOVERY, Wire, carry};
+use dot1os_pppox::{DISCOVERY, SESSION, Wire, carry};
 use dot1os_sdk::common::Network;
 use dot1os_sdk::{
     Bus, Def, Link, List, Next, Number, Object, Picture, Secret, Text, Values, choice, object, random, tables,
@@ -124,6 +124,8 @@ struct Heard {
 #[derive(PartialEq)]
 enum From {
     Port(Vec<u8>),
+    /// A packet of a session that the kernel does not know.
+    Before(Vec<u8>),
     /// About a link or a network on it. Each session has a number, because the last words of an
     /// old one may come when there is a new one. Nothing is that the kernel ended it.
     Session(u32, Vec<u8>),
@@ -152,6 +154,9 @@ struct Line {
     sessions: u32,
     /// The port for the traffic. It stays from one session to the next.
     traffic: Option<File>,
+    /// While there is no session, there may be one from before. Then each of its packets is seen
+    /// here, which would cost far too much with traffic on it.
+    before: Option<Arc<()>>,
     since: Instant,
     stats: Stats,
     alive: Arc<()>,
@@ -269,21 +274,34 @@ impl Line {
             held: None,
             sessions: 0,
             traffic: None,
+            before: None,
             since: Instant::now(),
             stats: Stats::default(),
             alive: Arc::new(()),
             wire,
         };
-        let (reader, of, tell) = (line.wire.try_clone()?, row.to_string(), tell.clone());
-        listen(line.wire.try_clone()?, Arc::downgrade(&line.alive), move |buffer| match reader.next(buffer) {
-            Ok(length) => tell(Heard { row: of.clone(), from: From::Port(buffer[..length].to_vec()) }),
+        line.watch(line.wire.try_clone()?, &line.alive, tell, From::Port)?;
+        Ok(line)
+    }
+
+    /// Listens to the frames on the port, for as long as this is alive.
+    fn watch(
+        &self,
+        wire: Wire,
+        alive: &Arc<()>,
+        tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static),
+        what: fn(Vec<u8>) -> From,
+    ) -> io::Result<()> {
+        let (reader, of, tell) = (wire.try_clone()?, self.row.clone(), tell.clone());
+        listen(wire, Arc::downgrade(alive), move |buffer| match reader.next(buffer) {
+            Ok(length) => tell(Heard { row: of.clone(), from: what(buffer[..length].to_vec()) }),
             // A port that is off for a moment says so once.
             Err(_) => {
                 thread::sleep(Duration::from_millis(50));
                 true
             }
         });
-        Ok(line)
+        Ok(())
     }
 
     fn hears(
@@ -295,6 +313,7 @@ impl Line {
         let now = Instant::now();
         let acts = match from {
             From::Port(bytes) => self.session.found(&bytes, now),
+            From::Before(bytes) => self.session.left_over(&bytes),
             From::Session(number, _) if self.held.as_ref().is_none_or(|held| held.number != number) => return Ok(()),
             From::Session(_, bytes) if bytes.is_empty() => self.session.lost(now),
             From::Session(_, bytes) => self.session.heard(&bytes, now),
@@ -321,6 +340,13 @@ impl Line {
                 Err(_) => {}
             }
             return Ok(());
+        }
+        if self.session.agreed().is_some() {
+            self.before = None;
+        } else if self.before.is_none() {
+            let alive = Arc::new(());
+            self.watch(Wire::open(dot1os_net::number(&self.port)?, SESSION)?, &alive, tell, From::Before)?;
+            self.before = Some(alive);
         }
         let now = Instant::now();
         let room = dot1os_net::read(&self.port, "mtu").parse::<u32>().unwrap_or(0).saturating_sub(HEAD);

@@ -1270,7 +1270,8 @@ fn a_provider_with_another_server_is_understood() {
 
 /// A provider with PPPoE. It wants CHAP, and a full packet of 1500 bytes is fine with it.
 const PPPOE: &str = "
-    PPP.Interface LowerLayers=@eth0 Username=me@isp Password=secret LCPEcho=2 LCPEchoRetry=2
+    Ethernet.VLANTermination LowerLayers=@eth0 VLANID=101
+    PPP.Interface LowerLayers=Ethernet.VLANTermination.1 Username=me@isp Password=secret LCPEcho=2 LCPEchoRetry=2
     IP.Interface LowerLayers=PPP.Interface.1
     Bridging.Bridge
     Bridging.Bridge.1.Port ManagementPort=true
@@ -1293,8 +1294,8 @@ fn a_home_is_online_over_pppoe() {
     let home = Computer::start(&router, "lan");
     let options = "auth\nrequire-chap\nlcp-echo-interval 5\nlcp-echo-failure 3\nms-dns 198.51.100.1\ndebug\nlogfile /tmp/pppd.log\n";
     std::fs::write(router.folder.join("options"), options).unwrap();
-    let start = "ip link set eth0 mtu 1508; echo '* * secret *' >/etc/ppp/chap-secrets; mkdir -p /var/run/pppd/lock;
-                 pppoe-server -k -g /usr/lib/pppd/2.5.2/rp-pppoe.so -I eth0 -C bng -L 198.51.100.1 -R 198.51.100.9 -N 5 -O /lab/options 2>&1";
+    let start = "ip link set eth0 mtu 1508; ip link add link eth0 name line type vlan id 101 2>/dev/null; ip link set line mtu 1508 up; echo '* * secret *' >/etc/ppp/chap-secrets; mkdir -p /var/run/pppd/lock;
+                 pppoe-server -k -g /usr/lib/pppd/2.5.2/rp-pppoe.so -I line -C bng -L 198.51.100.1 -R 198.51.100.9 -N 5 -x 1 -O /lab/options 2>&1";
     assert_eq!(provider.run(start), (true, String::new()));
     let wait = |computer: &Computer, what: &str| {
         let (ok, _) =
@@ -1314,6 +1315,13 @@ fn a_home_is_online_over_pppoe() {
     assert!(ok && said.contains("lease time 3600"), "{said}");
     assert!(home.run("busybox ping -c 2 -W 2 198.51.100.1").0);
 
+    // The power is cut, in a way: the gateway forgets the session. The provider does not, and lets nobody
+    // in twice, so the old one has to end first. Nobody waits for this, because it cuts its own line.
+    let kill = "kill -9 \\$(ps w | grep '[/]init ppp' | sed 's/^ *//; s/ .*//')";
+    provider.start_command(&format!("{ssh} \"{kill}\""));
+    router.wait_for("a session from before is still there, and is ended", 20);
+    wait(&provider, "busybox ping -c 1 -W 1 198.51.100.10");
+
     // It dies without a word. The gateway notices, and asks until somebody is there. This one does
     // not like the password at first, and then has a port of the usual size, as most have.
     let gone = "busybox killall -9 pppoe-server pppd";
@@ -1322,13 +1330,15 @@ fn a_home_is_online_over_pppoe() {
         assert_eq!(provider.run(&start), (true, String::new()));
     };
     provider.run(gone);
-    router.wait_for("ppp: eth0: the provider is no longer there", 20);
+    router.wait_for("ppp: eth0.101: the provider is no longer there", 20);
     come("other", 1508);
-    router.wait_for("ppp: eth0: the provider refused the login: Access denied", 30);
+    router.wait_for("ppp: eth0.101: the provider refused the login: Access denied", 30);
     provider.run(gone);
     come("secret", 1500);
     wait(&provider, "busybox ping -c 1 -W 1 198.51.100.9");
-    provider.start_command("tcpdump -lnvi $(ip -o route get 198.51.100.9 | grep -o 'ppp[0-9]*') tcp >/tmp/tcp 2>&1");
+    provider.start_command(
+        "tcpdump --immediate-mode -lnvi $(ip -o route get 198.51.100.9 | grep -o 'ppp[0-9]*') tcp >/tmp/tcp 2>&1",
+    );
     provider.start_command("busybox nc -l -p 80 </dev/null");
     let tried = home.run("sleep 1; busybox nc -w 3 198.51.100.1 80 </dev/null; ip route");
     let seen = provider.run("cat /tmp/tcp; ip address").1 + &tried.1;

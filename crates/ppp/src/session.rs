@@ -333,6 +333,22 @@ impl Session {
         acts
     }
 
+    /// A packet of a session came while there is none. It is from before the power was cut, and
+    /// some providers let nobody in again until it ended.
+    pub fn left_over(&mut self, bytes: &[u8]) -> Vec<Act> {
+        let Some(head) = bytes.get(..18) else { return Vec::new() };
+        let ours = head[..6] == self.wish.from && head[12..16] == [0x88, 0x64, 0x11, 0];
+        let number = u16::from_be_bytes([head[16], head[17]]);
+        if !ours || number == 0 || head[6] & 1 != 0 || self.agreed().is_some() {
+            return Vec::new();
+        }
+        let from = [head[6], head[7], head[8], head[9], head[10], head[11]];
+        vec![
+            Act::Tell("a session from before is still there, and is ended".into()),
+            Act::Discover(Frame::end(self.wish.from, from, number).write()),
+        ]
+    }
+
     /// The kernel no longer has the session.
     pub fn lost(&mut self, now: Instant) -> Vec<Act> {
         let mut acts = Vec::new();
@@ -905,6 +921,17 @@ mod tests {
         assert_eq!(line.waits(), Duration::from_secs(3));
         line.is_told("ended the connection");
         assert!(line.waits() < Duration::from_secs(2), "one that held is soon tried again");
+    }
+
+    /// The power was cut, and the provider goes on as if nothing had been.
+    #[test]
+    fn a_session_from_before_is_ended() {
+        let packet = |to: Mac| [&to[..], &THEM, &[0x88, 0x64, 0x11, 0, 0, 44, 0, 6, 0xc0, 0x21, 9, 1, 0, 4]].concat();
+        let mut line = Line::new(settings());
+        line.said = line.session.left_over(&packet(US));
+        assert_eq!(line.frame(), Frame::end(US, THEM, 44).write());
+        assert_eq!(line.session.left_over(&packet(THEM)), [], "of somebody else");
+        assert_eq!(Line::connected().session.left_over(&packet(US)), [], "the kernel has ours");
     }
 
     /// They begin again without ending it, as some do when a user moves to another machine.

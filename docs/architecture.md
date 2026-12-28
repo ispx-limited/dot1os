@@ -195,7 +195,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `dhcp` | The DHCP manager: clients towards the providers and servers for the networks at home. They read the network, so they have no rights |
 | `dot1os` | The executable, its settings, and the tests of the whole |
 | `firewall` | The firewall manager: what may pass, NAT, and forwarding, which it turns on last |
-| `flash` | Reads, writes and erases raw flash. The one crate with unsafe code, for the call that erases |
+| `flash` | Reads, writes and erases raw flash. It has unsafe code, for the call that erases |
 | `init` | The first program: mounts, the watchdog, and the proof of a good start |
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
 | `net` | How to talk to the kernel, the calls that change ports, bridges, VLANs, addresses and routes, and the state of a port |
