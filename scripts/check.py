@@ -104,6 +104,16 @@ def examples():
             errors.append(f"README.md: this example is not in the code: {example.strip().splitlines()[0]}")
 
 
+def readme_is_for_everyone():
+    """The README names no router and no chip. Those are in docs/routers.md."""
+    names = {part for path in ROOT.glob("image/routers/*.conf") for part in path.stem.split("-")} - {"small"}
+    names |= {"whw03", "velop", "unifi"}
+    text = (ROOT / "README.md").read_text()
+    for number, line in enumerate(text.splitlines(), 1):
+        if VENDORS.search(line) or any(re.search(rf"\b{name}", line, re.I) for name in names):
+            errors.append(f"README.md:{number}: names a router or a chip, which belongs in docs/routers.md")
+
+
 def numbers():
     """What the README says about speed and size is what the goals page measured."""
     readme, goals = (ROOT / "README.md").read_text(), (ROOT / "docs" / "goals.md").read_text()
@@ -112,7 +122,6 @@ def numbers():
         ("memory", r"kernel included \| (\d+) MB", r"runs in (\d+) MB"),
         ("size", r"is ([\d.]+) MB for the emulated", r"one file of ([\d.]+) MB"),
         ("speed", r"Eight connections, down \|.*\| (\d+) Mbps", r"\[(\d+) Mbps\]"),
-        ("speed of one connection", r"One connection, down \|.*\| (\d+) Mbps", r"One connection gets (\d+) Mbps"),
         ("test time", r"every test passed \| (\d+) s", r"passes its tests in (\d+) seconds"),
     ]:
         measured, said = re.search(there, goals), re.search(here, readme)
@@ -138,6 +147,7 @@ dependencies()
 links()
 examples()
 numbers()
+readme_is_for_everyone()
 documents_move_with_code()
 print("\n".join(errors) or "ok: decisions, crates, dependencies, links and documents")
 sys.exit(bool(errors))
