@@ -136,6 +136,8 @@ struct Move {
     started: Instant,
     signal: i32,
     could_not_join: bool,
+    /// Whether it is made to go if it does not follow.
+    force: bool,
     until: Instant,
     kept_off: bool,
 }
@@ -279,9 +281,13 @@ impl Steering {
                 device.can = Some((port.clone(), about.can(port, *who)));
             }
             let can = device.can.as_ref().map(|(_, can)| can.clone()).unwrap_or_default();
+            // Many phones do not say which bands they have. What has a higher one has the lower ones
+            // too. The other way round nobody knows, so such a device is asked, and not made to go.
+            let known = |to: &Place| can.bands.contains(&to.band) || device.seen.contains(&to.band);
+            let silent = can.bands.is_empty();
             let usable = |to: &Place| {
-                let band = can.bands.contains(&to.band) || device.seen.contains(&to.band);
-                band && (can.wpa3 || !to.only_wpa3)
+                let may = known(to) || silent && (to.frequency < place.frequency || can.be_asked);
+                may && (can.wpa3 || !to.only_wpa3)
             };
             let Some(to) = better(place, *signal, places, usable) else {
                 device.should = None;
@@ -303,7 +309,7 @@ impl Steering {
                 continue;
             }
             device.should = None;
-            let force = place.policy == Policy::Force;
+            let force = place.policy == Policy::Force && (known(to) || to.frequency < place.frequency);
             let (from, port, who) = (place.clone(), port.clone(), *who);
             let kept_off = !can.be_asked;
             if can.be_asked {
@@ -317,7 +323,8 @@ impl Steering {
             }
             let until = now + if kept_off { KEPT_OFF } else { ASKED };
             let (started, signal, could_not_join) = (now, *signal, false);
-            device.moving = Some(Move { from, to: to.clone(), started, signal, could_not_join, until, kept_off });
+            device.moving =
+                Some(Move { from, to: to.clone(), started, signal, could_not_join, until, kept_off, force });
         }
         let known = |device: &Device| {
             let here = found.iter().any(|(_, who, _)| *who == device.who);
@@ -384,7 +391,7 @@ fn go_on(
         end(&moving, outcome);
     } else {
         counts.stayed += 1;
-        if moving.from.policy == Policy::Force {
+        if moving.force {
             counts.forced += 1;
             acts.push(Act::KeepOff { port: from, who });
             (moving.kept_off, moving.until) = (true, now + KEPT_OFF);
@@ -590,7 +597,20 @@ mod tests {
     fn only_a_device_that_can_is_moved() {
         let mut home = Home::new(Policy::Force, can(&["2GHz"], true));
         assert_eq!((home.at(0, &[("two", -40)]), home.at(5, &[("two", -40)])), (vec![], vec![]));
-        // It does not say so, and was seen there before.
+        // It says nothing. Up it is asked, and may not have that band. Down it is made to go.
+        for (from, signal, force) in [("two", -40, false), ("five", -80, true)] {
+            let mut home = Home::new(Policy::Force, can(&[], true));
+            home.at(0, &[(from, signal)]);
+            let asked = home.at(5, &[(from, signal)]);
+            assert!(matches!(asked[..], [Act::Ask { force: is, .. }] if is == force), "{asked:?}");
+            let then = if force { vec![keep_off(from)] } else { vec![] };
+            assert_eq!(home.at(10, &[(from, signal)]), then);
+        }
+        // Nor can it be asked. Up it is left alone.
+        let mut home = Home::new(Policy::Force, can(&[], false));
+        assert_eq!((home.at(0, &[("two", -40)]), home.at(5, &[("two", -40)])), (vec![], vec![]));
+        assert_eq!((home.at(10, &[("five", -80)]), home.at(15, &[("five", -80)])), (vec![], vec![keep_off("five")]));
+        // It was seen there before.
         let mut home = Home::new(Policy::Force, can(&[], true));
         home.at(0, &[("five", -60)]);
         home.at(5, &[("two", -40)]);

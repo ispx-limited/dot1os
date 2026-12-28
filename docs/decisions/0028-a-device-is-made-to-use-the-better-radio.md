@@ -22,7 +22,8 @@ TR-181 has both, in the tables for networks of several gateways, with a setting 
 - **A provider can soften that** for each radio, with `SteeringPolicy` of TR-181: 1 is as above and is what a new gateway does, 2 only
   asks, and 0 leaves everybody where they are.
 - **Only between radios with the same network**, by name and password.
-- **Only to where the device can go.** It says which bands it has when it joins, or it was seen there before.
+- **Only to where the device can go.** It says which bands it has when it joins, or it was seen there before. Many phones say nothing. Such a
+  one is taken to have every band below the one it is on. To one above it is asked, and not made to go.
 - **Towards the faster radio** when it would still be heard well there: 8 dB better than weak. **Towards the one that reaches farther** when it
   is weaker than `RCPISteeringThreshold`, -75 dBm at first.
 - **Not in the middle of something.** One that carries more than 6 Mbps is left until it is done, unless it is weak where it is.
@@ -42,7 +43,6 @@ TR-181 has both, in the tables for networks of several gateways, with a setting 
 - A call can break off when a device is moved that does not follow by itself, because it carries far less than 6 Mbps. It is the price
   of moving those too.
 - The same tables serve mesh, when it comes: another gateway is one more row.
-- A device that says nothing about its bands is moved only to one where it was seen since the gateway started.
 - How busy a radio is plays no part yet.
 - The numbers here are a first choice. They have to prove themselves in homes. One already does not hold everywhere: a lower band should be
   heard better, and beside a WHW03 V2 one computer was heard 8 dB worse on 2.4 GHz than on 5 GHz.
