@@ -1,8 +1,10 @@
 //! Asks the kernel what each radio can do (nl80211). What it says is all that is known
 //! about bands, channels and widths (decision 0021).
 
-use crate::hardware::{Band, Channel, Radio, Station};
+use crate::hardware::{Band, Channel, Radio};
+use crate::objects::Device;
 use dot1os_net::{Generic, attribute, attributes};
+use dot1os_sdk::{Mac, Number};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -178,7 +180,8 @@ impl Kernel {
             let Some(folder) = folder else { return false };
             let Some(place) = place(&folder) else { return false };
             radio.name = folder.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            radio.mac = mac(&fs::read_to_string(folder.join("macaddress")).unwrap_or_default()).unwrap_or_default();
+            let mac = fs::read_to_string(folder.join("macaddress")).unwrap_or_default();
+            radio.mac = Mac::parse(&mac).unwrap_or_default().0;
             // Some chips are two devices in one place.
             let devices = seen.entry(place.clone()).or_default();
             if !devices.contains(&radio.device) {
@@ -251,10 +254,18 @@ impl Kernel {
         self.radios.ask(DELETE_INTERFACE, &asked).map(|_| ())
     }
 
-    pub fn stations(&self, port: u32) -> io::Result<Vec<Station>> {
+    /// Everybody who is connected to a port, or one of them.
+    pub fn devices(&self, port: u32, who: Option<Mac>) -> io::Result<Vec<Device>> {
         let mut asked = Vec::new();
         attribute(&mut asked, PORT, &port.to_ne_bytes());
-        Ok(self.radios.list(GET_STATION, &asked)?.iter().filter_map(|answer| station(answer)).collect())
+        let answers = match who {
+            Some(who) => {
+                attribute(&mut asked, MAC, &who.0);
+                self.radios.ask(GET_STATION, &asked)?
+            }
+            None => self.radios.list(GET_STATION, &asked)?,
+        };
+        Ok(answers.iter().filter_map(|answer| device(answer)).collect())
     }
 }
 
@@ -278,11 +289,6 @@ fn number(value: &[u8]) -> u32 {
 
 fn text(value: &[u8]) -> String {
     String::from_utf8_lossy(value).trim_end_matches('\0').to_string()
-}
-
-pub fn mac(text: &str) -> Option<[u8; 6]> {
-    let bytes = text.trim().split(':').map(|part| u8::from_str_radix(part, 16)).collect::<Result<Vec<_>, _>>().ok()?;
-    bytes.try_into().ok()
 }
 
 /// The channel that a frequency in MHz is called by. The same number is in several bands,
@@ -422,10 +428,9 @@ fn most_of(combination: &[u8]) -> usize {
     points.map(|(_, value)| number(value)).max().unwrap_or(0).min(all) as usize
 }
 
-fn station(answer: &[u8]) -> Option<Station> {
+fn device(answer: &[u8]) -> Option<Device> {
     let (_, address) = attributes(answer).find(|(kind, _)| *kind == MAC)?;
-    let mac = address.iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(":");
-    let mut station = Station { mac, ..Station::default() };
+    let mut device = Device { MACAddress: Mac(address.try_into().ok()?), Active: true, ..Device::default() };
     // In steps of 100 kbps.
     let rate = |value: &[u8]| attributes(value).find(|(kind, _)| *kind == 5).map(|(_, rate)| number(rate) * 100);
     let mut let_in = false;
@@ -433,15 +438,15 @@ fn station(answer: &[u8]) -> Option<Station> {
         attributes(answer).filter(|(kind, _)| *kind == STATION).flat_map(|(_, about)| attributes(about))
     {
         match kind {
-            7 => station.signal = value.first().map(|signal| *signal as i8),
-            8 => station.down = rate(value),
-            14 => station.up = rate(value),
+            7 => device.SignalStrength = value.first().map(|signal| Number(i64::from(*signal as i8))),
+            8 => device.LastDataDownlinkRate = rate(value),
+            14 => device.LastDataUplinkRate = rate(value),
             // Which flags are known, and which of them are set. The first says that it had the password.
             17 => let_in = value.get(4..8).is_some_and(|set| number(set) & 2 != 0),
             _ => {}
         }
     }
-    let_in.then_some(station)
+    let_in.then_some(device)
 }
 
 #[cfg(test)]
@@ -502,17 +507,15 @@ mod tests {
 
     #[test]
     fn only_who_had_the_password_is_connected() {
-        let station_with = |flags: u32| {
+        let device_with = |flags: u32| {
             let flags = wrap(17, &[[2u32.to_ne_bytes(), flags.to_ne_bytes()].concat()]);
             let rate = wrap(8, &[wrap(5, &[8667u32.to_ne_bytes().to_vec()])]);
             let about = wrap(STATION, &[wrap(7, &[vec![-51i8 as u8]]), rate, flags]);
-            station(&[wrap(MAC, &[vec![2, 0, 0, 0, 1, 0xab]]), about].concat())
+            device(&[wrap(MAC, &[vec![2, 0, 0, 0, 1, 0xab]]), about].concat())
         };
-        assert_eq!(station_with(0), None);
-        let connected = station_with(2).unwrap();
-        assert_eq!(
-            (connected.mac.as_str(), connected.signal, connected.down),
-            ("02:00:00:00:01:ab", Some(-51), Some(866_700))
-        );
+        assert_eq!(device_with(0), None);
+        let connected = device_with(2).unwrap();
+        assert_eq!(connected.MACAddress, Mac([2, 0, 0, 0, 1, 0xab]));
+        assert_eq!((connected.SignalStrength, connected.LastDataDownlinkRate), (Some(Number(-51)), Some(866_700)));
     }
 }

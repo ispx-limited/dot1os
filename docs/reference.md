@@ -41,29 +41,36 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Bridging.Bridge.{i}.Port.{i}.ManagementPort` | boolean | yes | `false` |
 | `Device.Bridging.Bridge.{i}.Port.{i}.Name` | text, up to 16 | no | - |
 | `Device.Bridging.Bridge.{i}.Port.{i}.PVID` | number, 1 to 4094 | yes | `1` |
-| `Device.Bridging.Bridge.{i}.Port.{i}.Status` | one of `Up`, `Down`, `Error`, `Disabled` | no | - |
-| `Device.Bridging.Bridge.{i}.Status` | one of `Up`, `Down`, `Error`, `Disabled` | no | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
+| `Device.Bridging.Bridge.{i}.PortNumberOfEntries` | unsigned number | no | - |
+| `Device.Bridging.Bridge.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
 | `Device.Bridging.Bridge.{i}.VLAN.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Bridging.Bridge.{i}.VLAN.{i}.Enable` | boolean | yes | `true` |
 | `Device.Bridging.Bridge.{i}.VLAN.{i}.Name` | text, up to 64 | yes | - |
 | `Device.Bridging.Bridge.{i}.VLAN.{i}.VLANID` | number, 1 to 4094 | yes | `1` |
+| `Device.Bridging.Bridge.{i}.VLANNumberOfEntries` | unsigned number | no | - |
 | `Device.Bridging.Bridge.{i}.VLANPort.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Bridging.Bridge.{i}.VLANPort.{i}.Enable` | boolean | yes | `true` |
 | `Device.Bridging.Bridge.{i}.VLANPort.{i}.Port` | row of `Device.Bridging.Bridge.{i}.Port.` | yes | - |
 | `Device.Bridging.Bridge.{i}.VLANPort.{i}.Untagged` | boolean | yes | `false` |
 | `Device.Bridging.Bridge.{i}.VLANPort.{i}.VLAN` | row of `Device.Bridging.Bridge.{i}.VLAN.` | yes | - |
+| `Device.Bridging.Bridge.{i}.VLANPortNumberOfEntries` | unsigned number | no | - |
+| `Device.Bridging.BridgeNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Client.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.DHCPv4.Client.{i}.DHCPServer` | IPv4 address | no | - |
-| `Device.DHCPv4.Client.{i}.DHCPStatus` | one of `Init`, `Selecting`, `Bound` | no | - |
+| `Device.DHCPv4.Client.{i}.DHCPStatus` | one of `Selecting`, `Bound` | no | - |
 | `Device.DHCPv4.Client.{i}.DNSServers` | list of 4 at most: IPv4 address | no | - |
 | `Device.DHCPv4.Client.{i}.Enable` | boolean | yes | `true` |
 | `Device.DHCPv4.Client.{i}.IPAddress` | IPv4 address | no | - |
 | `Device.DHCPv4.Client.{i}.IPRouters` | list of 4 at most: IPv4 address | no | - |
 | `Device.DHCPv4.Client.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
 | `Device.DHCPv4.Client.{i}.SubnetMask` | IPv4 address | no | - |
+| `Device.DHCPv4.ClientNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Server.Pool.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.Chaddr` | MAC address | no | - |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4Address.{i}.IPAddress` | IPv4 address | no | - |
+| `Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4AddressNumberOfEntries` | unsigned number | no | - |
+| `Device.DHCPv4.Server.Pool.{i}.ClientNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Server.Pool.{i}.DNSServers` | list of 4 at most: IPv4 address | yes | - |
 | `Device.DHCPv4.Server.Pool.{i}.Enable` | boolean | yes | `true` |
 | `Device.DHCPv4.Server.Pool.{i}.IPRouters` | list of 4 at most: IPv4 address | yes | - |
@@ -71,7 +78,8 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DHCPv4.Server.Pool.{i}.LeaseTime` | number, 60 to 31536000 | yes | `86400` |
 | `Device.DHCPv4.Server.Pool.{i}.MaxAddress` | IPv4 address | yes | - |
 | `Device.DHCPv4.Server.Pool.{i}.MinAddress` | IPv4 address | yes | - |
-| `Device.DHCPv4.Server.Pool.{i}.Status` | one of `Enabled`, `Disabled`, `Error` | no | - |
+| `Device.DHCPv4.Server.Pool.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.DHCPv4.Server.PoolNumberOfEntries` | unsigned number | no | - |
 | `Device.DeviceInfo.FriendlyName` | text, up to 32 | yes | - |
 | `Device.DeviceInfo.HardwareVersion` | text, up to 64 | no | - |
 | `Device.DeviceInfo.Manufacturer` | text, up to 64 | no | - |
@@ -95,32 +103,38 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Ethernet.Interface.{i}.Stats.ErrorsSent` | large unsigned number | no | - |
 | `Device.Ethernet.Interface.{i}.Stats.PacketsReceived` | large unsigned number | no | - |
 | `Device.Ethernet.Interface.{i}.Stats.PacketsSent` | large unsigned number | no | - |
-| `Device.Ethernet.Interface.{i}.Status` | text, up to 16 | no | - |
+| `Device.Ethernet.Interface.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
+| `Device.Ethernet.InterfaceNumberOfEntries` | unsigned number | no | - |
 | `Device.Ethernet.VLANTermination.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Ethernet.VLANTermination.{i}.Enable` | boolean | yes | `true` |
 | `Device.Ethernet.VLANTermination.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Bridging.Bridge.{i}.Port.` | yes | - |
 | `Device.Ethernet.VLANTermination.{i}.Name` | text, up to 16 | no | - |
-| `Device.Ethernet.VLANTermination.{i}.Status` | one of `Up`, `Down`, `Error`, `Disabled` | no | - |
+| `Device.Ethernet.VLANTermination.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
 | `Device.Ethernet.VLANTermination.{i}.VLANID` | number, 1 to 4094 | yes | `1` |
+| `Device.Ethernet.VLANTerminationNumberOfEntries` | unsigned number | no | - |
 | `Device.Firewall.Enable` | boolean | no | - |
 | `Device.Firewall.Policy.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Firewall.Policy.{i}.DestinationInterface` | row of `Device.IP.Interface.` | yes | - |
 | `Device.Firewall.Policy.{i}.Enable` | boolean | yes | `true` |
 | `Device.Firewall.Policy.{i}.SourceInterface` | row of `Device.IP.Interface.` | yes | - |
-| `Device.Firewall.Policy.{i}.Status` | one of `Enabled`, `Disabled`, `Error` | no | - |
-| `Device.Firewall.Policy.{i}.TargetChain` | one of `Accept`, `Drop` | yes | `Drop` |
+| `Device.Firewall.Policy.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.Firewall.Policy.{i}.TargetChain` | one of `Drop`, `Accept` | yes | `Drop` |
+| `Device.Firewall.PolicyNumberOfEntries` | unsigned number | no | - |
 | `Device.IP.Interface.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.IP.Interface.{i}.Enable` | boolean | yes | `true` |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.Enable` | boolean | yes | `true` |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.IPAddress` | IPv4 address | yes | - |
-| `Device.IP.Interface.{i}.IPv4Address.{i}.Status` | one of `Up`, `Down`, `Error`, `Disabled` | no | - |
+| `Device.IP.Interface.{i}.IPv4Address.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.SubnetMask` | IPv4 address | yes | - |
+| `Device.IP.Interface.{i}.IPv4AddressNumberOfEntries` | unsigned number | no | - |
 | `Device.IP.Interface.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Ethernet.VLANTermination.` or `Device.Bridging.Bridge.{i}.Port.` | yes | - |
 | `Device.IP.Interface.{i}.Name` | text, up to 16 | no | - |
-| `Device.IP.Interface.{i}.Status` | one of `Up`, `Down`, `Error`, `Disabled` | no | - |
+| `Device.IP.Interface.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
+| `Device.IP.InterfaceNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.Controller.{i}.Enable` | boolean | no | - |
 | `Device.LocalAgent.Controller.{i}.EndpointID` | text, up to 64 | no | - |
+| `Device.LocalAgent.ControllerNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.EndpointID` | text, up to 64 | no | - |
 | `Device.LocalAgent.Subscription.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.LocalAgent.Subscription.{i}.Enable` | boolean | yes | `false` |
@@ -131,10 +145,12 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.Subscription.{i}.Recipient` | text, up to 256 | yes | `Device.LocalAgent.Controller.1` |
 | `Device.LocalAgent.Subscription.{i}.ReferenceList` | text, up to 16384 | yes | - |
 | `Device.LocalAgent.Subscription.{i}.TimeToLive` | unsigned number | yes | `0` |
+| `Device.LocalAgent.SubscriptionNumberOfEntries` | unsigned number | no | - |
 | `Device.NAT.InterfaceSetting.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.NAT.InterfaceSetting.{i}.Enable` | boolean | yes | `true` |
 | `Device.NAT.InterfaceSetting.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
-| `Device.NAT.InterfaceSetting.{i}.Status` | one of `Enabled`, `Disabled`, `Error` | no | - |
+| `Device.NAT.InterfaceSetting.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.NAT.InterfaceSettingNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.AccessPoint.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.Active` | boolean | no | - |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.LastDataDownlinkRate` | unsigned number | no | - |
@@ -149,10 +165,11 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.AccessPoint.{i}.SSIDReference` | row of `Device.WiFi.SSID.` | yes | - |
 | `Device.WiFi.AccessPoint.{i}.Security.KeyPassphrase` | secret text, up to 63, reads as nothing | yes | - |
 | `Device.WiFi.AccessPoint.{i}.Security.ModeEnabled` | one of `WPA2-Personal`, `WPA3-Personal`, `WPA3-Personal-Transition` | yes | `WPA3-Personal-Transition` |
-| `Device.WiFi.AccessPoint.{i}.Security.ModesSupported` | list of 8 at most: text, up to 32 | no | - |
+| `Device.WiFi.AccessPoint.{i}.Security.ModesSupported` | list of 8 at most: one of `WPA2-Personal`, `WPA3-Personal`, `WPA3-Personal-Transition` | no | - |
 | `Device.WiFi.AccessPoint.{i}.Security.SAEPassphrase` | secret text, up to 63, reads as nothing | yes | - |
 | `Device.WiFi.AccessPoint.{i}.Status` | one of `Disabled`, `Enabled`, `Error_Misconfigured`, `Error` | no | - |
-| `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnection!` | event with `BSSID`, `MACAddress`, `ReasonCode`, `StatusCode`, `TimeStamp` | no | - |
+| `Device.WiFi.AccessPointNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnection!` | event with `BSSID`, `MACAddress`, `StatusCode`, `ReasonCode`, `TimeStamp` | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.BSSID` | MAC address | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.MACAddress` | MAC address | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.ReasonCode` | unsigned number | no | - |
@@ -174,10 +191,11 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.Radio.{i}.OperatingStandards` | list of 8 at most: text, up to 4 | yes | - |
 | `Device.WiFi.Radio.{i}.PossibleChannels` | list of 128 at most: text, up to 8 | no | - |
 | `Device.WiFi.Radio.{i}.RegulatoryDomain` | text, up to 3 | yes | - |
-| `Device.WiFi.Radio.{i}.Status` | one of `Up`, `Down`, `Dormant`, `NotPresent`, `LowerLayerDown`, `Error` | no | - |
+| `Device.WiFi.Radio.{i}.Status` | one of `Down`, `Up`, `Dormant`, `NotPresent`, `LowerLayerDown`, `Error` | no | - |
 | `Device.WiFi.Radio.{i}.SupportedFrequencyBands` | list of 8 at most: text, up to 8 | no | - |
 | `Device.WiFi.Radio.{i}.SupportedOperatingChannelBandwidths` | list of 8 at most: text, up to 16 | no | - |
 | `Device.WiFi.Radio.{i}.SupportedStandards` | list of 8 at most: text, up to 4 | no | - |
+| `Device.WiFi.RadioNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.SSID.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.WiFi.SSID.{i}.BSSID` | MAC address | no | - |
 | `Device.WiFi.SSID.{i}.Enable` | boolean | yes | `true` |
@@ -193,4 +211,5 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.SSID.{i}.Stats.ErrorsSent` | large unsigned number | no | - |
 | `Device.WiFi.SSID.{i}.Stats.PacketsReceived` | large unsigned number | no | - |
 | `Device.WiFi.SSID.{i}.Stats.PacketsSent` | large unsigned number | no | - |
-| `Device.WiFi.SSID.{i}.Status` | one of `Up`, `Down`, `Dormant`, `NotPresent`, `LowerLayerDown`, `Error` | no | - |
+| `Device.WiFi.SSID.{i}.Status` | one of `Down`, `Up`, `Dormant`, `NotPresent`, `LowerLayerDown`, `Error` | no | - |
+| `Device.WiFi.SSIDNumberOfEntries` | unsigned number | no | - |

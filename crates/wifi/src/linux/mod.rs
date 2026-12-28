@@ -6,8 +6,10 @@ mod joins;
 mod kernel;
 mod server;
 
-use crate::hardware::{Hardware, Radio, Refused, State, Station};
+use crate::hardware::{Hardware, News, Radio, State};
+use crate::objects::Device;
 use crate::plan::OnAir;
+use dot1os_sdk::{Gather, Mac};
 use joins::Joins;
 use kernel::{Found, Kernel};
 use server::Server;
@@ -35,6 +37,8 @@ pub struct Linux {
     found: Vec<Found>,
     servers: BTreeMap<String, Server>,
     joins: Joins,
+    /// Whether a radio is in another state than when somebody last asked for news.
+    radios_changed: bool,
     lives: u64,
     /// Why a radio could not be started.
     broken: BTreeMap<String, String>,
@@ -53,6 +57,7 @@ impl Linux {
             found,
             servers,
             joins: Joins::default(),
+            radios_changed: false,
             lives: 0,
             broken: BTreeMap::new(),
             sender,
@@ -64,7 +69,7 @@ impl Linux {
     fn listen(&mut self) {
         while let Ok(Said { place, life, line }) = self.inbox.try_recv() {
             if let Some(server) = self.servers.get_mut(&place).filter(|server| server.life == life) {
-                server.heard(line.as_deref());
+                self.radios_changed |= server.heard(line.as_deref());
                 if let Some(line) = line {
                     self.joins.heard(&line, Instant::now());
                 }
@@ -75,7 +80,7 @@ impl Linux {
     fn start(&mut self, found: &Found, air: &OnAir) -> io::Result<Server> {
         // Linux makes one port for each device by itself, and an earlier hostapd may have left
         // more. Another radio of the same device keeps its own.
-        let kept = self.servers.values().flat_map(Server::ports).collect::<BTreeSet<_>>();
+        let kept = self.servers.values().flat_map(Server::ports).gather::<BTreeSet<_>>();
         for port in self.kernel.interfaces()? {
             if port.device == found.device && !kept.contains(&port.name) {
                 self.kernel.remove_interface(port.index)?;
@@ -152,16 +157,25 @@ impl Hardware for Linux {
             other => other.clone(),
         };
         let broken = self.broken.iter().map(|(place, why)| (place.clone(), State::Failed(why.clone())));
-        self.servers.iter().map(|(place, server)| (place.clone(), state(server))).chain(broken).collect()
+        self.servers.iter().map(|(place, server)| (place.clone(), state(server))).chain(broken).gather()
     }
 
-    fn stations(&mut self, network: &str) -> Vec<Station> {
+    fn devices(&mut self, network: &str) -> Vec<Device> {
         let port = dot1os_net::number(network);
-        port.and_then(|port| self.kernel.stations(port)).unwrap_or_default()
+        port.and_then(|port| self.kernel.devices(port, None)).unwrap_or_default()
     }
 
-    fn refused(&mut self) -> Vec<Refused> {
+    fn device(&mut self, network: &str, who: Mac) -> Option<Device> {
+        let port = dot1os_net::number(network).ok()?;
+        self.kernel.devices(port, Some(who)).ok()?.pop()
+    }
+
+    fn news(&mut self) -> News {
         self.listen();
-        self.joins.refused(Instant::now())
+        News {
+            radios: std::mem::take(&mut self.radios_changed),
+            moved: self.joins.moved(),
+            refused: self.joins.refused(Instant::now()),
+        }
     }
 }

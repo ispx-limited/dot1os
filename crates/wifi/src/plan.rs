@@ -4,18 +4,9 @@
 //! do comes from the radio, and no name of a band means anything here.
 
 use crate::hardware::{Band, Channel, Radio};
-use dot1os_bus::rows::{follow, rows};
+use crate::objects::{Mode, Name, Point, Radio as Asked, Security};
+use dot1os_sdk::{Object, Values};
 use std::collections::BTreeMap;
-
-pub const RADIOS: &str = "Device.WiFi.Radio.";
-pub const NAMES: &str = "Device.WiFi.SSID.";
-pub const POINTS: &str = "Device.WiFi.AccessPoint.";
-
-pub const WPA2: &str = "WPA2-Personal";
-pub const WPA3: &str = "WPA3-Personal";
-pub const BOTH: &str = "WPA3-Personal-Transition";
-
-pub type Values = BTreeMap<String, String>;
 
 /// What one radio should do.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -72,17 +63,14 @@ impl Plan {
 /// `now` is the country whose rules are in force. Only then do the radios know what is allowed.
 pub fn draw(values: &Values, radios: &[Radio], now: &str) -> Plan {
     let mut drawing = Drawing { values, now, plan: Plan::default() };
-    let rows = rows(values, RADIOS);
-    let countries = rows.iter().filter_map(|row| country(drawing.get(row, "RegulatoryDomain"))).collect::<Vec<_>>();
-    for row in &rows {
-        if !drawing.yes(row, "Enable") {
-            continue;
-        }
+    let rows = Asked::all(values);
+    let first = rows.iter().find_map(|(_, asked)| country(&asked.RegulatoryDomain));
+    for (row, asked) in rows.iter().filter(|(_, asked)| asked.Enable) {
         let Some(radio) = radios.iter().find(|radio| radio.row == *row) else {
             // Not there yet, or broken. Nothing can be said about what it is asked.
             continue;
         };
-        if let Some(station) = drawing.radio(row, radio, countries.first()) {
+        if let Some(station) = drawing.radio(row, asked, radio, first.as_ref()) {
             drawing.plan.radios.insert(row.clone(), station);
         }
     }
@@ -102,14 +90,6 @@ struct Drawing<'a> {
 }
 
 impl Drawing<'_> {
-    fn get(&self, row: &str, name: &str) -> &str {
-        self.values.get(&format!("{row}{name}")).map_or("", String::as_str)
-    }
-
-    fn yes(&self, row: &str, name: &str) -> bool {
-        matches!(self.get(row, name), "true" | "1")
-    }
-
     fn never(&mut self, row: &str, field: &str, why: impl Into<String>) {
         self.plan.wrong.insert(format!("{row}{field}"), Wrong { why: why.into(), never: true });
     }
@@ -118,10 +98,9 @@ impl Drawing<'_> {
         self.plan.wrong.insert(format!("{row}{field}"), Wrong { why: why.into(), never: false });
     }
 
-    fn radio(&mut self, row: &str, radio: &Radio, first: Option<&String>) -> Option<OnAir> {
-        let asked = self.get(row, "RegulatoryDomain");
-        let Some(country) = country(asked) else {
-            match asked {
+    fn radio(&mut self, row: &str, asked: &Asked, radio: &Radio, first: Option<&String>) -> Option<OnAir> {
+        let Some(country) = country(&asked.RegulatoryDomain) else {
+            match &*asked.RegulatoryDomain {
                 "" => self.not_yet(row, "RegulatoryDomain", "no country is set"),
                 _ => self.never(row, "RegulatoryDomain", "a country is two capital letters, such as GB"),
             }
@@ -132,28 +111,28 @@ impl Drawing<'_> {
             return None;
         }
         let names = radio.names();
-        let asked = self.get(row, "OperatingFrequencyBand").to_string();
-        let index = if asked.is_empty() { Some(0) } else { names.iter().position(|name| *name == asked) };
+        let wanted = &*asked.OperatingFrequencyBand;
+        let index = if wanted.is_empty() { Some(0) } else { names.iter().position(|name| name == wanted) };
         let Some(band) = index.and_then(|index| radio.bands.get(index)) else {
-            let why = format!("this radio has {} and not {asked}", names.join(" and "));
+            let why = format!("this radio has {} and not {wanted}", names.join(" and "));
             self.never(row, "OperatingFrequencyBand", why);
             return None;
         };
         let can = &band.standards;
-        let asked = self.get(row, "OperatingStandards");
-        let asked = asked.split(',').map(str::trim).filter(|name| !name.is_empty()).collect::<Vec<_>>();
-        if let Some(other) = asked.iter().find(|name| !can.iter().any(|has| has == *name)) {
+        let wanted = asked.OperatingStandards.0.iter().map(|name| &**name).collect::<Vec<_>>();
+        if let Some(other) = wanted.iter().find(|name| !can.iter().any(|has| has == *name)) {
             let why = format!("this radio has {} here and not {other}", can.join(", "));
             self.never(row, "OperatingStandards", why);
             return None;
         }
-        let standards = can.iter().filter(|name| asked.is_empty() || asked.contains(&name.as_str())).cloned().collect();
+        let standards =
+            can.iter().filter(|name| wanted.is_empty() || wanted.contains(&name.as_str())).cloned().collect();
         // Until its country is in force, a radio does not know what is allowed there.
         let known = self.now == country;
-        let channel = match self.yes(row, "AutoChannelEnable") {
+        let channel = match asked.AutoChannelEnable {
             true => None,
             false => {
-                let number = self.get(row, "Channel").parse().unwrap_or(0);
+                let number = asked.Channel.0 as u32;
                 match band.channel(number) {
                     None => {
                         self.never(row, "Channel", format!("this radio has no channel {number} in this band"));
@@ -167,13 +146,12 @@ impl Drawing<'_> {
                 }
             }
         };
-        let width = self.width(row, band, channel, known)?;
+        let width = self.width(row, &asked.OperatingChannelBandwidth, band, channel, known)?;
         Some(OnAir { country, band: band.clone(), channel, width, standards, networks: Vec::new() })
     }
 
-    fn width(&mut self, row: &str, band: &Band, channel: Option<u32>, known: bool) -> Option<u32> {
+    fn width(&mut self, row: &str, asked: &str, band: &Band, channel: Option<u32>, known: bool) -> Option<u32> {
         let widths = &band.widths;
-        let asked = self.get(row, "OperatingChannelBandwidth").to_string();
         if let Some(width) = asked.split("MHz").next().and_then(|width| width.parse::<u32>().ok()) {
             let fits = channel.is_none_or(|channel| block(band, channel, width, known).is_some());
             if !widths.contains(&width) || !fits {
@@ -195,8 +173,8 @@ impl Drawing<'_> {
 
     fn networks(&mut self, radios: &[Radio]) {
         let mut served = BTreeMap::<String, String>::new();
-        for point in rows(self.values, POINTS) {
-            let Some(name) = follow(self.values, self.get(&point, "SSIDReference")) else {
+        for (point, asked) in Point::all(self.values) {
+            let Some(name) = asked.SSIDReference.0.clone() else {
                 self.not_yet(&point, "SSIDReference", "it is for no name");
                 continue;
             };
@@ -206,10 +184,11 @@ impl Drawing<'_> {
                 continue;
             }
             served.insert(name.clone(), point.clone());
-            let radio = follow(self.values, self.get(&name, "LowerLayers"));
-            let network = self.network(&point, &name, radio.as_deref());
+            let its = Name::read(self.values, &name);
+            let radio = its.LowerLayers.0.clone();
+            let network = self.network(&point, &asked, &name, &its);
             let (Some(network), Some(radio)) = (network, radio) else { continue };
-            if !self.yes(&point, "Enable") || !self.yes(&name, "Enable") {
+            if !asked.Enable || !its.Enable {
                 continue;
             }
             let hardware = radios.iter().find(|one| one.row == radio);
@@ -227,7 +206,7 @@ impl Drawing<'_> {
                 .find(|mac| station.networks.iter().all(|other| other.mac != *mac));
             station.networks.push(Network { mac: free.unwrap_or(hardware.mac), ..network });
         }
-        for name in rows(self.values, NAMES).into_iter().filter(|name| !served.contains_key(name)) {
+        for (name, _) in Name::all(self.values).into_iter().filter(|(name, _)| !served.contains_key(name)) {
             self.not_yet(&name, "", "it has no access point");
         }
         // The first one may be what holds the radio, so it is always the oldest.
@@ -236,15 +215,16 @@ impl Drawing<'_> {
         }
     }
 
-    fn network(&mut self, point: &str, name: &str, radio: Option<&str>) -> Option<Network> {
-        let text = self.get(name, "SSID").to_string();
+    fn network(&mut self, point: &str, asked: &Point, name: &str, its: &Name) -> Option<Network> {
+        let (text, radio) = (its.SSID.0.clone(), its.LowerLayers.0.as_deref());
         if text.len() > 32 {
             self.never(name, "SSID", "a name is 32 bytes at most");
             return None;
         }
         let security = format!("{point}Security.");
-        let (key, sae) = (self.get(&security, "KeyPassphrase"), self.get(&security, "SAEPassphrase"));
-        let (key, sae) = (key.to_string(), sae.to_string());
+        let Security { ModeEnabled: mode, KeyPassphrase: key, SAEPassphrase: sae } =
+            Security::read(self.values, &security);
+        let (key, sae) = (key.0, sae.0);
         for (field, password) in [("KeyPassphrase", &key), ("SAEPassphrase", &sae)] {
             if !password.is_empty() && !is_password(password) {
                 self.never(&security, field, "a password is 8 to 63 plain letters, digits and signs");
@@ -257,8 +237,7 @@ impl Drawing<'_> {
             return None;
         }
         let only_wpa3 = radio.and_then(|radio| self.plan.radios.get(radio)).is_some_and(|radio| radio.band.only_wpa3);
-        let mode = self.get(&security, "ModeEnabled").to_string();
-        if mode == WPA2 && only_wpa3 {
+        if mode == Mode::Wpa2 && only_wpa3 {
             self.never(&security, "ModeEnabled", "this band has WPA3 only");
             return None;
         }
@@ -272,8 +251,8 @@ impl Drawing<'_> {
         }
         // One password for both, unless there are two.
         let either = |one: &String, other: &String| if one.is_empty() { other.clone() } else { one.clone() };
-        let wpa3 = (mode != WPA2).then(|| either(&sae, &key));
-        let wpa2 = (mode == WPA2 || mode == BOTH && !only_wpa3).then(|| either(&key, &sae));
+        let wpa3 = (mode != Mode::Wpa2).then(|| either(&sae, &key));
+        let wpa2 = (mode == Mode::Wpa2 || mode == Mode::Both && !only_wpa3).then(|| either(&key, &sae));
         if wpa2.iter().chain(&wpa3).any(String::is_empty) {
             self.not_yet(&security, "KeyPassphrase", "it has no password yet");
             return None;
@@ -284,9 +263,9 @@ impl Drawing<'_> {
             device: device(name),
             mac: [0; 6],
             name: text,
-            shown: self.yes(point, "SSIDAdvertisementEnabled"),
-            isolated: self.yes(point, "IsolationEnable"),
-            most: self.get(point, "MaxAllowedAssociations").parse().ok().filter(|most| *most > 0),
+            shown: asked.SSIDAdvertisementEnabled,
+            isolated: asked.IsolationEnable,
+            most: Some(asked.MaxAllowedAssociations).filter(|most| *most > 0),
             wpa2,
             wpa3,
         })

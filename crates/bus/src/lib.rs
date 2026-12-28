@@ -250,7 +250,7 @@ pub enum Hear {
     /// Something happened under a watched prefix.
     Event { path: String, values: BTreeMap<String, String> },
     /// The row of a part of the hardware that this manager found.
-    Place { place: String, row: String },
+    Place { table: String, place: String, row: String },
     /// What a commit would change of what this manager owns, before it is accepted. For a
     /// manager that asked for it in its file. `None` means that it would be gone.
     Check { id: u64, values: BTreeMap<String, Option<String>> },
@@ -308,6 +308,18 @@ pub fn receive<T: Message>(from: &mut impl Read) -> io::Result<T> {
     from.read_exact(&mut body)?;
     T::read(&body)
 }
+
+/// Puts everything in a map or a set, one after the other. `collect` sorts it all first, and the
+/// code for that is 4 KB in the program for each kind of thing that is sorted.
+pub trait Gather: Iterator + Sized {
+    fn gather<C: Default + Extend<Self::Item>>(self) -> C {
+        let mut all = C::default();
+        all.extend(self);
+        all
+    }
+}
+
+impl<I: Iterator> Gather for I {}
 
 /// The connection the core gave this process.
 pub fn connection() -> io::Result<UnixStream> {

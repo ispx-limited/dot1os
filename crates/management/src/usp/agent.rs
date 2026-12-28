@@ -3,7 +3,7 @@
 
 use super::model::{BOOT_SAID, CONTROLLER_HEARD, Model};
 use super::pb::{Value, Writer, all, fields, get};
-use dot1os_bus::{Hear, Kind, Op, Reason, Refusal, Say, is_instance, template, under};
+use dot1os_bus::{Gather, Hear, Kind, Op, Reason, Refusal, Say, is_instance, template, under};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const VERSION: &str = "1.3";
@@ -84,10 +84,10 @@ impl Agent {
         }));
         self.linked = true;
         if self.model.values.get(BOOT_SAID).is_none_or(|said| said != "true") {
-            let values = BTreeMap::from([(BOOT_SAID.to_string(), "true".to_string())]);
+            let values = [(BOOT_SAID.to_string(), "true".to_string())].into_iter().gather::<BTreeMap<_, _>>();
             self.model.values.extend(values.clone());
             out.bus.push(Say::Publish { values });
-            let shown = serde_json::json!(BTreeMap::from(shown)).to_string();
+            let shown = serde_json::json!(shown.into_iter().gather::<BTreeMap<_, _>>()).to_string();
             for id in self.model.subscribers("Event", "Device.Boot!") {
                 out.records.push(self.notify(&id, |w| {
                     w.msg(3, |w| {
@@ -175,7 +175,7 @@ impl Agent {
     pub fn record(&mut self, bytes: &[u8]) -> Output {
         let mut out = self.request(bytes).unwrap_or_default();
         if std::mem::take(&mut self.heard_controller) {
-            let values = BTreeMap::from([(CONTROLLER_HEARD.to_string(), "true".to_string())]);
+            let values = [(CONTROLLER_HEARD.to_string(), "true".to_string())].into_iter().gather::<BTreeMap<_, _>>();
             out.bus.push(Say::Publish { values });
         }
         out
@@ -568,7 +568,7 @@ fn settings<'a>(objects: impl Iterator<Item = Value<'a>>) -> impl Iterator<Item 
 fn adds<'a>(objects: impl Iterator<Item = Value<'a>>) -> Vec<Object> {
     settings(objects)
         .map(|(table, values)| Object {
-            ops: vec![Op::Add { table: table.clone(), number: None, values: values.into_iter().collect() }],
+            ops: vec![Op::Add { table: table.clone(), number: None, values: values.into_iter().gather() }],
             requested: table,
             outcome: Ok(Vec::new()),
         })

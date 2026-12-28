@@ -1,0 +1,115 @@
+//! What the Wi-Fi manager answers for, as TR-181 has it.
+
+use dot1os_net::Stats;
+use dot1os_sdk::{Def, Link, List, Mac, Number, Object, Place, Secret, Text, choice, object, tables};
+
+pub const RADIOS: &str = "Device.WiFi.Radio.";
+
+tables!(Radios = "Device.WiFi.Radio.");
+tables!(Names = "Device.WiFi.SSID.");
+choice!(Status { Down, Up, Dormant, NotPresent, LowerLayerDown, Error });
+choice!(PointStatus { Disabled, Enabled, Misconfigured = "Error_Misconfigured", Error });
+choice!(
+    /// What somebody has to know to join. The last one is both of the others.
+    Mode { Wpa2 = "WPA2-Personal", Wpa3 = "WPA3-Personal", Both = "WPA3-Personal-Transition" }
+);
+
+object! {
+    pub config struct Radio in "Device.WiFi.Radio.{i}." {
+        Alias: Place = "",
+        Enable: bool = "true",
+        RegulatoryDomain: Text<3> = "",
+        /// Empty is the first one that the radio has.
+        OperatingFrequencyBand: Text<8> = "",
+        /// Empty is all of them.
+        OperatingStandards: List<Text<4>, 8> = "",
+        OperatingChannelBandwidth: Text<16> = "Auto",
+        AutoChannelEnable: bool = "true",
+        Channel: Number<0, 255> = "0",
+    }
+}
+object! {
+    /// What is in use, in the place of what was asked for.
+    pub view struct RadioInUse in "Device.WiFi.Radio.{i}." {
+        OperatingFrequencyBand: Text<8>,
+        OperatingStandards: List<Text<4>, 8>,
+        Channel: Option<Number<0, 255>>,
+    }
+}
+object! {
+    pub status struct RadioState in "Device.WiFi.Radio.{i}." {
+        Status: Status,
+        Name: Text<64>,
+        SupportedFrequencyBands: List<Text<8>, 8>,
+        SupportedStandards: List<Text<4>, 8>,
+        SupportedOperatingChannelBandwidths: List<Text<16>, 8>,
+        CurrentOperatingChannelBandwidth: Text<16>,
+        PossibleChannels: List<Text<8>, 128>,
+        ChannelsInUse: List<Text<8>, 128>,
+        AutoChannelSupported: bool,
+        MaxSupportedSSIDs: u32,
+        MaxSupportedAssociations: Option<u32>,
+    }
+}
+object! {
+    pub config struct Name in "Device.WiFi.SSID.{i}." {
+        Alias: Text<64> = "",
+        Enable: bool = "true",
+        LowerLayers: Link<Radios> = "",
+        SSID: Text<32> = "",
+    }
+}
+object! {
+    pub status struct NameState in "Device.WiFi.SSID.{i}." {
+        Status: Status,
+        /// The port that Linux has for it. Empty while it is not on the air.
+        Name: Text<16>,
+        BSSID: Option<Mac>,
+        MACAddress: Option<Mac>,
+    }
+}
+object! {
+    pub config struct Point in "Device.WiFi.AccessPoint.{i}." {
+        Alias: Text<64> = "",
+        Enable: bool = "true",
+        SSIDReference: Link<Names> = "",
+        SSIDAdvertisementEnabled: bool = "true",
+        IsolationEnable: bool = "false",
+        /// 0 is as many as the radio takes.
+        MaxAllowedAssociations: u32 = "0",
+    }
+}
+object! {
+    pub config struct Security in "Device.WiFi.AccessPoint.{i}.Security." {
+        ModeEnabled: Mode = "WPA3-Personal-Transition",
+        KeyPassphrase: Secret<63> = "",
+        SAEPassphrase: Secret<63> = "",
+    }
+}
+object! {
+    pub status struct PointState in "Device.WiFi.AccessPoint.{i}." { Status: PointStatus }
+}
+object! {
+    pub status struct SecurityState in "Device.WiFi.AccessPoint.{i}.Security." { ModesSupported: List<Mode, 8> }
+}
+object! {
+    /// Somebody who is connected.
+    pub status struct Device in "Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}." {
+        MACAddress: Mac,
+        Active: bool,
+        /// In dBm.
+        SignalStrength: Option<Number<-200, 0>>,
+        /// In kbps, towards the device and from it.
+        LastDataDownlinkRate: Option<u32>,
+        LastDataUplinkRate: Option<u32>,
+    }
+}
+
+/// The parameters this manager answers for.
+pub fn defs() -> Vec<Def> {
+    let mut defs = [Radio::defs(), RadioState::defs(), Name::defs(), NameState::defs(), Point::defs()].concat();
+    defs.extend([PointState::defs(), Security::defs(), SecurityState::defs(), Device::defs()].concat());
+    defs.extend(crate::refusals::defs());
+    defs.extend(Stats::defs().into_iter().filter(|def| def.path.starts_with("Device.WiFi.")));
+    defs
+}

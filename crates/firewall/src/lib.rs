@@ -8,47 +8,62 @@
 
 mod nft;
 
-use dot1os_bus::rows::{follow, rows};
-use dot1os_bus::{Def, Hear, Kind, Say, connection, receive, send};
+use dot1os_sdk::common::{Enabled, Networks};
+use dot1os_sdk::{Bus, Def, Gather, Link, Next, Object, Picture, Text, Values, choice, object};
 use nft::{Chain, ESTABLISHED, Hook, Match, NEW, RELATED, Rule, Then};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
+use std::time::Duration;
 
-const POLICIES: &str = "Device.Firewall.Policy.";
-const NAT: &str = "Device.NAT.InterfaceSetting.";
-const POOLS: &str = "Device.DHCPv4.Server.Pool.";
-const SSH: &str = "ssh.Listening";
-/// Says that the rules are in place. A start without them is not a good one.
-pub const READY: &str = "Device.Firewall.Enable";
+/// The object that says that the rules are in place. A start without them is not a good one.
+const FIREWALL: &str = "Device.Firewall.";
 
 const ICMP: u8 = 1;
 const TCP: u8 = 6;
 const UDP: u8 = 17;
 const ICMPV6: u8 = 58;
 
-/// The parameters this manager answers for.
-pub fn defs() -> Vec<Def> {
-    let network = || Kind::row(&["Device.IP.Interface."]);
-    let state = || Kind::choice(&["Enabled", "Disabled", "Error"]);
-    let config =
-        |table: &str, name: &str, kind, default: &str| Def::config(&format!("{table}{{i}}.{name}"), kind, default);
-    let mut defs = vec![Def::status(READY, Kind::Bool)];
-    for table in [POLICIES, NAT] {
-        defs.push(config(table, "Enable", Kind::Bool, "true"));
-        defs.push(config(table, "Alias", Kind::Text { max: 64 }, ""));
-        defs.push(Def::status(&format!("{table}{{i}}.Status"), state()));
+choice!(Target { Drop, Accept });
+object! {
+    pub config struct Policy in "Device.Firewall.Policy.{i}." {
+        Enable: bool = "true",
+        Alias: Text<64> = "",
+        SourceInterface: Link<Networks> = "",
+        DestinationInterface: Link<Networks> = "",
+        TargetChain: Target = "Drop",
     }
-    defs.extend([
-        config(POLICIES, "SourceInterface", network(), ""),
-        config(POLICIES, "DestinationInterface", network(), ""),
-        config(POLICIES, "TargetChain", Kind::choice(&["Accept", "Drop"]), "Drop"),
-        config(NAT, "Interface", network(), ""),
-    ]);
-    defs
+}
+object! {
+    pub config struct Nat in "Device.NAT.InterfaceSetting.{i}." {
+        Enable: bool = "true",
+        Alias: Text<64> = "",
+        Interface: Link<Networks> = "",
+    }
+}
+object! {
+    pub status struct RowState in "Device.Firewall.Policy.{i}." | "Device.NAT.InterfaceSetting.{i}." {
+        Status: Enabled,
+    }
+}
+object! {
+    pub status struct Firewall in "Device.Firewall." { Enable: bool }
+}
+object! {
+    /// A network where the gateway gives out addresses.
+    pub view struct Pool in "Device.DHCPv4.Server.Pool.{i}." {
+        Enable: bool,
+        Interface: Link<Networks>,
+    }
+}
+object! {
+    pub view struct Ssh in "ssh." { Listening: bool }
 }
 
-type Values = BTreeMap<String, String>;
+/// The parameters this manager answers for.
+pub fn defs() -> Vec<Def> {
+    [Policy::defs(), Nat::defs(), RowState::defs(), Firewall::defs()].concat()
+}
 
 /// What the rules depend on. All of it is names of ports, as Linux has them.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -62,74 +77,51 @@ struct Known {
 }
 
 /// Reads the rows, and says of each one what came of it.
-fn read(values: &Values) -> (Known, Values) {
-    let get = |row: &str, name: &str| values.get(&format!("{row}{name}")).map_or("", String::as_str);
-    let on = |row: &str| matches!(get(row, "Enable"), "true" | "1");
-    let port = |row: &str, name: &str| {
-        let network = follow(values, get(row, name))?;
-        Some(get(&network, "Name").to_string()).filter(|port| !port.is_empty())
-    };
-    let mut known = Known { ssh: get(SSH, "") == "true", ..Known::default() };
-    let mut state = Values::new();
-    let mut say = |row: &str, good: bool| {
-        let status = if !on(row) {
-            "Disabled"
-        } else if good {
-            "Enabled"
-        } else {
-            "Error"
-        };
-        state.insert(format!("{row}Status"), status.into());
-    };
-    for row in rows(values, POLICIES) {
-        let ends = port(&row, "SourceInterface").zip(port(&row, "DestinationInterface"));
-        say(&row, ends.is_some());
-        if let Some((from, to)) = ends.filter(|_| on(&row)) {
-            known.policies.push((from, to, get(&row, "TargetChain") == "Accept"));
+fn read(values: &Values) -> (Known, Picture) {
+    let mut known = Known { ssh: Ssh::read(values, "ssh.").Listening, ..Known::default() };
+    let mut picture = Picture::default();
+    picture.say(FIREWALL, &Firewall { Enable: true });
+    let mut say = |row: &str, asked, works| picture.say(row, &RowState { Status: Enabled::of(asked, works) });
+    for (row, policy) in Policy::all(values) {
+        let ends = policy.SourceInterface.port(values).zip(policy.DestinationInterface.port(values));
+        say(&row, policy.Enable, ends.is_some());
+        if let Some((from, to)) = ends.filter(|_| policy.Enable) {
+            known.policies.push((from, to, policy.TargetChain == Target::Accept));
         }
     }
-    for row in rows(values, NAT) {
-        let port = port(&row, "Interface");
-        say(&row, port.is_some());
-        known.nat.extend(port.filter(|_| on(&row)));
+    for (row, nat) in Nat::all(values) {
+        let port = nat.Interface.port(values);
+        say(&row, nat.Enable, port.is_some());
+        known.nat.extend(port.filter(|_| nat.Enable));
     }
-    let served = rows(values, POOLS).into_iter().filter(|row| on(row)).filter_map(|row| port(&row, "Interface"));
-    known.served = served.collect();
-    (known, state)
+    let served = Pool::all(values).into_iter().filter(|(_, pool)| pool.Enable);
+    known.served = served.filter_map(|(_, pool)| pool.Interface.port(values)).gather();
+    (known, picture)
 }
 
 impl Known {
     /// The ports that packets go between.
     fn short(&self) -> Vec<String> {
         let open = self.policies.iter().filter(|(.., may)| *may);
-        let ports = open.flat_map(|(from, to, _)| [from.clone(), to.clone()]).collect::<BTreeSet<_>>();
+        let ports = open.flat_map(|(from, to, _)| [from.clone(), to.clone()]).gather::<BTreeSet<_>>();
         // A port that is not there would spoil the whole set.
         ports.into_iter().filter(|port| fs::exists(format!("/sys/class/net/{port}")).unwrap_or(false)).collect()
     }
 }
 
 pub fn run() -> io::Result<()> {
-    let mut bus = connection()?;
     // Closed first, and then opened as the networks appear.
     nft::replace(&[], &rules(&Known::default(), false))?;
-    send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
-    let watched = ["Device.Firewall.", "Device.NAT.", "Device.IP.", POOLS, SSH];
-    send(&mut bus, &Say::Watch { prefixes: watched.map(String::from).into() })?;
-    send(&mut bus, &Say::Publish { values: [(READY.to_string(), "true".to_string())].into() })?;
-    let mut values = Values::new();
+    let watched = [FIREWALL, "Device.NAT.", "Device.IP.", "Device.DHCPv4.Server.Pool.", "ssh.Listening"];
+    let mut bus = Bus::<()>::open(defs(), &watched, || {})?;
+    bus.say(FIREWALL, &Firewall { Enable: true })?;
     let mut made = (Known::default(), Vec::new());
-    let mut said = Values::new();
     let mut forwards = false;
     loop {
-        if let Hear::Changed { values: new } = receive(&mut bus)? {
-            for (path, value) in new {
-                match value {
-                    Some(value) => values.insert(path, value),
-                    None => values.remove(&path),
-                };
-            }
+        if bus.next(Duration::from_secs(3600))? != Next::Changed {
+            continue;
         }
-        let (known, state) = read(&values);
+        let (known, picture) = read(&bus.values);
         let short = known.short();
         if (&known, &short) != (&made.0, &made.1) {
             nft::replace(&short, &rules(&known, short.len() > 1))?;
@@ -139,16 +131,7 @@ pub fn run() -> io::Result<()> {
             fs::write("/proc/sys/net/ipv4/ip_forward", "1")?;
             forwards = true;
         }
-        let new = state.iter().filter(|(path, value)| said.get(*path) != Some(value));
-        let new = new.map(|(path, value)| (path.clone(), value.clone())).collect::<Values>();
-        let gone = said.keys().filter(|path| !state.contains_key(*path)).cloned().collect::<Vec<_>>();
-        if !gone.is_empty() {
-            send(&mut bus, &Say::Withdraw { prefixes: gone })?;
-        }
-        if !new.is_empty() {
-            send(&mut bus, &Say::Publish { values: new })?;
-        }
-        said = state;
+        bus.show(picture)?;
     }
 }
 
@@ -237,7 +220,8 @@ mod tests {
     #[test]
     fn networks_reach_each_other_only_where_a_row_says_so() {
         let (known, state) = read(&values());
-        assert!(state.values().all(|status| status == "Enabled"));
+        assert_eq!(state.get("Device.Firewall.Policy.5.Status"), Some("Enabled"));
+        assert_eq!(state.get("Device.NAT.InterfaceSetting.2.Status"), Some("Enabled"));
         for (from, to, wanted) in [
             ("br1", "wan", true),
             ("br1", "sfp", true),
@@ -264,9 +248,9 @@ mod tests {
         values.remove("Device.IP.Interface.1.Name");
         values.insert("Device.Firewall.Policy.2.Enable".into(), "false".into());
         let (known, state) = read(&values);
-        assert_eq!(state["Device.Firewall.Policy.1.Status"], "Error");
-        assert_eq!(state["Device.Firewall.Policy.2.Status"], "Disabled");
-        assert_eq!(state["Device.NAT.InterfaceSetting.1.Status"], "Error");
+        assert_eq!(state.get("Device.Firewall.Policy.1.Status"), Some("Error"));
+        assert_eq!(state.get("Device.Firewall.Policy.2.Status"), Some("Disabled"));
+        assert_eq!(state.get("Device.NAT.InterfaceSetting.1.Status"), Some("Error"));
         assert_eq!(known.policies.iter().filter(|(.., may)| *may).count(), 1);
     }
 

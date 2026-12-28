@@ -4,7 +4,8 @@
 //! Anybody nearby can cause these lines, so what is remembered has a limit.
 
 use crate::hardware::Refused;
-use std::collections::BTreeMap;
+use dot1os_sdk::Mac;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 /// The answer to a wrong password.
@@ -31,8 +32,9 @@ struct Try {
 #[derive(Default)]
 pub struct Joins {
     /// By the port of the network, and the address of who tries.
-    trying: BTreeMap<(String, String), Try>,
+    trying: BTreeMap<(String, Mac), Try>,
     refused: Vec<Refused>,
+    moved: BTreeSet<(String, Mac)>,
 }
 
 impl Joins {
@@ -42,13 +44,16 @@ impl Joins {
         let mut words = said.splitn(3, ' ');
         let (first, second, rest) =
             (words.next().unwrap_or(""), words.next().unwrap_or(""), words.next().unwrap_or(""));
-        if crate::linux::kernel::mac(second).is_none() {
-            return;
-        }
-        let who = (network.to_string(), second.to_string());
+        let Some(mac) = Mac::parse(second) else { return };
+        let who = (network.to_string(), mac);
         match first {
             "AP-STA-CONNECTED" => {
                 self.trying.remove(&who);
+                self.moved.insert(who);
+                return;
+            }
+            "AP-STA-DISCONNECTED" => {
+                self.moved.insert(who);
                 return;
             }
             "AP-REJECTED-MAX-STA" => return self.fail(who, FULL, 0),
@@ -95,11 +100,16 @@ impl Joins {
         attempt.joined |= has(": associated (aid");
     }
 
-    fn fail(&mut self, who: (String, String), status: u32, reason: u32) {
+    fn fail(&mut self, who: (String, Mac), status: u32, reason: u32) {
         self.trying.remove(&who);
         if self.refused.len() < MOST {
             self.refused.push(Refused { network: who.0, mac: who.1, status, reason });
         }
+    }
+
+    /// Who joined or left since the last time.
+    pub fn moved(&mut self) -> BTreeSet<(String, Mac)> {
+        std::mem::take(&mut self.moved)
     }
 
     /// Those who could not join since the last time.
@@ -128,7 +138,7 @@ mod tests {
             joins.heard(&format!("wifi2: {}", line.replace('*', WHO)), now);
         }
         let refused = joins.refused(now + Duration::from_secs(wait));
-        assert!(refused.iter().all(|one| one.network == "wifi2" && one.mac == WHO));
+        assert!(refused.iter().all(|one| one.network == "wifi2" && Some(one.mac) == Mac::parse(WHO)));
         refused.iter().map(|one| (one.status, one.reason)).collect()
     }
 
@@ -146,6 +156,10 @@ mod tests {
         assert_eq!(after(&good, 60), []);
         let leaves = "AP-STA-DISCONNECTED *\nSTA * MLME: MLME-DEAUTHENTICATE.indication(*, 3)";
         assert_eq!(after(&format!("{good}\n{leaves}"), 60), []);
+        let mut joins = Joins::default();
+        good.lines().for_each(|line| joins.heard(&format!("wifi2: {}", line.trim().replace('*', WHO)), Instant::now()));
+        assert_eq!(joins.moved(), [("wifi2".to_string(), Mac([2, 0, 0, 0, 3, 0]))].into());
+        assert_eq!(joins.moved().len(), 0);
         assert_eq!(after("nonsense\nwifi1\n: STA\nSTA x WPA: y\nAP-ENABLED \nSTA", 60), []);
     }
 

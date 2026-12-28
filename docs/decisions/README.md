@@ -34,4 +34,5 @@ a new record replaces it.
 | 0023 | [Every part of a network is a row in a table](0023-every-part-of-a-network-is-a-row.md) | Accepted |
 | 0024 | [Whoever writes a manager describes it the same way](0024-whoever-writes-a-manager-describes-it-the-same-way.md) | Accepted |
 | 0025 | [OpenSSL is the one cryptography library](0025-openssl-is-the-one-cryptography-library.md) | Accepted |
+| 0026 | [Everything is built with the SDK that others get](0026-everything-is-built-with-the-sdk.md) | Accepted |
 <!-- index end -->

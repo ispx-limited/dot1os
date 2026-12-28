@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+dot1os-sdk.workspace = true
 dot1os-bus.workspace = true
 rustix.workspace = true
 serde_json.workspace = true

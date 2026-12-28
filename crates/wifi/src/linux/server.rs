@@ -7,6 +7,7 @@ use super::conf;
 use super::kernel::Found;
 use crate::hardware::State;
 use crate::plan::{Network, OnAir};
+use dot1os_sdk::Gather;
 use rustix::process::{Pid, Signal, getuid, kill_process};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
@@ -45,7 +46,7 @@ fn texts(air: &OnAir, radio: &Found) -> (String, String, BTreeMap<String, String
     (
         conf::radio(air, radio),
         air.networks.first().map(|network| text(network, true)).unwrap_or_default(),
-        others.collect(),
+        others.gather(),
     )
 }
 
@@ -130,8 +131,9 @@ impl Server {
         }
     }
 
-    /// Takes in a line that hostapd wrote, or that it ended.
-    pub fn heard(&mut self, line: Option<&str>) {
+    /// Takes in a line that hostapd wrote, or that it ended. Says whether the radio is in another state.
+    pub fn heard(&mut self, line: Option<&str>) -> bool {
+        let before = self.state.clone();
         let failed = matches!(self.state, State::Failed(_));
         match line {
             None if failed => {}
@@ -150,6 +152,7 @@ impl Server {
                 }
             }
         }
+        self.state != before
     }
 
     /// The last things it said, which are the best there is about why it stopped.

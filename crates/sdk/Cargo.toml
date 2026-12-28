@@ -1,0 +1,13 @@
+[package]
+name = "dot1os-sdk"
+description = "What a manager is made with: objects of the data model described once, and a bus that says only what is new"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-bus.workspace = true
+
+[lints]
+workspace = true

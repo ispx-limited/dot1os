@@ -4,19 +4,12 @@
 //! a VLAN or a bridge, those on ports. This works out what that comes to, and which rows
 //! make no sense together. It touches nothing, so it can be tested with any gateway.
 
-use dot1os_bus::rows::{follow, rows};
+use crate::objects::{
+    Address, BRIDGES, Bridge as BridgeRow, Device, Lease, Network, PORTS, Port, Termination, Vlan, VlanPort,
+};
+use dot1os_sdk::{Gather, Object, Values};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv4Addr;
-
-pub const PORTS: &str = "Device.Ethernet.Interface.";
-pub const VLANS: &str = "Device.Ethernet.VLANTermination.";
-/// Wi-Fi names. Each is a port, for as long as its radio is on the air.
-pub const RADIO_NAMES: &str = "Device.WiFi.SSID.";
-pub const BRIDGES: &str = "Device.Bridging.Bridge.";
-pub const NETWORKS: &str = "Device.IP.Interface.";
-pub const CLIENTS: &str = "Device.DHCPv4.Client.";
-
-pub type Values = BTreeMap<String, String>;
 
 /// Everything that should be there. A back end makes it so, in its own way.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -88,17 +81,9 @@ struct Drawing<'a> {
 }
 
 impl Drawing<'_> {
-    fn get(&self, row: &str, name: &str) -> &str {
-        self.values.get(&format!("{row}{name}")).map_or("", String::as_str)
-    }
-
-    fn yes(&self, row: &str, name: &str) -> bool {
-        matches!(self.get(row, name), "true" | "1")
-    }
-
     /// The rows of a table that are turned on.
-    fn on(&self, table: &str) -> Vec<String> {
-        rows(self.values, table).into_iter().filter(|row| self.yes(row, "Enable")).collect()
+    fn on<T: Object>(&self, is_on: fn(&T) -> bool) -> Vec<(String, T)> {
+        T::all(self.values).into_iter().filter(|(_, one)| is_on(one)).collect()
     }
 
     fn number(row: &str) -> &str {
@@ -111,7 +96,7 @@ impl Drawing<'_> {
 
     /// Takes a socket for one row, unless another one has it.
     fn take(&mut self, row: &str, socket: &str) -> Option<String> {
-        let name = self.get(socket, "Name").to_string();
+        let name = Device::read(self.values, socket).Name.0;
         if name.is_empty() {
             self.wrong(row, "the port is not there");
             return None;
@@ -127,27 +112,27 @@ impl Drawing<'_> {
     }
 
     fn bridges(&mut self) {
-        for bridge in self.on(BRIDGES) {
+        for (bridge, _) in self.on::<BridgeRow>(|bridge| bridge.Enable) {
             let device = format!("br{}", Drawing::number(&bridge));
-            let vlans = self.on(&format!("{bridge}VLAN."));
-            let mut made = Bridge { knows_vlans: !vlans.is_empty(), ..Bridge::default() };
-            for port in self.on(&format!("{bridge}Port.")) {
-                let name = if self.yes(&port, "ManagementPort") {
+            let vlans = Vlan::inside(self.values, &bridge).into_iter().any(|(_, vlan)| vlan.Enable);
+            let mut made = Bridge { knows_vlans: vlans, ..Bridge::default() };
+            for (row, port) in Port::inside(self.values, &bridge).into_iter().filter(|(_, port)| port.Enable) {
+                let name = if port.ManagementPort {
                     device.clone()
                 } else {
-                    let Some(socket) = follow(self.values, self.get(&port, "LowerLayers")) else {
-                        self.wrong(&port, "it is on nothing");
+                    let Some(socket) = &port.LowerLayers.0 else {
+                        self.wrong(&row, "it is on nothing");
                         continue;
                     };
                     // A radio that is off is no fault of its port, which waits for it.
-                    if socket.starts_with(RADIO_NAMES) && self.get(&socket, "Name").is_empty() {
+                    if !socket.starts_with(PORTS) && Device::read(self.values, socket).Name.is_empty() {
                         continue;
                     }
-                    let Some(name) = self.take(&port, &socket) else { continue };
+                    let Some(name) = self.take(&row, socket) else { continue };
                     name
                 };
-                self.drawn.names.insert(port.clone(), name.clone());
-                let own = self.members(&bridge, &port);
+                self.drawn.names.insert(row.clone(), name.clone());
+                let own = self.members(&bridge, &row, port.PVID.0 as u16);
                 if name == device {
                     made.own = own;
                 } else {
@@ -160,33 +145,28 @@ impl Drawing<'_> {
     }
 
     /// The VLANs that a port of a bridge is in.
-    fn members(&self, bridge: &str, port: &str) -> BTreeMap<u16, Untagged> {
-        let default = self.get(port, "PVID").parse::<u16>().ok();
-        let member = |row: String| {
-            let at = follow(self.values, self.get(&row, "Port"))?;
-            let vlan = follow(self.values, self.get(&row, "VLAN"))?;
+    fn members(&self, bridge: &str, port: &str, default: u16) -> BTreeMap<u16, Untagged> {
+        let member = |(_, member): (String, VlanPort)| {
+            let vlan = member.VLAN.0.filter(|_| member.Enable && member.Port.0.as_deref() == Some(port))?;
             // A row that points into another bridge says nothing about this one.
-            if at != port || !vlan.starts_with(bridge) || !self.yes(&vlan, "Enable") {
-                return None;
-            }
-            let id = self.get(&vlan, "VLANID").parse().ok()?;
-            Some((id, Untagged { out: self.yes(&row, "Untagged"), into: default == Some(id) }))
+            let id =
+                Some(Vlan::read(self.values, &vlan)).filter(|one| one.Enable && vlan.starts_with(bridge))?.VLANID.0;
+            Some((id as u16, Untagged { out: member.Untagged, into: i64::from(default) == id }))
         };
-        self.on(&format!("{bridge}VLANPort.")).into_iter().filter_map(member).collect()
+        VlanPort::inside(self.values, bridge).into_iter().filter_map(member).gather()
     }
 
     fn vlans(&mut self) {
-        for vlan in self.on(VLANS) {
-            let (below, id) = (follow(self.values, self.get(&vlan, "LowerLayers")), self.get(&vlan, "VLANID").parse());
-            let (Some(below), Ok(id)) = (below, id) else {
-                self.wrong(&vlan, "it needs a port and a number");
+        for (vlan, asked) in self.on::<Termination>(|vlan| vlan.Enable) {
+            let (Some(below), id) = (asked.LowerLayers.0, asked.VLANID.0 as u16) else {
+                self.wrong(&vlan, "it needs a port");
                 continue;
             };
             let on = if below.starts_with(BRIDGES) {
                 self.gateway_side(&vlan, &below)
             } else {
                 // Several VLANs share a socket, and the socket itself may have a network too.
-                let name = self.get(&below, "Name").to_string();
+                let name = Device::read(self.values, &below).Name.0;
                 match self.used.get(&name).filter(|other| other.starts_with(BRIDGES)) {
                     _ if name.is_empty() => None,
                     Some(_) => None,
@@ -218,7 +198,7 @@ impl Drawing<'_> {
 
     /// The gateway's own end of a bridge. Its other ports are sockets, and carry no network.
     fn gateway_side(&mut self, row: &str, port: &str) -> Option<String> {
-        if self.yes(port, "ManagementPort")
+        if Port::read(self.values, port).ManagementPort
             && let Some(name) = self.drawn.names.get(port)
         {
             return Some(name.clone());
@@ -229,8 +209,8 @@ impl Drawing<'_> {
 
     fn networks(&mut self) {
         let mut taken = BTreeMap::<String, String>::new();
-        for network in self.on(NETWORKS) {
-            let Some(below) = follow(self.values, self.get(&network, "LowerLayers")) else {
+        for (network, asked) in self.on::<Network>(|network| network.Enable) {
+            let Some(below) = asked.LowerLayers.0 else {
                 self.wrong(&network, "it is on nothing");
                 continue;
             };
@@ -250,8 +230,8 @@ impl Drawing<'_> {
                 self.wrong(&network, &why);
                 continue;
             }
-            for address in self.on(&format!("{network}IPv4Address.")) {
-                match read_address(self.get(&address, "IPAddress"), self.get(&address, "SubnetMask")) {
+            for (address, asked) in Address::inside(self.values, &network).into_iter().filter(|(_, one)| one.Enable) {
+                match read_address(asked.IPAddress, asked.SubnetMask) {
                     Some(read) => drop(self.drawn.picture.addresses.entry(device.clone()).or_default().insert(read)),
                     None => self.wrong(&address, "it needs an address and a mask"),
                 }
@@ -265,7 +245,7 @@ impl Drawing<'_> {
     fn overlaps(&mut self) {
         let mut seen = Vec::<(String, Ipv4Addr, u8)>::new();
         let mut wrong = Vec::new();
-        for network in rows(self.values, NETWORKS) {
+        for (network, _) in Network::all(self.values) {
             let Some(device) = self.drawn.names.get(&network).cloned() else { continue };
             for (address, prefix) in self.drawn.picture.addresses.get(&device).cloned().unwrap_or_default() {
                 let same = |(other, there, size): &&(String, Ipv4Addr, u8)| {
@@ -286,23 +266,24 @@ impl Drawing<'_> {
 
     /// What the DHCP clients brought. The order of the rows is the order of preference.
     fn ways_out(&mut self) {
-        for client in self.on(CLIENTS) {
-            let network = follow(self.values, self.get(&client, "Interface"));
-            let Some(device) = network.and_then(|network| self.drawn.names.get(&network).cloned()) else { continue };
+        for (_, lease) in self.on::<Lease>(|lease| lease.Enable) {
+            let network = lease.Interface.0.as_ref();
+            let Some(device) = network.and_then(|network| self.drawn.names.get(network).cloned()) else { continue };
             self.drawn.picture.outside.insert(device.clone());
-            if self.get(&client, "DHCPStatus") != "Bound" {
+            if &*lease.DHCPStatus != "Bound" {
                 continue;
             }
-            if let Some(read) = read_address(self.get(&client, "IPAddress"), self.get(&client, "SubnetMask")) {
+            if let Some(read) = read_address(lease.IPAddress, lease.SubnetMask) {
                 self.drawn.picture.addresses.entry(device.clone()).or_default().insert(read);
             }
-            let router = self.get(&client, "IPRouters").split(',').next().and_then(|router| router.parse().ok());
-            if let Some(router) = router {
-                self.drawn.picture.ways_out.push(WayOut { port: device, router });
+            if let Some(router) = lease.IPRouters.0.first() {
+                self.drawn.picture.ways_out.push(WayOut { port: device, router: *router });
             }
-            let dns = self.get(&client, "DNSServers").split(',').filter_map(|server| server.parse().ok());
-            let new = dns.filter(|server| !self.drawn.picture.dns.contains(server)).collect::<Vec<_>>();
-            self.drawn.picture.dns.extend(new);
+            for server in lease.DNSServers.0 {
+                if !self.drawn.picture.dns.contains(&server) {
+                    self.drawn.picture.dns.push(server);
+                }
+            }
         }
     }
 }
@@ -311,10 +292,10 @@ pub fn mask(prefix: u8) -> Ipv4Addr {
     Ipv4Addr::from(u32::MAX.checked_shl(32 - u32::from(prefix)).unwrap_or(0))
 }
 
-fn read_address(address: &str, mask: &str) -> Option<(Ipv4Addr, u8)> {
-    let mask = u32::from(mask.parse::<Ipv4Addr>().ok()?);
+fn read_address(address: Option<Ipv4Addr>, mask: Option<Ipv4Addr>) -> Option<(Ipv4Addr, u8)> {
+    let mask = u32::from(mask?);
     let prefix = mask.leading_ones() as u8;
-    (mask.leading_ones() + mask.trailing_zeros() == 32 && prefix > 0).then_some((address.parse().ok()?, prefix))
+    (mask.leading_ones() + mask.trailing_zeros() == 32 && prefix > 0).then_some((address?, prefix))
 }
 
 #[cfg(test)]
@@ -390,7 +371,7 @@ pub mod tests {
         assert_eq!(picture.vlans["wan.911"], OneVlan { on: "wan".into(), id: 911 });
         assert_eq!(picture.vlans["br1.20"], OneVlan { on: "br1".into(), id: 20 });
         assert_eq!(picture.sockets.iter().map(String::as_str).collect::<Vec<_>>(), ["lan1", "lan2", "sfp", "wan"]);
-        let on = |number: u8| names[&format!("{NETWORKS}{number}.")].as_str();
+        let on = |number: u8| names[&format!("Device.IP.Interface.{number}.")].as_str();
         assert_eq!([on(1), on(2), on(3), on(4), on(5)], ["wan.911", "sfp", "br1", "br1.20", "br1.30"]);
         assert_eq!(picture.addresses["wan.911"], [(Ipv4Addr::new(192, 0, 2, 9), 24)].into());
         assert_eq!(picture.addresses["br1.30"], [(Ipv4Addr::new(10, 30, 0, 1), 16)].into());

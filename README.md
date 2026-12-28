@@ -23,7 +23,7 @@ system, from the kernel up, written in Rust and open source.
   controller adds one to a running gateway in a single request, and the others go on.
 - **Wi-Fi that asks the radio.** Bands, channels and widths come from the hardware and not from a list, with WPA3 from the
   start. Any number of radios, and any number of names on each. In the tests a phone connects in every band, 6 GHz included.
-- **Up in a blink.** 1.5 seconds after the kernel starts, the router has an address, its controller manages it and you
+- **Up in a blink.** 1.6 seconds after the kernel starts, the router has an address, its controller manages it and you
   can log in. That is at the speed of a home router, and not of a desktop.
 - **Tiny.** The whole system is one file of 4.1 MB, with Linux, the control plane, Wi-Fi, SSH and a shell in it.
   It runs in 11 MB of memory, kernel included.
@@ -111,18 +111,27 @@ assert_eq!(controller.read("Device.DeviceInfo.SerialNumber"), "T1", "its last st
 assert_eq!(manager(&gateway, "usp"), usp);
 ```
 
-### Say what you own, and get the rest free
+### Say it once, and get the rest free
 
-A manager lists its parameters. Being readable, writable, checked, saved, and in the documents follows
-from that.
+This is all that there is to an object of the data model. Being checked, saved, readable, counted, told to whoever
+subscribed, and in the documents follows from it. To add a value is one more line.
 
 ```rust
-number("UpTime"),
-number("MemoryStatus.Total"),
-number("MemoryStatus.Free"),
-Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 32 }, ""),
-Def::config("Device.DeviceInfo.ProvisioningCode", Kind::Text { max: 64 }, ""),
+object! {
+    /// Somebody who is connected.
+    pub status struct Device in "Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}." {
+        MACAddress: Mac,
+        Active: bool,
+        /// In dBm.
+        SignalStrength: Option<Number<-200, 0>>,
+        /// In kbps, towards the device and from it.
+        LastDataDownlinkRate: Option<u32>,
+        LastDataUplinkRate: Option<u32>,
+    }
+}
 ```
+
+Our managers are made with [the same SDK](docs/managers.md#in-rust) that yours gets.
 
 ### Grant only what is needed
 

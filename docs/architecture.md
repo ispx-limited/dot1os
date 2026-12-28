@@ -170,6 +170,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
 | `net` | The calls to the kernel that change ports, bridges, VLANs, addresses and routes, and the state of a port |
 | `network` | The network manager: ports, VLANs, bridges, IP interfaces, addresses and routes, any number of each |
+| `sdk` | What a manager is made with: objects of the data model described once, and a bus that says only what is new |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
 | `wifi` | The Wi-Fi manager: what each radio can do, the networks on it, and who is connected. It runs hostapd |
 <!-- crates end -->

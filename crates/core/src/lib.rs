@@ -8,7 +8,7 @@
 mod log;
 mod store;
 
-use dot1os_bus::{Def, Hear, Op, Reason, Refusal, Say, receive, rows, send, template, under};
+use dot1os_bus::{Def, Gather, Hear, Op, Reason, Refusal, Say, receive, rows, send, template, under};
 use dot1os_flash::Part;
 use log::Log;
 use rustix::thread::{
@@ -28,8 +28,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{Sender, SyncSender, channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
-pub use store::FirstRow;
 use store::{Changes, Prepared, Store, save};
+pub use store::{FirstRow, counts};
 
 const QUEUE: usize = 256;
 const LONGEST_PAUSE: Duration = Duration::from_secs(5);
@@ -326,7 +326,7 @@ impl Core {
                 continue;
             }
             let values = made.changes.iter().filter(|(path, _)| manager.may_publish(path));
-            let values = values.map(|(path, value)| (path.clone(), value.clone())).collect::<Changes>();
+            let values = values.map(|(path, value)| (path.clone(), value.clone())).gather::<Changes>();
             if !values.is_empty() {
                 waiting.insert(index);
                 self.tell(index, Hear::Check { id: number, values });
@@ -468,9 +468,13 @@ impl Core {
                 let others = || self.managers.iter().enumerate().filter(|(other, _)| *other != index);
                 // A field that another one adds here is not the owner's of the table.
                 defs.retain(|def| manager.may_own(def) && !others().any(|(_, other)| other.adds(&def.path)));
+                defs.extend(counts(&defs));
                 let mut changes = self.store.own(defs.clone());
                 // These have been there all along, and only now does somebody answer for them.
                 self.rows.extend(changes.keys().flat_map(|path| rows::above(path)).map(String::from));
+                let all = self.rows.iter().cloned().chain([String::new()]).collect::<Vec<_>>();
+                let tables = all.iter().flat_map(|row| self.store.tables_in(row)).collect::<Vec<_>>();
+                changes.extend(self.count(tables));
                 changes.extend(self.store.first_rows(&name, first_rows));
                 for watcher in self.running.keys().copied().collect::<Vec<_>>() {
                     let watches = &self.running[&watcher].watches;
@@ -516,7 +520,7 @@ impl Core {
                 let (row, changes) = self.store.found(&name, &table, &place);
                 self.spread(&changes);
                 if let Some(row) = row {
-                    self.tell(index, Hear::Place { place, row });
+                    self.tell(index, Hear::Place { table, place, row });
                 }
             }
             Say::Withdraw { mut prefixes } => {
@@ -558,6 +562,22 @@ impl Core {
         }
     }
 
+    /// Counts the rows of these tables again.
+    fn count(&mut self, tables: Vec<String>) -> Changes {
+        let rows = &self.rows;
+        let direct = |table: &str| {
+            let all = rows.range(table.to_string()..).take_while(|row| row.starts_with(table));
+            all.filter(|row| row[table.len()..].matches('.').count() == 1).count()
+        };
+        // One that was in a row that is gone is gone as well.
+        let there = |table: &str| rows::above(table).last().is_none_or(|row| rows.contains(row));
+        let counts = tables.into_iter().map(|table| {
+            let count = there(&table).then(|| direct(&table));
+            (table, count)
+        });
+        self.store.count(counts.collect::<Vec<_>>().into_iter())
+    }
+
     /// Tells whoever watches, first the values and then which rows are new or gone.
     fn spread(&mut self, changes: &Changes) {
         self.spread_values(changes);
@@ -576,6 +596,13 @@ impl Core {
         if new.is_empty() && gone.is_empty() {
             return;
         }
+        let mut tables = BTreeSet::new();
+        for row in new.iter().chain(&gone) {
+            tables.insert(row.trim_end_matches('.').rsplit_once('.').map_or("", |(table, _)| table).to_string() + ".");
+            tables.extend(self.store.tables_in(row));
+        }
+        let counts = self.count(tables.into_iter().collect());
+        self.spread_values(&counts);
         for index in self.running.keys().copied().collect::<Vec<_>>() {
             let watches = &self.running[&index].watches;
             let seen = |rows: &[String]| {
@@ -597,7 +624,7 @@ impl Core {
                 .iter()
                 .filter(|(path, _)| watches.iter().any(|prefix| under(path, prefix)))
                 .map(|(path, value)| (path.clone(), value.as_ref().map(|value| seen(path, value))))
-                .collect::<Changes>();
+                .gather::<Changes>();
             if !values.is_empty() {
                 self.tell(index, Hear::Changed { values });
             }
@@ -755,7 +782,8 @@ mod tests {
         {
             core.handle(publish(by, path));
         }
-        assert_eq!(values(&two), ["Device.Port.1.Up=Some(\"1\")", "Device.Port.2.Up=Some(\"1\")"]);
+        let said = values(&two).into_iter().filter(|value| !value.contains("NumberOf")).collect::<Vec<_>>();
+        assert_eq!(said, ["Device.Port.1.Up=Some(\"1\")", "Device.Port.2.Up=Some(\"1\")"]);
 
         let two = &core.managers[1];
         assert!(!two.may_own(&Def::status("Device.Up", Kind::Uint)));
@@ -911,7 +939,14 @@ mod tests {
         assert_eq!(rows(&two), [(paths(&["Device.Port.3.Peer.7."]), vec![])]);
         core.handle(Event::Said(0, Say::Withdraw { prefixes: paths(&["Device.Port.3.Up"]) }));
         assert_eq!(rows(&two), [], "there is still something in it");
+        let count = |core: &Core, table: &str| {
+            let path = format!("Device.{table}NumberOfEntries");
+            core.store.values(std::slice::from_ref(&path)).get(&path).cloned().flatten()
+        };
+        assert_eq!((count(&core, "Port").as_deref(), count(&core, "Port.3.Peer").as_deref()), (Some("1"), Some("1")));
+        assert_eq!(count(&core, "Person").as_deref(), Some("1"));
         core.handle(Event::Said(0, Say::Withdraw { prefixes: paths(&["Device.Port.3."]) }));
+        assert_eq!((count(&core, "Port").as_deref(), count(&core, "Port.3.Peer")), (Some("0"), None));
         assert_eq!(rows(&two), [(vec![], paths(&["Device.Port.3.", "Device.Port.3.Peer.7."]))]);
 
         core.handle(Event::Saved(true));

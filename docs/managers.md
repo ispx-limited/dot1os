@@ -6,6 +6,56 @@ library to link with. [An example in 80 lines of Python](../crates/dot1os/tests/
 
 > The messages may still change before 1.0. There is no version in them yet.
 
+There are two ways. [In Rust](#in-rust) there is an SDK, which our managers are made with. In any other language it is
+[the bus](#the-bus) itself.
+
+## In Rust
+
+Describe each object once, and say how it is. `crates/sdk` does the rest.
+
+```rust
+use dot1os_sdk::{Bus, Number, Object, Text, object};
+
+object! {
+    /// What somebody asks for, and what it is at first.
+    pub config struct Lamp in "Device.X_02D105_Lamps.Lamp.{i}." {
+        Name: Text<16> = "",
+        Brightness: Number<0, 100> = "50",
+    }
+}
+object! {
+    /// What the manager says.
+    pub status struct LampState in "Device.X_02D105_Lamps.Lamp.{i}." { Heat: Option<u32> }
+}
+
+fn main() -> std::io::Result<()> {
+    let defs = [Lamp::defs(), LampState::defs()].concat();
+    let mut bus = Bus::<()>::open(defs, &["Device.X_02D105_Lamps."], || {})?;
+    loop {
+        for (row, lamp) in Lamp::all(&bus.values) {
+            // Here a real one would set the light to lamp.Brightness.
+            bus.say(&row, &LampState { Heat: Some(20 + lamp.Brightness.0 as u32 / 2) })?;
+        }
+        bus.next(std::time::Duration::from_secs(10))?;
+    }
+}
+```
+
+| To | Use |
+|---|---|
+| Add a value | One line in its object |
+| See somebody else's object | `view` in the place of `status`, with the fields that you need |
+| Point at another row | `Link`, which is the path of that row, or nothing |
+| Say one thing | `bus.say`. Only what is new goes out |
+| Say how everything is | `bus.show(picture)`. What is no longer in it is gone |
+| Have rows that come and go | `say_in` and `gone_from`, with what each is known by. They get and keep their numbers |
+| Tell of something that happened | `bus.event` |
+| Find a part of the hardware | `bus.find` |
+| Refuse a change, with the reason | `Next::Check`, and `bus.answer` |
+| Hear from your own threads | `bus.teller` |
+
+You never write the number of rows of a table. The core counts them all, as `LampNumberOfEntries`.
+
 ## The file
 
 `/etc/dot1os/managers/<name>.json` says what it is and what it may do. Whatever is not in there, it cannot do.

@@ -3,6 +3,7 @@
 
 use crate::picture::{Picture, WayOut};
 use dot1os_net::{Member, Netlink, mac, number};
+use dot1os_sdk::Gather;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -101,7 +102,7 @@ impl Linux {
             let none = BTreeSet::new();
             let wanted = picture.addresses.get(device).unwrap_or(&none);
             let now = there.iter().filter(|(port, ..)| *port == index).map(|(_, address, prefix)| (*address, *prefix));
-            let now = now.collect::<BTreeSet<_>>();
+            let now = now.gather::<BTreeSet<_>>();
             let gone =
                 now.difference(wanted).map(|(address, prefix)| self.kernel.remove_address(index, *address, *prefix));
             let new =

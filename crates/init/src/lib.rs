@@ -9,7 +9,7 @@ mod count;
 mod image;
 pub mod slot;
 
-use dot1os_bus::{Hear, Say, connection, receive, send};
+use dot1os_bus::{Gather, Hear, Say, connection, receive, send};
 use rustix::mount::{MountFlags, mount};
 use rustix::process::{WaitOptions, wait};
 use rustix::system::{RebootCommand, reboot};
@@ -31,7 +31,7 @@ pub const PROVEN: &str = "/run/dot1os/proven";
 /// failed anyway, and the router should not find that out days later.
 pub fn proof() -> io::Result<()> {
     let names = std::env::var("DOT1OS_PROOF").unwrap_or_default();
-    let mut missing = names.split(',').map(str::to_string).collect::<BTreeSet<_>>();
+    let mut missing = names.split(',').map(str::to_string).gather::<BTreeSet<_>>();
     let mut bus = connection()?;
     send(&mut bus, &Say::Watch { prefixes: missing.iter().cloned().collect() })?;
     loop {
