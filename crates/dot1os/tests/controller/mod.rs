@@ -51,6 +51,13 @@ impl Controller {
         (kind, body)
     }
 
+    /// Waits until the gateway hangs up. One that hears it from us first calls again, and may
+    /// do so in the last moment before it ends.
+    #[allow(dead_code)]
+    pub fn wait_for_the_end(mut self) {
+        self.0.read_to_end(&mut Vec::new()).expect("the gateway hangs up");
+    }
+
     /// The body of the next USP message.
     pub fn message(&mut self) -> Vec<u8> {
         loop {
