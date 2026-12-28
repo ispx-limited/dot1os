@@ -1,0 +1,15 @@
+[package]
+name = "dot1os-firewall"
+description = "The firewall manager: what may pass, NAT, and forwarding, which it turns on last"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-bus.workspace = true
+dot1os-net.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

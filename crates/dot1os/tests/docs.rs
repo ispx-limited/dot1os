@@ -23,6 +23,7 @@ fn reference() -> String {
         dot1os_device::defs(),
         dot1os_dhcp::defs(),
         dot1os_dhcp::server::defs(),
+        dot1os_firewall::defs(),
         dot1os_lan::defs(),
         dot1os_management::ssh::defs(),
         dot1os_management::usp::defs(),
