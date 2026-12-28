@@ -19,16 +19,15 @@
 dot1os is the software inside the router that an internet provider puts in a home. It is the whole
 system, from the kernel up, written in Rust and open source.
 
-- **A gigabit through a home router.** [938 Mbps](docs/goals.md#measured) with NAT and the firewall on, through a Linksys
-  WHW03 V2, over eight connections. One connection gets 642 Mbps.
+- **Fast.** Up to [938 Mbps](docs/goals.md#measured) through a home router, with NAT and the firewall on.
 - **Up in a blink.** 1.3 seconds after the kernel starts, the router has an address, its controller manages it and you
-  can log in. That is in an emulator set to the speed of a 716 MHz home router, and not of a desktop.
+  can log in. That is at the speed of a home router, and not of a desktop.
 - **Tiny.** The whole system is one file of 2.4 MB, with Linux, the control plane, SSH and a shell in it.
   It runs in 10 MB of memory, kernel included.
 - **Closed from the first moment.** The firewall drops what no rule lets in, and the gateway forwards nothing until
   the rules are in place. A test plays a neighbour on the provider's side who tries to get in.
 - **It finds its way back.** A router with two systems that gets a bad image goes back to the one that worked, with
-  nobody touching it. We tried it on a real one.
+  nobody touching it.
 - **Hard to knock over.** Every feature is a process of its own. Kill one and it comes
   back by itself, with its state, while the rest carry on.
 - **Tested in seconds, at a router's speed.** A fresh clone builds and passes its tests in 4 seconds on a fast
@@ -77,7 +76,7 @@ It introduces itself as `os::02D105-0001`. It is the same program a router runs,
 
 ### Start the whole system
 
-With Docker, this builds the kernels, puts dot1os inside, and starts it in emulated 32-bit ARM routers as slow as
+With Docker, this builds the kernels, puts dot1os inside, and starts it in emulated routers as slow as
 real ones. It manages them, puts computers on their ports, sends one online and has another try to break in. The
 first line takes a few minutes, once. The second takes about a minute.
 
@@ -86,15 +85,10 @@ make image-parts
 make image-test
 ```
 
-### Routers
+### Put it on a router
 
-| Router | What works |
-|---|---|
-| Linksys WHW03 V2, a Velop | Both ports, NAT, firewall, and the way back to the system it had. No Wi-Fi yet |
-| Ubiquiti UniFi Security Gateway | Starts, is managed, and serves its LAN port. For the bench only |
-
-`image/pack.sh` makes an image for one of them. Read
-[how not to break it](docs/plan.md#it-must-not-be-bricked) before you write one to a router.
+[The routers page](docs/routers.md) says which ones it runs on, what works on each, and how to do it without breaking
+one.
 
 ## See it work
 
@@ -164,8 +158,8 @@ all start at once and in any order. USP is there today, and the local API and ap
 
 | | | |
 |---|---|---|
-| Control plane, commits, USP | Works now | In a container, and on a home router |
-| One image: kernel, dot1os, SSH | Works now | On a home router, a bench router, and emulated ones |
+| Control plane, commits, USP | Works now | In a container, and on a router |
+| One image: kernel, dot1os, SSH | Works now | On real routers, and in emulated ones |
 | WAN, LAN, DHCP, NAT, firewall | Works now | IPv4, with an address from DHCP |
 | Wi-Fi | Next | Settings from the provider and the subscriber, side by side |
 | A bad change undoes itself | Then | With nobody sent out |

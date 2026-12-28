@@ -43,6 +43,10 @@ describe a feature as working unless a test shows it.
 
 Write plainly, in short sentences. No em dashes, arrows or emoji.
 
+**The README is for anyone.** It says what dot1os is and does, for somebody who has never heard of it. No router
+models, chips, test setups, dates or steps of the plan. Those go in [routers](docs/routers.md), [goals](docs/goals.md)
+and [the plan](docs/plan.md), and the README links to them.
+
 **Show what dot1os does.** Lead with what works, a number and a way to try it. Do not talk about what is wrong
 with other projects. Name one to give credit, to link to its work, or beside a benchmark that anyone can run
 again. Say what is missing once, where it matters, and never claim what is not built.
