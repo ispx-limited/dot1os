@@ -74,6 +74,7 @@ pub struct RawBand {
 impl Found {
     pub fn radio(&self) -> Radio {
         Radio {
+            row: String::new(),
             place: self.place.clone(),
             name: self.part.map_or(self.name.clone(), |part| format!("{}-radio{part}", self.name)),
             mac: self.mac,

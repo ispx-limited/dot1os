@@ -1,4 +1,9 @@
 [
+  {"table": "Device.Ethernet.Interface.", "number": 1, "place": "c000000.switch-p4", "values": {"Alias": "cpe-lan"}},
+  {"table": "Device.Ethernet.Interface.", "number": 2, "place": "c000000.switch-p5", "values": {"Alias": "cpe-wan"}},
+  {"table": "Device.WiFi.Radio.", "number": 1, "place": "a000000.wifi"},
+  {"table": "Device.WiFi.Radio.", "number": 2, "place": "a800000.wifi"},
+  {"table": "Device.WiFi.Radio.", "number": 3, "place": "0000:01:00.0"},
   {"table": "Device.IP.Interface.", "values": {"Alias": "internet", "LowerLayers": "Device.Ethernet.Interface.[Name==\"wan\"]"}},
   {"table": "Device.Bridging.Bridge.", "values": {"Alias": "home"}},
   {"table": "Device.Bridging.Bridge.1.Port.", "values": {"Alias": "gateway", "ManagementPort": "true"}},

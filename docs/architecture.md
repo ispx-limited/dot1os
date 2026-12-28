@@ -100,7 +100,8 @@ flowchart LR
   that to the part that makes it real, which is Linux today and can be a chip. It does this again after each change, and
   changes only what differs. A row that makes no sense is left out and has the status `Error`, and the rest go on.
 - **Linux says when a port changes**, so nothing is asked again and again. Only the counters are read, every ten seconds.
-- **A socket is found by its name**, `Device.Ethernet.Interface.[Name=="wan"]`, or by the number of its row.
+- **A socket is found by its name**, `Device.Ethernet.Interface.[Name=="wan"]`, or by the number of its row. The profile of a
+  model can [choose the number](routers.md#numbers-of-rows), and it stays the same from then on.
 - **What a network is for is in the rows that point at it.** One with a DHCP client and NAT faces a provider. One with a
   pool gives out addresses. With several providers, the first DHCP client in the table is preferred, and there is no
   switch to the other one yet when it only stops working further away.

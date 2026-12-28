@@ -78,7 +78,7 @@ pub fn draw(values: &Values, radios: &[Radio], now: &str) -> Plan {
         if !drawing.yes(row, "Enable") {
             continue;
         }
-        let Some(radio) = radios.iter().find(|radio| place(&radio.place) == drawing.get(row, "Alias")) else {
+        let Some(radio) = radios.iter().find(|radio| radio.row == *row) else {
             // Not there yet, or broken. Nothing can be said about what it is asked.
             continue;
         };
@@ -88,11 +88,6 @@ pub fn draw(values: &Values, radios: &[Radio], now: &str) -> Plan {
     }
     drawing.networks(radios);
     drawing.plan
-}
-
-/// The name of a radio's row. TR-181 has names that the gateway gives begin with `cpe-`.
-pub fn place(place: &str) -> String {
-    format!("cpe-{place}")
 }
 
 fn country(text: &str) -> Option<String> {
@@ -217,7 +212,7 @@ impl Drawing<'_> {
             if !self.yes(&point, "Enable") || !self.yes(&name, "Enable") {
                 continue;
             }
-            let hardware = radios.iter().find(|one| place(&one.place) == self.get(&radio, "Alias"));
+            let hardware = radios.iter().find(|one| one.row == radio);
             let (Some(station), Some(hardware)) = (self.plan.radios.get_mut(&radio), hardware) else { continue };
             if station.networks.len() >= hardware.most {
                 let why = format!("this radio carries {} at most", hardware.most);

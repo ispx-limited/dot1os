@@ -38,6 +38,7 @@ pub fn defs() -> Vec<Def> {
     let address = format!("{NETWORKS}1.IPv4Address.");
     let ports_of_bridges = "Device.Bridging.Bridge.{i}.Port.";
     let mut defs = dot1os_net::defs();
+    defs.push(config(PORTS, "Alias", Kind::Place, ""));
     for of in [VLANS, BRIDGES, NETWORKS, &port, &member, &bridged, &address] {
         defs.push(config(of, "Enable", Kind::Bool, "true"));
         defs.push(config(of, "Alias", text(64), ""));
@@ -102,14 +103,18 @@ pub fn run() -> io::Result<()> {
         let wait = COUNT_EVERY.saturating_sub(counted.elapsed());
         let mut event = inbox.recv_timeout(wait);
         while let Ok(one) = event {
-            if let Event::Bus(Hear::Changed { values: new }) = one {
-                told = true;
-                for (path, value) in new {
-                    match value {
-                        Some(value) => values.insert(path, value),
-                        None => values.remove(&path),
-                    };
+            match one {
+                Event::Bus(Hear::Changed { values: new }) => {
+                    told = true;
+                    for (path, value) in new {
+                        match value {
+                            Some(value) => values.insert(path, value),
+                            None => values.remove(&path),
+                        };
+                    }
                 }
+                Event::Bus(Hear::Place { place, row }) => drop(ports.places.insert(place, row)),
+                _ => {}
             }
             event = inbox.recv_timeout(TOGETHER);
         }
@@ -120,7 +125,17 @@ pub fn run() -> io::Result<()> {
         if count {
             counted = Instant::now();
         }
-        let news = ports.news(count);
+        for place in ports.new_places() {
+            send(&mut bus, &Say::Found { table: PORTS.into(), place })?;
+        }
+        let mut news = ports.news(count);
+        // A socket that is not there. Those that are have been found by the first count.
+        for row in rows(&values, PORTS).into_iter().filter(|row| !ports.places.values().any(|known| known == row)) {
+            let status = format!("{row}Status");
+            if count && !values.contains_key(&status) {
+                news.insert(status, "NotPresent".into());
+            }
+        }
         values.extend(news.clone());
         let mut out = news;
         if told {
@@ -202,21 +217,41 @@ fn carrier(device: &str) -> bool {
 /// The sockets of the router, each with a row that it keeps.
 #[derive(Default)]
 struct Ports {
+    /// By the name that Linux has for it.
     rows: BTreeMap<String, Port>,
+    /// Where each one is, and the row that the core gave to that place.
+    asked: BTreeMap<String, String>,
+    places: BTreeMap<String, String>,
     faults: BTreeMap<String, String>,
 }
 
 impl Ports {
-    fn news(&mut self, count: bool) -> Values {
+    /// The places of sockets that have come since the last time.
+    fn new_places(&mut self) -> Vec<String> {
         let mut found = devices().into_iter().filter(|device| is_socket(device)).collect::<Vec<_>>();
-        // `lan2` before `lan10`.
+        // `lan2` before `lan10`. Those that no model knows get their numbers in this order.
         found.sort_by_key(|name| {
             let letters = name.trim_end_matches(|letter: char| letter.is_ascii_digit());
             (letters.to_string(), name[letters.len()..].parse::<u32>().unwrap_or(0))
         });
-        for name in found {
-            let next = self.rows.len() as u32 + 1;
-            self.rows.entry(name.clone()).or_insert_with(|| Port::new(&name, next));
+        let mut new = Vec::new();
+        for name in found.into_iter().filter(|name| !self.asked.contains_key(name)).collect::<Vec<_>>() {
+            let mut place = dot1os_net::place(&name);
+            // A device that does not tell its ports apart.
+            if self.asked.values().any(|other| *other == place) {
+                place = format!("{place}-{name}");
+            }
+            new.push(place.clone());
+            self.asked.insert(name, place);
+        }
+        new
+    }
+
+    fn news(&mut self, count: bool) -> Values {
+        for (name, place) in &self.asked {
+            if let Some(row) = self.places.get(place) {
+                self.rows.entry(name.clone()).or_insert_with(|| Port::new(name, row));
+            }
         }
         self.rows.values_mut().flat_map(|port| port.news(count)).collect()
     }

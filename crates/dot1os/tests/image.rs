@@ -14,7 +14,8 @@ fn run(program: &str, args: &[&str]) -> Output {
 }
 
 /// The rows that a gateway starts with, one on each line: the table, and `name=value`.
-/// `@eth0` is the port of that name, and `Table#5` is a row that has to be number 5.
+/// `@eth0` is the port of that name, `Table#5` is a row that has to be number 5,
+/// and `place=` is where its hardware is.
 fn first(text: &str) -> String {
     let mut rows = Vec::new();
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
@@ -30,11 +31,14 @@ fn first(text: &str) -> String {
             }
             None => value.into(),
         };
-        let fields = fields.split_whitespace().filter_map(|field| field.split_once('='));
+        let (place, fields): (Vec<_>, Vec<_>) =
+            fields.split_whitespace().partition(|field| field.starts_with("place="));
+        let place = place.first().map_or("null".into(), |place| format!("\"{}\"", &place["place=".len()..]));
+        let fields = fields.into_iter().filter_map(|field| field.split_once('='));
         let fields = fields.map(|(name, text)| format!(r#""{name}": "{}""#, value(text))).collect::<Vec<_>>();
         let (table, number) = table.split_once('#').unwrap_or((table, "null"));
         rows.push(format!(
-            r#"{{"table": "Device.{table}.", "number": {number}, "values": {{{}}}}}"#,
+            r#"{{"table": "Device.{table}.", "number": {number}, "place": {place}, "values": {{{}}}}}"#,
             fields.join(", ")
         ));
     }
@@ -616,9 +620,9 @@ const RADIOS: &str = "
     NAT.InterfaceSetting Interface=IP.Interface.1
     Firewall.Policy SourceInterface=IP.Interface.2 DestinationInterface=IP.Interface.1 TargetChain=Accept
     Firewall.Policy SourceInterface=IP.Interface.3 DestinationInterface=IP.Interface.1 TargetChain=Accept
-    WiFi.Radio#9 Alias=cpe-hwsim0 RegulatoryDomain=GB OperatingFrequencyBand=2.4GHz
-    WiFi.Radio#5 Alias=cpe-hwsim1 RegulatoryDomain=GB OperatingFrequencyBand=5GHz AutoChannelEnable=false Channel=36
-    WiFi.Radio#2 Alias=cpe-hwsim2 RegulatoryDomain=GB OperatingFrequencyBand=6GHz AutoChannelEnable=false Channel=37
+    WiFi.Radio#9 place=hwsim0 RegulatoryDomain=GB OperatingFrequencyBand=2.4GHz
+    WiFi.Radio#5 place=hwsim1 RegulatoryDomain=GB OperatingFrequencyBand=5GHz AutoChannelEnable=false Channel=36
+    WiFi.Radio#2 place=hwsim2 RegulatoryDomain=GB OperatingFrequencyBand=6GHz AutoChannelEnable=false Channel=37
     WiFi.SSID SSID=Main LowerLayers=WiFi.Radio.9
     WiFi.SSID SSID=Main LowerLayers=WiFi.Radio.5
     WiFi.SSID SSID=Main LowerLayers=WiFi.Radio.2
@@ -754,8 +758,8 @@ fn a_phone_connects_in_each_band_and_lands_in_its_network() {
 fn a_device_with_several_radios_has_a_row_for_each() {
     let rows = format!(
         "{HOME}
-         WiFi.Radio#2 Alias=cpe-hwsim0-radio0 RegulatoryDomain=GB AutoChannelEnable=false Channel=6
-         WiFi.Radio#5 Alias=cpe-hwsim0-radio1 RegulatoryDomain=GB AutoChannelEnable=false Channel=36
+         WiFi.Radio#2 place=hwsim0-radio0 RegulatoryDomain=GB AutoChannelEnable=false Channel=6
+         WiFi.Radio#5 place=hwsim0-radio1 RegulatoryDomain=GB AutoChannelEnable=false Channel=36
          WiFi.SSID SSID=Main LowerLayers=WiFi.Radio.2
          WiFi.SSID SSID=Main LowerLayers=WiFi.Radio.5
          WiFi.AccessPoint SSIDReference=WiFi.SSID.1 Security.KeyPassphrase=main-password
@@ -776,6 +780,57 @@ fn a_device_with_several_radios_has_a_row_for_each() {
             std::thread::sleep(Duration::from_millis(500));
         }
         assert_eq!((read("SupportedFrequencyBands").as_str(), read("ChannelsInUse").as_str()), (band, channel));
+    }
+}
+
+/// Sockets where the maker wants them, with one that this unit does not have, and a home
+/// whose rows have gaps too.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_model_chooses_the_numbers_of_its_rows() {
+    let rows = "
+        Ethernet.Interface#5 place=virtio0 Alias=cpe-WAN
+        Ethernet.Interface#2 place=virtio2
+        Ethernet.Interface#1 place=virtio9 Alias=cpe-FIBRE
+        IP.Interface#10 LowerLayers=Ethernet.Interface.5
+        Bridging.Bridge#3
+        Bridging.Bridge.3.Port#4 ManagementPort=true
+        Bridging.Bridge.3.Port LowerLayers=Ethernet.Interface.2
+        IP.Interface#20 LowerLayers=Bridging.Bridge.3.Port.4
+        IP.Interface.20.IPv4Address IPAddress=192.168.7.1 SubnetMask=255.255.255.0
+        DHCPv4.Client Interface=IP.Interface.10
+        DHCPv4.Server.Pool Interface=IP.Interface.20 MinAddress=192.168.7.100 MaxAddress=192.168.7.249 LeaseTime=3600
+        NAT.InterfaceSetting Interface=IP.Interface.10
+        Firewall.Policy SourceInterface=IP.Interface.20 DestinationInterface=IP.Interface.10 TargetChain=Accept
+    ";
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker);
+    let router = Router::start_from("linksys-whw03v2", &settings, 22052, &internet(22052), "quick", &[], rows);
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    let mut read = |path: &str| controller.read(&format!("Device.{path}"));
+    assert_eq!(
+        (read("Ethernet.Interface.5.Alias"), read("Ethernet.Interface.5.Name")),
+        ("cpe-WAN".into(), "eth0".into())
+    );
+    assert_eq!(
+        (read("Ethernet.Interface.2.Alias"), read("Ethernet.Interface.2.Name")),
+        ("cpe-virtio2".into(), "eth2".into())
+    );
+    assert_eq!(
+        read("Ethernet.Interface.3.Name"),
+        "eth1",
+        "the one that the model does not know, after the number that is kept"
+    );
+    assert_eq!((read("IP.Interface.10.Status"), read("Bridging.Bridge.3.Port.5.Name")), ("Up".into(), "eth2".into()));
+    router.good_after();
+    let (ok, said) = Computer::start(&router, "lan2").dhcp();
+    assert!(ok && said.contains("obtained from 192.168.7.1"), "{said}");
+    let started = Instant::now();
+    while read("Ethernet.Interface.1.Status") != "NotPresent" {
+        assert!(started.elapsed() < Duration::from_secs(20), "the missing socket is not reported");
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 

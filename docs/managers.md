@@ -41,7 +41,7 @@ then JSON, up to 1 MB. When the socket closes, the core has gone, and so should 
 | `{"Own": {"defs": [...], "first_rows": []}}` | The parameters you answer for. Say it first |
 | `{"Watch": {"prefixes": ["Device.X."]}}` | What you want to see. The first answer has everything there is |
 | `{"Publish": {"values": {"path": "value"}}}` | Status that changed. All values are text. For configuration of yours it is what is in use, such as the channel that was chosen. Others see that until the configuration changes |
-| `{"Found": {"table": "Device.X.", "alias": "cpe-left"}}` | A part of the hardware is there. If it has no row yet, the core makes one |
+| `{"Found": {"table": "Device.X.", "place": "left"}}` | A part of the hardware is there. If it has no row yet, the core makes one. The answer is a `Place` |
 | `{"Withdraw": {"prefixes": ["Device.X.2."]}}` | Status that is gone, such as the row of a client that left |
 | `{"Checked": {"id": 7, "wrong": null}}` | A change is right. If not, `wrong` is `[path, why]`, and the controller sees why |
 
@@ -63,9 +63,9 @@ its value and tells you when it changes. The others are status, and you publish 
 The core refuses a value that does not fit, before you hear of it. A `Row` has to exist, and it cannot be deleted while
 something points at it. Both can be made in the same commit.
 
-**Rows for hardware.** A table whose `Alias` has the kind `Place` holds what is built in, such as radios. The `Alias` says
-where the part is, begins with `cpe-`, and is how you find its row. The number of the row says nothing: there can be a 2 and a 5 with
-nothing between them, and a model can [choose them](routers.md#radios). A row stays when its part is gone, and a controller can
+**Rows for hardware.** A table whose `Alias` has the kind `Place` holds what is built in, such as radios. Say
+where each part is, and you are told its row. The number of the row says nothing: there can be a 2 and a 5 with
+nothing between them, and a model can [choose them](routers.md#numbers-of-rows). A row stays when its part is gone, and a controller can
 change its settings but not add or delete it.
 
 **What you hear**
@@ -74,6 +74,7 @@ change its settings but not add or delete it.
 |---|---|
 | `{"Changed": {"values": {"path": "value"}}}` | Values that you watch. `null` means that it is gone |
 | `{"Check": {"id": 7, "values": {...}}}` | A change that somebody wants, before it is accepted. Answer within two seconds |
+| `{"Place": {"place": "left", "row": "Device.X.2."}}` | The row of a part that you found |
 | `{"Known": {"defs": [...]}}` | Parameters that exist under what you watch |
 
 ## What you can count on

@@ -84,6 +84,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DeviceInfo.SerialNumber` | text, up to 64 | no | - |
 | `Device.DeviceInfo.SoftwareVersion` | text, up to 64 | no | - |
 | `Device.DeviceInfo.UpTime` | unsigned number | no | - |
+| `Device.Ethernet.Interface.{i}.Alias` | where the hardware is | yes | - |
 | `Device.Ethernet.Interface.{i}.MACAddress` | text, up to 17 | no | - |
 | `Device.Ethernet.Interface.{i}.Name` | text, up to 16 | no | - |
 | `Device.Ethernet.Interface.{i}.Stats.BytesReceived` | large unsigned number | no | - |

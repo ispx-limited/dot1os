@@ -32,16 +32,36 @@ new image from dot1os itself:
 What a radio can do is asked of the radio. A model says only what cannot be found out:
 
 - **Which firmware it needs**, in the file of the router: `WIFI_FIRMWARE`, and `WIFI_BOARD` for the name of the router's own data.
-- **Which row it has**, if that matters. Without it, radios get numbers as they are found, and those may differ from
-  one gateway to the next. In `first.json`:
-
-      {"table": "Device.WiFi.Radio.", "number": 5, "values": {"Alias": "cpe-a800000.wifi"}}
-
-The `Alias` is `cpe-` and the last part of the path that Linux has for the device. If one device has several radios,
-`-radio0`, `-radio1` and so on follow it. **Find a radio by its `Alias`, and never by its number or its band.** Numbers may have
-gaps, and two radios may share a band.
+- **Which row it has**, as in the next part.
 
 A gateway comes without a country. Until `RegulatoryDomain` is set, its radios are off.
+
+## Numbers of rows
+
+The profile of a model, `<router>.first.json`, says which number each part has, and that is the same on every unit and after
+every restart:
+
+```json
+[
+  {"table": "Device.Ethernet.Interface.", "number": 5, "place": "c000000.switch-p5", "values": {"Alias": "cpe-WAN"}},
+  {"table": "Device.WiFi.Radio.", "number": 2, "place": "a000000.wifi"},
+  {"table": "Device.IP.Interface.", "number": 10, "values": {"LowerLayers": "Device.Ethernet.Interface.5"}}
+]
+```
+
+- **`place` is where a socket or a radio is**, by the name of its device in Linux. If the device has several ports or radios,
+  which one it is follows: `-p5`, `-radio1`. The names that Linux gives, such as `eth0`, can depend on the order in which
+  things start.
+- **`Alias` is for people**, such as what is printed beside the socket. It begins with `cpe-`. Without one it is made from the
+  place.
+- **Numbers may have gaps.** A part that the profile does not know gets the lowest number that is free, and never one that
+  the profile keeps for another. A part of the profile that is not there has the status `NotPresent`.
+- **Other rows can have a number too**, such as a Wi-Fi name or an IP interface. Without one they follow the last. Those that a
+  controller adds always do.
+- **A number that was given stays**, also when a later profile has another.
+
+**A controller should not read anything into a number.** Which band a radio is in, and two may share one, is in
+`OperatingFrequencyBand`. Which part it is, is in `Alias`.
 
 ## Add one
 

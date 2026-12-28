@@ -40,8 +40,8 @@ pub enum Kind {
     Secret {
         max: u32,
     },
-    /// The `Alias` of a row that stands for a part of the hardware, and says where that is.
-    /// Such rows come from `Found`, and a commit can neither add nor delete them.
+    /// The `Alias` of a row that stands for a part of the hardware, such as what is printed
+    /// beside it. Such rows come from `Found`, and a commit can neither add nor delete them.
     Place,
     /// One of these words.
     Choice(Vec<String>),
@@ -148,6 +148,9 @@ pub enum Op {
     /// Adds a row to a table such as `Device.LocalAgent.Subscription.`.
     Add {
         table: String,
+        /// The number that the row has to have. Only a model may say so.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<u32>,
         values: BTreeMap<String, String>,
     },
     Delete {
@@ -200,11 +203,11 @@ pub enum Say {
     Publish {
         values: BTreeMap<String, String>,
     },
-    /// A part of the hardware is there, and this row of the table is for it. If there is none
-    /// with this `Alias`, the core makes one, and it keeps its number from then on.
+    /// A part of the hardware is there, and this is where. If it has no row in the table, the
+    /// core makes one, which keeps its number from then on. The answer is a `Place`.
     Found {
         table: String,
-        alias: String,
+        place: String,
     },
     /// Status that is no longer there, such as the row of a client that left. Everything
     /// under these goes.
@@ -233,6 +236,8 @@ pub enum Hear {
     /// Values under a watched prefix. `None` means it is gone. The first one
     /// after a `Watch` holds everything there is.
     Changed { values: BTreeMap<String, Option<String>> },
+    /// The row of a part of the hardware that this manager found.
+    Place { place: String, row: String },
     /// What a commit would change of what this manager owns, before it is accepted. For a
     /// manager that asked for it in its file. `None` means that it would be gone.
     Check { id: u64, values: BTreeMap<String, Option<String>> },

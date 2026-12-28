@@ -10,8 +10,9 @@ use std::io;
 /// have several bands to choose from.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Radio {
-    /// Where it is. This is what its row is found by, because it stays the same whatever
-    /// the order in which radios start.
+    /// Its row. The manager fills this in, and a back end has no use for it.
+    pub row: String,
+    /// Where it is, which stays the same whatever the order in which radios start.
     pub place: String,
     pub name: String,
     pub mac: [u8; 6],

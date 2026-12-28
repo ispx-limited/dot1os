@@ -14,7 +14,7 @@ use dot1os_bus::{Def, Hear, Kind, Say, connection, receive, send, template};
 use dot1os_net::{Changes, counted, counters};
 use hardware::{Hardware, Nothing, Radio, State};
 use linux::{Linux, end_old};
-use plan::{BOTH, NAMES, OnAir, POINTS, Plan, RADIOS, Values, WPA2, WPA3, draw, place};
+use plan::{BOTH, NAMES, OnAir, POINTS, Plan, RADIOS, Values, WPA2, WPA3, draw};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::os::unix::net::UnixStream;
@@ -136,6 +136,9 @@ struct Wifi {
     hardware: Box<dyn Hardware>,
     values: Values,
     radios: Vec<Radio>,
+    /// The row of each radio, by its place, as the core has said.
+    rows: BTreeMap<String, String>,
+    asked: BTreeSet<String>,
     /// Whose rules are in force.
     country: String,
     /// Of each radio, by its place.
@@ -154,6 +157,8 @@ impl Wifi {
             hardware,
             values: Values::new(),
             radios: Vec::new(),
+            rows: BTreeMap::new(),
+            asked: BTreeSet::new(),
             country: String::new(),
             states: BTreeMap::new(),
             resting: BTreeMap::new(),
@@ -183,6 +188,10 @@ impl Wifi {
                     Event::Bus(Hear::Check { id, values }) => {
                         let wrong = self.check(&values);
                         send(&mut self.bus, &Say::Checked { id, wrong })?;
+                    }
+                    Event::Bus(Hear::Place { place, row }) => {
+                        self.rows.insert(place, row);
+                        self.know();
                     }
                     Event::Bus(_) => {}
                     Event::Port => look = true,
@@ -227,15 +236,22 @@ impl Wifi {
         }
         // Those that are new together get their numbers in this order, unless the model has others.
         self.radios.sort_by(|a, b| a.place.cmp(&b.place));
+        self.know();
     }
 
-    /// Has a row made for each radio that has none.
-    fn find(&mut self) -> io::Result<()> {
-        let rows = rows(&self.values, RADIOS);
-        let known = rows.iter().filter_map(|row| self.values.get(&format!("{row}Alias"))).collect::<BTreeSet<_>>();
-        for radio in self.radios.iter().filter(|radio| !known.contains(&place(&radio.place))) {
-            send(&mut self.bus, &Say::Found { table: RADIOS.into(), alias: place(&radio.place) })?;
+    /// Gives each radio its row.
+    fn know(&mut self) {
+        for radio in &mut self.radios {
+            radio.row = self.rows.get(&radio.place).cloned().unwrap_or_default();
         }
+    }
+
+    /// Asks for the row of each radio that is new.
+    fn find(&mut self) -> io::Result<()> {
+        for radio in self.radios.iter().filter(|radio| !self.asked.contains(&radio.place)) {
+            send(&mut self.bus, &Say::Found { table: RADIOS.into(), place: radio.place.clone() })?;
+        }
+        self.asked.extend(self.radios.iter().map(|radio| radio.place.clone()));
         Ok(())
     }
 
@@ -278,7 +294,7 @@ impl Wifi {
         }
         let places = plan.radios.iter().filter(|(_, air)| !air.networks.is_empty());
         let mut wanted = places
-            .map(|(row, air)| (self.get(row, "Alias").trim_start_matches("cpe-").to_string(), air.clone()))
+            .map(|(row, air)| (self.place(row).unwrap_or_default().to_string(), air.clone()))
             .collect::<BTreeMap<_, _>>();
         // What failed is off for a while, longer each time, and then it is tried again.
         for (at, state) in self.hardware.states() {
@@ -296,9 +312,13 @@ impl Wifi {
         plan
     }
 
+    fn place(&self, row: &str) -> Option<&str> {
+        self.radios.iter().find(|radio| radio.row == row).map(|radio| radio.place.as_str())
+    }
+
     /// How the radio of this row is doing, if it is meant to be on.
     fn state(&self, row: &str) -> Option<State> {
-        let at = self.get(row, "Alias").trim_start_matches("cpe-");
+        let at = self.place(row)?;
         let resting = || self.resting.get(at).map(|rest| State::Failed(rest.why.clone()));
         self.states.get(at).cloned().or_else(resting)
     }
@@ -345,7 +365,7 @@ impl Wifi {
     }
 
     fn radio(&self, row: &str, plan: &Plan, now: &mut Values, complaints: &mut BTreeMap<String, String>) {
-        let hardware = self.radios.iter().find(|radio| place(&radio.place) == self.get(row, "Alias"));
+        let hardware = self.radios.iter().find(|radio| radio.row == row);
         let mut say = |name: &str, value: String| drop(now.insert(format!("{row}{name}"), value));
         let Some(radio) = hardware else {
             return say("Status", "NotPresent".into());
@@ -549,6 +569,7 @@ mod tests {
             only_wpa3: name.starts_with('6'),
         };
         Radio {
+            row: String::new(),
             place: place.into(),
             name: place.into(),
             mac: [2, 0, 0, 0, 1, 0],
@@ -573,9 +594,9 @@ mod tests {
         let (bus, core) = UnixStream::pair().unwrap();
         let mut wifi = Wifi::new(bus, Box::new(Shared(chip.clone())));
         let rows = [
-            "Radio.2 Alias=cpe-b AutoChannelEnable=false Channel=36",
-            "Radio.5 Alias=cpe-a OperatingFrequencyBand=6GHz AutoChannelEnable=false Channel=5",
-            "Radio.9 Alias=cpe-c AutoChannelEnable=true",
+            "Radio.2 AutoChannelEnable=false Channel=36",
+            "Radio.5 OperatingFrequencyBand=6GHz AutoChannelEnable=false Channel=5",
+            "Radio.9 AutoChannelEnable=true",
             "SSID.3 SSID=Main LowerLayers=Radio.2",
             "SSID.7 SSID=Main LowerLayers=Radio.5",
             "SSID.8 SSID=Main LowerLayers=Radio.9",
@@ -584,6 +605,8 @@ mod tests {
             "AccessPoint.6 SSIDReference=SSID.8",
         ];
         rows.iter().for_each(|row| put(&mut wifi, row));
+        let places = [("b", 2), ("a", 5), ("c", 9)];
+        wifi.rows = places.map(|(place, row)| (place.into(), format!("{RADIOS}{row}."))).into();
         wifi.look();
         (wifi, chip, core)
     }
