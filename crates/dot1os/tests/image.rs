@@ -325,6 +325,43 @@ fn the_server_for_the_home_is_silent_on_the_port_to_the_provider() {
     assert!(ok, "{said}");
 }
 
+/// A large download takes the short way past the firewall, arrives whole, and is counted.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_connection_that_was_let_through_takes_the_short_way() {
+    use std::io::{Read, Write};
+    const SIZE: usize = 4 << 20;
+    let (router, mut controller) = managed("linksys-whw03v2", 22038);
+    controller.message();
+    controller.message();
+    controller.read("Device.DeviceInfo.SerialNumber");
+    router.good_after();
+    let computer = Computer::start(&router, "lan");
+    assert!(computer.dhcp().0);
+    let page = TcpListener::bind("127.0.0.1:0").unwrap();
+    let place = page.local_addr().unwrap().port();
+    computer
+        .start_command(&format!("busybox wget -T 30 -qO- http://10.0.2.2:{place}/ | cksum >/tmp/sum; touch /tmp/end"));
+    let (mut stream, _) = page.accept().unwrap();
+    let _ = stream.read(&mut [0; 1024]).unwrap();
+    let body = (0..SIZE).map(|at| (at * 7 + at / 251) as u8).collect::<Vec<_>>();
+    stream.write_all(b"HTTP/1.0 200 OK\r\n\r\n").unwrap();
+    stream.write_all(&body[..SIZE / 2]).unwrap();
+    let connections = router.ssh(22038, "cat /proc/net/nf_conntrack");
+    let ours = connections.lines().find(|line| line.contains(&format!("dport={place} "))).unwrap_or_default();
+    assert!(ours.contains("[OFFLOAD]"), "it goes the long way:\n{connections}");
+    stream.write_all(&body[SIZE / 2..]).unwrap();
+    drop(stream);
+    assert!(computer.run("for i in $(seq 60); do [ -e /tmp/end ] && exit 0; sleep 0.5; done; exit 1").0);
+    let file = router.folder.join("body");
+    std::fs::write(&file, &body).unwrap();
+    assert_eq!(computer.run("cat /tmp/sum").1, computer.run("cksum </lab/body").1, "what arrived is what was sent");
+    for (port, way) in [("eth0", "rx"), ("eth1", "tx")] {
+        let counted = router.ssh(22038, &format!("cat /sys/class/net/{port}/statistics/{way}_bytes"));
+        assert!(counted.trim().parse::<usize>().unwrap() > SIZE, "{port} counted {counted}");
+    }
+}
+
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn nothing_gets_in_from_the_provider() {

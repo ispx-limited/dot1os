@@ -39,11 +39,18 @@ struct Known {
     ssh: bool,
 }
 
+impl Known {
+    /// The ports that packets go between.
+    fn short(&self) -> Vec<String> {
+        self.wan.iter().zip(&self.lan).flat_map(|(wan, lan)| [wan.clone(), lan.clone()]).collect()
+    }
+}
+
 pub fn run() -> io::Result<()> {
     let mut bus = connection()?;
     let mut known = Known::default();
     // Closed first, and then opened as the ports appear.
-    nft::replace(&rules(&known))?;
+    nft::replace(&[], &rules(&known))?;
     send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
     send(&mut bus, &Say::Watch { prefixes: vec![PORTS.into(), SSH.into()] })?;
     send(&mut bus, &Say::Publish { values: [(READY.to_string(), "true".to_string())].into() })?;
@@ -57,7 +64,7 @@ pub fn run() -> io::Result<()> {
         let port = |row: u32| get(&format!("{PORTS}{row}.Name"));
         let now = Known { wan: port(1), lan: port(2), ssh: get(SSH).as_deref() == Some("true") };
         if now != known {
-            nft::replace(&rules(&now))?;
+            nft::replace(&now.short(), &rules(&now))?;
             known = now;
         }
         if !forwards && known.wan.is_some() && known.lan.is_some() {
@@ -91,7 +98,12 @@ fn rules(known: &Known) -> Vec<Chain> {
         input.push(accept(&[Match::Protocol(TCP), to_port(22)]));
     }
     let mut chains = Vec::new();
-    let mut forward = vec![answers];
+    let mut forward = Vec::new();
+    if !known.short().is_empty() {
+        // Before the rule that ends it for these packets.
+        forward.push(Rule(vec![Match::State(ESTABLISHED)], Then::Shorten));
+    }
+    forward.push(answers);
     if let Some(lan) = &known.lan {
         input.push(accept(&[Match::From(lan.clone()), Match::Protocol(UDP), to_port(67)]));
     }
@@ -118,7 +130,10 @@ mod tests {
     fn openings(known: &Known, hook: Hook) -> Vec<Rule> {
         let answers = Match::State(ESTABLISHED | RELATED);
         let chains = rules(known).into_iter().filter(|chain| chain.hook == hook);
-        chains.flat_map(|chain| chain.rules).filter(|rule| rule.0 != [answers.clone()]).collect()
+        chains
+            .flat_map(|chain| chain.rules)
+            .filter(|rule| rule.1 != Then::Shorten && rule.0 != [answers.clone()])
+            .collect()
     }
 
     #[test]
@@ -128,6 +143,18 @@ mod tests {
         let open = openings(&known("eth0", Some("eth1")), Hook::Forward);
         assert_eq!(open.len(), 1);
         assert!(open[0].0.contains(&Match::From("eth1".into())) && open[0].0.contains(&Match::To("eth0".into())));
+    }
+
+    #[test]
+    fn only_what_was_let_through_takes_the_short_way() {
+        let first = |known: &Known| {
+            let chain = rules(known).into_iter().find(|chain| chain.hook == Hook::Forward).unwrap();
+            chain.rules.into_iter().next().unwrap()
+        };
+        let known = known("eth0", Some("eth1"));
+        assert_eq!(first(&known), Rule(vec![Match::State(ESTABLISHED)], Then::Shorten));
+        assert_eq!(known.short(), ["eth0", "eth1"]);
+        assert_eq!(first(&Known::default()).1, Then::Accept);
     }
 
     #[test]

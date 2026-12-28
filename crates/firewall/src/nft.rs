@@ -7,12 +7,14 @@ use rustix::net::{AddressFamily, RecvFlags, SendFlags, SocketType, netlink, recv
 use std::io;
 
 const TABLE: &[u8] = b"dot1os\0";
+const FLOWS: &[u8] = b"flows\0";
 /// IPv4 and IPv6 in one table.
 const INET: u8 = 1;
 const NEW_TABLE: u16 = 0;
 const DELETE_TABLE: u16 = 2;
 const NEW_CHAIN: u16 = 3;
 const NEW_RULE: u16 = 6;
+const NEW_FLOW_TABLE: u16 = 22;
 const SUBSYSTEM: u16 = 10;
 const BEGIN: u16 = 16;
 const END: u16 = 17;
@@ -57,6 +59,9 @@ pub enum Then {
     Accept,
     /// Send it on with the address of the port it leaves by.
     Masquerade,
+    /// Let the rest of the connection take the short way between the ports, and go on
+    /// to the next rule.
+    Shorten,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -69,10 +74,12 @@ pub struct Chain {
     pub rules: Vec<Rule>,
 }
 
-/// Puts these in the place of whatever this program put there before.
-pub fn replace(chains: &[Chain]) -> io::Result<()> {
+/// Puts these in the place of whatever this program put there before. `short` names
+/// the ports that have a short way between them. They must exist, and connections that
+/// took it are looked at by the new rules.
+pub fn replace(short: &[String], chains: &[Chain]) -> io::Result<()> {
     let socket = socket(AddressFamily::NETLINK, SocketType::RAW, Some(netlink::NETFILTER))?;
-    let (batch, count) = batch(chains);
+    let (batch, count) = batch(short, chains);
     sendto(&socket, &batch, SendFlags::empty(), &netlink::SocketAddrNetlink::new(0, 0))?;
     // The answers are all there by now: one for each message, 0 when it was right.
     let mut good = 0;
@@ -97,7 +104,7 @@ pub fn replace(chains: &[Chain]) -> io::Result<()> {
 }
 
 /// The messages, and how many of them are answered.
-fn batch(chains: &[Chain]) -> (Vec<u8>, usize) {
+fn batch(short: &[String], chains: &[Chain]) -> (Vec<u8>, usize) {
     let mut out = Vec::new();
     let mut count = 0;
     let marker = (SUBSYSTEM).to_be_bytes();
@@ -111,6 +118,11 @@ fn batch(chains: &[Chain]) -> (Vec<u8>, usize) {
     say(NEW_TABLE, CREATE, &table);
     say(DELETE_TABLE, 0, &table);
     say(NEW_TABLE, CREATE, &table);
+    if !short.is_empty() {
+        let ports = short.iter().flat_map(|port| of(1, &[port.as_bytes(), b"\0"].concat())).collect::<Vec<_>>();
+        let place = [number(1, 0), number(2, 0), of(3 | NESTED, &ports)].concat();
+        say(NEW_FLOW_TABLE, CREATE, &[&table[..], &of(2, FLOWS), &of(3 | NESTED, &place)].concat());
+    }
     for chain in chains {
         let name = [b'0' + chain.hook as u8, 0];
         let nat = chain.hook == Hook::Leaving;
@@ -168,6 +180,7 @@ fn steps(rule: &Rule) -> Vec<u8> {
             step(b"immediate\0", &[number(1, VERDICT), verdict]);
         }
         Then::Masquerade => step(b"masq\0", &[]),
+        Then::Shorten => step(b"flow_offload\0", &[of(1, FLOWS)]),
     }
     out
 }
