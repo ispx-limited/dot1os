@@ -27,7 +27,8 @@ that others do not get.
 
 ## Consequences
 
-- The program is smaller than before with the same in it, 1.35 MB and not 1.38, and a new table costs a few hundred bytes.
+- The program is smaller than before with the same in it, 1.35 MB and not 1.38. A new table of five fields, with the code that
+  reads and says them, was measured to cost 1.9 KB.
 - The SDK is an interface that others depend on. It changes with care once there is a 1.0.
 - A manager that needs something that the SDK does not have adds it to the SDK, so that the next one has it.
 

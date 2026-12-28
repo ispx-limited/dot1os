@@ -1,0 +1,43 @@
+[package]
+name = "dot1os-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+dot1os-dhcp = { path = "../crates/dhcp" }
+dot1os-management = { path = "../crates/management" }
+dot1os-wifi = { path = "../crates/wifi" }
+
+[[bin]]
+name = "message"
+path = "targets/message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mqtt"
+path = "targets/mqtt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dhcp"
+path = "targets/dhcp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "joins"
+path = "targets/joins.rs"
+test = false
+doc = false
+bench = false

@@ -1,0 +1,27 @@
+# What `make advisories` checks of the code of others (cargo-deny).
+
+[graph]
+# What it is built for. Parts for other systems are in Cargo.lock, and in no program of ours.
+targets = [
+    "armv7-unknown-linux-musleabihf",
+    "mips64-unknown-linux-gnuabi64",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+]
+
+[advisories]
+# A known flaw fails, and so does a version that was taken back.
+yanked = "deny"
+
+[licenses]
+allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+
+[bans]
+# The same thing twice makes the program larger.
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

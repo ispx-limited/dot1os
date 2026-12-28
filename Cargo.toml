@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+# It is built with other flags, and has what no gateway needs.
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.0.0"
@@ -33,6 +35,8 @@ dot1os-wifi = { path = "crates/wifi" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+# `make fuzz` sets it.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fuzzing)"] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

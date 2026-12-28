@@ -179,3 +179,17 @@ impl Hardware for Linux {
         }
     }
 }
+
+/// What hostapd says of whoever is nearby, for `make fuzz`.
+#[cfg(fuzzing)]
+pub fn fuzz_joins(bytes: &[u8]) {
+    let (mut joins, start) = (Joins::default(), Instant::now());
+    for (second, line) in String::from_utf8_lossy(bytes).lines().enumerate() {
+        let now = start + Duration::from_secs(second as u64);
+        joins.heard(line, now);
+        if second % 8 == 7 {
+            joins.refused(now);
+            joins.moved();
+        }
+    }
+}

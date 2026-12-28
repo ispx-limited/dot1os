@@ -380,3 +380,17 @@ mod tests {
         assert_eq!(Mac::parse(""), None);
     }
 }
+
+/// Both sides of DHCP, for `make fuzz`. The first bytes are the number and the address that the
+/// client waits for, or it would look no further.
+#[cfg(fuzzing)]
+pub fn fuzz(bytes: &[u8]) {
+    let part = |from: usize, to: usize| bytes.get(from..to);
+    if let (Some(id), Some(mac)) = (part(4, 8), part(28, 34)) {
+        let id = u32::from_be_bytes(id.try_into().unwrap());
+        let _ = packet::read(bytes, id, mac.try_into().unwrap());
+    }
+    if let Some(request) = packet::read_request(bytes) {
+        assert_eq!(packet::read_request(&packet::write_request(&request)).map(|same| same.kind), Some(request.kind));
+    }
+}

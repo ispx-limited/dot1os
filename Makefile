@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help docs lint test arm mips image-parts image-test
+.PHONY: help docs lint test arm mips image-parts image-test checks-image advisories coverage fuzz
 
 help: ## List the targets
-	@awk 'BEGIN {FS = ":.*## "} /^[a-z]+:.*## / {printf "%-8s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "%-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 docs: ## Write the generated parts of the documents
 	@UPDATE_DOCS=1 cargo test -q --locked -p dot1os --test docs >/dev/null
@@ -45,3 +45,21 @@ image-parts: ## Build the kernels, the tools and the emulator. Once, and then on
 
 image-test: arm ## Start whole images in emulated routers, as fast as real ones
 	cargo test --locked -p dot1os --test image -- --ignored --nocapture
+
+# In a container that has the tools, as whoever runs this.
+CHECKS = docker run --rm --init -u $(shell id -u):$(shell id -g) -v $(CURDIR):/work dot1os-checks
+# How long `make fuzz` tries each thing.
+SECONDS = 20
+
+checks-image:
+	@docker build -q -t dot1os-checks -f image/checks/Dockerfile . >/dev/null
+	@mkdir -p target/checks/cargo
+
+advisories: checks-image ## Look for known flaws, other licences and doubles in the code of others
+	@$(CHECKS) cargo deny --locked check
+
+coverage: checks-image ## Say how much of the code the tests of `make test` run
+	@$(CHECKS) scripts/coverage.sh
+
+fuzz: checks-image ## Try to break what reads from the network, for SECONDS=20 each
+	@$(CHECKS) python3 scripts/fuzz.py $(SECONDS)

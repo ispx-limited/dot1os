@@ -1,3 +1,6 @@
 .worktrees/
 /target/
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/target/
 __pycache__/
