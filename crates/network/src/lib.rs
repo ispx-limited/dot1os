@@ -12,7 +12,7 @@ use dot1os_bus::rows::rows;
 use dot1os_bus::{Def, Hear, Kind, Say, connection, receive, send, template};
 use dot1os_net::{Changes, Port};
 use hardware::{Hardware, Linux, devices, ours};
-use picture::{BRIDGES, CLIENTS, Drawn, NETWORKS, PORTS, VLANS, Values, draw};
+use picture::{BRIDGES, CLIENTS, Drawn, NETWORKS, PORTS, Picture, RADIO_NAMES, VLANS, Values, draw};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -55,7 +55,7 @@ pub fn defs() -> Vec<Def> {
         config(&address, "IPAddress", Kind::Ipv4, ""),
         config(&address, "SubnetMask", Kind::Ipv4, ""),
         config(&port, "ManagementPort", Kind::Bool, "false"),
-        config(&port, "LowerLayers", Kind::row(&[PORTS]), ""),
+        config(&port, "LowerLayers", Kind::row(&[PORTS, RADIO_NAMES]), ""),
         config(&port, "PVID", id(), "1"),
         config(&bridged, "Name", text(64), ""),
         config(&bridged, "VLANID", id(), "1"),
@@ -85,7 +85,7 @@ pub fn run() -> io::Result<()> {
     });
     thread::spawn(move || while changes.wait().is_ok() && events.send(Event::Port).is_ok() {});
     send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
-    let ours = ["Device.Ethernet.", "Device.Bridging.", "Device.IP.", CLIENTS];
+    let ours = ["Device.Ethernet.", "Device.Bridging.", "Device.IP.", RADIO_NAMES, CLIENTS];
     send(&mut bus, &Say::Watch { prefixes: ours.map(String::from).into() })?;
 
     let mut hardware = Linux::open()?;
@@ -127,7 +127,7 @@ pub fn run() -> io::Result<()> {
             let drawn = draw(&values);
             // The same picture is made again when a port comes back, and now and then after a fault.
             // Not on every event, because making it causes events.
-            let now = (drawn.picture.clone(), ports.names());
+            let now = (drawn.picture.clone(), there(&drawn.picture));
             if made.as_ref() != Some(&now) || count && !ports.faults.is_empty() {
                 ports.faults = hardware.make(&drawn.picture);
                 made = Some(now);
@@ -189,6 +189,12 @@ fn state(values: &Values, drawn: &Drawn, faults: &BTreeMap<String, String>) -> V
     out
 }
 
+/// The numbers that Linux has for the ports in the picture. One that went and came back has
+/// another one, and has to be set up again.
+fn there(picture: &Picture) -> Vec<Option<u32>> {
+    picture.sockets.iter().map(|socket| dot1os_net::number(socket).ok()).collect()
+}
+
 fn carrier(device: &str) -> bool {
     fs::read_to_string(format!("/sys/class/net/{device}/carrier")).is_ok_and(|text| text.trim() == "1")
 }
@@ -213,11 +219,6 @@ impl Ports {
             self.rows.entry(name.clone()).or_insert_with(|| Port::new(&name, next));
         }
         self.rows.values_mut().flat_map(|port| port.news(count)).collect()
-    }
-
-    /// Those that are there now.
-    fn names(&self) -> Vec<String> {
-        self.rows.keys().filter(|name| dot1os_net::number(name).is_ok()).cloned().collect()
     }
 }
 

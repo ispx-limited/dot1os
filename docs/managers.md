@@ -40,7 +40,8 @@ then JSON, up to 1 MB. When the socket closes, the core has gone, and so should 
 |---|---|
 | `{"Own": {"defs": [...], "first_rows": []}}` | The parameters you answer for. Say it first |
 | `{"Watch": {"prefixes": ["Device.X."]}}` | What you want to see. The first answer has everything there is |
-| `{"Publish": {"values": {"path": "value"}}}` | Status that changed. All values are text |
+| `{"Publish": {"values": {"path": "value"}}}` | Status that changed. All values are text. For configuration of yours it is what is in use, such as the channel that was chosen. Others see that until the configuration changes |
+| `{"Found": {"table": "Device.X.", "alias": "cpe-left"}}` | A part of the hardware is there. If it has no row yet, the core makes one |
 | `{"Withdraw": {"prefixes": ["Device.X.2."]}}` | Status that is gone, such as the row of a client that left |
 | `{"Checked": {"id": 7, "wrong": null}}` | A change is right. If not, `wrong` is `[path, why]`, and the controller sees why |
 
@@ -52,6 +53,8 @@ its value and tells you when it changes. The others are status, and you publish 
 | `"Bool"`, `"Uint"`, `"Ulong"`, `"DateTime"` | `true` or `false`, a number of 32 bits, one of 64, a date and time |
 | `{"Int": {"min": 1, "max": 4094}}` | A whole number in this range |
 | `{"Text": {"max": 64}}` | Text of so many characters |
+| `{"Secret": {"max": 63}}` | The same, for a password. Only you are told it. A controller can set it, and reads nothing |
+| `"Place"` | The `Alias` of a row that stands for a part of the hardware. See below |
 | `{"Choice": ["Low", "High"]}` | One of these words |
 | `"Ipv4"`, `"Ipv6"`, `"Mac"` | An address, or nothing |
 | `{"Row": ["Device.IP.Interface."]}` | A row of one of these tables, such as `Device.IP.Interface.2`, or nothing |
@@ -59,6 +62,11 @@ its value and tells you when it changes. The others are status, and you publish 
 
 The core refuses a value that does not fit, before you hear of it. A `Row` has to exist, and it cannot be deleted while
 something points at it. Both can be made in the same commit.
+
+**Rows for hardware.** A table whose `Alias` has the kind `Place` holds what is built in, such as radios. The `Alias` says
+where the part is, begins with `cpe-`, and is how you find its row. The number of the row says nothing: there can be a 2 and a 5 with
+nothing between them, and a model can [choose them](routers.md#radios). A row stays when its part is gone, and a controller can
+change its settings but not add or delete it.
 
 **What you hear**
 
@@ -70,6 +78,7 @@ something points at it. Both can be made in the same commit.
 
 ## What you can count on
 
+- `/run/managers/<name>` is a folder in memory that is yours, and that nobody else can look in.
 - If you stop, you are started again, and your configuration is told to you from the start.
 - Your settings are saved, and survive restarts and upgrades.
 - If you are slow, only changes to what you own are slow.

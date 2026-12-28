@@ -4,8 +4,7 @@
 
 mod settings;
 
-use dot1os_bus::Op;
-use dot1os_core::Manager;
+use dot1os_core::{FirstRow, Manager};
 use settings::SETTINGS;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -31,6 +30,7 @@ fn main() -> ExitCode {
         "ssh" => dot1os_management::ssh::run(),
         "device" => dot1os_device::run(),
         "usp" => dot1os_management::usp::run(),
+        "wifi" => dot1os_wifi::run(),
         _ => {
             eprintln!("usage: dot1os core\n       dot1os slot [1|2|write FILE]\n\nSettings, from the environment:");
             for setting in SETTINGS {
@@ -49,10 +49,11 @@ fn main() -> ExitCode {
 }
 
 /// Our own managers. A maker's are in the same form, in a folder.
-const OURS: [&str; 8] = [
+const OURS: [&str; 9] = [
     include_str!("../managers/device.json"),
     include_str!("../managers/usp.json"),
     include_str!("../managers/network.json"),
+    include_str!("../managers/wifi.json"),
     include_str!("../managers/dhcp.json"),
     include_str!("../managers/firewall.json"),
     include_str!("../managers/dhcp-server.json"),
@@ -88,22 +89,12 @@ fn core() -> io::Result<()> {
     dot1os_core::run(std::env::current_exe()?, &state, managers, first_rows(Path::new(&first)))
 }
 
-/// One of the rows that a model starts with.
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Row {
-    table: String,
-    #[serde(default)]
-    values: std::collections::BTreeMap<String, String>,
-}
-
-fn first_rows(file: &Path) -> Vec<Op> {
+fn first_rows(file: &Path) -> Vec<FirstRow> {
     let Ok(text) = std::fs::read_to_string(file) else { return Vec::new() };
-    let rows = serde_json::from_str::<Vec<Row>>(&text).unwrap_or_else(|error| {
+    serde_json::from_str(&text).unwrap_or_else(|error| {
         eprintln!("core: {} is left out: {error}", file.display());
         Vec::new()
-    });
-    rows.into_iter().map(|row| Op::Add { table: row.table, values: row.values }).collect()
+    })
 }
 
 /// The managers that a maker put in the image, by the names of their files. One that is

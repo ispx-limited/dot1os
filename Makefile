@@ -20,8 +20,8 @@ test: ## Run every test
 MIPS = mips64-unknown-linux-gnuabi64
 
 # The largest the program may be on a router, in bytes. See decision 0013. It was 1000000 until the
-# firewall came. Wi-Fi is still to come, and the smallest room for an image is 6 MB.
-LIMIT = 1500000
+# firewall came, and 1500000 until Wi-Fi did. The smallest room for an image is 6 MB.
+LIMIT = 1600000
 ARM = target/armv7-unknown-linux-musleabihf/release/dot1os
 
 arm: ## Build the program for a 32-bit ARM router, and check its size

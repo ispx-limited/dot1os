@@ -37,7 +37,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Bridging.Bridge.{i}.Enable` | boolean | yes | `true` |
 | `Device.Bridging.Bridge.{i}.Port.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Bridging.Bridge.{i}.Port.{i}.Enable` | boolean | yes | `true` |
-| `Device.Bridging.Bridge.{i}.Port.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` | yes | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.WiFi.SSID.` | yes | - |
 | `Device.Bridging.Bridge.{i}.Port.{i}.ManagementPort` | boolean | yes | `false` |
 | `Device.Bridging.Bridge.{i}.Port.{i}.Name` | text, up to 16 | no | - |
 | `Device.Bridging.Bridge.{i}.Port.{i}.PVID` | number, 1 to 4094 | yes | `1` |
@@ -134,3 +134,55 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.NAT.InterfaceSetting.{i}.Enable` | boolean | yes | `true` |
 | `Device.NAT.InterfaceSetting.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
 | `Device.NAT.InterfaceSetting.{i}.Status` | one of `Enabled`, `Disabled`, `Error` | no | - |
+| `Device.WiFi.AccessPoint.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.Active` | boolean | no | - |
+| `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.LastDataDownlinkRate` | unsigned number | no | - |
+| `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.LastDataUplinkRate` | unsigned number | no | - |
+| `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.MACAddress` | MAC address | no | - |
+| `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.SignalStrength` | number, -200 to 0 | no | - |
+| `Device.WiFi.AccessPoint.{i}.AssociatedDeviceNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.AccessPoint.{i}.Enable` | boolean | yes | `true` |
+| `Device.WiFi.AccessPoint.{i}.IsolationEnable` | boolean | yes | `false` |
+| `Device.WiFi.AccessPoint.{i}.MaxAllowedAssociations` | unsigned number | yes | `0` |
+| `Device.WiFi.AccessPoint.{i}.SSIDAdvertisementEnabled` | boolean | yes | `true` |
+| `Device.WiFi.AccessPoint.{i}.SSIDReference` | row of `Device.WiFi.SSID.` | yes | - |
+| `Device.WiFi.AccessPoint.{i}.Security.KeyPassphrase` | secret text, up to 63, reads as nothing | yes | - |
+| `Device.WiFi.AccessPoint.{i}.Security.ModeEnabled` | one of `WPA2-Personal`, `WPA3-Personal`, `WPA3-Personal-Transition` | yes | `WPA3-Personal-Transition` |
+| `Device.WiFi.AccessPoint.{i}.Security.ModesSupported` | list of 8 at most: text, up to 32 | no | - |
+| `Device.WiFi.AccessPoint.{i}.Security.SAEPassphrase` | secret text, up to 63, reads as nothing | yes | - |
+| `Device.WiFi.AccessPoint.{i}.Status` | one of `Disabled`, `Enabled`, `Error_Misconfigured`, `Error` | no | - |
+| `Device.WiFi.Radio.{i}.Alias` | where the hardware is | yes | - |
+| `Device.WiFi.Radio.{i}.AutoChannelEnable` | boolean | yes | `true` |
+| `Device.WiFi.Radio.{i}.AutoChannelSupported` | boolean | no | - |
+| `Device.WiFi.Radio.{i}.Channel` | number, 0 to 255 | yes | `0` |
+| `Device.WiFi.Radio.{i}.ChannelsInUse` | list of 128 at most: text, up to 8 | no | - |
+| `Device.WiFi.Radio.{i}.CurrentOperatingChannelBandwidth` | text, up to 16 | no | - |
+| `Device.WiFi.Radio.{i}.Enable` | boolean | yes | `true` |
+| `Device.WiFi.Radio.{i}.MaxSupportedAssociations` | unsigned number | no | - |
+| `Device.WiFi.Radio.{i}.MaxSupportedSSIDs` | unsigned number | no | - |
+| `Device.WiFi.Radio.{i}.Name` | text, up to 64 | no | - |
+| `Device.WiFi.Radio.{i}.OperatingChannelBandwidth` | text, up to 16 | yes | `Auto` |
+| `Device.WiFi.Radio.{i}.OperatingFrequencyBand` | text, up to 8 | yes | - |
+| `Device.WiFi.Radio.{i}.OperatingStandards` | list of 8 at most: text, up to 4 | yes | - |
+| `Device.WiFi.Radio.{i}.PossibleChannels` | list of 128 at most: text, up to 8 | no | - |
+| `Device.WiFi.Radio.{i}.RegulatoryDomain` | text, up to 3 | yes | - |
+| `Device.WiFi.Radio.{i}.Status` | one of `Up`, `Down`, `Dormant`, `NotPresent`, `LowerLayerDown`, `Error` | no | - |
+| `Device.WiFi.Radio.{i}.SupportedFrequencyBands` | list of 8 at most: text, up to 8 | no | - |
+| `Device.WiFi.Radio.{i}.SupportedOperatingChannelBandwidths` | list of 8 at most: text, up to 16 | no | - |
+| `Device.WiFi.Radio.{i}.SupportedStandards` | list of 8 at most: text, up to 4 | no | - |
+| `Device.WiFi.SSID.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.WiFi.SSID.{i}.BSSID` | MAC address | no | - |
+| `Device.WiFi.SSID.{i}.Enable` | boolean | yes | `true` |
+| `Device.WiFi.SSID.{i}.LowerLayers` | row of `Device.WiFi.Radio.` | yes | - |
+| `Device.WiFi.SSID.{i}.MACAddress` | MAC address | no | - |
+| `Device.WiFi.SSID.{i}.Name` | text, up to 16 | no | - |
+| `Device.WiFi.SSID.{i}.SSID` | text, up to 32 | yes | - |
+| `Device.WiFi.SSID.{i}.Stats.BytesReceived` | large unsigned number | no | - |
+| `Device.WiFi.SSID.{i}.Stats.BytesSent` | large unsigned number | no | - |
+| `Device.WiFi.SSID.{i}.Stats.DiscardPacketsReceived` | large unsigned number | no | - |
+| `Device.WiFi.SSID.{i}.Stats.DiscardPacketsSent` | large unsigned number | no | - |
+| `Device.WiFi.SSID.{i}.Stats.ErrorsReceived` | large unsigned number | no | - |
+| `Device.WiFi.SSID.{i}.Stats.ErrorsSent` | large unsigned number | no | - |
+| `Device.WiFi.SSID.{i}.Stats.PacketsReceived` | large unsigned number | no | - |
+| `Device.WiFi.SSID.{i}.Stats.PacketsSent` | large unsigned number | no | - |
+| `Device.WiFi.SSID.{i}.Status` | one of `Up`, `Down`, `Dormant`, `NotPresent`, `LowerLayerDown`, `Error` | no | - |

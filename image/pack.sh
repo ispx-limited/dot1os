@@ -20,13 +20,14 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 . "$here/image/routers/$1.conf"
 if [ -n "${4:-}" ]; then
     # The emulated router takes a bare kernel, and has a pretend flash chip.
-    CHIP=virt FIT= DEVICE_TREE= START_COUNT="NAND simulator partition 0" SLOT_SETTING="NAND simulator partition 1 boot_part"
+    CHIP=virt FIT= DEVICE_TREE= WIFI_FIRMWARE= START_COUNT="NAND simulator partition 0" SLOT_SETTING="NAND simulator partition 1 boot_part"
     SLOTS="NAND simulator partition 2,NAND simulator partition 3"
     STATE="NAND simulator partition 4"
 fi
 . "$here/image/chips/$CHIP/chip.conf"
 work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+tools=$(docker create "dot1os-tools:$CHIP" none)
+trap 'docker rm "$tools" > /dev/null; rm -rf "$work"' EXIT
 cp "$here/target/$RUST/release/dot1os" "$work/init"
 cp "$settings/dot1os.conf" "$work/"
 [ -z "${START_COUNT:-}" ] || printf '\nDOT1OS_START_COUNT=%s\n' "$START_COUNT" >> "$work/dot1os.conf"
@@ -34,7 +35,7 @@ cp "$settings/dot1os.conf" "$work/"
 [ -z "${STATE:-}" ] || printf 'DOT1OS_STATE=flash:%s\n' "$STATE" >> "$work/dot1os.conf"
 [ -z "${SLOTS:-}" ] || printf 'DOT1OS_SLOTS=%s\n' "$SLOTS" >> "$work/dot1os.conf"
 printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'device:x:101:101::/:' 'usp:x:102:102::/:' 'dhcp:x:103:103::/:' 'dhcpd:x:104:104::/:' \
-    'network:x:106:106::/:' 'firewall:x:108:108::/:' > "$work/passwd"
+    'wifi:x:105:105::/:' 'network:x:106:106::/:' 'firewall:x:108:108::/:' > "$work/passwd"
 printf 'root:*:0:0:99999:7:::\n' > "$work/shadow"
 printf '/bin/sh\n' > "$work/shells"
 {
@@ -70,12 +71,32 @@ printf '/bin/sh\n' > "$work/shells"
             echo "file /etc/dot1os/managers/${file##*/} /work/managers/${file##*/} $mode 0 0"
         done
     fi
+    if [ -n "${WIFI:-}" ]; then
+        # The access point, the rules of each country, and what the radios of this router run.
+        for file in hostapd regulatory.db regulatory.db.p7s; do docker cp -q "$tools:/$file" "$work/$file"; done
+        echo "file /bin/hostapd /work/hostapd 755 0 0"
+        echo "dir /lib 755 0 0"
+        echo "dir /lib/firmware 755 0 0"
+        for file in regulatory.db regulatory.db.p7s; do echo "file /lib/firmware/$file /work/$file 644 0 0"; done
+        for radio in ${WIFI_FIRMWARE:-}; do
+            folder=/lib/firmware
+            for part in $(echo "$radio" | tr / ' '); do
+                folder=$folder/$part
+                echo "dir $folder 755 0 0"
+            done
+            mkdir -p "$work/firmware/$radio"
+            for file in firmware-5.bin board-2.bin; do
+                docker cp -q "$tools:/$radio/$file" "$work/firmware/$radio/$file"
+                echo "file $folder/$file /work/firmware/$radio/$file 644 0 0"
+            done
+            # The one for all boards is large, and this router is one of them.
+            python3 "$here/image/tools/board.py" "$work/firmware/$radio/board-2.bin" "$WIFI_BOARD" >&2
+        done
+    fi
     if [ -e "$settings/authorized_keys" ]; then
         cp "$settings/authorized_keys" "$work/"
-        tools=$(docker create "dot1os-tools:$CHIP" none)
         docker cp -q "$tools:/dropbear" "$work/dropbear"
         docker cp -q "$tools:/busybox" "$work/busybox"
-        docker rm "$tools" > /dev/null
         echo "dir /etc/dropbear 700 0 0"
         echo "dir /root 700 0 0"
         echo "dir /root/.ssh 700 0 0"
@@ -97,7 +118,7 @@ fi
 # The kernel is linked again with these inside it. Its build tree is in the image.
 docker run --rm -v "$work:/work" -u 0 -e ARCH="$ARCH" -e CROSS_COMPILE="$CROSS" "dot1os-kernel:$CHIP" sh -eu -c "
     cd linux
-    sed -i 's|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE=\"/work/files\"\nCONFIG_INITRAMFS_COMPRESSION_XZ=y|' .config
+    sed -i 's|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE=\"/work/files\"\nCONFIG_INITRAMFS_COMPRESSION_ZSTD=y|' .config
     make -s olddefconfig
     make -s -j\$(nproc) $(basename "$KERNEL")
     cp $KERNEL /work/kernel
@@ -116,6 +137,8 @@ cp "$work/kernel" "$output"
 # What is in it, so that an advisory can be matched to an image.
 {
     docker run --rm "dot1os-kernel:$CHIP" sh -c 'echo "linux $LINUX"; echo "openwrt-patches $OPENWRT"'
+    [ ! -e "$work/hostapd" ] || for part in HOSTAPD OPENSSL LIBNL REGDB FIRMWARE; do
+        sed -n "s/.*[ ]$part=\\([0-9.]*\\) .*/$(echo $part | tr A-Z a-z) \\1/p" "$here/image/tools/Dockerfile"; done
     [ ! -e "$work/dropbear" ] || sed -n 's/.*\(DROPBEAR\)=\([0-9.]*\) .*/dropbear \2/p; s/.*\(BUSYBOX\)=\([0-9.]*\) .*/busybox \2/p' "$here/image/tools/Dockerfile"
     awk -F'"' '/^name/ { name = $2 } /^version/ { print name, $2 }' "$here/Cargo.lock"
 } > "$output.contents"

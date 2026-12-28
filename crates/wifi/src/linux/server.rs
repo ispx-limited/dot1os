@@ -1,0 +1,204 @@
+//! Runs hostapd, one for each radio, so that a fault of one leaves the others on the air.
+//!
+//! hostapd reads frames from strangers. It has no more rights than this manager, which is
+//! not root, and runs as the same user, that nothing else uses.
+
+use super::conf;
+use super::kernel::Found;
+use crate::hardware::State;
+use crate::plan::{Network, OnAir};
+use rustix::process::{Pid, Signal, getuid, kill_process};
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::net::UnixDatagram;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const PROGRAM: &str = "/bin/hostapd";
+/// The core makes this for us, and nobody else can look in it.
+const FOLDER: &str = "/run/managers/wifi";
+/// How long hostapd has to turn a radio off before it is ended.
+const TIDY: Duration = Duration::from_millis(500);
+
+/// One hostapd, and what it was told.
+pub struct Server {
+    child: Child,
+    pub state: State,
+    /// Which of the servers of this radio it is. What an earlier one says is old.
+    pub life: u64,
+    radio: Found,
+    settings: String,
+    pub first_port: String,
+    /// The first network, which holds the radio, and the others by their port.
+    first: String,
+    others: BTreeMap<String, String>,
+    last_words: Vec<String>,
+}
+
+fn texts(air: &OnAir, radio: &Found) -> (String, String, BTreeMap<String, String>) {
+    let text = |network: &Network, first| conf::network(network, air, first, radio);
+    let others = air.networks.iter().skip(1).map(|network| (network.device.clone(), text(network, false)));
+    (
+        conf::radio(air, radio),
+        air.networks.first().map(|network| text(network, true)).unwrap_or_default(),
+        others.collect(),
+    )
+}
+
+impl Server {
+    /// Starts a radio with its networks, the first of which has its port. `heard` gets each line that hostapd writes, and nothing at the end.
+    pub fn start(
+        radio: &Found,
+        air: &OnAir,
+        life: u64,
+        heard: impl Fn(Option<String>) + Send + 'static,
+    ) -> io::Result<Server> {
+        let first_port = air.networks.first().map(|network| network.device.clone()).unwrap_or_default();
+        let (settings, first, others) = texts(air, radio);
+        let file = write(&radio.place, &format!("{settings}{first}{}", others.values().cloned().collect::<String>()))?;
+        let _ = fs::remove_file(control(radio));
+        let mut child = Command::new(PROGRAM)
+            .arg("-g")
+            .arg(control(radio))
+            .arg("-b")
+            .arg(format!("{}:{}", radio.name, file.display()))
+            .env_clear()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let output = child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
+        thread::spawn(move || {
+            BufReader::new(output).lines().map_while(Result::ok).for_each(|line| heard(Some(line)));
+            heard(None);
+        });
+        let (state, radio) = (State::Starting, radio.clone());
+        Ok(Server { child, state, life, radio, settings, first_port, first, others, last_words: Vec::new() })
+    }
+
+    /// Whether it can go from what it does to this without a new start of the radio.
+    pub fn can_become(&self, radio: &Found, air: &OnAir) -> bool {
+        let (settings, first, _) = texts(air, radio);
+        self.radio.device == radio.device && self.settings == settings && self.first == first
+    }
+
+    /// Adds, changes and takes away networks while the others go on.
+    pub fn become_like(&mut self, air: &OnAir) {
+        if let Err(error) = self.change(air) {
+            self.state = State::Failed(error.to_string());
+        }
+    }
+
+    /// Every port that it runs.
+    pub fn ports(&self) -> impl Iterator<Item = String> {
+        self.others.keys().cloned().chain([self.first_port.clone()])
+    }
+
+    fn change(&mut self, air: &OnAir) -> io::Result<()> {
+        let (settings, _, wanted) = texts(air, &self.radio);
+        if wanted == self.others || !matches!(self.state, State::Up(_)) {
+            return Ok(());
+        }
+        let same = |device: &String, text: &String, all: &BTreeMap<String, String>| all.get(device) == Some(text);
+        for device in self.others.iter().filter(|(device, text)| !same(device, text, &wanted)).map(|(device, _)| device)
+        {
+            self.ask(&format!("REMOVE {device}"))?;
+        }
+        for (device, text) in wanted.iter().filter(|(device, text)| !same(device, text, &self.others)) {
+            let text = text.replacen("bss=", "interface=", 1);
+            let file = write(device, &[settings.as_str(), &text].concat())?;
+            self.ask(&format!("ADD bss_config={}:{}", self.radio.name, file.display()))?;
+        }
+        self.others = wanted;
+        Ok(())
+    }
+
+    fn ask(&self, what: &str) -> io::Result<()> {
+        let own = PathBuf::from(FOLDER).join("asking");
+        let _ = fs::remove_file(&own);
+        let socket = UnixDatagram::bind(&own)?;
+        socket.set_read_timeout(Some(Duration::from_secs(1)))?;
+        socket.send_to(what.as_bytes(), control(&self.radio))?;
+        let mut answer = [0; 64];
+        let length = socket.recv(&mut answer)?;
+        match &answer[..length] {
+            b"OK\n" => Ok(()),
+            _ => Err(io::Error::other(format!("hostapd would not {}", what.split(' ').next().unwrap_or_default()))),
+        }
+    }
+
+    /// Takes in a line that hostapd wrote, or that it ended.
+    pub fn heard(&mut self, line: Option<&str>) {
+        let failed = matches!(self.state, State::Failed(_));
+        match line {
+            None if failed => {}
+            None => self.state = State::Failed(self.why()),
+            Some(line) if line.contains(": AP-ENABLED") => self.state = State::Up(None),
+            Some(line) if line.contains(": DFS-CAC-START") => self.state = State::Listening,
+            Some(line) if line.contains(": AP-DISABLED") || line.contains(": ACS-FAILED") => {
+                self.state = State::Failed(self.why());
+            }
+            Some(line) if line.contains(": AP-STA-") => {}
+            Some(line) => {
+                self.last_words.push(line.into());
+                if self.last_words.len() > 4 {
+                    self.last_words.remove(0);
+                }
+            }
+        }
+    }
+
+    /// The last things it said, which are the best there is about why it stopped.
+    fn why(&self) -> String {
+        if self.last_words.is_empty() { "hostapd stopped".into() } else { self.last_words.join(", ") }
+    }
+
+    pub fn ask_to_stop(&self) {
+        if let Some(pid) = i32::try_from(self.child.id()).ok().and_then(Pid::from_raw) {
+            let _ = kill_process(pid, Signal::TERM);
+        }
+    }
+
+    /// Waits until it has turned the radio off.
+    pub fn stop(mut self) {
+        self.ask_to_stop();
+        let asked = Instant::now();
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if asked.elapsed() > TIDY {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+fn control(radio: &Found) -> PathBuf {
+    PathBuf::from(FOLDER).join(format!("{}.control", radio.place))
+}
+
+/// The passwords are in it, so nobody else may read it.
+fn write(name: &str, text: &str) -> io::Result<PathBuf> {
+    let path = PathBuf::from(FOLDER).join(format!("{name}.conf"));
+    let _ = fs::remove_file(&path);
+    OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path)?.write_all(text.as_bytes())?;
+    Ok(path)
+}
+
+/// hostapd outlives a manager that was killed, and would keep the radios.
+pub fn end_old() {
+    let own = getuid().as_raw();
+    let entries = fs::read_dir("/proc").into_iter().flatten().filter_map(Result::ok);
+    for entry in entries {
+        let hostapd = fs::read_to_string(entry.path().join("comm")).is_ok_and(|name| name.trim() == "hostapd");
+        let ours = entry.metadata().is_ok_and(|about| about.uid() == own);
+        let pid = entry.file_name().to_str().and_then(|name| name.parse().ok()).and_then(Pid::from_raw);
+        if let Some(pid) = pid.filter(|_| hostapd && ours) {
+            let _ = kill_process(pid, Signal::KILL);
+        }
+    }
+}

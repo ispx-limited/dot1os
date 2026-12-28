@@ -15,6 +15,8 @@ fn shown(kind: &Kind) -> String {
         Kind::Int { min, max } => format!("number, {min} to {max}"),
         Kind::DateTime => "date and time".into(),
         Kind::Text { max } => format!("text, up to {max}"),
+        Kind::Secret { max } => format!("secret text, up to {max}, reads as nothing"),
+        Kind::Place => "where the hardware is".into(),
         Kind::Choice(words) => format!("one of `{}`", words.join("`, `")),
         Kind::Ipv4 => "IPv4 address".into(),
         Kind::Ipv6 => "IPv6 address".into(),
@@ -42,6 +44,7 @@ fn reference() -> String {
         dot1os_dhcp::server::defs(),
         dot1os_firewall::defs(),
         dot1os_network::defs(),
+        dot1os_wifi::defs(),
         dot1os_management::ssh::defs(),
         dot1os_management::usp::defs(),
     ]

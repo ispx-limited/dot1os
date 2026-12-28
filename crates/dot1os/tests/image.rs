@@ -14,21 +14,29 @@ fn run(program: &str, args: &[&str]) -> Output {
 }
 
 /// The rows that a gateway starts with, one on each line: the table, and `name=value`.
-/// `@eth0` is the port of that name.
+/// `@eth0` is the port of that name, and `Table#5` is a row that has to be number 5.
 fn first(text: &str) -> String {
     let mut rows = Vec::new();
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
         let (table, fields) = line.split_once(' ').unwrap_or((line, ""));
         let value = |value: &str| match value.strip_prefix('@') {
             Some(port) => format!(r#"Device.Ethernet.Interface.[Name==\"{port}\"]"#),
-            None if value.contains(".Interface.") || value.contains("Bridge.") || value.contains("VLANT") => {
+            None if value.contains("WiFi.")
+                || value.contains(".Interface.")
+                || value.contains("Bridge.")
+                || value.contains("VLANT") =>
+            {
                 format!("Device.{value}")
             }
             None => value.into(),
         };
         let fields = fields.split_whitespace().filter_map(|field| field.split_once('='));
         let fields = fields.map(|(name, text)| format!(r#""{name}": "{}""#, value(text))).collect::<Vec<_>>();
-        rows.push(format!(r#"{{"table": "Device.{table}.", "values": {{{}}}}}"#, fields.join(", ")));
+        let (table, number) = table.split_once('#').unwrap_or((table, "null"));
+        rows.push(format!(
+            r#"{{"table": "Device.{table}.", "number": {number}, "values": {{{}}}}}"#,
+            fields.join(", ")
+        ));
     }
     format!("[{}]", rows.join(",\n"))
 }
@@ -67,7 +75,7 @@ impl Router {
         ssh: u16,
         wan: &str,
         how: &str,
-        managers: &[(&str, &str)],
+        managers: &[(&str, &[u8])],
         rows: &str,
     ) -> Router {
         let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image");
@@ -104,8 +112,18 @@ impl Router {
             wan,
         ];
         let device = [&device[..], &["-device", "virtio-net-device,netdev=wan"]].concat();
-        let started =
-            run(&script("emulator/start.sh"), &[&[like, image.to_str().unwrap(), &router.name], &device[..]].concat());
+        // Radios only where there is Wi-Fi: three for the router, and two for who connects to it.
+        // A place such as `hwsim0-radio1` is one of several radios in one device.
+        let radios = match rows {
+            rows if rows.contains("-radio") => "2 mac80211_hwsim.multi_radio=1",
+            rows if rows.contains("WiFi.") => "5",
+            _ => "0",
+        };
+        let started = Command::new(script("emulator/start.sh"))
+            .args([&[like, image.to_str().unwrap(), &router.name], &device[..]].concat())
+            .env("RADIOS", radios)
+            .output()
+            .unwrap();
         assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
         router
     }
@@ -565,6 +583,202 @@ fn a_home_can_have_many_networks() {
     assert!(text_of(&refused).contains("points at it"), "{}", text_of(&refused));
 }
 
+/// Main and guests, on a socket and on three radios: one for each band, with numbers that
+/// say nothing. Main has WPA2 beside WPA3 where the band allows it.
+const RADIOS: &str = "
+    IP.Interface LowerLayers=@eth0
+    Bridging.Bridge
+    Bridging.Bridge.1.Port ManagementPort=true PVID=1
+    Bridging.Bridge.1.Port LowerLayers=@eth1 PVID=1
+    Bridging.Bridge.1.Port LowerLayers=WiFi.SSID.1 PVID=1
+    Bridging.Bridge.1.Port LowerLayers=WiFi.SSID.2 PVID=1
+    Bridging.Bridge.1.Port LowerLayers=WiFi.SSID.3 PVID=1
+    Bridging.Bridge.1.Port LowerLayers=WiFi.SSID.4 PVID=20
+    Bridging.Bridge.1.Port LowerLayers=WiFi.SSID.5 PVID=20
+    Bridging.Bridge.1.VLAN VLANID=1
+    Bridging.Bridge.1.VLAN VLANID=20
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.1 Port=Bridging.Bridge.1.Port.1 Untagged=true
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.1 Port=Bridging.Bridge.1.Port.2 Untagged=true
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.1 Port=Bridging.Bridge.1.Port.3 Untagged=true
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.1 Port=Bridging.Bridge.1.Port.4 Untagged=true
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.1 Port=Bridging.Bridge.1.Port.5 Untagged=true
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.2 Port=Bridging.Bridge.1.Port.1
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.2 Port=Bridging.Bridge.1.Port.6 Untagged=true
+    Bridging.Bridge.1.VLANPort VLAN=Bridging.Bridge.1.VLAN.2 Port=Bridging.Bridge.1.Port.7 Untagged=true
+    Ethernet.VLANTermination LowerLayers=Bridging.Bridge.1.Port.1 VLANID=20
+    IP.Interface LowerLayers=Bridging.Bridge.1.Port.1
+    IP.Interface LowerLayers=Ethernet.VLANTermination.1
+    IP.Interface.2.IPv4Address IPAddress=192.168.1.1 SubnetMask=255.255.255.0
+    IP.Interface.3.IPv4Address IPAddress=192.168.20.1 SubnetMask=255.255.255.0
+    DHCPv4.Client Interface=IP.Interface.1
+    DHCPv4.Server.Pool Interface=IP.Interface.2 MinAddress=192.168.1.100 MaxAddress=192.168.1.249 LeaseTime=3600
+    DHCPv4.Server.Pool Interface=IP.Interface.3 MinAddress=192.168.20.100 MaxAddress=192.168.20.200 LeaseTime=600
+    NAT.InterfaceSetting Interface=IP.Interface.1
+    Firewall.Policy SourceInterface=IP.Interface.2 DestinationInterface=IP.Interface.1 TargetChain=Accept
+    Firewall.Policy SourceInterface=IP.Interface.3 DestinationInterface=IP.Interface.1 TargetChain=Accept
+    WiFi.Radio#9 Alias=cpe-hwsim0 RegulatoryDomain=GB OperatingFrequencyBand=2.4GHz
+    WiFi.Radio#5 Alias=cpe-hwsim1 RegulatoryDomain=GB OperatingFrequencyBand=5GHz AutoChannelEnable=false Channel=36
+    WiFi.Radio#2 Alias=cpe-hwsim2 RegulatoryDomain=GB OperatingFrequencyBand=6GHz AutoChannelEnable=false Channel=37
+    WiFi.SSID SSID=Main LowerLayers=WiFi.Radio.9
+    WiFi.SSID SSID=Main LowerLayers=WiFi.Radio.5
+    WiFi.SSID SSID=Main LowerLayers=WiFi.Radio.2
+    WiFi.SSID SSID=Guest LowerLayers=WiFi.Radio.5
+    WiFi.SSID SSID=Guest LowerLayers=WiFi.Radio.2
+    WiFi.AccessPoint SSIDReference=WiFi.SSID.1 Security.KeyPassphrase=main-password
+    WiFi.AccessPoint SSIDReference=WiFi.SSID.2 Security.KeyPassphrase=main-password
+    WiFi.AccessPoint SSIDReference=WiFi.SSID.3 Security.KeyPassphrase=main-password
+    WiFi.AccessPoint SSIDReference=WiFi.SSID.4 Security.ModeEnabled=WPA3-Personal Security.SAEPassphrase=guest-password
+    WiFi.AccessPoint SSIDReference=WiFi.SSID.5 Security.ModeEnabled=WPA3-Personal Security.SAEPassphrase=guest-password
+";
+
+/// A phone, as another radio of the same kernel: an ordinary client and DHCP client.
+struct Phone<'a>(&'a Router, u16, &'static str);
+
+impl Phone<'_> {
+    /// Connects, and returns the address that it was given and how it is connected. With a wrong
+    /// password there is neither.
+    fn connect(&self, name: &str, password: &str, how: &str, frequency: u32) -> (String, String) {
+        let Phone(router, ssh, port) = self;
+        let settings = format!(
+            "sae_pwe=2\nnetwork={{\nssid=\"{name}\"\npsk=\"{password}\"\nkey_mgmt={how}\n\
+             ieee80211w=1\npairwise=CCMP GCMP-256\nfreq_list={frequency}\nscan_freq={frequency}\n}}\n"
+        );
+        router.send(*ssh, &format!("{port}.conf"), settings.as_bytes());
+        let said = router.ssh(
+            *ssh,
+            &format!(
+                "cd /tmp; kill $(cat {port}.pid) 2>/dev/null; sleep 1; rm -f {port}.log
+                 /etc/dot1os/managers/client -i {port} -c {port}.conf >{port}.log 2>&1 & echo $! >{port}.pid
+                 n=0; while [ $n != 20 ]; do grep -q 'CTRL-EVENT-CONNECTED\\|WRONG_KEY\\|SSID-TEMP-DISABLED' {port}.log && break; n=$((n+1)); sleep 1; done
+                 grep -q CTRL-EVENT-CONNECTED {port}.log && /etc/dot1os/managers/busybox-client udhcpc -f -n -q -t 5 -T 1 -i {port} -s /etc/dot1os/managers/none 2>&1
+                 cat {port}.log"
+            ),
+        );
+        let address = said.split("lease of ").nth(1).and_then(|rest| rest.split(' ').next()).unwrap_or_default();
+        (address.trim_end_matches(',').to_string(), said)
+    }
+}
+
+/// What a file of the test tools has in it.
+fn tool(name: &str) -> Vec<u8> {
+    let container = String::from_utf8(run("docker", &["create", "dot1os-tools:virt", "none"]).stdout).unwrap();
+    let place = std::env::temp_dir().join(format!("dot1os-tool-{}-{name}", std::process::id()));
+    let copied = run("docker", &["cp", &format!("{}:/{name}", container.trim()), place.to_str().unwrap()]);
+    run("docker", &["rm", container.trim()]);
+    assert!(copied.status.success(), "{name}: {}", String::from_utf8_lossy(&copied.stderr));
+    let bytes = std::fs::read(&place).unwrap();
+    let _ = std::fs::remove_file(&place);
+    bytes
+}
+
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_phone_connects_in_each_band_and_lands_in_its_network() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut settings = for_controller(&broker);
+    settings = settings.replace("DOT1OS_PROOF_SECONDS=60", "DOT1OS_PROOF_SECONDS=120");
+    // Beside the managers of a maker, where programs of others go in an image.
+    let (client, shell) = (tool("wpa_supplicant"), tool("busybox-client"));
+    let tools = [("client", &client[..]), ("busybox-client", &shell[..])];
+    let router = Router::start_from("linksys-whw03v2", &settings, 22048, &internet(22048), "quick", &tools, RADIOS);
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    controller.read("Device.DeviceInfo.SerialNumber");
+    router.good_after();
+    let started = Instant::now();
+    for radio in [9, 5, 2] {
+        while controller.read(&format!("Device.WiFi.Radio.{radio}.Status")) != "Up" {
+            assert!(started.elapsed() < Duration::from_secs(40), "radio {radio} is off:\n{}", router.console());
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    }
+    println!("radios are on {:?} after the start was good", started.elapsed());
+    let read = |controller: &mut Controller, path: &str| controller.read(&format!("Device.WiFi.{path}"));
+    assert_eq!(read(&mut controller, "Radio.2.OperatingFrequencyBand"), "6GHz");
+    assert_eq!(read(&mut controller, "AccessPoint.1.Security.KeyPassphrase"), "", "nobody can read a password");
+    let chosen = read(&mut controller, "Radio.9.Channel").parse::<u32>().unwrap();
+    assert!((1..=13).contains(&chosen), "{chosen}");
+
+    let phone = Phone(&router, 22048, "wlan3");
+    for (name, password, how, frequency, network) in [
+        ("Main", "main-password", "WPA-PSK", 2407 + 5 * chosen, "192.168.1."),
+        ("Main", "main-password", "SAE", 5180, "192.168.1."),
+        ("Main", "main-password", "SAE", 6135, "192.168.1."),
+        ("Guest", "guest-password", "SAE", 5180, "192.168.20."),
+        ("Guest", "guest-password", "SAE", 6135, "192.168.20."),
+    ] {
+        let (address, said) = phone.connect(name, password, how, frequency);
+        assert!(address.starts_with(network), "{name} at {frequency}: {address:?}\n{said}");
+    }
+    let who = read(&mut controller, "AccessPoint.5.AssociatedDevice.*.MACAddress");
+    assert!(who.starts_with("02:00:00:00:03:"), "the controller sees who is there: {who:?}");
+
+    // A controller adds a name to a radio that somebody is connected to, and nobody notices.
+    let (address, _) = phone.connect("Main", "main-password", "SAE", 5180);
+    assert!(address.starts_with("192.168.1."), "{address}");
+    let fields = |fields: &[(&'static str, &str)]| {
+        fields.iter().map(|(name, value)| (*name, value.to_string())).collect::<Vec<_>>()
+    };
+    let (kids, port) = (r#"Device.WiFi.SSID.[Alias=="kids"]"#, r#"Device.Bridging.Bridge.1.Port.[Alias=="kids"]"#);
+    let answer = controller.add(&[
+        ("WiFi.SSID.".into(), fields(&[("Alias", "kids"), ("SSID", "Kids"), ("LowerLayers", "Device.WiFi.Radio.5")])),
+        ("WiFi.AccessPoint.".into(), fields(&[("SSIDReference", kids), ("Security.KeyPassphrase", "kids-password")])),
+        ("Bridging.Bridge.1.Port.".into(), fields(&[("Alias", "kids"), ("LowerLayers", kids), ("PVID", "20")])),
+        (
+            "Bridging.Bridge.1.VLANPort.".into(),
+            fields(&[("VLAN", "Device.Bridging.Bridge.1.VLAN.2"), ("Port", port), ("Untagged", "true")]),
+        ),
+    ]);
+    assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
+    let second = Phone(&router, 22048, "wlan4");
+    let (address, said) = second.connect("Kids", "kids-password", "SAE", 5180);
+    assert!(address.starts_with("192.168.20."), "{address:?}\n{said}\n{}", router.console());
+    let first = router.ssh(22048, "cat /tmp/wlan3.log");
+    assert!(!first.contains("DISCONNECTED"), "the first phone lost its connection:\n{first}");
+    let refused = controller
+        .add(&[("WiFi.AccessPoint.".into(), fields(&[("SSIDReference", kids), ("Security.KeyPassphrase", "short")]))]);
+    assert!(
+        text_of(&refused).contains("there already") || text_of(&refused).contains("8 to 63"),
+        "{}",
+        text_of(&refused)
+    );
+
+    let (address, said) = phone.connect("Main", "not-the-password", "SAE", 5180);
+    assert!(address.is_empty() && !said.contains("CTRL-EVENT-CONNECTED"), "{said}");
+}
+
+/// One device with a radio for each band, as some newer chips are.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_device_with_several_radios_has_a_row_for_each() {
+    let rows = format!(
+        "{HOME}
+         WiFi.Radio#2 Alias=cpe-hwsim0-radio0 RegulatoryDomain=GB AutoChannelEnable=false Channel=6
+         WiFi.Radio#5 Alias=cpe-hwsim0-radio1 RegulatoryDomain=GB AutoChannelEnable=false Channel=36
+         WiFi.SSID SSID=Main LowerLayers=WiFi.Radio.2
+         WiFi.SSID SSID=Main LowerLayers=WiFi.Radio.5
+         WiFi.AccessPoint SSIDReference=WiFi.SSID.1 Security.KeyPassphrase=main-password
+         WiFi.AccessPoint SSIDReference=WiFi.SSID.2 Security.KeyPassphrase=main-password"
+    );
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker);
+    let router = Router::start_from("linksys-whw03v2", &settings, 22050, &internet(22050), "quick", &[], &rows);
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    controller.read("Device.DeviceInfo.SerialNumber");
+    let started = Instant::now();
+    for (radio, band, channel) in [(2, "2.4GHz", "6"), (5, "5GHz", "36")] {
+        let mut read = |name: &str| controller.read(&format!("Device.WiFi.Radio.{radio}.{name}"));
+        while read("Status") != "Up" {
+            assert!(started.elapsed() < Duration::from_secs(30), "radio {radio} is off:\n{}", router.console());
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        assert_eq!((read("SupportedFrequencyBands").as_str(), read("ChannelsInUse").as_str()), (band, channel));
+    }
+}
+
 /// A large download takes the short way past the firewall, arrives whole, and is counted.
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
@@ -715,7 +929,7 @@ fn an_image_can_carry_the_managers_of_a_maker() {
     let say = |message: &str| format!("printf '\\000\\000\\000\\{:03o}%s' '{message}' >&0\n", message.len());
     let script = format!("#!/bin/sh\n{}{}cat >/dev/null\n", say(own), say(publish));
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
-    let managers = [("heat.json", file), ("heat.sh", script.as_str()), ("wrong.json", "{")];
+    let managers = [("heat.json", file.as_bytes()), ("heat.sh", script.as_bytes()), ("wrong.json", b"{")];
     let settings = for_controller(&broker);
     let router = Router::start_from("linksys-whw03v2", &settings, 22046, &internet(22046), "quick", &managers, HOME);
     let mut controller = Controller::accept(&broker, "os::02D105-E1");

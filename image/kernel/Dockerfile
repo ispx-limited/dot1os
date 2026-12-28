@@ -6,7 +6,7 @@
 FROM debian:trixie-slim AS source
 RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
     bc bison bzip2 ca-certificates cpio curl device-tree-compiler flex gcc gcc-arm-linux-gnueabihf gcc-mips64-linux-gnuabi64 git \
-    libc6-dev libssl-dev make patch python3 u-boot-tools xz-utils >/dev/null
+    libc6-dev libssl-dev make patch python3 u-boot-tools xz-utils zstd >/dev/null
 # One pair of versions, checked by its hashes.
 ENV OPENWRT=9b2171e9c4934faed2e074f9075c26686b55b505 \
     LINUX=6.12.122 \
