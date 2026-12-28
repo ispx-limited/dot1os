@@ -332,14 +332,9 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
     assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "Lounge");
 
     let users = router.ssh(ssh, "ps w");
-    for (user, name) in [
-        ("network", "network"),
-        ("dhcp", "dhcp"),
-        ("dhcpd", "dhcp-server"),
-        ("firewall", "firewall"),
-        ("usp", "usp"),
-        ("device", "device"),
-    ] {
+    for name in ["network", "dhcp", "dhcp-server", "firewall", "usp", "device"] {
+        // Each user has the name of its manager, and `ps` shows eight letters of it.
+        let user = &name[..name.len().min(8)];
         let runs = |line: &str| line.contains(&format!(" {user} ")) && line.contains(&format!("/init {name}"));
         assert!(users.lines().any(runs), "{name} is not run by {user}:\n{users}");
     }
@@ -1049,7 +1044,7 @@ fn an_image_can_carry_the_managers_of_a_maker() {
     controller.message();
     assert_eq!(controller.read("Device.X_02D105_Heat.Now"), "41");
     router.good_after();
-    assert!(router.ssh(22046, "ps w | grep '[h]eat.sh'").contains(" 222 "), "it has a user of its own");
+    assert!(router.ssh(22046, "ps w | grep '[h]eat.sh'").contains(" heat "), "it has a user of its own");
     assert!(router.console().contains("wrong.json is left out"));
 }
 

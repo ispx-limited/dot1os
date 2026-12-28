@@ -38,8 +38,9 @@ cat "$work/model.conf" "$settings/dot1os.conf" > "$work/dot1os.conf"
 [ -z "${SLOT_SETTING:-}" ] || printf 'DOT1OS_SLOT_SETTING=%s\n' "$SLOT_SETTING" >> "$work/dot1os.conf"
 [ -z "${STATE:-}" ] || printf 'DOT1OS_STATE=flash:%s\n' "$STATE" >> "$work/dot1os.conf"
 [ -z "${SLOTS:-}" ] || printf 'DOT1OS_SLOTS=%s\n' "$SLOTS" >> "$work/dot1os.conf"
-printf '%s\n' 'root:x:0:0:root:/root:/bin/sh' 'device:x:101:101::/:' 'usp:x:102:102::/:' 'dhcp:x:103:103::/:' 'dhcpd:x:104:104::/:' \
-    'wifi:x:105:105::/:' 'network:x:106:106::/:' 'firewall:x:108:108::/:' > "$work/passwd"
+python3 "$here/image/users.py" "$here/crates/dot1os/managers" "$settings/managers" > "$work/passwd"
+# The user and group of a manager. One that is not listed is root.
+user() { awk -F: -v name="$1" '$1 == name { user = $3 " " $4 } END { print user ? user : "0 0" }' "$work/passwd"; }
 printf 'root:*:0:0:99999:7:::\n' > "$work/shadow"
 printf '/bin/sh\n' > "$work/shells"
 {
@@ -50,13 +51,13 @@ printf '/bin/sh\n' > "$work/shells"
     for file in passwd shells; do echo "file /etc/$file /work/$file 644 0 0"; done
     : > "$work/resolv.conf"
     # The network manager writes the provider's DNS servers here.
-    echo "file /etc/resolv.conf /work/resolv.conf 644 106 106"
+    echo "file /etc/resolv.conf /work/resolv.conf 644 $(user network)"
     echo "file /etc/shadow /work/shadow 600 0 0"
     echo "file /etc/dot1os.conf /work/dot1os.conf 600 0 0"
     if [ -e "$settings/password" ]; then
         cp "$settings/password" "$work/"
         # Only the USP manager may read it.
-        echo "file /etc/usp.password /work/password 400 102 102"
+        echo "file /etc/usp.password /work/password 400 $(user usp)"
     fi
     echo "dir /etc/dot1os 755 0 0"
     # What a new gateway starts with: of this one, or else of its model.

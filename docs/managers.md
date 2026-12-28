@@ -67,7 +67,7 @@ You never write the number of rows of a table. The core counts them all, as `Lam
 |---|---|
 | `name` | Small letters, digits and hyphens. With the name of one of ours, it takes its place |
 | `program` | What to start. It gets the name as its argument |
-| `user` or `root` | The number of the user it runs as, or `true` to stay root. One of them has to be there |
+| `user` or `root` | The number of the user it runs as, or `true` to stay root. One of them has to be there. No two managers may have the same user |
 | `rights` | What it may do without being root: `network` to change ports, addresses, routes and the firewall, `packets` to send and read them as they are |
 | `owns` | Paths that it answers for, such as `Device.X_02D105_Lights.`. Nobody else may have them |
 | `extends` | Fields that it adds to somebody else's object, such as `Device.WiFi.Radio.{i}.X_02D105_`. They begin with `X_` and your number |
@@ -81,6 +81,10 @@ A file that is wrong, or that wants what another one has, is left out. The core 
 goes on.
 
 Put the files and the programs in a folder called `managers`, beside `dot1os.conf`, and `pack.sh` puts them in the image.
+
+**One of ours** is the same file in `crates/dot1os/managers`, and one line in
+[`managers.rs`](../crates/dot1os/src/managers.rs). `make docs` adds it to the reference and the pictures, and `pack.sh` makes
+its user.
 
 ## The bus
 

@@ -8,9 +8,9 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> usp & device & ssh & network & wifi & dhcp & firewall & dhcp-server
+        core <--> device & dhcp-server & dhcp & firewall & network & ssh & usp & wifi
         linux[Linux: ports, radios, addresses, routes, firewall, NAT]
-        network & firewall & wifi -->|set up| linux
+        firewall & network & wifi -->|set up| linux
     end
     provider([provider and internet]) <-->|traffic| linux <-->|traffic| home([home])
 ```
