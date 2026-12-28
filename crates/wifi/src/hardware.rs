@@ -2,6 +2,7 @@
 //! driver has a way of its own does it in a crate of its own, behind the same calls, and
 //! the rows, the checks and what a controller sees stay the same.
 
+use crate::neighbours::Heard;
 use crate::objects::Device;
 use crate::plan::OnAir;
 use dot1os_sdk::Mac;
@@ -78,6 +79,8 @@ pub struct News {
     /// Who joined or left which network. More about each is asked with `device`.
     pub moved: BTreeSet<(String, Mac)>,
     pub refused: Vec<Refused>,
+    /// What a radio heard that was asked to `listen`, by its place, or why it could not.
+    pub heard: Vec<(String, Result<Heard, String>)>,
 }
 
 /// Radios are called by their place in all of these. When something changes by itself, a
@@ -103,6 +106,12 @@ pub trait Hardware {
     fn device(&mut self, network: &str, who: Mac) -> Option<Device>;
 
     fn news(&mut self) -> News;
+
+    /// Has each radio that is on listen for the neighbours, and returns their places. What they
+    /// hear is in the `news` of later. Whoever is connected may notice a short pause.
+    fn listen(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// A gateway without radios.

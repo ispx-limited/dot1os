@@ -32,7 +32,7 @@ enum Said {
     /// What hostapd wrote, or that it ended.
     Line { place: String, life: u64, line: Option<String> },
     /// Who else is on the air there.
-    Heard { place: String, heard: io::Result<Heard> },
+    Heard { place: String, heard: io::Result<Heard>, asked: bool },
 }
 
 /// How the channel of a radio was chosen, when it was left to us. It stays until the radio is
@@ -51,6 +51,9 @@ pub struct Linux {
     found: Vec<Found>,
     servers: BTreeMap<String, Server>,
     choices: BTreeMap<String, Choice>,
+    /// The places of those that listen now.
+    listening: BTreeSet<String>,
+    heard: Vec<(String, Result<Heard, String>)>,
     joins: Joins,
     /// Whether a radio is in another state than when somebody last asked for news.
     radios_changed: bool,
@@ -72,6 +75,8 @@ impl Linux {
             found,
             servers,
             choices: BTreeMap::new(),
+            listening: BTreeSet::new(),
+            heard: Vec::new(),
             joins: Joins::default(),
             radios_changed: false,
             lives: 0,
@@ -82,7 +87,7 @@ impl Linux {
         })
     }
 
-    fn listen(&mut self) {
+    fn take_in(&mut self) {
         while let Ok(said) = self.inbox.try_recv() {
             match said {
                 Said::Line { place, life, line } => {
@@ -93,13 +98,20 @@ impl Linux {
                         self.joins.heard(&line, Instant::now());
                     }
                 }
-                Said::Heard { place, heard } => self.heard(&place, heard),
+                Said::Heard { place, heard, asked } => {
+                    self.listening.remove(&place);
+                    if asked {
+                        self.heard.push((place, heard.map_err(|error| error.to_string())));
+                    } else {
+                        self.chose(&place, heard);
+                    }
+                }
             }
         }
     }
 
     /// Chooses the channel, now that it is known who else is there.
-    fn heard(&mut self, place: &str, heard: io::Result<Heard>) {
+    fn chose(&mut self, place: &str, heard: io::Result<Heard>) {
         let Some(choice) = self.choices.get_mut(place) else { return };
         let (_, band, width) = &choice.asked;
         match heard {
@@ -125,6 +137,10 @@ impl Linux {
             Some(choice) if choice.asked == asked => return Some(OnAir { channel: choice.channel, ..air.clone() }),
             _ => {}
         }
+        // Somebody asked it to listen a moment ago, and it is done soon.
+        if self.listening.contains(place) {
+            return None;
+        }
         let found = self.found.iter().find(|found| found.place == place)?.clone();
         let among = conf::choices(air, &found);
         if among.len() < 2 {
@@ -146,22 +162,26 @@ impl Linux {
         let frequencies =
             raw.filter(|(_, channel)| channel.allowed && near(channel.number)).map(|(frequency, _)| *frequency);
         let frequencies = frequencies.collect::<Vec<_>>();
-        let (sender, wake, at) = (self.sender.clone(), self.wake.clone(), place.to_string());
+        self.start_listening(found, frequencies, false);
+        self.choices.insert(place.into(), Choice { asked, among, done: false, channel: None });
+        None
+    }
+
+    fn start_listening(&mut self, found: Found, frequencies: Vec<u32>, asked: bool) {
+        let (sender, wake, place) = (self.sender.clone(), self.wake.clone(), found.place.clone());
+        self.listening.insert(place.clone());
         thread::spawn(move || {
             let heard = scan::listen(&found, &frequencies);
-            if sender.send(Said::Heard { place: at, heard }).is_ok() {
+            if sender.send(Said::Heard { place, heard, asked }).is_ok() {
                 wake();
             }
         });
-        self.choices.insert(place.into(), Choice { asked, among, done: false, channel: None });
-        None
     }
 
     /// Takes away the ports of a radio. Linux makes one for each device by itself, and an earlier
     /// hostapd may have left more. Another radio of the same device keeps its own.
     fn clear(&self, found: &Found) -> io::Result<()> {
-        let listens = self.choices.iter().filter(|(_, choice)| !choice.done);
-        let listens = listens.filter_map(|(place, _)| self.found.iter().find(|found| found.place == *place));
+        let listens = self.found.iter().filter(|found| self.listening.contains(&found.place));
         let kept = self.servers.values().flat_map(Server::ports).chain(listens.map(scan::port));
         let kept = kept.gather::<BTreeSet<_>>();
         for port in self.kernel.interfaces()? {
@@ -206,7 +226,7 @@ impl Hardware for Linux {
     }
 
     fn make(&mut self, wanted: &BTreeMap<String, OnAir>) {
-        self.listen();
+        self.take_in();
         // A choice is for as long as the radio is meant to be on. One that listens is waited for.
         self.choices.retain(|place, choice| !choice.done || wanted.contains_key(place));
         let with = wanted.iter().filter(|(_, air)| !air.networks.is_empty());
@@ -242,7 +262,7 @@ impl Hardware for Linux {
     }
 
     fn states(&mut self) -> BTreeMap<String, State> {
-        self.listen();
+        self.take_in();
         let ports = self.kernel.interfaces().unwrap_or_default();
         let state = |server: &Server| match &server.state {
             State::Up(_) => {
@@ -269,12 +289,29 @@ impl Hardware for Linux {
     }
 
     fn news(&mut self) -> News {
-        self.listen();
+        self.take_in();
         News {
             radios: std::mem::take(&mut self.radios_changed),
             moved: self.joins.moved(),
             refused: self.joins.refused(Instant::now()),
+            heard: std::mem::take(&mut self.heard),
         }
+    }
+
+    fn listen(&mut self) -> Vec<String> {
+        let on = |found: &&Found| {
+            let up = self.servers.get(&found.place).is_some_and(|server| matches!(server.state, State::Up(_)));
+            up && !self.listening.contains(&found.place)
+        };
+        let radios = self.found.iter().filter(on).cloned().collect::<Vec<_>>();
+        let places = radios.iter().map(|found| found.place.clone()).collect();
+        for found in radios {
+            let channels = found.bands.iter().flat_map(|band| &band.channels);
+            let allowed = channels.filter(|(_, channel)| channel.allowed).map(|(frequency, _)| *frequency);
+            let frequencies = allowed.collect();
+            self.start_listening(found, frequencies, true);
+        }
+        places
     }
 }
 

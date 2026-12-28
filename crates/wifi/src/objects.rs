@@ -1,7 +1,7 @@
 //! What the Wi-Fi manager answers for, as TR-181 has it.
 
 use dot1os_net::Stats;
-use dot1os_sdk::{Def, Link, List, Mac, Number, Object, Place, Secret, Text, choice, object, tables};
+use dot1os_sdk::{Def, Link, List, Mac, Number, Object, Place, Secret, Text, choice, command, object, tables};
 
 pub const RADIOS: &str = "Device.WiFi.Radio.";
 
@@ -105,10 +105,37 @@ object! {
     }
 }
 
+choice!(Ended { Complete, Error });
+object! {
+    /// What comes of the command that looks who is nearby.
+    pub status struct Nearby in "" { Status: Ended }
+}
+object! {
+    /// An access point of somebody else.
+    pub status struct Neighbour in "Result.{i}." {
+        /// The radio that heard it.
+        Radio: Text<64>,
+        SSID: Text<32>,
+        BSSID: Mac,
+        Mode: Text<16>,
+        Channel: u32,
+        SignalStrength: Number<-200, 0>,
+        SecurityModeEnabled: Text<32>,
+        OperatingFrequencyBand: Text<8>,
+        OperatingStandards: List<Text<4>, 8>,
+        OperatingChannelBandwidth: Option<Text<16>>,
+        BeaconPeriod: u32,
+    }
+}
+
+/// Looks who else is on the air, which takes some seconds.
+pub const LOOK_AROUND: &str = "Device.WiFi.NeighboringWiFiDiagnostic()";
+
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
     let mut defs = [Radio::defs(), RadioState::defs(), Name::defs(), NameState::defs(), Point::defs()].concat();
     defs.extend([PointState::defs(), Security::defs(), SecurityState::defs(), Device::defs()].concat());
+    defs.push(command(LOOK_AROUND, &[], &[Nearby::defs(), Neighbour::defs()].concat()));
     defs.extend(crate::refusals::defs());
     defs.extend(Stats::defs().into_iter().filter(|def| def.path.starts_with("Device.WiFi.")));
     defs

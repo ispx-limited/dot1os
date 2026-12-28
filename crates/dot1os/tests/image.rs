@@ -855,6 +855,40 @@ fn a_radio_keeps_away_from_the_neighbours() {
     assert_eq!(on(&mut controller, 3), "11", "{}", router.console());
     assert!(router.console().contains("heard 2 neighbours"), "{}", router.console());
     assert_eq!(router.console().matches("takes channel").count(), 1, "it listens once\n{}", router.console());
+    // A controller asks who is nearby, twice at once, while all three are on the air. They are
+    // all ours, so nobody is, until a stranger is on the air.
+    let row =
+        [("ID", "nearby"), ("NotifType", "OperationComplete"), ("ReferenceList", "Device.WiFi."), ("Enable", "true")];
+    let row = row.map(|(name, value)| (name, value.to_string())).to_vec();
+    controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+    let look = |controller: &mut Controller, key: &str| {
+        let answer = controller.ask(7, |w| {
+            w.str(1, "Device.WiFi.NeighboringWiFiDiagnostic()").str(2, key).bool(3, true);
+        });
+        assert!(text_of(&answer).contains("Device.LocalAgent.Request."), "{}", text_of(&answer));
+    };
+    look(&mut controller, "first");
+    look(&mut controller, "second");
+    for key in ["first", "second"] {
+        let told = text_of(&controller.message());
+        assert!(told.contains(key) && told.contains("Complete") && !told.contains("Result."), "{told}");
+    }
+    let stranger = "interface=wlan3\ndriver=nl80211\nssid=Stranger\nhw_mode=g\nchannel=3\nwpa=2\n\
+                    wpa_key_mgmt=WPA-PSK\nrsn_pairwise=CCMP\nwpa_passphrase=some-password\n";
+    router.send(22054, "stranger.conf", stranger.as_bytes());
+    router.ssh(
+        22054,
+        "/bin/hostapd /tmp/stranger.conf >/tmp/stranger.log 2>&1 & sleep 2; grep AP-ENABLED /tmp/stranger.log",
+    );
+    look(&mut controller, "third");
+    let told = text_of(&controller.message());
+    for part in ["Stranger", "WPA2", "2.4GHz", "02:00:00:00:03:00", "Device.WiFi.Radio.1", "Device.WiFi.Radio.3"] {
+        assert!(told.contains(part), "no {part}: {told}\n{}", router.console());
+    }
+    assert!(!told.contains("Home1"), "our own are left out: {told}");
+    for radio in 1..=3 {
+        assert_eq!(controller.read(&format!("Device.WiFi.Radio.{radio}.Status")), "Up");
+    }
     let ports = router.ssh(22054, "ls /sys/class/net");
     assert!(!ports.contains("look"), "the port that it listened with is gone: {ports}");
 }

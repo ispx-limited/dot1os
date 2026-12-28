@@ -3,15 +3,28 @@
 
 use crate::hardware::Band;
 use crate::plan::block;
+use dot1os_sdk::Mac;
 use std::collections::BTreeMap;
 
 /// An access point of somebody else.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Neighbour {
+    pub mac: Mac,
+    /// Empty if it does not tell its name.
+    pub name: String,
+    pub band: String,
+    pub channel: u32,
     /// The channels at the ends of what it covers. The same for one that is 20 MHz wide.
     pub covers: (u32, u32),
     /// How loud it is here, in dBm.
     pub signal: i32,
+    /// In MHz, if it can be told.
+    pub width: Option<u32>,
+    pub standards: Vec<&'static str>,
+    /// What somebody has to know or be to join, as TR-181 calls it.
+    pub security: &'static str,
+    /// How far apart its beacons are, in units of 1.024 ms.
+    pub beacons: u32,
 }
 
 /// What a radio heard while it listened.
@@ -74,7 +87,11 @@ mod tests {
     }
 
     fn heard(all: &[(u32, u32, i32)]) -> Heard {
-        let one = |(first, last, signal): &(u32, u32, i32)| Neighbour { covers: (*first, *last), signal: *signal };
+        let one = |(first, last, signal): &(u32, u32, i32)| Neighbour {
+            covers: (*first, *last),
+            signal: *signal,
+            ..Neighbour::default()
+        };
         Heard { neighbours: all.iter().map(one).collect(), ..Heard::default() }
     }
 
