@@ -15,7 +15,14 @@ const fn setting(name: &'static str, reader: &'static str, meaning: &'static str
 pub const SETTINGS: &[Setting] = &[
     setting("DOT1OS_STATE", "core", "Where the configuration is kept. `/var/lib/dot1os` if not set."),
     setting("DOT1OS_WAN", "wan", "The port to the provider, such as `eth0`. Without it the network is left alone."),
-    setting("DOT1OS_LAN", "lan", "The port to the home, such as `eth1`. It gets 192.168.1.1 and a DHCP server."),
+    setting("DOT1OS_LAN", "lan", "The ports to the home, such as `eth1 eth2`. They become one network."),
+    setting(
+        "DOT1OS_LAN_ADDRESS",
+        "lan",
+        "The gateway's address in the home and the size of its network, such as `192.168.1.1/24`.",
+    ),
+    setting("DOT1OS_LAN_POOL", "dhcp-server", "The addresses for the home, such as `192.168.1.100-192.168.1.249`."),
+    setting("DOT1OS_LAN_LEASE", "dhcp-server", "How many seconds a computer may keep its address."),
     setting("DOT1OS_CONSOLE", "init", "`yes` puts a shell on the serial port, in an image that has one."),
     setting("DOT1OS_SSH", "core", "`yes` runs the SSH server, in an image that has one."),
     setting("DOT1OS_PROOF", "proof", "Names on the bus that must all be true before a start counts as good."),

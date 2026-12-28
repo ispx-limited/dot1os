@@ -13,7 +13,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 
-const PORTS: &str = "Device.Ethernet.Interface.";
+const WAN: &str = "Device.Ethernet.Interface.1.Name";
+/// The network of the home: its port, and the radios.
+const HOME: &str = "Device.IP.Interface.2.Name";
 const SSH: &str = "ssh.Listening";
 /// Says that computers in the home can reach the provider.
 pub const NAT: &str = "Device.NAT.InterfaceSetting.1.Status";
@@ -52,7 +54,7 @@ pub fn run() -> io::Result<()> {
     // Closed first, and then opened as the ports appear.
     nft::replace(&[], &rules(&known))?;
     send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
-    send(&mut bus, &Say::Watch { prefixes: vec![PORTS.into(), SSH.into()] })?;
+    send(&mut bus, &Say::Watch { prefixes: vec![WAN.into(), HOME.into(), SSH.into()] })?;
     send(&mut bus, &Say::Publish { values: [(READY.to_string(), "true".to_string())].into() })?;
     let mut values = BTreeMap::new();
     let mut forwards = false;
@@ -61,8 +63,7 @@ pub fn run() -> io::Result<()> {
             values.extend(new);
         }
         let get = |path: &str| values.get(path).cloned().flatten();
-        let port = |row: u32| get(&format!("{PORTS}{row}.Name"));
-        let now = Known { wan: port(1), lan: port(2), ssh: get(SSH).as_deref() == Some("true") };
+        let now = Known { wan: get(WAN), lan: get(HOME), ssh: get(SSH).as_deref() == Some("true") };
         if now != known {
             nft::replace(&now.short(), &rules(&now))?;
             known = now;

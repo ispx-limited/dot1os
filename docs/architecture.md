@@ -35,7 +35,8 @@ arrives, becomes a commit: checked as a whole, applied as a whole, and recorded.
 [0007](decisions/0007-provider-and-subscriber-settings-are-separate-layers.md))
 
 Today a commit is checked, applied, recorded and saved. The ports, and the addresses for them, are not in the
-configuration yet. They come from [settings](reference.md#settings) in the image.
+configuration yet. They come from [settings](reference.md#settings) in the image, which allow one port to the provider
+and one network at home. Any number of each is [decided](decisions/0023-every-part-of-a-network-is-a-row.md) and next.
 
 **Decided and not built:** a change that could cut the gateway off, such as one to the WAN, is applied and then watched.
 If the controller cannot be reached, the gateway goes back to the settings before it and reports that. There is no step
@@ -65,9 +66,10 @@ only once it is safe. Status and everything else carry on in the meantime.
 The core starts each manager with its end of the connection already in place. There is no
 socket on disk to find, and a manager cannot claim to be another. What each one may own, see and
 change is listed in one place, `crates/dot1os/src/main.rs`. No two may own the same thing, and the core does not
-start if they do. They can share a table of status: `wan` answers for the first port, and `lan` for the second.
+start if they do. They can share a table of status: `wan` answers for the first port, and `lan` for the rest.
 
-Each DHCP process hears and speaks on one port only. The gateway does not tell the provider's network where the
+The ports to the home are in a bridge, so they are one network, and the gateway has its address there. The DHCP client
+hears and speaks on the port to the provider only, and the server in the home's network only. The gateway does not tell the provider's network where the
 home's address is, and does not believe a computer in the home that says it is a router.
 
 The firewall is closed before it is opened. Its first rules let in answers, pings and what DHCP and IPv6 need. The
@@ -76,7 +78,7 @@ rules does the gateway start to forward, and only then does the DHCP server call
 kernel, so they stay if the process dies. Only IPv4 is forwarded so far.
 
 The first packets of a connection go through the rules. After that it is in the kernel's flowtable, and its packets go
-straight from one port to the other, with NAT. A new set of rules empties the table, so connections that are open are
+straight between the home's network and the port to the provider, with NAT. A new set of rules empties the table, so connections that are open are
 looked at again.
 
 ## The code
@@ -125,7 +127,7 @@ input that the unit tests use.
    watchdog's clock.
 2. `init` starts the core, and the core starts the managers.
 3. The WAN manager brings the port up. The DHCP manager, which has no rights, asks for an address and puts it
-   on the bus. The WAN manager uses it. At the same time the LAN manager gives the port to the home its address,
+   on the bus. The WAN manager uses it. At the same time the LAN manager makes the home's network and gives the gateway its address there,
    and the DHCP server, which has no rights either, starts to answer there. The firewall manager closes the
    gateway, opens what the ports need, and turns on forwarding.
 4. The management process for USP calls the controller, and asks for an answer.

@@ -2,10 +2,10 @@
 
 What dot1os runs on, and what works there. A router is on this page once dot1os has started on it.
 
-| Router | For | Works | Does not work |
+| Router | For | Works | Missing or not tried |
 |---|---|---|---|
 | Linksys WHW03 V2, a Velop | Homes, once 1.0.0 is out | Both ports, NAT, the firewall, and the way back to the system it had | Wi-Fi |
-| Ubiquiti UniFi Security Gateway | The bench only ([0019](decisions/0019-an-old-mips-router-is-on-the-bench.md)) | Start, management, the first LAN port | The second LAN port. NAT is on, and nobody has used it |
+| Ubiquiti UniFi Security Gateway | The bench only ([0019](decisions/0019-an-old-mips-router-is-on-the-bench.md)) | Start, management, the first LAN port | The second LAN port has not been tried. NAT is on, and nobody has used it |
 
 How fast each one is, is on [the goals page](goals.md#measured).
 

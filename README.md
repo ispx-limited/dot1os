@@ -127,8 +127,8 @@ cannot change the configuration.
 ```rust
 Manager {
     name: "device",
-    owns: &["Device.DeviceInfo."],
-    reads: &[],
+    owns: paths(&["Device.DeviceInfo."]),
+    reads: paths(&[]),
     commits: false,
     user: Some(101),
     environment: device,

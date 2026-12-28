@@ -13,6 +13,10 @@ fn run(program: &str, args: &[&str]) -> Output {
     Command::new(program).args(args).output().unwrap_or_else(|error| panic!("{program}: {error}"))
 }
 
+/// The network of the home in most of these tests.
+const HOME: &str = "DOT1OS_LAN=eth1\nDOT1OS_LAN_ADDRESS=192.168.1.1/24\n\
+                    DOT1OS_LAN_POOL=192.168.1.100-192.168.1.249\nDOT1OS_LAN_LEASE=3600\n";
+
 struct Router {
     name: String,
     folder: PathBuf,
@@ -38,8 +42,19 @@ impl Router {
         let router = Router { name, folder };
         let image = router.folder.join("image");
         // The kernel finds the last one first.
-        let lan = cable("lan");
-        let device = ["-netdev", &lan, "-device", "virtio-net-device,netdev=lan", "-netdev", wan];
+        let (lan, lan2) = (cable("lan"), cable("lan2"));
+        let device = [
+            "-netdev",
+            &lan2,
+            "-device",
+            "virtio-net-device,netdev=lan2",
+            "-netdev",
+            &lan,
+            "-device",
+            "virtio-net-device,netdev=lan",
+            "-netdev",
+            wan,
+        ];
         let device = [&device[..], &["-device", "virtio-net-device,netdev=wan"]].concat();
         let started =
             run(&script("emulator/start.sh"), &[&[like, image.to_str().unwrap(), &router.name], &device[..]].concat());
@@ -173,7 +188,7 @@ fn managed(like: &str, ssh: u16) -> (Router, Controller) {
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
     // 10.0.2.2 is this machine, as the emulated router sees it.
     let settings = format!(
-        "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E1\nDOT1OS_WAN=eth0\nDOT1OS_LAN=eth1\nDOT1OS_SSH=yes\n\
+        "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E1\nDOT1OS_WAN=eth0\n{HOME}DOT1OS_SSH=yes\n\
          DOT1OS_USP_BROKER=10.0.2.2:{}\nDOT1OS_USP_CONTROLLER=self::test\n\
          DOT1OS_PROOF=Device.Firewall.Enable,ssh.Listening,usp.ControllerHeard\nDOT1OS_PROOF_SECONDS=60\n",
         broker.local_addr().unwrap().port()
@@ -308,8 +323,8 @@ fn a_computer_at_home_gets_an_address_and_can_log_in() {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn the_server_for_the_home_is_silent_on_the_port_to_the_provider() {
-    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E3\nDOT1OS_WAN=eth0\nDOT1OS_LAN=eth1\nDOT1OS_SSH=yes\n";
-    let router = Router::start("linksys-whw03v2", settings, 22032, &cable("wan"));
+    let settings = format!("DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E3\nDOT1OS_WAN=eth0\n{HOME}DOT1OS_SSH=yes\n");
+    let router = Router::start("linksys-whw03v2", &settings, 22032, &cable("wan"));
     let (home, provider) = (Computer::start(&router, "lan"), Computer::start(&router, "wan"));
     let (ok, said) = home.dhcp();
     assert!(ok, "it answers at home: {said}");
@@ -323,6 +338,28 @@ fn the_server_for_the_home_is_silent_on_the_port_to_the_provider() {
     assert!(!ok, "the address of the home is not known there: {said}");
     let (ok, said) = home.run("busybox arping -c 3 -I eth0 192.168.1.1");
     assert!(ok, "{said}");
+}
+
+/// Nothing about the home is in the code: another network, of another size, on two ports.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_home_can_have_any_network_and_more_than_one_port() {
+    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E5\nDOT1OS_WAN=eth0\nDOT1OS_LAN=eth1 eth2\n\
+                    DOT1OS_LAN_ADDRESS=10.20.0.1/22\nDOT1OS_LAN_POOL=10.20.3.10-10.20.3.11\nDOT1OS_LAN_LEASE=120\n";
+    let router = Router::start("linksys-whw03v2", settings, 22040, &internet(22040));
+    let computers = ["lan", "lan2"].map(|port| Computer::start(&router, port));
+    let addresses = computers.each_ref().map(|computer| {
+        // Until there is a way to the provider a lease is a minute.
+        let (ok, said) = computer.run("for i in 1 2 3 4 5 6; do udhcpc -f -n -q -t 5 -T 1 -i eth0 2>&1 | grep 'lease time 120' && exit 0; sleep 1; done; exit 1");
+        assert!(ok && said.contains("obtained from 10.20.0.1"), "{said}");
+        let (_, address) = computer.run("ip -4 -o address show eth0 | grep -o '10.20.3.1[01]/22'");
+        address.trim().trim_end_matches("/22").to_string()
+    });
+    assert_ne!(addresses[0], addresses[1]);
+    for (computer, other) in computers.iter().zip(addresses.iter().rev()) {
+        let (ok, said) = computer.run(&format!("busybox ping -c 2 -W 2 {other} && busybox ping -c 1 -W 5 10.0.2.2"));
+        assert!(ok, "one network, and online: {said}");
+    }
 }
 
 /// A large download takes the short way past the firewall, arrives whole, and is counted.
@@ -365,8 +402,8 @@ fn a_connection_that_was_let_through_takes_the_short_way() {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn nothing_gets_in_from_the_provider() {
-    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E4\nDOT1OS_WAN=eth0\nDOT1OS_LAN=eth1\n";
-    let router = Router::start("linksys-whw03v2", settings, 22036, &cable("wan"));
+    let settings = format!("DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E4\nDOT1OS_WAN=eth0\n{HOME}");
+    let router = Router::start("linksys-whw03v2", &settings, 22036, &cable("wan"));
     let (home, provider) = (Computer::start(&router, "lan"), Computer::start(&router, "wan"));
     // Before there is a way out, the lease is short and names no router.
     let (ok, said) = home.dhcp();
