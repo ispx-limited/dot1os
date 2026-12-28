@@ -9,8 +9,11 @@ license = "Apache-2.0"
 publish = false
 
 [workspace.dependencies]
+# The bus messages and the saved configuration are JSON.
 serde = { version = "1", features = ["derive"] }
+# The same.
 serde_json = "1"
+
 dot1os-bus = { path = "crates/bus" }
 dot1os-core = { path = "crates/core" }
 dot1os-system = { path = "crates/system" }

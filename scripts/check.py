@@ -1,28 +1,49 @@
 #!/usr/bin/env python3
-"""Check the links and the decision records.
+"""Check what a machine can check of the rules in docs/decisions.
 
-check.py          fail if a link is broken, a record is malformed or the index is old
-check.py --write  rebuild the index
+check.py          say what is wrong, and fail if anything is
+check.py --write  write the parts of the documents that are generated here
 
 Standard library only.
 """
 
 import re
+import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DECISIONS = ROOT / "docs" / "decisions"
 SECTIONS = ["Context", "Decision", "Consequences", "Alternatives"]
 STATUS = re.compile(r"Proposed|Accepted|Rejected|Superseded by \d{4}")
-LINK = re.compile(r"\]\((?!\w+:|#)([^)#\s]+)(?:#[^)]*)?\)")
-START, END = "<!-- index start -->", "<!-- index end -->"
+LINK = re.compile(r"\]\((?!\w+:|#)([^)#\s]+)(?:#[^)]*)?\)|(?:src|srcset)=\"(?!\w+:)([^\"]+)\"")
+VENDORS = re.compile(r"airoha|ath1\dk|broadcom|econet|intel\b|lantiq|marvell|maxlinear|mediatek|qualcomm|realtek", re.I)
+
+errors = []
 
 
-def main():
-    errors, rows = [], ["| No. | Decision | Status |", "|---|---|---|"]
-    records = sorted(DECISIONS.glob("[0-9]*.md"))
-    for number, path in enumerate(records, 1):
+def git(*args):
+    out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+    return out.stdout.strip() if out.returncode == 0 else ""
+
+
+def generated(page, name, lines):
+    """Keep the part of a page between two markers the same as `lines`."""
+    start, end = f"<!-- {name} start -->", f"<!-- {name} end -->"
+    old = page.read_text()
+    new = re.sub(f"{start}.*{end}", lambda _: "\n".join([start, *lines, end]), old, flags=re.S)
+    if start not in old:
+        errors.append(f"{page.relative_to(ROOT)}: the marker {start} is gone")
+    elif new != old and "--write" in sys.argv:
+        page.write_text(new)
+    elif new != old:
+        errors.append(f"{page.relative_to(ROOT)}: out of date, run make docs")
+
+
+def decisions():
+    rows = ["| No. | Decision | Status |", "|---|---|---|"]
+    for number, path in enumerate(sorted(DECISIONS.glob("[0-9]*.md")), 1):
         text = path.read_text()
         head = re.match(r"# (\d{4}): (.+)\n\nStatus: (.+)\nDate: \d{4}-\d\d-\d\d\n", text)
         if not head:
@@ -35,24 +56,61 @@ def main():
         if re.findall(r"^## (.+)$", text, re.M) != SECTIONS:
             errors.append(f"{path.name}: sections must be {', '.join(SECTIONS)}")
         rows.append(f"| {head[1]} | [{head[2]}]({path.name}) | {head[3]} |")
-
-    index = DECISIONS / "README.md"
-    old = index.read_text()
-    new = re.sub(f"{START}.*{END}", lambda _: "\n".join([START, *rows, END]), old, flags=re.S)
-    if "--write" in sys.argv:
-        index.write_text(new)
-    elif new != old:
-        errors.append("docs/decisions/README.md is out of date, run make index")
-
-    pages = [p for p in ROOT.rglob("*.md")
-             if not {".worktrees", "target"} & set(p.relative_to(ROOT).parts)]
-    for page in pages:
-        for link in LINK.findall(page.read_text()):
-            if not (page.parent / link).exists():
-                errors.append(f"{page.relative_to(ROOT)}: broken link {link}")
-
-    print("\n".join(errors) or f"ok: {len(records)} decisions, {len(pages)} pages")
-    return bool(errors)
+    generated(DECISIONS / "README.md", "index", rows)
 
 
-sys.exit(main())
+def crates():
+    rows = ["| Crate | What it is |", "|---|---|"]
+    for path in sorted(ROOT.glob("crates/*/Cargo.toml")):
+        about = tomllib.loads(path.read_text())["package"].get("description")
+        if not about:
+            errors.append(f"{path.relative_to(ROOT)}: needs a description")
+        rows.append(f"| `{path.parent.name}` | {about} |")
+        if path.parent.name.startswith("chipset-"):
+            continue
+        for source in path.parent.rglob("*.rs"):
+            for number, line in enumerate(source.read_text().splitlines(), 1):
+                if VENDORS.search(line):
+                    errors.append(f"{source.relative_to(ROOT)}:{number}: names a chipset vendor, see decision 0013")
+    generated(ROOT / "docs" / "architecture.md", "crates", rows)
+
+
+def dependencies():
+    lines = (ROOT / "Cargo.toml").read_text().splitlines()
+    listed = lines[lines.index("[workspace.dependencies]") + 1:]
+    for before, line in zip(["", *listed], listed):
+        if line.startswith("["):
+            break
+        if line and not line.startswith(("#", "dot1os-")) and not before.startswith("#"):
+            errors.append(f"Cargo.toml: {line.split()[0]} needs a comment above it that says what needs it")
+
+
+def links():
+    skip = {".worktrees", "target"}
+    for page in ROOT.rglob("*.md"):
+        if skip & set(page.relative_to(ROOT).parts):
+            continue
+        for found in LINK.findall(page.read_text()):
+            if not (page.parent / "".join(found)).exists():
+                errors.append(f"{page.relative_to(ROOT)}: broken link {''.join(found)}")
+
+
+def documents_move_with_code():
+    base = git("merge-base", "HEAD", "origin/main")
+    if not base:
+        return
+    changed = git("diff", "--name-only", base).splitlines() + git("ls-files", "-o", "--exclude-standard").splitlines()
+    code = [name for name in changed if name.startswith("crates/")]
+    documents = [name for name in changed if name.endswith(".md")]
+    reason = re.search(r"^Docs-unchanged: \S", git("log", "--format=%B", f"{base}..HEAD"), re.M)
+    if code and not documents and not reason:
+        errors.append("The code changed and no document did. See decision 0014.")
+
+
+decisions()
+crates()
+dependencies()
+links()
+documents_move_with_code()
+print("\n".join(errors) or "ok: decisions, crates, dependencies, links and documents")
+sys.exit(bool(errors))

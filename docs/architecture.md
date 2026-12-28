@@ -53,13 +53,17 @@ change is listed in one place, `crates/dot1os/src/main.rs`.
 
 ## The code
 
+<!-- crates start -->
 | Crate | What it is |
 |---|---|
 | `bus` | The messages, and how they are sent |
 | `core` | Starts the managers, carries the bus, holds the commits |
+| `dot1os` | The executable, its settings, and the tests of the whole |
 | `system` | The system manager: identity, uptime, memory |
 | `usp` | The USP manager, with its own MQTT client |
-| `dot1os` | The executable, and the tests of the whole |
+<!-- crates end -->
+
+The settings and the data model are in [the reference](reference.md).
 
 Not there yet, and wanted before a router: encryption to the broker, separate users for each
 manager, undoing a change that cuts the gateway off, and fuzzing beyond the random input

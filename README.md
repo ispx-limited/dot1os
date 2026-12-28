@@ -1,11 +1,17 @@
-# dot1os
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/dot1os-dark.svg">
+    <img alt="dot1os" src="docs/assets/dot1os-light.svg" width="360">
+  </picture>
+</h1>
 
 An open source operating system for broadband gateways: the router an internet
-provider puts in a home. The name comes from the address such a router usually has, the
+provider puts in a home. It is the whole system, from the kernel up, and
+not an app on another one. The name comes from the address such a router usually has, the
 one that ends in `.1`.
 
 **Status: early.** The control plane runs in a container and a USP controller can manage
-it. It moves no traffic yet and does not run on a router.
+it. It moves no traffic yet, and there is no image yet that a router can start.
 
 - [The plan](docs/plan.md): where it is going, and what is next.
 - [The goals](docs/goals.md), [the architecture](docs/architecture.md) and
@@ -60,9 +66,9 @@ docker run --rm --init \
   dot1os
 ```
 
-It introduces itself as `os::02D105-0001`. If the broker wants a password, mount a file with
-it and name the file in `DOT1OS_USP_PASSWORD_FILE`. The user name is the gateway's own name.
-Settings are kept in `/var/lib/dot1os`.
+It introduces itself as `os::02D105-0001`. Every setting, and what a
+controller can read and change, is in [the reference](docs/reference.md). The configuration is
+kept in `/var/lib/dot1os`.
 
 What works: reading and changing `Device.DeviceInfo.`, subscriptions to changed values, and
 saved commits. **The connection to the broker is not encrypted yet, so use it in a lab only.**

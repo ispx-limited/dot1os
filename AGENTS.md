@@ -20,7 +20,12 @@ feature as working unless a test shows it.
 - Never write to a real router, or restart one, unless a person has agreed to that step. The rules in
   the plan say what may be written.
 - State only what you measured or can link to. Mark targets and guesses as what they are.
-- Add no dependency without its cost in size and build time.
+- Put nothing in that nothing needs. Each outside part has its reason beside it in `Cargo.toml`, with
+  its cost in the pull request ([0013](docs/decisions/0013-an-image-holds-only-what-its-router-needs.md)).
+- Name no chipset vendor outside a `chipset-*` crate.
+- Change the documents in the same pull request as the code, run `make docs`, and read the pages you
+  touched ([0014](docs/decisions/0014-documents-change-with-the-code.md)).
+- Merge a finished pull request before starting the next.
 - Run `make lint test` before you finish. A fix comes with a test that fails without it.
 - A manager never waits for another, and never blocks its loop on the network.
 

@@ -1,5 +1,6 @@
 [package]
 name = "dot1os-usp"
+description = "The USP manager, with its own MQTT client"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
