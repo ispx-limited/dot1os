@@ -6,8 +6,10 @@ request that finishes a step updates it.
 ## Where we are
 
 **Now: the WHW03 V2, milestone 1, step 3.** It has no console, so it gets nothing that has not worked on the bench
-router first. Its kernel for the first start is OpenWrt's own configuration, without `SMALL=yes`. Then the
-[procedure](#proving-the-way-back) follows.
+router first. Its kernel for the first start is OpenWrt's own configuration, without `SMALL=yes`. The image that
+proves the way back is made: 3.2 MB, with the same load address and configuration name as one that starts on this
+router. The same settings in an emulated router could be logged in to, and ended the start after a minute. The
+[procedure](#proving-the-way-back) is next, and needs a person at the router.
 
 Which port is which is a setting for now. Working it out is part of milestone 2: the port to the provider is the
 one with a default route that is not the gateway itself and that leads somewhere. An answer from a DHCP server
