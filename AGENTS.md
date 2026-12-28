@@ -6,15 +6,19 @@ feature as working unless a test shows it.
 
 ## Read first
 
-1. [docs/goals.md](docs/goals.md): the targets, and the order of work.
-2. [docs/architecture.md](docs/architecture.md): the parts and how they meet.
-3. [docs/decisions/README.md](docs/decisions/README.md): what is settled and what is not.
+1. [docs/plan.md](docs/plan.md): where we are and the next step. Work on that step unless told
+   otherwise, and update the page in the pull request that finishes it.
+2. [docs/goals.md](docs/goals.md): the targets.
+3. [docs/architecture.md](docs/architecture.md): the parts and how they meet.
+4. [docs/decisions/README.md](docs/decisions/README.md): what is settled and what is not.
 
 ## Rules
 
 - Follow accepted decisions. If the task goes against one, stop and say so.
 - Do not settle an open question on the way past. Propose a decision record.
-- Do not start a later stage of work before the earlier one meets its targets.
+- Do not start a later milestone before the one before it is done.
+- Never write to a real router, or restart one, unless a person has agreed to that step. The rules in
+  the plan say what may be written.
 - State only what you measured or can link to. Mark targets and guesses as what they are.
 - Add no dependency without its cost in size and build time.
 - Run `make lint test` before you finish. A fix comes with a test that fails without it.

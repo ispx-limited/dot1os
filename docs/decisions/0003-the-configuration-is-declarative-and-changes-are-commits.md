@@ -18,8 +18,10 @@ One configuration describes everything the gateway should do. A change goes thro
 same steps whoever makes it: edit a candidate, compare, check, commit.
 
 - A commit applies as a whole or not at all.
-- `commit confirmed` goes back by itself unless the change is confirmed in time.
-- Every commit is kept with who made it and when, up to a limit, and can be restored.
+- A change that cuts the gateway off from its controller is undone by the gateway itself. Reaching the
+  controller again is what confirms it. Nobody has to say so, because USP and TR-069 have no way to.
+- Every commit is kept with who made it and when, up to a limit. That is a record of what
+  happened. Going back to an old one is left until somebody needs it.
 
 NETCONF and YANG are not used. Providers manage gateways with USP and TR-069.
 

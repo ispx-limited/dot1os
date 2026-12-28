@@ -46,14 +46,7 @@ without that rule and move later if it should.
 
 ## Order of work
 
-1. The control plane in a container: a small part of TR-181, commits, and USP. Done
-   when a controller sees it within 2 seconds of starting.
-2. WAN and LAN on real Linux networking, still in a container.
-3. One router, with Wi-Fi.
-4. The SDK, once two managers exist to show what it needs.
-5. TR-069, app containers and firmware upgrades.
-
-A stage starts when the one before it meets its targets.
+In [the plan](plan.md).
 
 ## Not goals
 

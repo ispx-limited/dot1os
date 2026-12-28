@@ -25,16 +25,9 @@ arrives, becomes a commit: checked as a whole, applied as a whole, recorded, and
 reversible. ([0003](decisions/0003-the-configuration-is-declarative-and-changes-are-commits.md),
 [0007](decisions/0007-provider-and-subscriber-settings-are-separate-layers.md))
 
-```
-gateway# set wifi home ssid "Smith Family"
-gateway# compare
-- ssid "Home-4821"
-+ ssid "Smith Family"
-gateway# commit confirmed 2m
-```
-
-With `commit confirmed` the gateway goes back to the last configuration unless the
-change is confirmed in time. The syntax above is a sketch.
+A change that could cut the gateway off, such as one to the WAN, is applied and then watched. If the
+controller cannot be reached, the gateway goes back to the settings before it and reports that. There is
+no step for a person, because nobody sits at the command line of a gateway in a home.
 
 ## Who controls the gateway
 
@@ -69,7 +62,7 @@ change is listed in one place, `crates/dot1os/src/main.rs`.
 | `dot1os` | The executable, and the tests of the whole |
 
 Not there yet, and wanted before a router: encryption to the broker, separate users for each
-manager, `commit confirmed`, going back to an older commit, and fuzzing beyond the random input
+manager, undoing a change that cuts the gateway off, and fuzzing beyond the random input
 that the unit tests use.
 
 ## Hardware interface
@@ -98,7 +91,8 @@ not optional. ([0004](decisions/0004-the-control-plane-runs-as-an-ordinary-proce
 
 ## Open questions
 
-- Which router is the reference hardware?
+- Which router is the reference hardware for the restart time? The first router is in
+  [the plan](plan.md).
 - How are the kernel and the C programs built once and reused safely? Nix and OpenWrt's
   image builder are the two candidates.
 - What does the configuration file look like, and how does each part map to TR-181?
