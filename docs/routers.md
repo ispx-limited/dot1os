@@ -56,6 +56,16 @@ country = "GB"              # If it is sold in one country. Without one the radi
 most_bytes = 6291456
 ```
 
+**PPPoE in the place of DHCP** is these lines, here on VLAN 101 of the socket with number 2. In a `router.toml` of the settings folder they are for one
+gateway, and are laid over those of the model:
+
+```toml
+[start]
+"Ethernet.VLANTermination.1" = { LowerLayers = "Ethernet.Interface.2", VLANID = 101 }
+"PPP.Interface.1" = { LowerLayers = "Ethernet.VLANTermination.1", Username = "me@isp", Password = "secret" }
+"IP.Interface.1" = { Alias = "internet", LowerLayers = "PPP.Interface.1" }
+```
+
 **To begin one**, start any image on the router and run `/init parts`. It writes `[ports]` and `[radios]` for you, and you
 put in the labels. The models in `image/routers` show the other sections: `[flash]` for a router that has
 two systems, and `[emulator]`.

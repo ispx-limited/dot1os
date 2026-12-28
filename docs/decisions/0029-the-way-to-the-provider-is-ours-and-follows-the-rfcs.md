@@ -23,7 +23,10 @@ more time, did not listen to when it should, and could not use a router outside 
 - **Each is tested against a server that others wrote**, in `make image-test`. A test against our own server shows only that we
   make the same mistake twice.
 - **PPPoE and DHCP are equals.** Each gives an IP interface, and what stands on it does not see the difference.
-- **What reads from the network has no right to change it**, as now. It says what it learned on the bus.
+- **What reads from the network has no right to change it**, as now. It says what it learned on the bus. The kernel gives a PPPoE
+  session only to somebody with that right, so a process that hears nothing from the network fetches it.
+- **The kernel carries the traffic of PPPoE.** Through a program of ours it would take most of a small processor. That needs a few calls
+  that Rust cannot check, and they are in a crate of their own.
 
 ## Consequences
 
