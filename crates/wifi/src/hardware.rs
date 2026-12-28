@@ -115,6 +115,11 @@ pub trait Hardware {
         Can::default()
     }
 
+    /// How many bytes went to a device and came from it, since it joined.
+    fn carried(&mut self, _network: &str, _who: Mac) -> Option<u64> {
+        None
+    }
+
     /// Has a device go to another radio, or a step of that.
     fn steer(&mut self, _act: &Act) {}
 

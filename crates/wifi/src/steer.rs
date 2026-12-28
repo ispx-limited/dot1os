@@ -8,8 +8,13 @@ use crate::plan::Network;
 use dot1os_sdk::Mac;
 use std::time::{Duration, Instant};
 
-/// How often it is looked who is where. A device has to be in the wrong place twice.
+/// How often it is looked who is where.
 pub const LOOK: Duration = Duration::from_secs(5);
+/// How long a device has to be in the wrong place. Once can be somebody who walks past a door.
+const SURE: Duration = Duration::from_millis(4500);
+/// A device that carries more than this, in bits a second, is in the middle of something. It is
+/// left where it is until that is over, unless it is hardly heard any more.
+const BUSY: u64 = 6_000_000;
 /// How long a device has to follow when it is asked.
 pub const ASKED: Duration = Duration::from_secs(5);
 /// How long it is then kept off the radio that it would not leave.
@@ -102,13 +107,19 @@ struct Move {
     kept_off: bool,
 }
 
+/// Where a device should go, since when, and how many bytes it had carried then.
+struct Should {
+    to: String,
+    since: Instant,
+    carried: Option<u64>,
+}
+
 struct Device {
     who: Mac,
     can: Option<(String, Can)>,
     /// The bands that it was seen on, for one that does not say what it can do.
     seen: Vec<String>,
-    /// Where it should go, by the last look.
-    should: Option<String>,
+    should: Option<Should>,
     moving: Option<Move>,
     failures: u32,
     rests: Option<Instant>,
@@ -153,13 +164,15 @@ impl Steering {
     }
 
     /// Takes in who is where and how loud, by the port, and says what to do. `can` asks what a
-    /// device can do, once for each port that it joins.
+    /// device can do, once for each port that it joins, and `carried` how many bytes went to it
+    /// and came from it.
     pub fn look(
         &mut self,
         now: Instant,
         places: &[Place],
         found: &[(String, Mac, i32)],
         mut can: impl FnMut(&str, Mac) -> Can,
+        mut carried: impl FnMut(&str, Mac) -> Option<u64>,
     ) -> Vec<Act> {
         let mut acts = Vec::new();
         for (port, who, _) in found {
@@ -207,8 +220,19 @@ impl Steering {
                 device.should = None;
                 continue;
             };
-            // Once can be somebody who walks past a door.
-            if device.should.replace(to.network.device.clone()).as_ref() != Some(&to.network.device) {
+            let Some(before) = device.should.as_ref().filter(|should| should.to == to.network.device) else {
+                let (to, carried) = (to.network.device.clone(), carried(port, *who));
+                device.should = Some(Should { to, since: now, carried });
+                continue;
+            };
+            let waited = now.duration_since(before.since);
+            if waited < SURE {
+                continue;
+            }
+            let since = carried(port, *who);
+            let bytes = since.zip(before.carried).map_or(0, |(now, before)| now.saturating_sub(before));
+            if *signal >= place.weak && bytes * 8000 / (waited.as_millis() as u64) > BUSY {
+                device.should = Some(Should { to: to.network.device.clone(), since: now, carried: since });
                 continue;
             }
             device.should = None;
@@ -310,18 +334,24 @@ mod tests {
     }
 
     /// Looks every five seconds, with the phone on these ports, and returns what was done.
-    struct Home(Steering, Vec<Place>, Can, Instant);
+    struct Home(Steering, Vec<Place>, Can, Instant, u64);
 
     impl Home {
         fn new(policy: Policy, can: Can) -> Home {
             let places = [("two", 2412), ("five", 5180), ("six", 6115)].map(|(port, at)| place(port, at, policy));
-            Home(Steering::default(), places.into(), can, Instant::now())
+            Home(Steering::default(), places.into(), can, Instant::now(), 0)
         }
 
         fn at(&mut self, seconds: u64, all: &[(&str, i32)]) -> Vec<Act> {
             let found = all.iter().map(|(port, signal)| (port.to_string(), PHONE, *signal)).collect::<Vec<_>>();
-            let can = self.2.clone();
-            self.0.look(self.3 + Duration::from_secs(seconds), &self.1, &found, |_, _| can.clone())
+            let (can, carried) = (self.2.clone(), self.4);
+            self.0.look(
+                self.3 + Duration::from_secs(seconds),
+                &self.1,
+                &found,
+                |_, _| can.clone(),
+                |_, _| Some(carried),
+            )
         }
     }
 
@@ -392,6 +422,28 @@ mod tests {
         assert_eq!(home.0.counts.came_back, 3);
         assert_eq!(home.at(now + 90_000, &[("two", -40)]), []);
         assert_eq!(home.at(now + 90_005, &[("two", -40)]), [keep_off("two")], "a day later");
+    }
+
+    #[test]
+    fn one_that_is_busy_is_left_until_it_is_done() {
+        let mut home = Home::new(Policy::Force, can(&["2GHz", "5GHz"], true));
+        // Four megabytes in five seconds are more than six megabits a second.
+        for look in 0..4 {
+            home.4 = look * 4_000_000;
+            assert_eq!(home.at(look * 5, &[("two", -40)]), [], "look {look}");
+        }
+        // A little goes on all the time.
+        home.4 += 500_000;
+        assert_eq!(home.at(20, &[("two", -40)]).len(), 1);
+        // One that is hardly heard is moved whatever it does.
+        let mut home = Home::new(Policy::Force, can(&["2GHz", "5GHz"], true));
+        home.at(0, &[("five", -80)]);
+        home.4 = 40_000_000;
+        assert_eq!(home.at(5, &[("five", -80)]).len(), 1);
+        // Another look in between, for somebody else, proves nothing.
+        let mut home = Home::new(Policy::Force, can(&["5GHz"], true));
+        assert_eq!((home.at(0, &[("two", -40)]), home.at(1, &[("two", -40)])), (vec![], vec![]));
+        assert_eq!(home.at(5, &[("two", -40)]).len(), 1);
     }
 
     #[test]
