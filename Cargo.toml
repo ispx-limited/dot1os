@@ -22,6 +22,7 @@ dot1os-bus = { path = "crates/bus" }
 dot1os-core = { path = "crates/core" }
 dot1os-device = { path = "crates/device" }
 dot1os-dhcp = { path = "crates/dhcp" }
+dot1os-firewall = { path = "crates/firewall" }
 dot1os-flash = { path = "crates/flash" }
 dot1os-init = { path = "crates/init" }
 dot1os-lan = { path = "crates/lan" }

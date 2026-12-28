@@ -1,14 +1,16 @@
 //! The server for the home. It hears of its port and address from the LAN
 //! manager, and answers on that port only.
 //!
-//! Until the gateway forwards traffic, it does not call itself a router or a
-//! DNS server, so a computer keeps the internet it has on another port.
+//! While there is no way to the provider, it does not call itself a router, so a
+//! computer keeps the internet it has on another port. Leases are short then, so
+//! that computers soon hear when there is one.
 
 use crate::packet::{self, ACK, Answer, DECLINE, DISCOVER, NAK, OFFER, RELEASE, REQUEST, Request};
 use dot1os_bus::{Def, Hear, Kind, Say, connection, receive, send};
 use std::collections::BTreeMap;
 use std::io;
 use std::net::Ipv4Addr;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,7 +19,10 @@ const ADDRESS: &str = "Device.IP.Interface.2.";
 /// The part of the network that is given out, counted from its start.
 const FIRST: u32 = 100;
 const COUNT: u32 = 150;
+const UPLINK: &str = "Device.DHCPv4.Client.1.";
+const NAT: &str = "Device.NAT.InterfaceSetting.1.Status";
 const LEASE: Duration = Duration::from_secs(3600);
+const LEASE_OFFLINE: Duration = Duration::from_secs(60);
 /// How long an offer is kept for whoever asked.
 const OFFERED: Duration = Duration::from_secs(30);
 
@@ -30,7 +35,7 @@ pub fn defs() -> Vec<Def> {
 pub fn run() -> io::Result<()> {
     let mut bus = connection()?;
     send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
-    send(&mut bus, &Say::Watch { prefixes: vec![PORT.into(), ADDRESS.into()] })?;
+    send(&mut bus, &Say::Watch { prefixes: vec![PORT.into(), ADDRESS.into(), UPLINK.into(), NAT.into()] })?;
     let mut known = BTreeMap::new();
     let (name, address) = loop {
         if let Hear::Changed { values } = receive(&mut bus)? {
@@ -51,9 +56,16 @@ pub fn run() -> io::Result<()> {
     ];
     let values = state.map(|(name, value)| (format!("Device.DHCPv4.Server.Pool.1.{name}"), value)).into();
     send(&mut bus, &Say::Publish { values })?;
-    // The port and its address are fixed. If the core goes, so do we.
+    // The port and its address are fixed, and the way out is not. If the core goes, so do we.
+    let way_out = Arc::new(Mutex::new(online(&known)));
+    let shared = way_out.clone();
     thread::spawn(move || {
-        while receive::<Hear>(&mut bus).is_ok() {}
+        while let Ok(hear) = receive(&mut bus) {
+            if let Hear::Changed { values } = hear {
+                known.extend(values);
+                *shared.lock().unwrap() = online(&known);
+            }
+        }
         std::process::exit(0);
     });
 
@@ -61,6 +73,7 @@ pub fn run() -> io::Result<()> {
     loop {
         let (length, _) = socket.recv_from(&mut buffer)?;
         let Some(request) = packet::read_request(&buffer[..length]) else { continue };
+        pool.online = way_out.lock().unwrap().clone();
         let Some(answer) = pool.answer(&request, Instant::now()) else { continue };
         // One without an address can only hear a broadcast.
         let to =
@@ -69,6 +82,13 @@ pub fn run() -> io::Result<()> {
             eprintln!("dhcp-server: cannot send: {error}");
         }
     }
+}
+
+/// The provider's DNS servers, if there is a way to the provider.
+fn online(known: &BTreeMap<String, Option<String>>) -> Option<Vec<Ipv4Addr>> {
+    let get = |path: &str| known.get(path).cloned().flatten().unwrap_or_default();
+    let up = get(NAT) == "Enabled" && get(&format!("{UPLINK}DHCPStatus")) == "Bound";
+    up.then(|| get(&format!("{UPLINK}DNSServers")).split(',').filter_map(|server| server.parse().ok()).collect())
 }
 
 struct Lease {
@@ -82,11 +102,13 @@ struct Lease {
 struct Pool {
     server: Ipv4Addr,
     leases: BTreeMap<Ipv4Addr, Lease>,
+    /// The DNS servers to name, while there is a way to the provider.
+    online: Option<Vec<Ipv4Addr>>,
 }
 
 impl Pool {
     fn new(server: Ipv4Addr) -> Pool {
-        Pool { server, leases: BTreeMap::new() }
+        Pool { server, leases: BTreeMap::new(), online: None }
     }
 
     fn address(&self, index: u32) -> Ipv4Addr {
@@ -101,16 +123,16 @@ impl Pool {
 
     fn answer(&mut self, request: &Request, now: Instant) -> Option<Answer> {
         let client = request.client.as_slice();
-        let answer = |kind, address, lease: Duration| {
-            Some(Answer { kind, address, server: self.server, seconds: lease.as_secs() as u32 })
-        };
+        let lease = if self.online.is_some() { LEASE } else { LEASE_OFFLINE };
+        let (server, online) = (self.server, self.online.clone());
+        let answer = |kind, address| Some(Answer { kind, address, server, seconds: lease.as_secs() as u32, online });
         let ours = request.server == Some(self.server);
         match request.kind {
             DISCOVER => {
                 let address = self.choose(request, now)?;
                 let held = self.leases.get(&address).filter(|lease| lease.client == client).map(|lease| lease.until);
                 let until = held.unwrap_or(now).max(now + OFFERED);
-                let answer = answer(OFFER, address, LEASE);
+                let answer = answer(OFFER, address);
                 self.leases.insert(address, Lease { client: client.into(), until });
                 answer
             }
@@ -123,11 +145,11 @@ impl Pool {
                 let holding = Some(request.holding).filter(|address| !address.is_unspecified());
                 let address = holding.or(request.wanted)?;
                 if !self.free(address, client, now) {
-                    return answer(NAK, Ipv4Addr::UNSPECIFIED, Duration::ZERO);
+                    return answer(NAK, Ipv4Addr::UNSPECIFIED);
                 }
-                let answer = answer(ACK, address, LEASE);
+                let answer = answer(ACK, address);
                 self.leases.retain(|_, lease| lease.client != client);
-                self.leases.insert(address, Lease { client: client.into(), until: now + LEASE });
+                self.leases.insert(address, Lease { client: client.into(), until: now + lease });
                 answer
             }
             DECLINE if ours => {
@@ -195,6 +217,25 @@ mod tests {
         assert_eq!((given.len(), given.first(), given.last()), (COUNT as usize, Some(&at(100)), Some(&at(249))));
         assert_eq!(pool.answer(&request(DISCOVER, 200), now), None);
         assert!(pool.answer(&request(DISCOVER, 200), now + LEASE).is_some(), "a lease ends");
+    }
+
+    #[test]
+    fn it_is_a_router_only_with_a_way_out() {
+        let mut known = BTreeMap::new();
+        let mut put = |path: String, value: &str| {
+            known.insert(path, Some(value.to_string()));
+            online(&known)
+        };
+        assert_eq!(put(format!("{UPLINK}DNSServers"), "192.0.2.2,192.0.2.3"), None);
+        assert_eq!(put(format!("{UPLINK}DHCPStatus"), "Bound"), None, "it does not forward yet");
+        let dns = put(NAT.into(), "Enabled");
+        assert_eq!(dns, Some(vec![Ipv4Addr::new(192, 0, 2, 2), Ipv4Addr::new(192, 0, 2, 3)]));
+        let (mut pool, now) = (Pool::new(SERVER), Instant::now());
+        assert_eq!(pool.answer(&request(DISCOVER, 5), now).unwrap().seconds, 60, "ask again soon");
+        pool.online = dns.clone();
+        let offer = pool.answer(&request(DISCOVER, 5), now).unwrap();
+        assert_eq!((offer.seconds, offer.online), (3600, dns));
+        assert_eq!(put(format!("{UPLINK}DHCPStatus"), "Selecting"), None);
     }
 
     #[test]

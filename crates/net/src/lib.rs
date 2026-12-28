@@ -4,7 +4,7 @@
 mod netlink;
 
 use dot1os_bus::{Def, Kind};
-pub use netlink::{Netlink, number};
+pub use netlink::{Netlink, attribute, number};
 use std::collections::BTreeMap;
 use std::fs;
 

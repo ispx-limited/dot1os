@@ -5,7 +5,7 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: a laptop on the internet through dot1os, by cable.** That is milestone 2, and the steps are [there](#steps-1).
+**Now: a laptop on the internet through dot1os, by cable.** It works in an emulated router, and is next on real ones. That is milestone 2, and the steps are [there](#steps-1).
 Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. They are done when that router is free, because it
 serves a home until then, and milestone 2 does not wait for them.
 
@@ -162,7 +162,7 @@ First what it takes for somebody to use it for a day, and then the rest.
 
 | | Step | Done when |
 |---|---|---|
-| 1 | `firewall`: forwarding, NAT, and nothing let in. The DHCP server names the gateway as router, and the provider's DNS servers | In an emulated router, a computer at home reaches the internet, and one on the provider's side reaches nothing at home |
+| 1 | `firewall`: forwarding, NAT, and nothing let in. The DHCP server names the gateway as router, and the provider's DNS servers | In an emulated router, a computer at home reaches the internet, and one on the provider's side reaches nothing at home. **Done** |
 | 2 | The same on the bench router, and then on the WHW03 V2 | A laptop uses the internet through it |
 | 3 | A computer that never stops asking | A script on the laptop does what a home does: pings, names, pages and speed tests. Its times are laid beside the gateway's own counters, so that a fault can be placed on one side or the other |
 | 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test |

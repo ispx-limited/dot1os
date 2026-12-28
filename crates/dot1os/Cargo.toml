@@ -11,6 +11,7 @@ dot1os-bus.workspace = true
 dot1os-core.workspace = true
 dot1os-device.workspace = true
 dot1os-dhcp.workspace = true
+dot1os-firewall.workspace = true
 dot1os-init.workspace = true
 dot1os-lan.workspace = true
 dot1os-management.workspace = true

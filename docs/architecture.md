@@ -59,6 +59,11 @@ start if they do. They can share a table of status: `wan` answers for the first 
 Each DHCP process hears and speaks on one port only. The gateway does not tell the provider's network where the
 home's address is, and does not believe a computer in the home that says it is a router.
 
+The firewall is closed before it is opened. Its first rules let in answers, pings and what DHCP and IPv6 need. The
+rest follows as the ports appear, and each new set replaces the old one in one step. Only when both ports are in the
+rules does the gateway start to forward, and only then does the DHCP server call it a router. The rules are in the
+kernel, so they stay if the process dies. Only IPv4 is forwarded so far.
+
 ## The code
 
 <!-- crates start -->
@@ -69,6 +74,7 @@ home's address is, and does not believe a computer in the home that says it is a
 | `device` | The device manager: identity, uptime, memory |
 | `dhcp` | The DHCP manager: a client for the WAN and a server for the LAN. They read the network, so they have no rights |
 | `dot1os` | The executable, its settings, and the tests of the whole |
+| `firewall` | The firewall manager: what may pass, NAT, and forwarding, which it turns on last |
 | `flash` | Reads, writes and erases raw flash. The one crate with unsafe code, for the call that erases |
 | `init` | The first program: mounts, the watchdog, and the proof of a good start |
 | `lan` | The LAN manager: the port to the home, and its address |

@@ -23,6 +23,7 @@ fn main() -> ExitCode {
         "core" => core(),
         "dhcp" => dot1os_dhcp::run(),
         "dhcp-server" => dot1os_dhcp::server::run(),
+        "firewall" => dot1os_firewall::run(),
         "lan" => dot1os_lan::run(),
         "wan" => dot1os_wan::run(),
         "proof" => dot1os_init::proof(),
@@ -93,6 +94,14 @@ fn core() -> io::Result<()> {
             user: Some(103),
             environment: pass("dhcp"),
         });
+        managers.push(Manager {
+            name: "firewall",
+            owns: &["Device.NAT."],
+            reads: &["Device.Ethernet.", "ssh."],
+            commits: false,
+            user: None,
+            environment: vec![],
+        });
     }
     if std::env::var_os("DOT1OS_LAN").is_some() {
         managers.push(Manager {
@@ -106,7 +115,7 @@ fn core() -> io::Result<()> {
         managers.push(Manager {
             name: "dhcp-server",
             owns: &["Device.DHCPv4.Server."],
-            reads: &["Device.Ethernet.Interface.2.", "Device.IP.Interface.2."],
+            reads: &["Device.Ethernet.Interface.2.", "Device.IP.Interface.2.", "Device.DHCPv4.Client.", "Device.NAT."],
             commits: false,
             user: Some(104),
             environment: vec![],

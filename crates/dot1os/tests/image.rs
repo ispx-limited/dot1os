@@ -144,6 +144,11 @@ impl Computer {
         (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
     }
 
+    /// Starts a command and leaves it running.
+    fn start_command(&self, command: &str) {
+        assert!(run("docker", &["exec", "-d", &self.0, "sh", "-c", command]).status.success());
+    }
+
     /// Asks for an address, as an ordinary computer does.
     fn dhcp(&self) -> (bool, String) {
         self.run("udhcpc -f -n -q -t 5 -T 1 -i eth0")
@@ -221,6 +226,7 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
         ("dhcp", "dhcp"),
         ("root", "lan"),
         ("dhcpd", "dhcp-server"),
+        ("root", "firewall"),
         ("usp", "usp"),
         ("device", "device"),
     ] {
@@ -267,7 +273,20 @@ fn a_computer_at_home_gets_an_address_and_can_log_in() {
     assert!(ok && said.contains("obtained from 192.168.1.1, lease time 3600"), "{said}");
     let (_, address) = computer.run("ip -4 -o address show eth0");
     assert!(address.contains("inet 192.168.1.") && address.contains("/24"), "{address}");
-    assert_eq!(computer.run("ip route show default").1, "", "it is not a router yet");
+    let (_, route) = computer.run("ip route show default");
+    assert!(route.contains("via 192.168.1.1"), "{route}");
+    assert_eq!(computer.run("cat /etc/resolv.conf").1, "nameserver 10.0.2.3\n", "the one that the provider named");
+    // Something on the internet: a page on this machine, which is 10.0.2.2 from in there.
+    let page = TcpListener::bind("127.0.0.1:0").unwrap();
+    let place = page.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut stream, _) = page.accept().unwrap();
+        let _ = stream.read(&mut [0; 1024]).unwrap();
+        stream.write_all(b"HTTP/1.0 200 OK\r\n\r\nhello home").unwrap();
+    });
+    let (ok, said) = computer.run(&format!("busybox wget -T 10 -qO- http://10.0.2.2:{place}/"));
+    assert!(ok && said == "hello home", "{said}");
     let ssh =
         "ssh -i /lab/key -o StrictHostKeyChecking=no -o LogLevel=ERROR root@192.168.1.1 cat /proc/sys/kernel/hostname";
     assert_eq!(computer.run(ssh), (true, "dot1os\n".into()));
@@ -298,6 +317,51 @@ fn the_server_for_the_home_is_silent_on_the_port_to_the_provider() {
     assert!(!ok, "the address of the home is not known there: {said}");
     let (ok, said) = home.run("busybox arping -c 3 -I eth0 192.168.1.1");
     assert!(ok, "{said}");
+}
+
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn nothing_gets_in_from_the_provider() {
+    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E4\nDOT1OS_WAN=eth0\nDOT1OS_LAN=eth1\n";
+    let router = Router::start("linksys-whw03v2", settings, 22036, &cable("wan"));
+    let (home, provider) = (Computer::start(&router, "lan"), Computer::start(&router, "wan"));
+    // Before there is a way out, the lease is short and names no router.
+    let (ok, said) = home.dhcp();
+    assert!(ok && said.contains("lease time 60"), "{said}");
+    assert_eq!(home.run("ip route show default").1, "");
+
+    // The provider's network, with a DHCP server.
+    let settings = "start 198.51.100.9\nend 198.51.100.9\ninterface eth0\nlease_file /tmp/leases\n\
+                    option subnet 255.255.255.0\noption router 198.51.100.1\noption dns 198.51.100.1\n";
+    std::fs::write(router.folder.join("udhcpd.conf"), settings).unwrap();
+    let serve = "ip address add 198.51.100.1/24 dev eth0 && touch /tmp/leases && busybox udhcpd /lab/udhcpd.conf";
+    assert_eq!(provider.run(serve), (true, String::new()));
+    let (ok, said) = provider.run("for i in $(seq 40); do busybox ping -c 1 -W 1 198.51.100.9 && exit 0; done; exit 1");
+    assert!(ok, "{said}");
+    let (ok, said) = home.dhcp();
+    assert!(ok && said.contains("lease time 3600"), "{said}");
+    let address = home.run("ip -4 -o address show eth0 | grep -o '192.168.1.[0-9]*/' | tr -d /").1.trim().to_string();
+
+    // Out works, and the provider sees the gateway's address and not the one at home.
+    provider.start_command("busybox nc -l -p 80 -e busybox netstat -tn");
+    let (_, seen) = home.run("sleep 1; busybox nc -w 5 198.51.100.1 80 </dev/null");
+    let to_us = seen.lines().find(|line| line.contains("198.51.100.1:80")).unwrap_or_default();
+    assert!(to_us.contains("198.51.100.9:") && !seen.contains("192.168.1."), "{seen}");
+
+    // In does not, not even for a neighbour who knows the way.
+    provider.run("ip route add 192.168.1.0/24 via 198.51.100.9");
+    for port in [22, 80] {
+        home.start_command(&format!("while true; do echo open | busybox nc -l -p {port}; done"));
+    }
+    assert_eq!(home.run("sleep 1; echo | busybox nc -w 2 127.0.0.1 80").1, "open\n", "it does listen");
+    for target in [address.as_str(), "192.168.1.1", "198.51.100.9"] {
+        for port in [22, 80] {
+            let (_, said) = provider.run(&format!("echo | busybox nc -w 2 {target} {port}"));
+            assert!(!said.contains("open") && !said.contains("SSH"), "{target} {port}: {said}");
+        }
+    }
+    let (ok, said) = provider.run(&format!("busybox ping -c 2 -W 1 {address}"));
+    assert!(!ok, "a ping got in: {said}");
 }
 
 #[test]

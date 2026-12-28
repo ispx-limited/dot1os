@@ -16,6 +16,7 @@ dependencies = [
  "dot1os-core",
  "dot1os-device",
  "dot1os-dhcp",
+ "dot1os-firewall",
  "dot1os-init",
  "dot1os-lan",
  "dot1os-management",
@@ -52,6 +53,15 @@ version = "0.0.0"
 dependencies = [
  "dot1os-bus",
  "socket2",
+]
+
+[[package]]
+name = "dot1os-firewall"
+version = "0.0.0"
+dependencies = [
+ "dot1os-bus",
+ "dot1os-net",
+ "rustix",
 ]
 
 [[package]]
