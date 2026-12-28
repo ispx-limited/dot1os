@@ -264,6 +264,9 @@ impl Drop for Computer {
 
 impl Drop for Router {
     fn drop(&mut self) {
+        if std::thread::panicking() {
+            println!("The console of {}:\n{}", self.name, self.console());
+        }
         run("docker", &["rm", "-f", &self.name]);
         let _ = std::fs::remove_dir_all(&self.folder);
     }
@@ -436,6 +439,9 @@ fn the_server_for_the_home_is_silent_on_the_port_to_the_provider() {
     // It asks less and less often, 16 s apart at most.
     let heard = "for i in $(seq 40); do [ $(cat /sys/class/net/eth0/statistics/rx_packets) != 0 ] && exit 0; sleep 0.5; done; exit 1";
     assert!(provider.run(heard).0, "nothing came through the cable");
+    // RFC 2131, 4.1. Linux would send it from the address of the home.
+    let (ok, said) = provider.run("timeout 40 socat -u UDP4-RECVFROM:67,broadcast SYSTEM:'echo from $SOCAT_PEERADDR'");
+    assert!(ok && said.contains("from 0.0.0.0"), "a client without an address says so: {said}");
     let (ok, said) = provider.run("busybox arping -c 3 -I eth0 192.168.1.1");
     assert!(!ok, "the address of the home is not known there: {said}");
     let (ok, said) = home.run("busybox arping -c 3 -I eth0 192.168.1.1");

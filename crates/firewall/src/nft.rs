@@ -37,6 +37,8 @@ pub enum Hook {
     Input = 1,
     /// From one port to another.
     Forward = 2,
+    /// From the gateway itself, before its connections are known.
+    Own = 3,
     /// On the way out, where NAT is done.
     Leaving = 4,
 }
@@ -60,6 +62,8 @@ pub enum Then {
     Drop,
     /// Send it on with the address of the port it leaves by.
     Masquerade,
+    /// Say that the sender has no address, and go on to the next rule.
+    Unaddressed,
     /// Let the rest of the connection take the short way between the ports, and go on
     /// to the next rule.
     Shorten,
@@ -68,7 +72,7 @@ pub enum Then {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rule(pub Vec<Match>, pub Then);
 
-/// A chain drops what none of its rules takes, unless it is for NAT.
+/// A chain drops what none of its rules takes, unless it is for what leaves.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chain {
     pub hook: Hook,
@@ -127,9 +131,15 @@ fn batch(short: &[String], chains: &[Chain]) -> (Vec<u8>, usize) {
     for chain in chains {
         let name = [b'0' + chain.hook as u8, 0];
         let nat = chain.hook == Hook::Leaving;
-        let place = [number(1, chain.hook as u32), number(2, if nat { 100 } else { 0 })].concat();
+        // Before connections are known is -300, and NAT is at 100. The kernel has these numbers.
+        let (order, open) = match chain.hook {
+            Hook::Own => (-300i32, true),
+            Hook::Leaving => (100, true),
+            Hook::Input | Hook::Forward => (0, false),
+        };
+        let place = [number(1, chain.hook as u32), number(2, order as u32)].concat();
         let kind: &[u8] = if nat { b"nat\0" } else { b"filter\0" };
-        let body = [&table[..], &of(3, &name), &of(4 | NESTED, &place), &number(5, nat.into()), &of(7, kind)].concat();
+        let body = [&table[..], &of(3, &name), &of(4 | NESTED, &place), &number(5, open.into()), &of(7, kind)].concat();
         say(NEW_CHAIN, CREATE, &body);
         for rule in &chain.rules {
             say(NEW_RULE, CREATE | APPEND, &[&table[..], &of(2, &name), &of(4 | NESTED, &steps(rule))].concat());
@@ -181,6 +191,13 @@ fn steps(rule: &Rule) -> Vec<u8> {
             step(b"immediate\0", &[number(1, VERDICT), verdict]);
         }
         Then::Masquerade => step(b"masq\0", &[]),
+        Then::Unaddressed => {
+            step(b"immediate\0", &[number(1, REGISTER), value(2, &[0; 4])]);
+            // Four bytes at 12 of the IP header. Its sum is at 10, and the one of UDP counts them too.
+            let (place, sum) =
+                ([number(2, 1), number(3, 12), number(4, 4)], [number(6, 1), number(7, 10), number(8, 1)]);
+            step(b"payload\0", &[place.concat(), number(5, REGISTER), sum.concat()]);
+        }
         Then::Shorten => step(b"flow_offload\0", &[of(1, FLOWS)]),
     }
     out

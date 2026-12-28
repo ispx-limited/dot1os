@@ -117,6 +117,10 @@ rest follows as the networks appear, and each new set replaces the old one in on
 to forward, and only with a way to a provider does a DHCP server call it a router. The rules are in the
 kernel, so they stay if the process dies. Only IPv4 is forwarded so far.
 
+A DHCP client that has no address yet sends from 0.0.0.0, as RFC 2131 asks. Linux would lend it the address of another
+port, such as the one of the home, so a rule sets it. Without it, two clients look like one connection to NAT, and the
+kernel drops the packets of the second one.
+
 The first packets of a connection go through the rules. After that it is in the kernel's flowtable, and its packets go
 straight from one network to the other, with NAT. A new set of rules empties the table, so connections that are open are
 looked at again.
