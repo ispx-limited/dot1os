@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -28,6 +28,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{Sender, SyncSender, channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
+pub use store::FirstRow;
 use store::{Changes, Prepared, Store, save};
 
 const QUEUE: usize = 256;
@@ -233,12 +234,13 @@ struct Core {
 
 /// Runs until the process is stopped. `program` is started once for each
 /// manager, with the manager's name as its only argument.
-pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>, first: Vec<Op>) -> io::Result<()> {
+pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>, first: Vec<FirstRow>) -> io::Result<()> {
     let managers = that_fit(managers);
     let (events, inbox) = channel();
     let count = managers.len();
     let (disk, work) = channel::<Vec<u8>>();
-    let (mut keep, store) = Keep::open(state)?;
+    let (mut keep, mut store) = Keep::open(state)?;
+    let first = store.model(first);
     let saved = events.clone();
     thread::spawn(move || {
         for bytes in work {
@@ -359,6 +361,9 @@ impl Core {
         let done = self.saving.take().unwrap_or_default();
         self.store.settle(ok);
         let Some(made) = done.made else { return };
+        if ok {
+            self.store.changed(&made.changes);
+        }
         // The change goes out first, so whoever asked for it has seen it when
         // the answer arrives.
         let result = if ok {
@@ -387,6 +392,10 @@ impl Core {
         command.arg(&manager.name).env_clear().envs(manager.environment.iter().cloned());
         command.stdin(Stdio::from(OwnedFd::from(theirs)));
         if let Some(user) = manager.user.filter(|_| std::fs::metadata("/proc/self").is_ok_and(|me| me.uid() == 0)) {
+            // One that needs it will say so. The others work without.
+            if let Err(error) = own_folder(&manager.name, user) {
+                eprintln!("core: no folder for {}: {error}", manager.name);
+            }
             command.uid(user).gid(user);
         }
         let mut child = with_rights(&manager.rights, || command.spawn())?;
@@ -484,6 +493,13 @@ impl Core {
                 let changes = self.store.publish(values);
                 self.spread(&changes);
             }
+            Say::Found { table, alias } => {
+                if !manager.owns.iter().any(|prefix| under(&table, prefix)) {
+                    return eprintln!("core: {name} may not find {table}");
+                }
+                let changes = self.store.found(&name, &table, &alias);
+                self.spread(&changes);
+            }
             Say::Withdraw { mut prefixes } => {
                 prefixes.retain(|prefix| manager.may_publish(prefix));
                 let changes = self.store.withdraw(&prefixes);
@@ -492,7 +508,11 @@ impl Core {
             Say::Watch { mut prefixes } => {
                 prefixes.retain(|wanted| manager.reads.iter().any(|prefix| under(wanted, prefix)));
                 let defs = self.store.known(&prefixes);
-                let values = self.store.values(&prefixes);
+                let mut values = self.store.values(&prefixes);
+                for (path, value) in &mut values {
+                    let owner = manager.may_publish(path);
+                    *value = value.as_ref().map(|value| self.store.seen(path, value, owner));
+                }
                 if let Some(running) = self.running.get_mut(&index) {
                     running.watches = prefixes;
                 }
@@ -521,11 +541,12 @@ impl Core {
 
     fn spread(&mut self, changes: &Changes) {
         for index in self.running.keys().copied().collect::<Vec<_>>() {
-            let watches = &self.running[&index].watches;
+            let (watches, manager) = (&self.running[&index].watches, &self.managers[index]);
+            let seen = |path: &String, value: &String| self.store.seen(path, value, manager.may_publish(path));
             let values = changes
                 .iter()
                 .filter(|(path, _)| watches.iter().any(|prefix| under(path, prefix)))
-                .map(|(path, value)| (path.clone(), value.clone()))
+                .map(|(path, value)| (path.clone(), value.as_ref().map(|value| seen(path, value))))
                 .collect::<Changes>();
             if !values.is_empty() {
                 self.tell(index, Hear::Changed { values });
@@ -547,6 +568,14 @@ impl Core {
             let _ = running.stream.shutdown(Shutdown::Both);
         }
     }
+}
+
+/// A folder in memory for the files of one manager, which no other user can look in.
+fn own_folder(name: &str, user: u32) -> io::Result<()> {
+    let folder = Path::new("/run/managers").join(name);
+    std::fs::create_dir_all(&folder)?;
+    std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))?;
+    chown(&folder, Some(user), Some(user))
 }
 
 /// Starts something that keeps these rights when it changes its user. They are set on this
@@ -762,6 +791,38 @@ mod tests {
         core.handle(Event::Late(check));
         assert_eq!(answer(&one), Some((3, Err((Reason::NoAnswer, String::new())))));
         assert_eq!(core.store.values(&["Device.".into()])["Device.Speed"].as_deref(), Some("3"));
+    }
+
+    /// `one` owns a password and a channel, and `two` may read both.
+    #[test]
+    fn a_secret_is_for_its_owner_and_others_see_what_is_in_use() {
+        let (mut core, [one, two], _written) = core("secret");
+        core.managers[0].owns = paths(&["Device.Password", "Device.Channel"]);
+        let defs = vec![
+            Def::config("Device.Password", Kind::Secret { max: 63 }, ""),
+            Def::config("Device.Channel", Kind::Uint, "0"),
+        ];
+        core.handle(Event::Said(0, Say::Own { defs, first_rows: vec![] }));
+        let set = |id, path: &str, value: &str| {
+            let ops = vec![Op::Set { path: path.into(), value: value.into() }];
+            Event::Said(0, Say::Commit { id, ops })
+        };
+        core.handle(set(1, "Device.Password", "correct horse"));
+        core.handle(Event::Saved(true));
+        assert!(values(&one).contains(&"Device.Password=Some(\"correct horse\")".into()));
+        assert!(!values(&two).iter().any(|value| value.contains("horse")));
+        core.handle(Event::Said(1, Say::Watch { prefixes: paths(&["Device."]) }));
+        assert_eq!(values(&two), ["Device.Channel=Some(\"0\")", "Device.Password=Some(\"\")"]);
+
+        let publish = |value: &str| Say::Publish { values: [("Device.Channel".into(), value.into())].into() };
+        core.handle(Event::Said(0, publish("36")));
+        assert_eq!(values(&two), ["Device.Channel=Some(\"36\")"]);
+        assert_eq!(values(&one), ["Device.Channel=Some(\"0\")"], "the owner still knows what was asked for");
+        core.handle(set(2, "Device.Channel", "44"));
+        core.handle(Event::Saved(true));
+        assert_eq!(values(&two), ["Device.Channel=Some(\"44\")"]);
+        core.handle(Event::Said(1, publish("1")));
+        assert!(values(&two).is_empty(), "only its owner can say");
     }
 
     #[test]

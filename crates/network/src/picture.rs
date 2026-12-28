@@ -10,6 +10,8 @@ use std::net::Ipv4Addr;
 
 pub const PORTS: &str = "Device.Ethernet.Interface.";
 pub const VLANS: &str = "Device.Ethernet.VLANTermination.";
+/// Wi-Fi names. Each is a port, for as long as its radio is on the air.
+pub const RADIO_NAMES: &str = "Device.WiFi.SSID.";
 pub const BRIDGES: &str = "Device.Bridging.Bridge.";
 pub const NETWORKS: &str = "Device.IP.Interface.";
 pub const CLIENTS: &str = "Device.DHCPv4.Client.";
@@ -137,6 +139,10 @@ impl Drawing<'_> {
                         self.wrong(&port, "it is on nothing");
                         continue;
                     };
+                    // A radio that is off is no fault of its port, which waits for it.
+                    if socket.starts_with(RADIO_NAMES) && self.get(&socket, "Name").is_empty() {
+                        continue;
+                    }
                     let Some(name) = self.take(&port, &socket) else { continue };
                     name
                 };
@@ -427,6 +433,28 @@ pub mod tests {
         let drawn = draw(&gateway(&format!("{HOME}\n{twice}")));
         assert!(drawn.wrong["Device.IP.Interface.9."].contains("br1 as well"), "{:?}", drawn.wrong);
         assert!(drawn.picture.addresses["lan5"].is_empty());
+    }
+
+    /// Main and guests over the same two radios, and one of the radios is off.
+    #[test]
+    fn wifi_names_are_ports_of_a_bridge() {
+        let radios = "
+            WiFi.SSID.1 Name=wifi1
+            WiFi.SSID.2 Name=wifi2
+            WiFi.SSID.3 Name=
+            Bridging.Bridge.1.Port.4 LowerLayers=WiFi.SSID.1 PVID=1
+            Bridging.Bridge.1.Port.5 LowerLayers=WiFi.SSID.2 PVID=20
+            Bridging.Bridge.1.Port.6 LowerLayers=WiFi.SSID.3 PVID=20
+            Bridging.Bridge.1.VLANPort.9 VLAN=Bridging.Bridge.1.VLAN.1 Port=Bridging.Bridge.1.Port.4 Untagged=true
+            Bridging.Bridge.1.VLANPort.10 VLAN=Bridging.Bridge.1.VLAN.2 Port=Bridging.Bridge.1.Port.5 Untagged=true";
+        let drawn = draw(&gateway(&format!("{HOME}{radios}")));
+        assert_eq!(drawn.wrong, BTreeMap::new());
+        let (bridge, plain) = (&drawn.picture.bridges["br1"], Untagged { out: true, into: true });
+        assert_eq!(bridge.ports["wifi1"], [(1, plain)].into());
+        assert_eq!(bridge.ports["wifi2"], [(20, plain)].into());
+        assert_eq!(bridge.ports.len(), 4, "the one that is off waits");
+        let twice = "Bridging.Bridge.1.Port.7 LowerLayers=WiFi.SSID.1";
+        assert_eq!(draw(&gateway(&format!("{HOME}{radios}\n{twice}"))).wrong.len(), 1);
     }
 
     #[test]

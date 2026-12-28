@@ -3,7 +3,7 @@
 //! Configuration changes only through `commit`, which applies as a whole or
 //! not at all, and is on disk before anyone hears of it.
 
-use dot1os_bus::{Def, Op, Reason, Refusal, is_instance, rows, template, under};
+use dot1os_bus::{Def, Kind, Op, Reason, Refusal, is_instance, rows, template, under};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
@@ -36,6 +36,19 @@ struct Config {
     last_commit: u64,
 }
 
+/// One of the rows that a model of gateway starts with.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirstRow {
+    pub table: String,
+    /// For a part of the hardware: the number that its row has on every gateway of this
+    /// model. Numbers may have gaps, and say nothing about the part.
+    #[serde(default)]
+    pub number: Option<u32>,
+    #[serde(default)]
+    pub values: BTreeMap<String, String>,
+}
+
 pub struct Store {
     config: Config,
     /// A commit on its way to the disk.
@@ -43,6 +56,10 @@ pub struct Store {
     unsaved: bool,
     defs: BTreeMap<String, Def>,
     status: BTreeMap<String, String>,
+    /// What is in use, where that is not what the configuration asks for.
+    in_use: BTreeMap<String, String>,
+    /// What the model says, which stays true of its hardware for as long as it lives.
+    model: Vec<FirstRow>,
 }
 
 impl Store {
@@ -62,7 +79,15 @@ impl Store {
                 Err(error) => return Err(error),
             }
         }
-        Ok(Store { config, waiting: None, unsaved: false, defs: BTreeMap::new(), status: BTreeMap::new() })
+        Ok(Store {
+            config,
+            waiting: None,
+            unsaved: false,
+            defs: BTreeMap::new(),
+            status: BTreeMap::new(),
+            in_use: BTreeMap::new(),
+            model: Vec::new(),
+        })
     }
 
     /// The same from what was saved as one piece. A gateway that cannot read its
@@ -73,7 +98,15 @@ impl Store {
             None
         });
         let config = config.unwrap_or_default();
-        Store { config, waiting: None, unsaved: false, defs: BTreeMap::new(), status: BTreeMap::new() }
+        Store {
+            config,
+            waiting: None,
+            unsaved: false,
+            defs: BTreeMap::new(),
+            status: BTreeMap::new(),
+            in_use: BTreeMap::new(),
+            model: Vec::new(),
+        }
     }
 
     /// Takes over the parameters a manager answers for, and returns the
@@ -105,20 +138,78 @@ impl Store {
         if new.is_empty() {
             return Changes::new();
         }
-        match self.next(&self.config, owner, new.clone(), false) {
+        self.add_quietly(owner, new)
+    }
+
+    /// Adds rows that nobody asked for. They count at once and are saved when there is time.
+    fn add_quietly(&mut self, author: &str, rows: Vec<Op>) -> Changes {
+        match self.next(&self.config, author, rows.clone(), false) {
             Ok((config, _, changes)) => {
                 self.config = config;
                 self.unsaved = true;
                 // A commit that is being saved was made without them.
                 if let Some(waiting) = &self.waiting {
-                    self.waiting = self.next(waiting, owner, new, false).ok().map(|(config, _, _)| config);
+                    self.waiting = self.next(waiting, author, rows, false).ok().map(|(config, _, _)| config);
                 }
                 changes
             }
             Err(refusal) => {
-                eprintln!("core: first rows of {owner} refused: {refusal:?}");
+                eprintln!("core: rows of {author} are refused: {refusal:?}");
                 Changes::new()
             }
+        }
+    }
+
+    /// Takes in what the model says, and returns it as changes.
+    pub fn model(&mut self, rows: Vec<FirstRow>) -> Vec<Op> {
+        self.model = rows;
+        let add = |row: &FirstRow| Op::Add { table: row.table.clone(), values: row.values.clone() };
+        self.model.iter().map(add).collect()
+    }
+
+    /// A number for a new row. For a part of the hardware it is the one that the model gives
+    /// it. The others never get one that is kept for a part which has not been found yet.
+    fn number(&self, config: &Config, table: &str, place: Option<&String>) -> u32 {
+        let next = config.next.get(table).copied().unwrap_or(1);
+        let Some(place) = place else { return next };
+        let about = self.model.iter().filter(|row| row.table == table);
+        let kept = about.filter_map(|row| Some((row.values.get("Alias")?, row.number?))).collect::<Vec<_>>();
+        let there = |number: u32| config.rows.contains(&format!("{table}{number}."));
+        match kept.iter().find(|(alias, number)| *alias == place && *number > 0 && !there(*number)) {
+            Some((_, number)) => *number,
+            None => {
+                (1..).find(|number| !there(*number) && kept.iter().all(|(_, other)| other != number)).unwrap_or(next)
+            }
+        }
+    }
+
+    /// The row for a part of the hardware, which is made when it is seen for the first time.
+    pub fn found(&mut self, author: &str, table: &str, place: &str) -> Changes {
+        if !self.is_hardware(table) || self.row_at(&self.config, table, place).is_some() {
+            return Changes::new();
+        }
+        let about = |row: &&FirstRow| row.table == table && row.values.get("Alias").is_some_and(|alias| alias == place);
+        let model = self.model.iter().find(about).map(|row| row.values.clone());
+        let values = model.unwrap_or_else(|| BTreeMap::from([("Alias".to_string(), place.to_string())]));
+        self.add_quietly(author, vec![Op::Add { table: table.into(), values }])
+    }
+
+    /// Whether the rows of this table stand for parts of the hardware.
+    fn is_hardware(&self, table: &str) -> bool {
+        self.defs.get(&format!("{}{{i}}.Alias", template(table))).is_some_and(|def| def.kind == Kind::Place)
+    }
+
+    fn row_at(&self, config: &Config, table: &str, place: &str) -> Option<String> {
+        let mut rows = rows::rows(&config.values, table).into_iter();
+        rows.find(|row| config.values.get(&format!("{row}Alias")).is_some_and(|alias| alias == place))
+    }
+
+    /// Whether only the hardware decides about this.
+    fn is_fixed(&self, op: &Op) -> bool {
+        match op {
+            Op::Add { table, .. } => self.is_hardware(table),
+            Op::Delete { path } => self.is_hardware(&table_of(path)),
+            Op::Set { path, .. } => self.defs.get(&template(path)).is_some_and(|def| def.kind == Kind::Place),
         }
     }
 
@@ -139,39 +230,58 @@ impl Store {
         if !rows.iter().all(known) {
             return None;
         }
-        let used = |op: &Op| matches!(op, Op::Add { table, .. } if self.config.next.contains_key(table));
+        // The rows of the hardware are there before anybody has chosen anything.
+        let used = |op: &Op| matches!(op, Op::Add { table, .. } if self.config.next.contains_key(table) && !self.is_hardware(table));
         if rows.iter().any(used) {
             return Some(Changes::new());
         }
-        Some(match self.next(&self.config, "model", rows.to_vec(), false) {
-            Ok((config, _, changes)) => {
-                self.config = config;
-                self.unsaved = true;
-                if let Some(waiting) = &self.waiting {
-                    self.waiting = self.next(waiting, "model", rows.to_vec(), false).ok().map(|(config, _, _)| config);
-                }
-                changes
-            }
-            Err(refusal) => {
-                eprintln!("core: the rows to start with are refused: {refusal:?}");
-                Changes::new()
-            }
-        })
+        Some(self.add_quietly("the model", rows.to_vec()))
     }
 
     /// Records what a manager reports, and returns what is new in it.
     pub fn publish(&mut self, values: BTreeMap<String, String>) -> Changes {
         let mut changes = Changes::new();
         for (path, value) in values {
-            let known = self.defs.get(&template(&path)).is_some_and(|def| !def.writable && def.kind.accepts(&value));
-            if !known {
-                eprintln!("core: {path} is not status, or its value is wrong");
-            } else if self.status.get(&path) != Some(&value) {
-                self.status.insert(path.clone(), value.clone());
-                changes.insert(path, Some(value));
+            let def = self.defs.get(&template(&path)).filter(|def| def.kind.accepts(&value));
+            let known = match def {
+                Some(def) if def.writable => {
+                    let there = parent_row(&path).is_none_or(|row| self.config.rows.contains(&row));
+                    there.then_some(&mut self.in_use)
+                }
+                Some(_) => Some(&mut self.status),
+                None => None,
+            };
+            match known {
+                None => eprintln!("core: {path} is not there, or its value is wrong"),
+                Some(known) if known.get(&path) == Some(&value) => {}
+                Some(known) => {
+                    known.insert(path.clone(), value.clone());
+                    changes.insert(path, Some(value));
+                }
             }
         }
         changes
+    }
+
+    /// What one manager is told of a value: its owner what was asked for, and others what is
+    /// in use, and nothing of a secret.
+    pub fn seen(&self, path: &str, value: &str, owner: bool) -> String {
+        let secret = || self.defs.get(&template(path)).is_some_and(|def| matches!(def.kind, Kind::Secret { .. }));
+        match self.in_use.get(path) {
+            Some(_) if owner => {
+                let first = || self.defs.get(&template(path)).map(|def| def.default.clone());
+                self.config.values.get(path).cloned().or_else(first).unwrap_or_default()
+            }
+            _ if owner => value.into(),
+            _ if secret() => String::new(),
+            Some(in_use) => in_use.clone(),
+            None => value.into(),
+        }
+    }
+
+    /// What was in use before a change says nothing about it.
+    pub fn changed(&mut self, changes: &Changes) {
+        self.in_use.retain(|path, _| !changes.contains_key(path));
     }
 
     /// Takes away status under these, and returns what is gone.
@@ -222,6 +332,11 @@ impl Store {
         let mut changes = Changes::new();
         let mut touched = Vec::with_capacity(ops.len());
         for (index, op) in ops.iter().enumerate() {
+            if strict && self.is_fixed(op) {
+                let (Op::Set { path, .. } | Op::Delete { path } | Op::Add { table: path, .. }) = op;
+                let (path, why) = (path.clone(), String::new());
+                return Err(Refusal { op: index, path, reason: Reason::NotWritable, why });
+            }
             let path = self.apply(&mut next, op, &mut changes).map_err(|(path, reason)| Refusal {
                 op: index,
                 path,
@@ -328,13 +443,22 @@ impl Store {
                 {
                     return Err(no(Reason::UnknownPath));
                 }
+                // The model says something about hardware that has been found already.
+                let place = values.get("Alias").filter(|_| self.is_hardware(table));
+                if let Some(row) = place.and_then(|place| self.row_at(config, table, place)) {
+                    for (name, value) in values {
+                        self.set(config, &format!("{row}{name}"), value, changes)?;
+                    }
+                    return Ok(row);
+                }
                 let direct = config.rows.iter().filter(|row| table_of(row) == *table).count();
                 if direct >= ROWS_IN_A_TABLE {
                     return Err(no(Reason::TooMany));
                 }
-                let number = config.next.entry(table.clone()).or_insert(1);
+                let number = self.number(config, table, place);
                 let row = format!("{table}{number}.");
-                *number += 1;
+                let next = config.next.entry(table.clone()).or_insert(1);
+                *next = number.saturating_add(1).max(*next);
                 config.rows.insert(row.clone());
                 for def in columns.iter().filter(|def| def.writable) {
                     let name = &def.path[template(&row).len()..];
@@ -598,6 +722,82 @@ mod tests {
         assert!(store.first_rows("usp", vec![add("boot")]).is_empty());
     }
 
+    /// A gateway with two lamps in it, and a table for people beside them.
+    #[test]
+    fn hardware_has_rows_that_nobody_can_add_or_delete() {
+        let path = directory("hardware");
+        let mut store = Store::open(&path).unwrap();
+        let defs = || {
+            vec![
+                Def::config("Device.Lamp.{i}.Alias", Kind::Place, ""),
+                Def::config("Device.Lamp.{i}.Colour", Kind::Text { max: 8 }, "white"),
+                Def::config("Device.Person.{i}.Alias", Kind::Text { max: 8 }, ""),
+            ]
+        };
+        store.own(defs());
+        let add = |table: &str, values: &[(&str, &str)]| Op::Add {
+            table: table.into(),
+            values: values.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect(),
+        };
+        store.found("lamps", "Device.Lamp.", "cpe-left");
+        let new = store.found("lamps", "Device.Lamp.", "cpe-right");
+        assert_eq!(new["Device.Lamp.2.Alias"].as_deref(), Some("cpe-right"));
+        assert!(store.found("lamps", "Device.Lamp.", "cpe-left").is_empty(), "it has a row");
+        assert!(store.found("lamps", "Device.Person.", "cpe-x").is_empty(), "people are not hardware");
+
+        // The model says something about one that is there, and about one that is not there yet.
+        let model = [
+            add("Device.Lamp.", &[("Alias", "cpe-right"), ("Colour", "red")]),
+            add("Device.Lamp.", &[("Alias", "cpe-top"), ("Colour", "blue")]),
+            add("Device.Person.", &[("Alias", "me")]),
+        ];
+        assert!(!store.first(&model).unwrap().is_empty());
+        store.found("lamps", "Device.Lamp.", "cpe-top");
+        commit(&path, &mut store, vec![set("Device.Lamp.1.Colour", "green")]).unwrap();
+        let mut store = Store::open(&path).unwrap();
+        store.own(defs());
+        let values = store.values(&["Device.Lamp.".into()]);
+        let colours = [1, 2, 3].map(|row| values[&format!("Device.Lamp.{row}.Colour")].clone().unwrap());
+        assert_eq!(colours, ["green", "red", "blue"]);
+        assert_eq!(values.len(), 6);
+
+        for op in [
+            add("Device.Lamp.", &[("Alias", "cpe-left")]),
+            Op::Delete { path: "Device.Lamp.1.".into() },
+            set("Device.Lamp.1.Alias", "x"),
+        ] {
+            assert_eq!(commit(&path, &mut store, vec![op]).unwrap_err().reason, Reason::NotWritable);
+        }
+    }
+
+    /// The model has its lamps at 2 and 5, and they start in either order.
+    #[test]
+    fn a_model_says_which_number_its_hardware_has() {
+        let model = r#"[{"table": "Device.Lamp.", "number": 5, "values": {"Alias": "cpe-high", "Colour": "blue"}},
+                        {"table": "Device.Lamp.", "number": 2, "values": {"Alias": "cpe-low"}}]"#;
+        for (name, order) in [("up", ["low", "extra", "high", "other"]), ("down", ["other", "high", "extra", "low"])] {
+            for is_new in [true, false] {
+                let mut store = Store::open(&directory(&format!("model-{name}-{is_new}"))).unwrap();
+                store.own(vec![
+                    Def::config("Device.Lamp.{i}.Alias", Kind::Place, ""),
+                    Def::config("Device.Lamp.{i}.Colour", Kind::Text { max: 8 }, "white"),
+                ]);
+                let first = store.model(serde_json::from_str(model).unwrap());
+                order.iter().for_each(|place| drop(store.found("lamps", "Device.Lamp.", &format!("cpe-{place}"))));
+                // A gateway that has been in use does not start with the rows of its model again.
+                if is_new {
+                    store.first(&first);
+                }
+                let values = store.values(&["Device.Lamp.".into()]);
+                let alias = |number: u32| values[&format!("Device.Lamp.{number}.Alias")].clone().unwrap();
+                assert_eq!((alias(2), alias(5)), ("cpe-low".into(), "cpe-high".into()), "{order:?}");
+                assert_eq!(values["Device.Lamp.5.Colour"].as_deref(), Some("blue"));
+                let others = BTreeSet::from([alias(1), alias(3)]);
+                assert_eq!(others, ["cpe-extra".to_string(), "cpe-other".into()].into());
+            }
+        }
+    }
+
     /// A lamp stands on a shelf, which is configuration, or on a floor, which is status.
     #[test]
     fn a_value_points_at_a_row_that_exists() {
@@ -669,7 +869,13 @@ mod tests {
         let mut store = open(&path);
         let up = |v: &str| BTreeMap::from([("Device.DeviceInfo.UpTime".to_string(), v.to_string())]);
         let name = BTreeMap::from([("Device.DeviceInfo.FriendlyName".to_string(), "x".to_string())]);
-        assert!(store.publish(name).is_empty(), "configuration changes by a commit");
+        store.publish(name);
+        let configured = store.values(&["Device.DeviceInfo.FriendlyName".into()]);
+        assert_eq!(
+            configured["Device.DeviceInfo.FriendlyName"].as_deref(),
+            Some("home"),
+            "configuration changes by a commit"
+        );
         assert!(store.publish(up("soon")).is_empty());
         assert_eq!(store.publish(up("5")).len(), 1);
         assert!(store.publish(up("5")).is_empty(), "nothing new");

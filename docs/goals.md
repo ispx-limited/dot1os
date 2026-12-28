@@ -27,14 +27,16 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 1.5 s | 2.5 s | 2 s and 4 s |
-| Memory in use, kernel included | 10 MB | 9 MB | 12 MB |
+| From the start of the kernel to managed and open to SSH | 1.5 s | 2.9 s | 2 s and 4 s |
+| Memory in use, kernel included | 11 MB | 10 MB | 12 MB |
 
-The start takes 1.3 s or 1.5 s from one run to the next with the same image, and the slower one is given. Wi-Fi is not in it yet, so these will grow. The bootloader, and the unpacking of the kernel, are not in the
-time.
+The start takes 1.3 s or 1.5 s from one run to the next with the same image, and the slower one is given. hostapd is in these
+images, and no radio. With three pretend radios that are given names, all are on the air 7.5 s after the start is good. One of them
+looks for a quiet channel first. The bootloader, and the unpacking of the kernel, are not in the time.
 
-**Size.** The whole system, with SSH and a shell, is 2.4 MB for the emulated router. It is 3.3 MB for a
-WHW03 V2, whose kernel still has OpenWrt's own configuration. In a container the control plane alone is 1.2 MB.
+**Size.** The whole system, with SSH and a shell, is 4.1 MB for the emulated router. It is 5.6 MB for a
+WHW03 V2, whose kernel still has OpenWrt's own configuration, with the firmware of two radios. hostapd with its cryptography
+is 1.1 MB of each. In a container the control plane alone is 1.2 MB.
 
 **On real routers.** On a Ubiquiti USG, two old 500 MHz MIPS cores, as the whole system: 8.6 s from the start of the
 kernel to managed, most of it waiting for the network port, and 18 MB in use. On a WHW03 V2, as the
@@ -65,7 +67,7 @@ hand. The last one is as the router starts.
 |---|---|---|
 | Fresh clone, to every test passed | 4 s | `make test`, with Rust and its packages already downloaded |
 | Change the largest manager and run its tests | 0.9 s | `cargo test -p dot1os-management` |
-| Build an image, start it at three settings and test it, with computers on its ports | 26 s | `make image-test`, with the kernels already built |
+| Build an image, start it at three settings and test it, with computers on its ports | 77 s | `make image-test`, with the kernels already built |
 | Tools and source, with Rust and a full build | 2.6 GB | `du`, without the three kernels, which are containers of up to 3 GB each |
 
 ## Restart time

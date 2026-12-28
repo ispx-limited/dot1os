@@ -36,6 +36,13 @@ pub enum Kind {
     Text {
         max: u32,
     },
+    /// Text that only its owner is told, such as a password. Everybody else reads nothing.
+    Secret {
+        max: u32,
+    },
+    /// The `Alias` of a row that stands for a part of the hardware, and says where that is.
+    /// Such rows come from `Found`, and a commit can neither add nor delete them.
+    Place,
     /// One of these words.
     Choice(Vec<String>),
     Ipv4,
@@ -70,7 +77,8 @@ impl Kind {
             Kind::Ulong => value.parse::<u64>().is_ok(),
             Kind::Int { min, max } => value.parse::<i64>().is_ok_and(|value| (*min..=*max).contains(&value)),
             Kind::DateTime => value.len() >= 20 && value.is_ascii(),
-            Kind::Text { max } => value.chars().count() <= *max as usize,
+            Kind::Text { max } | Kind::Secret { max } => value.chars().count() <= *max as usize,
+            Kind::Place => value.chars().count() <= 64,
             Kind::Choice(words) => words.iter().any(|word| word == value),
             // Nothing is how a gateway says that there is no address.
             Kind::Ipv4 => value.is_empty() || value.parse::<Ipv4Addr>().is_ok(),
@@ -187,8 +195,16 @@ pub enum Say {
         defs: Vec<Def>,
         first_rows: Vec<Op>,
     },
+    /// Status. For configuration of its own it is what is in use, such as the channel that
+    /// was chosen. Others see that in the place of what was asked for, until it is changed.
     Publish {
         values: BTreeMap<String, String>,
+    },
+    /// A part of the hardware is there, and this row of the table is for it. If there is none
+    /// with this `Alias`, the core makes one, and it keeps its number from then on.
+    Found {
+        table: String,
+        alias: String,
     },
     /// Status that is no longer there, such as the row of a client that left. Everything
     /// under these goes.

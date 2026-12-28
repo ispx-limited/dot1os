@@ -20,7 +20,8 @@ folder=$(cd "$(dirname "$image")" && pwd)
 # ones where a WHW03 V2 counts starts and keeps its settings. Two for the systems and one for the
 # configuration follow.
 # The first two words stand for what real bootloaders say to other systems.
+# RADIOS is how many pretend radios it has. They hear each other, and none if it is not set.
 # With -no-reboot the emulator ends when the router restarts.
 docker run -d --network host --name "$name" -v "$folder:/lab" dot1os-emulator qemu-system-arm -M virt -cpu cortex-a7 \
     -m "$MEMORY" -icount "shift=$SPEED,sleep=on" -nographic -no-reboot -kernel "/lab/$(basename "$image")" \
-    -append "numcores rootdelay=1 nandsim.id_bytes=0x20,0xa2,0x00,0x15 nandsim.parts=2,4,64,64,64" "$@"
+    -append "numcores rootdelay=1 nandsim.id_bytes=0x20,0xa2,0x00,0x15 nandsim.parts=2,4,64,64,64 mac80211_hwsim.radios=${RADIOS:-0}" "$@"

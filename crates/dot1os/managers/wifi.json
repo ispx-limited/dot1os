@@ -1,0 +1,9 @@
+{
+  "name": "wifi",
+  "when": "DOT1OS_MACHINE",
+  "user": 105,
+  "rights": ["network", "packets"],
+  "owns": ["Device.WiFi."],
+  "reads": ["Device.WiFi."],
+  "checks": true
+}

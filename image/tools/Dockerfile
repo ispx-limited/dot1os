@@ -22,8 +22,8 @@ RUN printf '%s\n' '#!/bin/sh' 'exec mips64-linux-gnuabi64-gcc -static -Os "$@"' 
     && chmod +x /usr/local/bin/mips-static-gcc \
     && for tool in ar strip ranlib nm objcopy; do ln -s "$(command -v mips64-linux-gnuabi64-$tool)" "/usr/local/bin/mips-static-$tool"; done
 COPY chips /chips
-RUN . "/chips/$CHIP/chip.conf" && case "$ARCH" in arm) echo "PRE=arm-musl HOST=arm-linux-musleabihf" ;; \
-    mips) echo "PRE=mips-static HOST=mips64-linux-gnuabi64" ;; esac > /pre
+RUN . "/chips/$CHIP/chip.conf" && case "$ARCH" in arm) echo "PRE=arm-musl HOST=arm-linux-musleabihf OPENSSL_FOR=linux-armv4" ;; \
+    mips) echo "PRE=mips-static HOST=mips64-linux-gnuabi64 OPENSSL_FOR=linux64-mips64" ;; esac > /pre
 ENV DROPBEAR=2026.95 DROPBEAR_SHA256=931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36 \
     BUSYBOX=1.37.0 BUSYBOX_SHA256=3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4
 RUN curl -fsSLO "https://matt.ucc.asn.au/dropbear/releases/dropbear-$DROPBEAR.tar.bz2" \
@@ -41,5 +41,22 @@ RUN . /pre && cd "busybox-$BUSYBOX" && make -s allnoconfig >/dev/null && grep '^
     && while read -r line; do case "$line" in CONFIG_*) grep -qxF "$line" .config || echo "not taken: $line" ;; esac; done < want \
     && make -s -j"$(nproc)" CROSS_COMPILE=$PRE- >log 2>&1 || { tail -30 log; exit 1; }; cp busybox /busybox
 
+# Wi-Fi, for the chips that have it: hostapd, the rules of each country, and the firmware
+# of the radios. These go into an image whose router has radios, and not only to find faults.
+# OpenSSL is the release with long support, until 2030.
+ENV HOSTAPD=2.12 HOSTAPD_SHA256=f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e619bd5796b70eabd \
+    CLIENT_SHA256=08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6 \
+    OPENSSL=3.5.10 OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03 \
+    LIBNL=3.12.0 LIBNL_SHA256=fc51ca7196f1a3f5fdf6ffd3864b50f4f9c02333be28be4eeca057e103c0dd18 \
+    REGDB=2026.09.03 REGDB_SHA256=b22e0901227b820cd1c280abe681a15b773a5103a5e10dc442e94ebb34cbf58d \
+    FIRMWARE=20261224 \
+    FIRMWARE_SHA256=ce5ff248312aef77c620eb93d5bc290ddf68447c5ac9c91c845abab7163a9e70 \
+    BOARD_SHA256=100c00b0eec04c4229983797636b670f9ed0cac9168362ba35fb6bb3138b1c1b
+RUN apt-get install -qqy --no-install-recommends bison flex perl pkg-config xz-utils >/dev/null
+COPY tools/wifi.sh /build/
+RUN sh wifi.sh libraries
+COPY tools/hostapd.config tools/client.config /build/
+RUN sh wifi.sh
+
 FROM scratch
-COPY --from=build /dropbear /busybox /
+COPY --from=build /dropbear /busybox /wifi /

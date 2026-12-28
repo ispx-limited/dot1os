@@ -8,9 +8,9 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> usp & device & ssh & network & dhcp & firewall & dhcp-server
-        linux[Linux: ports, addresses, routes, firewall, NAT]
-        network & firewall -->|set up| linux
+        core <--> usp & device & ssh & network & wifi & dhcp & firewall & dhcp-server
+        linux[Linux: ports, radios, addresses, routes, firewall, NAT]
+        network & firewall & wifi -->|set up| linux
     end
     provider([provider and internet]) <-->|traffic| linux <-->|traffic| home([home])
 ```
@@ -25,7 +25,7 @@ This is what runs on a router today. `init`, the core and each manager around it
 - **`init` is the first program.** It starts the core, and watches whether the start is good. A small manager that is
   not in the picture, `proof`, helps it.
 
-Decided and not there yet: Wi-Fi, a local API, apps, and [a layer](#hardware-interface) between the managers and Linux.
+Decided and not there yet: a local API, apps, and [a layer](#hardware-interface) between the managers and Linux.
 
 ## Configuration and commits
 
@@ -120,6 +120,34 @@ The first packets of a connection go through the rules. After that it is in the 
 straight from one network to the other, with NAT. A new set of rules empties the table, so connections that are open are
 looked at again.
 
+## Wi-Fi
+
+Radios, names and access points are rows of `Device.WiFi.`, any number of each:
+
+```mermaid
+flowchart LR
+    point[access point: password, WPA3] --> name[SSID: Guest] --> radio([radio])
+    port[port of the bridge, VLAN 20] --> name
+    port --> bridge[bridge]
+```
+
+- **A radio says what it can do**, and that is published as it is: bands, channels, widths, standards, how many names it
+  carries ([0021](decisions/0021-a-radio-says-what-it-can-do.md)).
+- **A name is a port.** The network manager puts it in a bridge and a VLAN as it does a socket. `wifi` knows nothing of
+  networks, and `network` knows nothing of radios.
+- **The rows and the radio are apart.** `wifi` checks the rows and says what each radio should do. A back end does it. On Linux
+  that is hostapd, one for each radio, so that a fault of one leaves the others on. What is special about one band is in
+  the back end. A chip with a driver of another kind gets a back end of its own, and a controller sees no difference.
+- **What cannot be is refused before it is accepted**, with the reason, such as a channel that the radio does not have.
+- **A new name on a radio does not disturb those who are connected to it.** A change of the channel, or of the oldest name on the
+  radio, does.
+- **Passwords go one way.** A controller can set one, and nobody but `wifi` can read it.
+- **`Auto` for the width** is the widest channel that has room for three of its kind, so that neighbours can keep apart. Where
+  hostapd chooses the channel, it takes one that needs no wait for radar.
+- **One password will do.** If only one of `KeyPassphrase` and `SAEPassphrase` is set, it counts for WPA2 and WPA3.
+
+Links over several bands at once, which came with Wi-Fi 7, are not built.
+
 ## The code
 
 <!-- crates start -->
@@ -137,6 +165,7 @@ looked at again.
 | `net` | The calls to the kernel that change ports, bridges, VLANs, addresses and routes, and the state of a port |
 | `network` | The network manager: ports, VLANs, bridges, IP interfaces, addresses and routes, any number of each |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
+| `wifi` | The Wi-Fi manager: what each radio can do, the networks on it, and who is connected. It runs hostapd |
 <!-- crates end -->
 
 `image/` holds the rest of the system
@@ -148,14 +177,14 @@ looked at again.
 | `chips` | One folder for each chip family, with the configuration of its kernel |
 | `routers` | One file for each router: its chip, device tree, memory, room and speed |
 | `kernel` | How a kernel is built, and what every one of them has |
-| `tools` | SSH and a shell, for images made to find faults with |
+| `tools` | hostapd and the firmware of radios. SSH and a shell, for images made to find faults with |
 | `emulator` | An emulated router that is as fast as a real one |
 
 `pack.sh` puts it all in one file for one router.
 
 The settings and the data model are in [the reference](reference.md).
 
-**Not there yet, and wanted before a home:** Wi-Fi, encryption to the broker, undoing a change that cuts the gateway off,
+**Not there yet, and wanted before a home:** encryption to the broker, undoing a change that cuts the gateway off,
 signed upgrades, IPv6 through the gateway, and fuzzing beyond the random
 input that the unit tests use.
 
@@ -210,8 +239,9 @@ needs the power cut by hand.
 ## Hardware interface
 
 **Decided, and only partly built.** It is to be the only way to touch the machine, with three kinds of back end. Today
-the `network` manager hands its picture to a back end, and Linux is the only one. `firewall` and `flash` speak to Linux
-directly. There is a pretend chip in the tests of `network` that refuses some things, and no real one.
+the `network` and `wifi` managers each hand what they want to a back end, and Linux is the only one. `firewall` and `flash`
+speak to Linux directly. There are pretend chips in the tests of `network` and `wifi` that refuse some things, and no real
+one.
 
 | Back end | What it does | Used in |
 |---|---|---|
@@ -226,7 +256,7 @@ directly. There is a pretend chip in the tests of `network` that refuses some th
 | Stage | Covers | Runs |
 |---|---|---|
 | `make test` | Data model, commits, protocols, faults, on any machine | Every change |
-| `make image-test` | Our kernel, start time, memory, flash, DHCP, NAT and the firewall, in emulated routers with computers on their ports | Every change that goes in an image |
+| `make image-test` | Our kernel, start time, memory, flash, DHCP, NAT, the firewall and Wi-Fi, in emulated routers with computers on their ports and phones on their radios | Every change that goes in an image |
 | `make mips` | The unit tests on a processor that keeps numbers the other way round | Before the bench router is used |
 | A real router | Drivers, speed, the bootloader and the way back | By hand, when one of them could have changed |
 

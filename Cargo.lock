@@ -20,6 +20,7 @@ dependencies = [
  "dot1os-init",
  "dot1os-management",
  "dot1os-network",
+ "dot1os-wifi",
  "serde",
  "serde_json",
 ]
@@ -113,6 +114,15 @@ name = "dot1os-speed"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
+]
+
+[[package]]
+name = "dot1os-wifi"
+version = "0.0.0"
+dependencies = [
+ "dot1os-bus",
+ "dot1os-net",
+ "rustix",
 ]
 
 [[package]]

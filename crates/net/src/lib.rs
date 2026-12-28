@@ -1,10 +1,12 @@
 //! What `wan` and `lan` share: a port, its state, and the calls to the kernel
 //! that change it.
 
+mod generic;
 mod netlink;
 
 use dot1os_bus::{Def, Kind};
-pub use netlink::{Changes, Member, Netlink, attribute, number};
+pub use generic::Generic;
+pub use netlink::{Changes, Member, Netlink, attribute, attributes, number};
 use std::collections::BTreeMap;
 use std::fs;
 
@@ -27,12 +29,23 @@ const COUNTERS: [(&str, &str); 8] = [
     ("DiscardPacketsReceived", "rx_dropped"),
 ];
 
+/// What the kernel has counted for a port, by the names of TR-181.
+pub fn counters(device: &str) -> impl Iterator<Item = (&'static str, String)> {
+    let read = move |file| fs::read_to_string(format!("/sys/class/net/{device}/statistics/{file}")).ok();
+    COUNTERS.into_iter().filter_map(move |(name, file)| Some((name, read(file)?.trim().to_string())))
+}
+
+/// The names of what is counted.
+pub fn counted() -> impl Iterator<Item = &'static str> {
+    COUNTERS.into_iter().map(|(name, _)| name)
+}
+
 /// What is known about a port. Each manager answers for its own ports.
 pub fn defs() -> Vec<Def> {
     let text = |name, max| Def::status(&format!("Device.Ethernet.Interface.{{i}}.{name}"), Kind::Text { max });
     let mut defs = vec![text("Name", 16), text("Status", 16), text("MACAddress", 17)];
     let path = |name| format!("Device.Ethernet.Interface.{{i}}.Stats.{name}");
-    defs.extend(COUNTERS.map(|(name, _)| Def::status(&path(name), Kind::Ulong)));
+    defs.extend(counted().map(|name| Def::status(&path(name), Kind::Ulong)));
     defs
 }
 
@@ -63,9 +76,7 @@ impl Port {
             (path("MACAddress"), read("address")),
         ]);
         if count || self.said.is_empty() {
-            now.extend(
-                COUNTERS.map(|(name, file)| (path(&format!("Stats.{name}")), read(&format!("statistics/{file}")))),
-            );
+            now.extend(counters(&self.name).map(|(name, value)| (path(&format!("Stats.{name}")), value)));
         }
         now.retain(|path, value| self.said.get(path) != Some(value));
         self.said.extend(now.clone());

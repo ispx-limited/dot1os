@@ -27,6 +27,22 @@ new image from dot1os itself:
     ssh root@<router> "cat > /tmp/image" < <output file>
     ssh root@<router> "/init slot write /tmp/image && reboot -f"
 
+## Radios
+
+What a radio can do is asked of the radio. A model says only what cannot be found out:
+
+- **Which firmware it needs**, in the file of the router: `WIFI_FIRMWARE`, and `WIFI_BOARD` for the name of the router's own data.
+- **Which row it has**, if that matters. Without it, radios get numbers as they are found, and those may differ from
+  one gateway to the next. In `first.json`:
+
+      {"table": "Device.WiFi.Radio.", "number": 5, "values": {"Alias": "cpe-a800000.wifi"}}
+
+The `Alias` is `cpe-` and the last part of the path that Linux has for the device. If one device has several radios,
+`-radio0`, `-radio1` and so on follow it. **Find a radio by its `Alias`, and never by its number or its band.** Numbers may have
+gaps, and two radios may share a band.
+
+A gateway comes without a country. Until `RegulatoryDomain` is set, its radios are off.
+
 ## Add one
 
 A router with a chip that is already in `image/chips` needs a file in `image/routers`, a measurement of its speed, and a

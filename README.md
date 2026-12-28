@@ -13,7 +13,7 @@
 
 > [!WARNING]
 > **dot1os is early and will change a lot before 1.0.** It runs a home router, with several networks, and puts computers online by cable.
-> It has no Wi-Fi yet, and the link to the controller is not encrypted. **Use it in a lab.**
+> Wi-Fi works in emulated routers and has not been on a real one, and the link to the controller is not encrypted. **Use it in a lab.**
 
 dot1os is the software inside the router that an internet provider puts in a home. It is the whole
 system, from the kernel up, written in Rust and open source.
@@ -21,10 +21,12 @@ system, from the kernel up, written in Rust and open source.
 - **Fast.** Up to [922 Mbps](docs/goals.md#measured) through a home router, with NAT and the firewall on.
 - **As many networks as you like.** Main, guests, things, cameras: each with its own VLAN, addresses and rules. A
   controller adds one to a running gateway in a single request, and the others go on.
+- **Wi-Fi that asks the radio.** Bands, channels and widths come from the hardware and not from a list, with WPA3 from the
+  start. Any number of radios, and any number of names on each. In the tests a phone connects in every band, 6 GHz included.
 - **Up in a blink.** 1.5 seconds after the kernel starts, the router has an address, its controller manages it and you
   can log in. That is at the speed of a home router, and not of a desktop.
-- **Tiny.** The whole system is one file of 2.4 MB, with Linux, the control plane, SSH and a shell in it.
-  It runs in 10 MB of memory, kernel included.
+- **Tiny.** The whole system is one file of 4.1 MB, with Linux, the control plane, Wi-Fi, SSH and a shell in it.
+  It runs in 11 MB of memory, kernel included.
 - **Closed from the first moment.** The firewall drops what no rule lets in, and the gateway forwards nothing until
   the rules are in place. A test plays a neighbour on the provider's side who tries to get in.
 - **A new system in 25 seconds.** Send an image, restart, and it is [running and proven](docs/goals.md#measured).
@@ -81,7 +83,7 @@ It introduces itself as `os::02D105-0001`. It is the same program a router runs,
 
 With Docker, this builds the kernels, puts dot1os inside, and starts it in emulated routers as slow as
 real ones. It manages them, puts computers on their ports, sends one online and has another try to break in. The
-first line takes a few minutes, once. The second takes about a minute.
+first line takes a few minutes, once. The second takes a minute or two.
 
 ```sh
 make image-parts
@@ -146,9 +148,9 @@ flowchart TB
     controller([controller]) <-->|USP| usp
     subgraph gateway
         core[core: the bus and the commits]
-        core <--> usp & device & network & dhcp & firewall
-        linux[Linux: ports, routes, firewall, NAT]
-        network & firewall -->|set up| linux
+        core <--> usp & device & network & wifi & dhcp & firewall
+        linux[Linux: ports, radios, routes, firewall, NAT]
+        network & firewall & wifi -->|set up| linux
     end
     internet([internet]) <-->|traffic| linux <-->|traffic| home([home])
 ```
@@ -165,7 +167,7 @@ controller speaks to. The home's traffic goes through Linux alone, and none of o
 | Control plane, commits, USP | Works now | In a container, and on a router |
 | One image: kernel, dot1os, SSH | Works now | On real routers, and in emulated ones |
 | Networks, VLANs, DHCP, NAT, firewall | Works now | Any number of each. IPv4, with addresses from DHCP towards the provider |
-| Wi-Fi | Next | Settings from the provider and the subscriber, side by side |
+| Wi-Fi | Works in emulated routers | WPA3, any number of radios and names. A real router is next |
 | A bad change undoes itself | Then | With nobody sent out |
 | PPPoE, IPv6 | Then | |
 | Encryption, signed upgrades | Then | Upgrades without a restart |
@@ -187,4 +189,4 @@ The best thing you can bring is experience with real gateways: tell us where a
 [decision](docs/decisions/README.md) will not survive them. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
 dot1os is under the [Apache License 2.0](LICENSE). A firmware image also holds software under other
-licences, such as Linux under GPL-2.0.
+licences, such as Linux under GPL-2.0, and the firmware of its radios, which comes from their maker.
