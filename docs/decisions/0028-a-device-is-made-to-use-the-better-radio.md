@@ -44,8 +44,10 @@ TR-181 has both, in the tables for networks of several gateways, with a setting 
   of moving those too.
 - The same tables serve mesh, when it comes: another gateway is one more row.
 - How busy a radio is plays no part yet.
-- The numbers here are a first choice. They have to prove themselves in homes. One already does not hold everywhere: a lower band should be
-  heard better, and beside a WHW03 V2 one computer was heard 8 dB worse on 2.4 GHz than on 5 GHz.
+- The numbers here are a first choice. They have to prove themselves in homes.
+- Tried on a WHW03 V2 with a phone, carried to another floor and back. At -76 dBm on 5 GHz it was asked, did not follow, and was made to go. It
+  was at -67 dBm on 2.4 GHz then. Back beside the gateway it followed when it was asked, within a second.
+- A lower band should be heard better, and with that phone it was. One computer was heard 8 dB worse on it, so it does not hold for every device.
 - Tried on a WHW03 V2 with that computer, both ways. One that follows is away for less than 0.1 s, and one that is made to for 0.2 to 1.8 s. In
   2 of 11 forced moves the first try to join 2.4 GHz failed, and it took 3 and 12 s. Joining by itself failed there in the same way.
 
