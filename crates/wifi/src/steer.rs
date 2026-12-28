@@ -125,6 +125,23 @@ struct Device {
     rests: Option<Instant>,
 }
 
+/// What can be asked of a device on a port. A back end leaves out what it does not know.
+pub trait About {
+    fn can(&mut self, _port: &str, _who: Mac) -> Can {
+        Can::default()
+    }
+
+    /// How many bytes went to it and came from it.
+    fn carried(&mut self, _port: &str, _who: Mac) -> Option<u64> {
+        None
+    }
+
+    /// When it joined. A higher number is later.
+    fn joined(&mut self, _port: &str, _who: Mac) -> Option<u64> {
+        None
+    }
+}
+
 #[derive(Default)]
 pub struct Steering {
     devices: Vec<Device>,
@@ -163,16 +180,22 @@ impl Steering {
         self.devices.iter().filter_map(|device| Some(device.moving.as_ref()?.until)).min()
     }
 
-    /// Takes in who is where and how loud, by the port, and says what to do. `can` asks what a
-    /// device can do, once for each port that it joins, and `carried` how many bytes went to it
-    /// and came from it.
+    /// It tried another radio, and did not get in. Then it is not kept off its old one any longer,
+    /// or it would have none.
+    pub fn could_not_join(&mut self, who: Mac, now: Instant) {
+        let moving =
+            self.devices.iter_mut().filter(|device| device.who == who).filter_map(|device| device.moving.as_mut());
+        moving.filter(|moving| moving.kept_off).for_each(|moving| moving.until = now);
+    }
+
+    /// Takes in who is where and how loud, by the port, and says what to do. What else it has to
+    /// know of a device, it asks.
     pub fn look(
         &mut self,
         now: Instant,
         places: &[Place],
         found: &[(String, Mac, i32)],
-        mut can: impl FnMut(&str, Mac) -> Can,
-        mut carried: impl FnMut(&str, Mac) -> Option<u64>,
+        about: &mut dyn About,
     ) -> Vec<Act> {
         let mut acts = Vec::new();
         for (port, who, _) in found {
@@ -198,18 +221,27 @@ impl Steering {
                 device.moving = go_on(moving, device, now, places, &at, &mut self.counts, &mut acts);
                 continue;
             }
-            // In two places, one of them is old, and it is not known which.
-            let [(port, who, signal)] = at[..] else {
+            // It went to another radio by itself and did not say goodbye. The last one it joined counts.
+            let last =
+                at.iter().max_by_key(|(port, who, _)| if at.len() > 1 { about.joined(port, *who) } else { None });
+            let Some((port, who, signal)) = last else {
                 device.should = None;
                 continue;
             };
+            let here = places.iter().find(|place| place.network.device == *port);
+            for (old, ..) in at.iter().filter(|(old, ..)| old != port) {
+                let there = places.iter().find(|place| place.network.device == *old);
+                if here.zip(there).is_some_and(|(here, there)| same_network(&here.network, &there.network)) {
+                    acts.push(Act::Forget { port: old.clone(), who: *who });
+                }
+            }
             let Some(place) = places.iter().find(|place| place.network.device == *port) else { continue };
             if place.policy == Policy::Never || device.rests.is_some_and(|until| now < until) {
                 device.should = None;
                 continue;
             }
             if device.can.as_ref().is_none_or(|(at, _)| at != port) {
-                device.can = Some((port.clone(), can(port, *who)));
+                device.can = Some((port.clone(), about.can(port, *who)));
             }
             let can = device.can.as_ref().map(|(_, can)| can.clone()).unwrap_or_default();
             let usable = |to: &Place| {
@@ -221,7 +253,7 @@ impl Steering {
                 continue;
             };
             let Some(before) = device.should.as_ref().filter(|should| should.to == to.network.device) else {
-                let (to, carried) = (to.network.device.clone(), carried(port, *who));
+                let (to, carried) = (to.network.device.clone(), about.carried(port, *who));
                 device.should = Some(Should { to, since: now, carried });
                 continue;
             };
@@ -229,7 +261,7 @@ impl Steering {
             if waited < SURE {
                 continue;
             }
-            let since = carried(port, *who);
+            let since = about.carried(port, *who);
             let bytes = since.zip(before.carried).map_or(0, |(now, before)| now.saturating_sub(before));
             if *signal >= place.weak && bytes * 8000 / (waited.as_millis() as u64) > BUSY {
                 device.should = Some(Should { to: to.network.device.clone(), since: now, carried: since });
@@ -336,6 +368,21 @@ mod tests {
     /// Looks every five seconds, with the phone on these ports, and returns what was done.
     struct Home(Steering, Vec<Place>, Can, Instant, u64);
 
+    impl About for (Can, u64) {
+        fn can(&mut self, _: &str, _: Mac) -> Can {
+            self.0.clone()
+        }
+
+        fn carried(&mut self, _: &str, _: Mac) -> Option<u64> {
+            Some(self.1)
+        }
+
+        /// Whoever is on both came to 2.4 GHz last.
+        fn joined(&mut self, port: &str, _: Mac) -> Option<u64> {
+            Some(if port == "two" { 200 } else { 100 })
+        }
+    }
+
     impl Home {
         fn new(policy: Policy, can: Can) -> Home {
             let places = [("two", 2412), ("five", 5180), ("six", 6115)].map(|(port, at)| place(port, at, policy));
@@ -344,14 +391,8 @@ mod tests {
 
         fn at(&mut self, seconds: u64, all: &[(&str, i32)]) -> Vec<Act> {
             let found = all.iter().map(|(port, signal)| (port.to_string(), PHONE, *signal)).collect::<Vec<_>>();
-            let (can, carried) = (self.2.clone(), self.4);
-            self.0.look(
-                self.3 + Duration::from_secs(seconds),
-                &self.1,
-                &found,
-                |_, _| can.clone(),
-                |_, _| Some(carried),
-            )
+            let mut about = (self.2.clone(), self.4);
+            self.0.look(self.3 + Duration::from_secs(seconds), &self.1, &found, &mut about)
         }
     }
 
@@ -422,6 +463,31 @@ mod tests {
         assert_eq!(home.0.counts.came_back, 3);
         assert_eq!(home.at(now + 90_000, &[("two", -40)]), []);
         assert_eq!(home.at(now + 90_005, &[("two", -40)]), [keep_off("two")], "a day later");
+    }
+
+    #[test]
+    fn one_that_cannot_get_in_elsewhere_is_let_back_at_once() {
+        let mut home = Home::new(Policy::Force, can(&["5GHz"], false));
+        home.at(0, &[("two", -40)]);
+        assert_eq!(home.at(5, &[("two", -40)]), [keep_off("two")]);
+        home.0.could_not_join(Mac([2, 0, 0, 0, 0, 8]), home.3 + Duration::from_secs(6));
+        assert_eq!(home.at(6, &[]), [], "that was somebody else");
+        home.0.could_not_join(PHONE, home.3 + Duration::from_secs(6));
+        assert_eq!((home.at(6, &[]), home.0.counts.came_back), (vec![let_back("two")], 1));
+        assert_eq!((home.at(10, &[("two", -40)]), home.at(15, &[("two", -40)])), (vec![], vec![]), "it rests");
+    }
+
+    #[test]
+    fn one_that_went_by_itself_is_forgotten_where_it_was() {
+        let mut home = Home::new(Policy::Force, can(&["5GHz"], true));
+        let forget = Act::Forget { port: "five".into(), who: PHONE };
+        assert_eq!(home.at(0, &[("five", -50), ("two", -40)]), [forget]);
+        // And where it is now counts.
+        assert!(matches!(home.at(5, &[("two", -40)])[..], [Act::Ask { .. }]));
+        // Another network is another matter.
+        let mut home = Home::new(Policy::Never, can(&["5GHz"], true));
+        home.1[1].network.name = "Guest".into();
+        assert_eq!(home.at(0, &[("five", -50), ("two", -40)]), []);
     }
 
     #[test]

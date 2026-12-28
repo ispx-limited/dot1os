@@ -5,7 +5,7 @@
 use crate::neighbours::Heard;
 use crate::objects::Device;
 use crate::plan::OnAir;
-use crate::steer::{Act, Can};
+use crate::steer::{About, Act};
 use dot1os_sdk::Mac;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -110,18 +110,11 @@ pub trait Hardware {
 
     fn news(&mut self) -> News;
 
-    /// What a device that is connected says that it can do.
-    fn can(&mut self, _network: &str, _who: Mac) -> Can {
-        Can::default()
-    }
-
-    /// How many bytes went to a device and came from it, since it joined.
-    fn carried(&mut self, _network: &str, _who: Mac) -> Option<u64> {
-        None
-    }
-
     /// Has a device go to another radio, or a step of that.
     fn steer(&mut self, _act: &Act) {}
+
+    /// Whom to ask about a device that is connected.
+    fn about(&mut self) -> &mut dyn About;
 
     /// Has each radio that is on listen for the neighbours, and returns their places. What they
     /// hear is in the `news` of later. Whoever is connected may notice a short pause.
@@ -132,6 +125,8 @@ pub trait Hardware {
 
 /// A gateway without radios.
 pub struct Nothing;
+
+impl About for Nothing {}
 
 impl Hardware for Nothing {
     fn look(&mut self) -> io::Result<(Vec<Radio>, String)> {
@@ -154,6 +149,10 @@ impl Hardware for Nothing {
 
     fn device(&mut self, _: &str, _: Mac) -> Option<Device> {
         None
+    }
+
+    fn about(&mut self) -> &mut dyn About {
+        self
     }
 
     fn news(&mut self) -> News {

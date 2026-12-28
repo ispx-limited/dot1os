@@ -288,16 +288,15 @@ impl Kernel {
         })
     }
 
-    /// How many bytes went to a device and came from it.
-    pub fn carried(&self, port: u32, who: Mac) -> io::Result<Option<u64>> {
+    /// These numbers that the kernel keeps of a device, of those that have 64 bits.
+    pub fn counts(&self, port: u32, who: Mac, wanted: &[u16]) -> io::Result<Vec<u64>> {
         let mut asked = Vec::new();
         attribute(&mut asked, PORT, &port.to_ne_bytes());
         attribute(&mut asked, MAC, &who.0);
         let answers = self.radios.ask(GET_STATION, &asked)?;
         let about = answers.iter().flat_map(|answer| attributes(answer)).filter(|(kind, _)| *kind == STATION);
-        let counts = about.flat_map(|(_, about)| attributes(about)).filter(|(kind, _)| matches!(kind, 23 | 24));
-        let counts = counts.filter_map(|(_, value)| Some(u64::from_ne_bytes(value.try_into().ok()?)));
-        Ok(counts.reduce(|one, other| one + other))
+        let counts = about.flat_map(|(_, about)| attributes(about)).filter(|(kind, _)| wanted.contains(kind));
+        Ok(counts.filter_map(|(_, value)| Some(u64::from_ne_bytes(value.try_into().ok()?))).collect())
     }
 
     fn add(&self, radio: &Found, name: &str, kind: u32, mac: Option<[u8; 6]>) -> io::Result<()> {

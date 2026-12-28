@@ -25,7 +25,6 @@ use objects::{
 };
 use plan::{Network, OnAir, Plan, draw};
 use refusals::{FAILED, Refusals};
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::io;
 use std::sync::{Arc, Mutex};
@@ -82,6 +81,7 @@ pub fn run() -> io::Result<()> {
         if let Some(result) = wifi.nearby(news.heard) {
             wifi.around.ids.drain(..).try_for_each(|id| bus.ran(id, result.answer()))?;
         }
+        news.refused.iter().for_each(|refused| wifi.steering.could_not_join(refused.mac, Instant::now()));
         let failures = news.refused.iter().filter_map(|refused| wifi.refused(refused)).collect::<Vec<_>>();
         failures.iter().try_for_each(|failure| bus.event(FAILED, failure))?;
         if all || look || count || news.radios || !failures.is_empty() || wifi.is_rested() {
@@ -283,14 +283,8 @@ impl Wifi {
                 devices.filter_map(|device| Some((port.clone(), device.MACAddress, device.SignalStrength?.0 as i32)));
             found.extend(heard);
         }
-        let (hardware, before) = (RefCell::new(&mut self.hardware), self.steering.counts.clone());
-        let acts = self.steering.look(
-            now,
-            &places,
-            &found,
-            |port, who| hardware.borrow_mut().can(port, who),
-            |port, who| hardware.borrow_mut().carried(port, who),
-        );
+        let before = self.steering.counts.clone();
+        let acts = self.steering.look(now, &places, &found, self.hardware.about());
         acts.iter().for_each(|act| self.hardware.steer(act));
         self.steering.counts != before
     }
@@ -629,7 +623,13 @@ mod tests {
 
     struct Shared(Rc<RefCell<Chip>>);
 
+    impl steer::About for Shared {}
+
     impl Hardware for Shared {
+        fn about(&mut self) -> &mut dyn steer::About {
+            self
+        }
+
         fn look(&mut self) -> io::Result<(Vec<Radio>, String)> {
             let chip = self.0.borrow();
             Ok((chip.radios.clone(), chip.country.clone()))

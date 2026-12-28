@@ -11,7 +11,7 @@ use crate::hardware::{Band, Hardware, News, Radio, State};
 use crate::neighbours::{Heard, choose};
 use crate::objects::Device;
 use crate::plan::{OnAir, block};
-use crate::steer::{Act, Can};
+use crate::steer::{About, Act, Can};
 use dot1os_sdk::{Gather, Mac};
 use joins::Joins;
 use kernel::{Found, Kernel};
@@ -212,6 +212,22 @@ impl Linux {
     }
 }
 
+impl About for Linux {
+    fn can(&mut self, port: &str, who: Mac) -> Can {
+        let about = self.server_of(port).and_then(|server| server.ask(&format!("IFNAME={port} STA {who}")).ok());
+        conf::can(&about.unwrap_or_default())
+    }
+
+    fn carried(&mut self, port: &str, who: Mac) -> Option<u64> {
+        let counts = self.kernel.counts(dot1os_net::number(port).ok()?, who, &[23, 24]).ok()?;
+        counts.into_iter().reduce(|one, other| one + other)
+    }
+
+    fn joined(&mut self, port: &str, who: Mac) -> Option<u64> {
+        self.kernel.counts(dot1os_net::number(port).ok()?, who, &[42]).ok()?.pop()
+    }
+}
+
 impl Hardware for Linux {
     fn look(&mut self) -> io::Result<(Vec<Radio>, String)> {
         self.found = self.kernel.radios()?;
@@ -303,13 +319,8 @@ impl Hardware for Linux {
         }
     }
 
-    fn can(&mut self, network: &str, who: Mac) -> Can {
-        let about = self.server_of(network).and_then(|server| server.ask(&format!("IFNAME={network} STA {who}")).ok());
-        conf::can(&about.unwrap_or_default())
-    }
-
-    fn carried(&mut self, network: &str, who: Mac) -> Option<u64> {
-        self.kernel.carried(dot1os_net::number(network).ok()?, who).ok()?
+    fn about(&mut self) -> &mut dyn About {
+        self
     }
 
     fn steer(&mut self, act: &Act) {
