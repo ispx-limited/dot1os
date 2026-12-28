@@ -6,8 +6,9 @@
 //! computer keeps the internet it has on another port. Leases are short then, so
 //! that computers soon hear when there is one.
 
+use crate::client::Got;
 use crate::packet::{self, ACK, Answer, DECLINE, DISCOVER, NAK, OFFER, RELEASE, REQUEST, Request};
-use crate::{Ear, Got, Heard, Progress};
+use crate::{Ear, Heard};
 use dot1os_sdk::common::{Enabled, Networks};
 use dot1os_sdk::{Bus, Def, Gather, Link, List, Mac, Next, Number, Object, Picture, Text, Values, object};
 use std::collections::BTreeMap;
@@ -117,7 +118,7 @@ struct Servers {
 impl Servers {
     /// Makes the servers as the rows say. A range that did not change keeps its leases.
     fn follow(&mut self, values: &Values, tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static)) {
-        let bound = Got::all(values).into_iter().map(|(_, got)| got).filter(|got| got.DHCPStatus == Progress::Bound);
+        let bound = Got::all(values).into_iter().map(|(_, got)| got).filter(|got| got.IPAddress.is_some());
         let bound = bound.collect::<Vec<_>>();
         let online = !bound.is_empty() && Firewall::read(values, "Device.Firewall.").Enable;
         let mut theirs = bound.into_iter().flat_map(|got| got.DNSServers.0).collect::<Vec<_>>();
@@ -347,7 +348,7 @@ mod tests {
             put(&format!("DHCPv4.Server.Pool.{row}.LeaseTime"), lease);
         }
         put("DHCPv4.Server.Pool.3.DNSServers", "198.51.100.7");
-        put("DHCPv4.Client.1.DHCPStatus", "Bound");
+        put("DHCPv4.Client.1.IPAddress", "192.0.2.9");
         put("DHCPv4.Client.1.DNSServers", "192.0.2.2,192.0.2.3");
         put("Firewall.Enable", "true");
         values
@@ -454,8 +455,7 @@ mod tests {
         let mut values = values();
         let mut servers = Servers::default();
         let events = |_: Heard| true;
-        for (path, without) in [("Device.DHCPv4.Client.1.DHCPStatus", "Selecting"), ("Device.Firewall.Enable", "false")]
-        {
+        for (path, without) in [("Device.DHCPv4.Client.1.IPAddress", ""), ("Device.Firewall.Enable", "false")] {
             let with = values.insert(path.into(), without.into()).unwrap();
             servers.follow(&values, &events);
             let offer =

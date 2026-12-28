@@ -19,10 +19,22 @@ const NEW_ROUTE: u16 = 24;
 const DELETE_ROUTE: u16 = 25;
 const CREATE_OR_REPLACE: u16 = 0x400 | 0x100;
 const CREATE_NEW: u16 = 0x400 | 0x200;
+const ON_LINK: u32 = 4;
 const IPV4: u8 = 2;
 const BRIDGE: u8 = 7;
 /// The group that hears of every change to a port.
 const LINKS: u32 = 1;
+
+/// The way to some addresses, or with a prefix of 0 to all.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Way {
+    pub to: Ipv4Addr,
+    pub prefix: u8,
+    /// Without one they are on the network of the port itself.
+    pub router: Option<Ipv4Addr>,
+    /// The smallest is taken first.
+    pub order: u32,
+}
 
 pub struct Netlink {
     talk: Talk,
@@ -125,13 +137,12 @@ impl Netlink {
         Ok(answers.iter().filter_map(one).collect())
     }
 
-    /// The way to everything else, through a router. The smallest `order` is taken first.
-    pub fn add_way_out(&self, port: u32, router: Ipv4Addr, order: u32) -> io::Result<()> {
-        self.change(NEW_ROUTE, CREATE_OR_REPLACE, &way_out(port, router, order))
+    pub fn add_way(&self, port: u32, way: &Way) -> io::Result<()> {
+        self.change(NEW_ROUTE, CREATE_OR_REPLACE, &way_body(port, way))
     }
 
-    pub fn remove_way_out(&self, port: u32, router: Ipv4Addr, order: u32) -> io::Result<()> {
-        self.change(DELETE_ROUTE, 0, &way_out(port, router, order))
+    pub fn remove_way(&self, port: u32, way: &Way) -> io::Result<()> {
+        self.change(DELETE_ROUTE, 0, &way_body(port, way))
     }
 
     fn change(&self, kind: u16, flags: u16, body: &[u8]) -> io::Result<()> {
@@ -198,12 +209,22 @@ fn address_body(port: u32, address: Ipv4Addr, prefix: u8) -> Vec<u8> {
     body
 }
 
-fn way_out(port: u32, router: Ipv4Addr, order: u32) -> Vec<u8> {
-    // Everywhere, the main table, made at boot, a plain route.
-    let mut body = vec![IPV4, 0, 0, 0, 254, 3, 0, 1, 0, 0, 0, 0];
+fn way_body(port: u32, way: &Way) -> Vec<u8> {
+    // The main table, made at boot, a plain route.
+    let near = if way.router.is_some() { 0 } else { 253 };
+    let mut body = vec![IPV4, way.prefix, 0, 0, 254, 3, near, 1];
+    // The router is on this port, also where its address is not one of the network. A provider
+    // may give each subscriber an address with a mask that has room for nobody else.
+    let flags = if way.router.is_some() { ON_LINK } else { 0 };
+    body.extend(flags.to_ne_bytes());
+    if way.prefix > 0 {
+        attribute(&mut body, 1, &way.to.octets());
+    }
     attribute(&mut body, 4, &port.to_ne_bytes());
-    attribute(&mut body, 5, &router.octets());
-    attribute(&mut body, 6, &order.to_ne_bytes());
+    if let Some(router) = way.router {
+        attribute(&mut body, 5, &router.octets());
+    }
+    attribute(&mut body, 6, &way.order.to_ne_bytes());
     body
 }
 

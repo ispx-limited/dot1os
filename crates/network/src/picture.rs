@@ -20,8 +20,8 @@ pub struct Picture {
     /// What has to be on, besides these: the sockets.
     pub sockets: BTreeSet<String>,
     pub addresses: BTreeMap<String, BTreeSet<(Ipv4Addr, u8)>>,
-    /// The ways to the providers, the best one first.
-    pub ways_out: Vec<WayOut>,
+    /// The ways through the providers.
+    pub ways: BTreeSet<Way>,
     /// Those that face a provider. Only they may believe a router that announces itself.
     pub outside: BTreeSet<String>,
     pub dns: Vec<Ipv4Addr>,
@@ -50,10 +50,17 @@ pub struct OneVlan {
     pub id: u16,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct WayOut {
+/// A way through a provider.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Way {
+    /// How much it is preferred. The first provider in the table has the smallest number.
+    pub order: usize,
     pub port: String,
-    pub router: Ipv4Addr,
+    /// The addresses that are reached this way, which is all of them for a way out.
+    pub to: Ipv4Addr,
+    pub prefix: u8,
+    /// Without one they are on the network itself.
+    pub router: Option<Ipv4Addr>,
 }
 
 /// The picture, and for each row what Linux calls it or what is wrong with it.
@@ -266,19 +273,24 @@ impl Drawing<'_> {
 
     /// What the DHCP clients brought. The order of the rows is the order of preference.
     fn ways_out(&mut self) {
-        for (_, lease) in self.on::<Lease>(|lease| lease.Enable) {
+        let homes = self.drawn.picture.addresses.values().flatten().copied().collect::<Vec<_>>();
+        for (order, (_, lease)) in self.on::<Lease>(|lease| lease.Enable).into_iter().enumerate() {
             let network = lease.Interface.0.as_ref();
             let Some(device) = network.and_then(|network| self.drawn.names.get(network).cloned()) else { continue };
             self.drawn.picture.outside.insert(device.clone());
-            if &*lease.DHCPStatus != "Bound" {
-                continue;
+            let Some(address) = read_address(lease.IPAddress, lease.SubnetMask) else { continue };
+            let everywhere = lease.IPRouters.0.first().map(|router| (Ipv4Addr::UNSPECIFIED, 0, Some(*router)));
+            for (to, prefix, router) in lease.Routes.0.iter().filter_map(|route| read_route(route)).chain(everywhere) {
+                // No provider may take what goes to the home.
+                let at_home = homes.iter().any(|(own, size)| {
+                    let mask = mask(prefix.min(*size));
+                    prefix > 0 && own & mask == to & mask
+                });
+                if !at_home {
+                    self.drawn.picture.ways.insert(Way { order, port: device.clone(), to, prefix, router });
+                }
             }
-            if let Some(read) = read_address(lease.IPAddress, lease.SubnetMask) {
-                self.drawn.picture.addresses.entry(device.clone()).or_default().insert(read);
-            }
-            if let Some(router) = lease.IPRouters.0.first() {
-                self.drawn.picture.ways_out.push(WayOut { port: device, router: *router });
-            }
+            self.drawn.picture.addresses.entry(device).or_default().insert(address);
             for server in lease.DNSServers.0 {
                 if !self.drawn.picture.dns.contains(&server) {
                     self.drawn.picture.dns.push(server);
@@ -286,6 +298,14 @@ impl Drawing<'_> {
             }
         }
     }
+}
+
+/// `10.0.0.0/8 192.0.2.1`, or without a router.
+fn read_route(text: &str) -> Option<(Ipv4Addr, u8, Option<Ipv4Addr>)> {
+    let (to, router) = text.split_once(' ').map_or((text, None), |(to, router)| (to, Some(router)));
+    let (to, prefix) = to.split_once('/')?;
+    let prefix = prefix.parse().ok().filter(|prefix| *prefix <= 32)?;
+    Some((to.parse().ok()?, prefix, router.map(str::parse).transpose().ok()?))
 }
 
 pub fn mask(prefix: u8) -> Ipv4Addr {
@@ -354,8 +374,8 @@ pub mod tests {
         IP.Interface.4.IPv4Address.1 IPAddress=192.168.20.1 SubnetMask=255.255.255.0
         IP.Interface.5 LowerLayers=Ethernet.VLANTermination.3
         IP.Interface.5.IPv4Address.1 IPAddress=10.30.0.1 SubnetMask=255.255.0.0
-        DHCPv4.Client.1 Interface=IP.Interface.1 DHCPStatus=Bound IPAddress=192.0.2.9 SubnetMask=255.255.255.0 IPRouters=192.0.2.1 DNSServers=192.0.2.2
-        DHCPv4.Client.2 Interface=IP.Interface.2 DHCPStatus=Selecting
+        DHCPv4.Client.1 Interface=IP.Interface.1 IPAddress=192.0.2.9 SubnetMask=255.255.255.0 IPRouters=192.0.2.1 DNSServers=192.0.2.2
+        DHCPv4.Client.2 Interface=IP.Interface.2
     ";
 
     #[test]
@@ -375,8 +395,27 @@ pub mod tests {
         assert_eq!([on(1), on(2), on(3), on(4), on(5)], ["wan.911", "sfp", "br1", "br1.20", "br1.30"]);
         assert_eq!(picture.addresses["wan.911"], [(Ipv4Addr::new(192, 0, 2, 9), 24)].into());
         assert_eq!(picture.addresses["br1.30"], [(Ipv4Addr::new(10, 30, 0, 1), 16)].into());
-        assert_eq!(picture.ways_out, [WayOut { port: "wan.911".into(), router: Ipv4Addr::new(192, 0, 2, 1) }]);
+        let way = Way {
+            order: 0,
+            port: "wan.911".into(),
+            to: Ipv4Addr::UNSPECIFIED,
+            prefix: 0,
+            router: Some(Ipv4Addr::new(192, 0, 2, 1)),
+        };
+        assert_eq!(picture.ways, [way].into());
         assert_eq!(picture.outside, ["sfp".to_string(), "wan.911".into()].into());
+    }
+
+    #[test]
+    fn a_provider_says_what_else_is_reached_through_it() {
+        let mut values = gateway(HOME);
+        let routes = "10.0.0.0/8 192.0.2.7, 198.51.100.0/24, 192.168.0.0/16 192.0.2.7, 10.99.0.0/33, x";
+        values.insert("Device.DHCPv4.Client.1.X_ISPX-CO_Routes".into(), routes.into());
+        values.insert("Device.IP.Interface.5.IPv4Address.1.IPAddress".into(), "172.16.0.1".into());
+        let shown = |way: &Way| format!("{}/{} {:?}", way.to, way.prefix, way.router.map(|router| router.octets()[3]));
+        let ways = draw(&values).picture.ways.iter().map(shown).collect::<Vec<_>>();
+        // What would take the home's own addresses is left out.
+        assert_eq!(ways, ["0.0.0.0/0 Some(1)", "10.0.0.0/8 Some(7)", "198.51.100.0/24 None"]);
     }
 
     /// What is wrong with one row does not take the others with it.

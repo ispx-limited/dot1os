@@ -31,6 +31,8 @@ system, from the kernel up, written in Rust and open source.
   can log in. That is at the speed of a home router, and not of a desktop.
 - **Tiny.** The whole system is one file of 4.2 MB, with Linux, the control plane, Wi-Fi, SSH and a shell in it.
   It runs in 11 MB of memory, kernel included.
+- **Online by the book.** The DHCP client is our own and is written from the RFCs. [One page](docs/standards.md) says which ones it
+  follows, and the few points where it does something else, with the reason. It is tested against a server that others wrote.
 - **Closed from the first moment.** The firewall drops what no rule lets in, and the gateway forwards nothing until
   the rules are in place. A test plays a neighbour on the provider's side who tries to get in.
 - **A new system in 25 seconds.** Send an image, restart, and it is [running and proven](docs/goals.md#measured).

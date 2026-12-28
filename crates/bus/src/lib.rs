@@ -40,6 +40,10 @@ pub enum Kind {
     Secret {
         max: u32,
     },
+    /// Bytes, as two hexadecimal digits each.
+    Hex {
+        max: u32,
+    },
     /// The name of a row that stands for a part of the hardware, mostly its `Alias`, such as what is printed
     /// beside it. Such rows come from `Found`, and a commit can neither add nor delete them.
     Place,
@@ -86,6 +90,11 @@ impl Kind {
             Kind::Int { min, max } => value.parse::<i64>().is_ok_and(|value| (*min..=*max).contains(&value)),
             Kind::DateTime => value.len() >= 20 && value.is_ascii(),
             Kind::Text { max } | Kind::Secret { max } => value.chars().count() <= *max as usize,
+            Kind::Hex { max } => {
+                value.len() <= 2 * *max as usize
+                    && value.len() % 2 == 0
+                    && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+            }
             Kind::Place => value.chars().count() <= 64,
             Kind::Choice(words) => words.iter().any(|word| word == value),
             // Nothing is how a gateway says that there is no address.
@@ -403,6 +412,7 @@ mod tests {
             (Kind::Int { min: -1, max: 4094 }, vec!["-1", "0", "4094"], vec!["", "-2", "4095", "1.5", "x"]),
             (Kind::choice(&["Up", "Down"]), vec!["Up", "Down"], vec!["", "up", "Up "]),
             (Kind::Ipv4, vec!["", "192.0.2.1"], vec!["192.0.2", "192.0.2.256", "::1", "192.0.2.1/24"]),
+            (Kind::Hex { max: 2 }, vec!["", "0f", "0FA0"], vec!["f", "0g", "0fa0b1"]),
             (Kind::Ipv6, vec!["", "2001:db8::1"], vec!["192.0.2.1", "2001:db8::1/64"]),
             (Kind::Mac, vec!["", "02:d1:05:00:00:0A"], vec!["02:d1:05:00:00", "02:d1:05:00:00:0", "02-d1-05-00-00-01"]),
             (

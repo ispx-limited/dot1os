@@ -119,6 +119,10 @@ flowchart LR
 - **Networks reach each other only where a policy says so.** The first row about a pair counts.
 - **One request can make a whole network.** Its rows call each other by their `Alias`, because they have no numbers yet.
 
+A DHCP client brings an address, the ways through its provider, and DNS servers. [The standards page](standards.md) says which RFCs it
+follows. A provider may give an address whose mask has no room for the router, and may name networks that are reached through it. A row
+in `Device.DHCPv4.Client.{i}.SentOption.` is an option to send, such as the one that tells a provider which line this is.
+
 Each DHCP client and server hears and speaks on the port of its own network only. The gateway does not tell one network
 where its address in another one is, and believes a computer that says it is an IPv6 router only on a network with a DHCP
 client. Who has which address is in `Device.DHCPv4.Server.Pool.{i}.Client.`.

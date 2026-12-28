@@ -140,6 +140,25 @@ impl Value for Place {
     }
 }
 
+/// Up to `MOST` bytes, which are two hexadecimal digits each on the bus.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hex<const MOST: u32>(pub Vec<u8>);
+
+impl<const MOST: u32> Value for Hex<MOST> {
+    fn kind() -> Kind {
+        Kind::Hex { max: MOST }
+    }
+
+    fn read(text: &str, _: &Values) -> Option<Self> {
+        let pair = |pair: &[u8]| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok();
+        text.as_bytes().chunks(2).map(pair).collect::<Option<_>>().map(Hex)
+    }
+
+    fn write(&self) -> String {
+        self.0.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+}
+
 /// A whole number from `LEAST` to `MOST`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Number<const LEAST: i64, const MOST: i64>(pub i64);

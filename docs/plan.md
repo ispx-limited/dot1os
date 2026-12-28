@@ -5,7 +5,7 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Next: IPv6 and PPPoE**, which is step 5 of [milestone 2](#steps-1). The steps of [milestone 3](#milestone-3-wi-fi) are built, and all of
+**Next: PPPoE, and then IPv6**, which are steps 6 and 7 of [milestone 2](#steps-1). The steps of [milestone 3](#milestone-3-wi-fi) are built, and all of
 them have run on a WHW03 V2. What is left of it is a phone that stays connected all day. How fast it is, is [measured](goals.md#measured).
 Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. Nothing else waits for them.
 
@@ -181,7 +181,10 @@ First what it takes for somebody to use it for a day, and then the rest.
 | 2 | The same on the WHW03 V2 | A laptop uses the internet through it. **Done** |
 | 3 | A computer that never stops asking | [A script](../scripts/home.py) on the laptop does what a home does: pings, names, pages and speed tests. Its times are laid beside the gateway's own counters, so that a fault can be placed on one side or the other. **Done** |
 | 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test. **Done**, and on a WHW03 V2 |
-| 5 | PPPoE, IPv6, a DNS server | Each in a test, and then on a router. **Next** |
+| 5 | The DHCP client follows [the standards](standards.md) ([0029](decisions/0029-the-way-to-the-provider-is-ours-and-follows-the-rfcs.md)) | In a test, ISC Kea gives it an address, renews it, and loses it. **Done**, and not yet on a router |
+| 6 | PPPoE | In a test, a server of others lets it in, and a home uses the internet through it. Then on a router. **Next** |
+| 7 | IPv6: DHCPv6 with a prefix for the home, over DHCP and PPPoE alike | In a test, each network at home has addresses out of the prefix, and drops them when it changes. Then on a router. After PPPoE |
+| 8 | A DNS server | In a test, and then on a router |
 
 Wi-Fi, in milestone 3, came between steps 3 and 4.
 
