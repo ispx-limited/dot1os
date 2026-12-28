@@ -1,6 +1,7 @@
 //! A controller for tests, with the broker built in.
 
 use dot1os_management::usp::pb::{Value, Writer, fields, get};
+use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -12,7 +13,7 @@ const SOON: Duration = Duration::from_secs(30);
 /// The broker and the controller in one: it accepts the gateway's connection
 /// and speaks USP down it. A thread reads what comes, and answers pings as a broker does: a
 /// gateway that hears nothing for 30 s calls again, and a test may be busy for longer.
-pub struct Controller(TcpStream, String, Receiver<(u8, Vec<u8>)>);
+pub struct Controller(TcpStream, String, Receiver<(u8, Vec<u8>)>, VecDeque<Vec<u8>>);
 
 impl Drop for Controller {
     fn drop(&mut self) {
@@ -62,7 +63,7 @@ impl Controller {
                 }
             }
         });
-        let mut controller = Controller(stream, gateway.into(), packets);
+        let mut controller = Controller(stream, gateway.into(), packets, VecDeque::new());
         assert_eq!(controller.packet().0, 0x10);
         controller.0.write_all(&[0x20, 2, 0, 0]).unwrap();
         assert_eq!(controller.packet().0, 0x82);
@@ -86,6 +87,10 @@ impl Controller {
 
     /// The body of the next USP message.
     pub fn message(&mut self) -> Vec<u8> {
+        self.3.pop_front().unwrap_or_else(|| self.next())
+    }
+
+    fn next(&mut self) -> Vec<u8> {
         loop {
             let (kind, body) = self.packet();
             if kind & 0xf0 == 0x30 {
@@ -114,7 +119,14 @@ impl Controller {
         assert!(body.len() < 0x4000);
         let length = [(body.len() % 128) as u8 | 0x80, (body.len() / 128) as u8];
         self.0.write_all(&[&[0x30], &length[..], &body].concat()).unwrap();
-        self.message()
+        // What it tells by itself in the meantime is kept for `message`.
+        loop {
+            let body = self.next();
+            if get(&fields(&body).unwrap(), 1).is_none() {
+                return body;
+            }
+            self.3.push_back(body);
+        }
     }
 
     pub fn set(&mut self, name: &str, value: &str) -> Vec<u8> {

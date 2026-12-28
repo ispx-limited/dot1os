@@ -335,8 +335,14 @@ impl Line {
 
     /// Something happened. The fields are those of an object, and `path` ends with `!`.
     pub fn event<T: Object>(&mut self, path: &str, fields: &T) -> io::Result<()> {
-        let values = written(T::FIELDS, fields.parts()).into_iter().map(|(name, value)| (name.into(), value));
-        self.send(&Say::Event { path: path.into(), values: values.gather() })
+        let mut picture = Picture::default();
+        picture.say("", fields);
+        self.event_with(path, picture)
+    }
+
+    /// The same with the fields of several objects.
+    pub fn event_with(&mut self, path: &str, fields: Picture) -> io::Result<()> {
+        self.send(&Say::Event { path: path.into(), values: fields.values })
     }
 
     /// A part of the hardware is there. The row that it has is known a little later, and the

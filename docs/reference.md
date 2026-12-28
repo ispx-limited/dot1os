@@ -185,6 +185,22 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.TimeStamp` | date and time | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventDataNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.ID` | where the hardware is | yes | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.BSSID` | MAC address | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.SSID` | text, up to 32 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MACAddress` | MAC address | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.APDestination` | text, up to 17 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.APOrigin` | text, up to 17 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.SteeringApproach` | text, up to 16 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.SteeringDuration` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.Time` | date and time | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.TriggerEvent` | text, up to 32 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.X_ISPX-CO_Outcome` | one of `Moved`, `Stayed`, `CouldNotJoin`, `CameBack`, `Gone` | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.X_ISPX-CO_SignalAfter` | number, -200 to 0 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.X_ISPX-CO_SignalBefore` | number, -200 to 0 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.X_ISPX-CO_UpTime` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistoryNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STANumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSSNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.ID` | where the hardware is | yes | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.RCPISteeringThreshold` | number, 0 to 220 | yes | `70` |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.SteeringPolicy` | number, 0 to 2 | yes | `1` |
@@ -196,6 +212,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistAttempts` | large unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistFailures` | large unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistSuccesses` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!` | event with `MACAddress`, `Time`, `APOrigin`, `TriggerEvent`, `SteeringApproach`, `APDestination`, `SteeringDuration`, `X_ISPX-CO_UpTime`, `X_ISPX-CO_Outcome`, `X_ISPX-CO_SignalBefore`, `X_ISPX-CO_SignalAfter` | no | - |
 | `Device.WiFi.NeighboringWiFiDiagnostic()` | command that takes nothing and gives `Status`, `Result.{i}.Radio`, `Result.{i}.SSID`, `Result.{i}.BSSID`, `Result.{i}.Mode`, `Result.{i}.Channel`, `Result.{i}.SignalStrength`, `Result.{i}.SecurityModeEnabled`, `Result.{i}.OperatingFrequencyBand`, `Result.{i}.OperatingStandards`, `Result.{i}.OperatingChannelBandwidth`, `Result.{i}.BeaconPeriod` | no | - |
 | `Device.WiFi.Radio.{i}.Alias` | where the hardware is | yes | - |
 | `Device.WiFi.Radio.{i}.AutoChannelEnable` | boolean | yes | `true` |
@@ -264,5 +281,8 @@ of each row.
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.` | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.` | `ID` |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.` | `ID` |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.` | `BSSID` |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.` | `MACAddress` |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.` | - |
 | `Device.WiFi.Radio.{i}.` | `Alias`, `Name` |
 | `Device.WiFi.SSID.{i}.` | `Alias`, `BSSID`, `Name` |

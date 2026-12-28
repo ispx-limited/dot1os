@@ -171,7 +171,7 @@ pub fn defs() -> Vec<Def> {
     defs.extend([PointState::defs(), Security::defs(), SecurityState::defs(), Device::defs()].concat());
     defs.extend([Node::defs(), NodeRadio::defs(), Moves::defs()].concat());
     defs.push(command(LOOK_AROUND, &[], &[Nearby::defs(), Neighbour::defs()].concat()));
-    defs.extend(crate::refusals::defs());
+    defs.extend([crate::refusals::defs(), crate::history::defs()].concat());
     defs.extend(Stats::defs().into_iter().filter(|def| def.path.starts_with("Device.WiFi.")));
     defs
 }

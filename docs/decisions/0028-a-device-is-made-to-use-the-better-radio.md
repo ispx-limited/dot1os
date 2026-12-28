@@ -31,6 +31,9 @@ TR-181 has both, in the tables for networks of several gateways, with a setting 
   failed one for five, and after three failed ones for a day.
 - **A controller sees what came of it**, in the counters that TR-181 has: how many were asked and followed, and how many were
   kept off and gave in.
+- **Each move is logged**, with the device, from where and to where, how long it took, how loud the device was before and after, and why it
+  failed. The last 16 of each device are in `SteeringHistory` of TR-181 while it is connected, until a restart. An event tells of each at once,
+  so that a controller can keep them for longer.
 - **Nothing depends on the name of a band.** A higher frequency carries more and reaches less far, and that is the whole rule
   ([0021](0021-a-radio-says-what-it-can-do.md)).
 

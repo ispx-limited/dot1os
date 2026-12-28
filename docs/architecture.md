@@ -168,6 +168,7 @@ flowchart LR
 - **A device is made to use the better radio** ([0028](decisions/0028-a-device-is-made-to-use-the-better-radio.md)). Where two radios have the same
   network, one that is close goes to the faster radio, and one that is far away to the one that reaches farther. It is asked, and after five
   seconds disconnected and kept off for ten. One that carries more than 6 Mbps is left until it is done, unless it is weak where it is. `SteeringPolicy` of each radio changes that, in `Device.WiFi.DataElements.Network.Device.`.
+  Each move is logged there under the device, in `SteeringHistory`, and told at once as `X_ISPX-CO_Steered!`.
 - **One password will do.** If only one of `KeyPassphrase` and `SAEPassphrase` is set, it counts for WPA2 and WPA3.
 
 Links over several bands at once, which came with Wi-Fi 7, are not built.
