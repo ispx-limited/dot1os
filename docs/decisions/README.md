@@ -33,5 +33,5 @@ a new record replaces it.
 | 0022 | [A model is a description that its maker owns](0022-a-model-is-a-description-that-its-maker-owns.md) | Accepted |
 | 0023 | [Every part of a network is a row in a table](0023-every-part-of-a-network-is-a-row.md) | Accepted |
 | 0024 | [Whoever writes a manager describes it the same way](0024-whoever-writes-a-manager-describes-it-the-same-way.md) | Accepted |
-| 0025 | [OpenSSL is the one cryptography library](0025-openssl-is-the-one-cryptography-library.md) | Proposed |
+| 0025 | [OpenSSL is the one cryptography library](0025-openssl-is-the-one-cryptography-library.md) | Accepted |
 <!-- index end -->
