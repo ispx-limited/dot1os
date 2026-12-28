@@ -96,8 +96,10 @@ impl Linux {
 
     fn addresses(&self, picture: &Picture, wrong: &mut BTreeMap<String, String>) -> io::Result<()> {
         let there = self.kernel.addresses()?;
-        let devices = picture.sockets.iter().chain(picture.bridges.keys()).chain(picture.vlans.keys());
-        for device in devices {
+        // A socket that nobody uses any more had an address when somebody did.
+        let sockets = crate::devices().into_iter().filter(|device| crate::is_socket(device));
+        let used = picture.sockets.iter().chain(picture.bridges.keys()).chain(picture.vlans.keys()).cloned();
+        for device in &sockets.chain(used).gather::<BTreeSet<_>>() {
             let Ok(index) = number(device) else { continue };
             let none = BTreeSet::new();
             let wanted = picture.addresses.get(device).unwrap_or(&none);

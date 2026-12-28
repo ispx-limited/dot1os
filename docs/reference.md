@@ -12,6 +12,7 @@ that reads it.
 | `DOT1OS_STATE` | core | Where the configuration is kept: a folder, or `flash:` and a part of the flash. `/var/lib/dot1os` if not set. |
 | `DOT1OS_FIRST` | core | A file with the rows that a new gateway starts with. `/etc/dot1os/first.json` if not set. |
 | `DOT1OS_MANAGERS` | core | A folder with files of more managers. `/etc/dot1os/managers` if not set. |
+| `DOT1OS_UNDO_SECONDS` | core | How long the controller has to answer after a change that may cut the gateway off, before it is undone. 90 if not set. |
 | `DOT1OS_CONSOLE` | init | `yes` puts a shell on the serial port, in an image that has one. |
 | `DOT1OS_SSH` | core | `yes` runs the SSH server, in an image that has one. |
 | `DOT1OS_PROOF` | proof | Names on the bus that must all be true before a start counts as good. |
@@ -154,6 +155,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.Subscription.{i}.ReferenceList` | text, up to 16384 | yes | - |
 | `Device.LocalAgent.Subscription.{i}.TimeToLive` | unsigned number | yes | `0` |
 | `Device.LocalAgent.SubscriptionNumberOfEntries` | unsigned number | no | - |
+| `Device.LocalAgent.X_ISPX-CO_ChangeUndone!` | event with `Paths` | no | - |
 | `Device.NAT.InterfaceSetting.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.NAT.InterfaceSetting.{i}.Enable` | boolean | yes | `true` |
 | `Device.NAT.InterfaceSetting.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |

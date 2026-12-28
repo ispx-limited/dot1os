@@ -998,6 +998,49 @@ fn a_device_is_moved_to_the_better_radio() {
     }
 }
 
+/// A controller turns off the only way to itself. The gateway puts it back, calls again and
+/// says what it undid. A change that does no harm stays.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_change_that_cuts_the_gateway_off_undoes_itself() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker) + "DOT1OS_UNDO_SECONDS=14\n";
+    let router = Router::start("linksys-whw03v2", &settings, 22058, &internet(22058));
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    controller.read("Device.DeviceInfo.SerialNumber");
+    router.good_after();
+    let event = "Device.LocalAgent.X_ISPX-CO_ChangeUndone!";
+    let row = [("ID", "undone"), ("NotifType", "Event"), ("ReferenceList", event), ("Enable", "true")];
+    let row = row.map(|(name, value)| (name, value.to_string())).to_vec();
+    controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+    let set = |controller: &mut Controller, row: &str, name: &str, value: &str| {
+        let answer = controller.ask(4, |w| {
+            w.msg(2, |w| {
+                w.str(1, row).msg(2, |w| {
+                    w.str(1, name).str(2, value);
+                });
+            });
+        });
+        assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
+    };
+    // It could have cut the gateway off, and did not.
+    set(&mut controller, "Device.IP.Interface.2.", "Alias", "attic");
+    std::thread::sleep(Duration::from_secs(17));
+    assert_eq!(controller.read("Device.IP.Interface.2.Alias"), "attic", "{}", router.console());
+    assert!(!router.console().contains("undone"), "{}", router.console());
+
+    set(&mut controller, "Device.IP.Interface.1.", "Enable", "false");
+    let started = Instant::now();
+    let mut controller = Controller::accept_within(&broker, "os::02D105-E1", Duration::from_secs(60));
+    println!("the gateway called again {:?} after it was cut off", started.elapsed());
+    let told = (0..2).map(|_| text_of(&controller.message())).collect::<String>();
+    assert!(told.contains("ChangeUndone!") && told.contains("Device.IP.Interface.1.Enable"), "{told}");
+    assert_eq!(controller.read("Device.IP.Interface.1.Enable"), "true");
+    assert_eq!(controller.read("Device.IP.Interface.2.Alias"), "attic", "only the last one is undone");
+}
+
 /// The model of a maker, in a folder of its own: sockets where the maker wants them, with one
 /// that this unit does not have, and a home whose rows have gaps too.
 const MODEL: &str = r#"

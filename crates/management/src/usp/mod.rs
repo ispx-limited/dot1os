@@ -9,14 +9,22 @@ mod mqtt;
 pub mod pb;
 
 use agent::{Agent, Output, Running};
-use dot1os_sdk::{Bus, Def, Hear, Object, Text, Word, choice, object};
+use dot1os_sdk::{Bus, Def, Hear, Object, Text, Word, choice, event, object};
 use model::{BOOT_SAID, CONTROLLER_HEARD, SUBSCRIPTIONS};
 use std::collections::BTreeMap;
 use std::io;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, channel};
 use std::thread;
+use std::time::Duration;
 
 const CONTROLLER: &str = "Device.LocalAgent.Controller.1.";
+const CHANGE_UNDONE: &str = "Device.LocalAgent.X_ISPX-CO_ChangeUndone!";
+/// How long a change has to do its harm, before an answer of the controller proves anything.
+const HARM: Duration = Duration::from_secs(3);
+/// How long the controller has to answer before it is tried in another way.
+const ASK_EVERY: Duration = Duration::from_secs(8);
 const REQUESTS: &str = "Device.LocalAgent.Request.";
 
 pub fn run() -> io::Result<()> {
@@ -39,9 +47,22 @@ pub fn run() -> io::Result<()> {
     let mut link: Option<SyncSender<Vec<u8>>> = None;
     let (network, wake) = channel();
     let mut wake = Some(wake);
+    // The number of the change that has to be proven.
+    let latest = Arc::new(AtomicU64::new(0));
     loop {
         let out = match bus.hear()? {
             Word::Bus(hear) => {
+                if let Hear::Prove { id } = hear {
+                    // A thread of its own, which ends once the change is proven or is another one.
+                    latest.store(id, Ordering::Relaxed);
+                    let (tell, latest) = (bus.teller(), latest.clone());
+                    thread::spawn(move || {
+                        thread::sleep(HARM);
+                        while latest.load(Ordering::Relaxed) == id && tell(mqtt::Event::Time(id)) {
+                            thread::sleep(ASK_EVERY);
+                        }
+                    });
+                }
                 // An address that came is worth another try now, and not at the next one.
                 if link.is_none()
                     && let Hear::Changed { values } = &hear
@@ -58,9 +79,20 @@ pub fn run() -> io::Result<()> {
             Word::Own(mqtt::Event::Record(bytes)) => agent.record(&bytes),
             Word::Own(mqtt::Event::Down) => {
                 link = None;
+                agent.link_down();
                 Output::default()
             }
+            Word::Own(mqtt::Event::Time(id)) => {
+                if link.is_none() {
+                    let _ = network.send(());
+                }
+                agent.time_for_proof(id).unwrap_or_default()
+            }
         };
+        if let Some(id) = out.proved {
+            latest.store(0, Ordering::Relaxed);
+            bus.proved(id)?;
+        }
         bus.say("usp.", &agent.said)?;
         for (id, ops) in out.commits {
             bus.commit(id, ops)?;
@@ -88,6 +120,11 @@ pub fn run() -> io::Result<()> {
             if link.as_ref().is_some_and(|link| link.try_send(record).is_err()) {
                 eprintln!("usp: the broker is not keeping up, a message was dropped");
             }
+        }
+        if out.hang_up {
+            // The connection ends with this, and a new one is made.
+            link = None;
+            agent.link_down();
         }
         // Our name comes from the device manager, whenever it has started.
         if agent.endpoint.is_empty()
@@ -156,9 +193,22 @@ object! {
     }
 }
 
+object! {
+    /// What was changed and is as before, because the controller could not be reached with it.
+    pub status struct Undone in "" { Paths: Text<65536> }
+}
+
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
-    [Said::defs(), LocalAgent::defs(), Controller::defs(), Subscription::defs(), Request::defs()].concat()
+    [
+        Said::defs(),
+        LocalAgent::defs(),
+        Controller::defs(),
+        Subscription::defs(),
+        Request::defs(),
+        vec![event(CHANGE_UNDONE, &[Undone::FIELDS])],
+    ]
+    .concat()
 }
 
 /// A new gateway says that it started, so a controller can find it.

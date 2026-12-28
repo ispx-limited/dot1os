@@ -43,6 +43,10 @@ const ANSWER: Duration = Duration::from_secs(2);
 const LONGEST_COMMAND: Duration = Duration::from_secs(300);
 const COMMANDS: usize = 16;
 
+/// The longest time between two tries, while the controller is reached with neither the old
+/// configuration nor the new one.
+const LONGEST_TRY: Duration = Duration::from_secs(600);
+
 /// Something that only root may do, for a manager that is not root.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -76,6 +80,10 @@ pub struct Manager {
     pub reads: Vec<String>,
     #[serde(default)]
     pub commits: bool,
+    /// What it owns may be the way to the controller. A change to it that cuts the gateway off
+    /// is undone.
+    #[serde(default)]
+    pub link: bool,
     /// It is asked before a change to what it owns is accepted.
     #[serde(default)]
     pub checks: bool,
@@ -189,6 +197,8 @@ enum Event {
     Late(u64),
     /// This command took too long.
     Endless(u64),
+    /// The controller had long enough to answer since this change.
+    Unproven(u64),
 }
 
 /// A commit that somebody asked for.
@@ -213,6 +223,16 @@ struct Checking {
     asker: (usize, u64),
     made: Prepared,
     waiting: BTreeSet<usize>,
+}
+
+/// A change that may have cut the gateway off, until the controller answers.
+struct Trial {
+    number: u64,
+    /// The manager that speaks with the controller.
+    by: usize,
+    /// How long the controller has.
+    time: Duration,
+    paths: Vec<String>,
 }
 
 /// A command on its way.
@@ -244,6 +264,10 @@ struct Core {
     /// By a number of our own.
     doing: Vec<Doing>,
     commands: u64,
+    trial: Option<Trial>,
+    trials: u64,
+    /// How long the controller has to answer after a change that may cut the gateway off.
+    undo: Duration,
     /// Whether the rows of the model are still to come.
     first: bool,
     saving: Option<Saving>,
@@ -254,7 +278,13 @@ struct Core {
 
 /// Runs until the process is stopped. `program` is started once for each
 /// manager, with the manager's name as its only argument.
-pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>, first: Vec<FirstRow>) -> io::Result<()> {
+pub fn run(
+    program: PathBuf,
+    state: &str,
+    managers: Vec<Manager>,
+    first: Vec<FirstRow>,
+    undo: Duration,
+) -> io::Result<()> {
     let managers = that_fit(managers);
     let (events, inbox) = channel();
     let count = managers.len();
@@ -287,6 +317,9 @@ pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>, first: Vec<Fir
         checks: 0,
         doing: Vec::new(),
         commands: 0,
+        trial: None,
+        trials: 0,
+        undo,
         first: has_model,
         saving: None,
         disk,
@@ -308,6 +341,7 @@ impl Core {
             Event::Said(index, say) => self.said(index, say),
             Event::Gone(index) => self.gone(index),
             Event::Saved(ok) => self.saved(ok),
+            Event::Unproven(number) => self.unproven(number),
             Event::Endless(number) => self.done(number, BTreeMap::new(), Some("it took too long".into())),
             Event::Late(number) => {
                 if self.checking.as_ref().is_some_and(|checking| checking.number == number) {
@@ -322,7 +356,16 @@ impl Core {
     fn save_next(&mut self) {
         while self.saving.is_none() && self.checking.is_none() {
             if let Some(asked) = self.asked.pop_front() {
-                match self.store.prepare(&self.managers[asked.by].name, asked.ops) {
+                // Whoever asks for something was reached by the controller, so what is in use is good.
+                if self.store.is_back() {
+                    self.proved();
+                }
+                let managers = &self.managers;
+                let may_cut_off = |changes: &Changes| {
+                    let link = managers.iter().filter(|manager| manager.link);
+                    link.into_iter().any(|manager| changes.keys().any(|path| manager.may_publish(path)))
+                };
+                match self.store.prepare(&managers[asked.by].name, asked.ops, may_cut_off) {
                     Ok(made) => self.check((asked.by, asked.id), made),
                     Err(refusal) => self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) }),
                 }
@@ -399,6 +442,49 @@ impl Core {
         };
         if let Some((by, id)) = done.asker {
             self.tell(by, Hear::Committed { id, result });
+            if ok && self.store.on_trial() {
+                let mut paths = self.trial.take().map(|trial| trial.paths).unwrap_or_default();
+                paths.extend(made.changes.into_keys());
+                self.try_out(by, paths, self.undo);
+            }
+        }
+    }
+
+    /// Has it shown that the controller can be reached with this configuration.
+    fn try_out(&mut self, by: usize, paths: Vec<String>, time: Duration) {
+        self.trials += 1;
+        let number = self.trials;
+        self.trial = Some(Trial { number, by, time, paths });
+        self.tell(by, Hear::Prove { id: number });
+        let events = self.events.clone();
+        thread::spawn(move || {
+            thread::sleep(time);
+            let _ = events.send(Event::Unproven(number));
+        });
+    }
+
+    /// The controller did not answer in time. It goes back to what worked, and if that does not
+    /// work either, the fault is elsewhere, and both are tried in turn.
+    fn unproven(&mut self, number: u64) {
+        let Some(trial) = self.trial.take_if(|trial| trial.number == number) else { return };
+        if self.saving.is_some() || self.checking.is_some() {
+            // Something is on its way to the disk. After it there is a trial of its own, or this one goes on.
+            return self.try_out(trial.by, trial.paths, Duration::from_secs(1));
+        }
+        let changes = self.store.swap();
+        let which = if self.store.is_back() { "undone" } else { "tried again" };
+        eprintln!("core: the controller does not answer, so the last change is {which}");
+        self.spread(&changes);
+        let time = if self.store.is_back() { trial.time } else { (trial.time * 2).min(LONGEST_TRY.max(self.undo)) };
+        self.try_out(trial.by, trial.paths, time.max(self.undo));
+    }
+
+    /// The controller answered.
+    fn proved(&mut self) {
+        let undone = self.store.is_back();
+        self.store.prove();
+        if let Some(trial) = self.trial.take().filter(|_| undone) {
+            self.tell(trial.by, Hear::Undone { paths: trial.paths });
         }
     }
 
@@ -567,6 +653,16 @@ impl Core {
                 }
                 self.tell(index, Hear::Known { defs });
                 self.tell(index, Hear::Changed { values });
+                // One that was started again goes on with what it was asked.
+                if let Some(number) = self.trial.as_ref().filter(|trial| trial.by == index).map(|trial| trial.number) {
+                    self.tell(index, Hear::Prove { id: number });
+                }
+                if self.managers[index].commits {
+                    let paths = self.store.undone();
+                    if !paths.is_empty() {
+                        self.tell(index, Hear::Undone { paths });
+                    }
+                }
             }
             Say::Commit { id, ops } => {
                 if !manager.commits {
@@ -587,6 +683,11 @@ impl Core {
             Say::Ran { id, values, wrong } => {
                 if self.doing.iter().any(|doing| doing.number == id && doing.owner == index) {
                     self.done(id, values, wrong);
+                }
+            }
+            Say::Proved { id } => {
+                if self.trial.as_ref().is_some_and(|trial| trial.number == id && trial.by == index) {
+                    self.proved();
                 }
             }
             Say::Checked { id, wrong } => {
@@ -793,6 +894,9 @@ mod tests {
             checks: 0,
             doing: Vec::new(),
             commands: 0,
+            trial: None,
+            trials: 0,
+            undo: Duration::from_secs(90),
             first: false,
             saving: None,
             disk,
@@ -1065,6 +1169,103 @@ mod tests {
         core.handle(Event::Gone(0));
         assert!(matches!(ran(&two), Some((9, _, Some(why))) if why.contains("stopped")));
         assert!(core.doing.is_empty());
+    }
+
+    /// Manager 1 speaks with the controller, and 0 has the way to it.
+    fn on_trial(name: &str) -> (Core, [Receiver<Hear>; 2], Receiver<Vec<u8>>) {
+        let (mut core, heard, written) = core(name);
+        core.managers[0].owns = paths(&["Device.Wan."]);
+        core.managers[0].link = true;
+        core.managers[1].commits = true;
+        let defs = ["Device.Wan.Vlan", "Device.Wan.Name"].map(|path| Def::config(path, Kind::Text { max: 9 }, "1"));
+        core.handle(Event::Said(0, Say::Own { defs: defs.into(), first_rows: vec![] }));
+        (core, heard, written)
+    }
+
+    fn vlan(core: &mut Core, id: u64, value: &str) {
+        let op = Op::Set { path: "Device.Wan.Vlan".into(), value: value.into() };
+        core.handle(Event::Said(1, Say::Commit { id, ops: vec![op] }));
+        core.handle(Event::Saved(true));
+    }
+
+    fn is(core: &Core) -> String {
+        core.store.values(&["Device.Wan.Vlan".into()])["Device.Wan.Vlan"].clone().unwrap()
+    }
+
+    fn asked(heard: &Receiver<Hear>) -> Option<u64> {
+        heard.try_iter().filter_map(|hear| if let Hear::Prove { id } = hear { Some(id) } else { None }).last()
+    }
+
+    #[test]
+    fn a_change_that_cuts_the_gateway_off_is_undone() {
+        let (mut core, [one, two], _written) = on_trial("undo");
+        vlan(&mut core, 1, "7");
+        let first = asked(&two).expect("it has to be shown");
+        assert_eq!(is(&core), "7", "it counts at once");
+        core.handle(Event::Said(0, Say::Proved { id: first }));
+        assert!(core.store.on_trial(), "only whoever asked can say so");
+        core.handle(Event::Said(1, Say::Proved { id: first }));
+        core.handle(Event::Unproven(first));
+        assert_eq!((is(&core), core.store.on_trial()), ("7".into(), false), "it is good, and stays");
+
+        core.handle(Event::Saved(true));
+        vlan(&mut core, 2, "8");
+        let second = asked(&two).unwrap();
+        // Another change in the meantime, and neither is proven.
+        vlan(&mut core, 3, "9");
+        let third = asked(&two).unwrap();
+        core.handle(Event::Unproven(second));
+        assert_eq!(is(&core), "9", "that clock was for the one before");
+        one.try_iter().for_each(drop);
+        core.handle(Event::Unproven(third));
+        assert_eq!(is(&core), "7", "back to what is known to work, past both");
+        let told = one
+            .try_iter()
+            .any(|hear| matches!(hear, Hear::Changed { values } if values.values().any(|v| v.as_deref() == Some("7"))));
+        assert!(told, "its owner puts it back");
+        let back = asked(&two).unwrap();
+        core.handle(Event::Said(1, Say::Proved { id: back }));
+        let undone = two.try_iter().find_map(|hear| if let Hear::Undone { paths } = hear { Some(paths) } else { None });
+        assert!(undone.is_some_and(|paths| paths.contains(&"Device.Wan.Vlan".to_string())));
+        core.handle(Event::Unproven(back));
+        assert_eq!(is(&core), "7");
+    }
+
+    #[test]
+    fn if_neither_works_both_are_tried_in_turn() {
+        let (mut core, [_one, two], _written) = on_trial("turns");
+        vlan(&mut core, 1, "7");
+        for wanted in ["1", "7", "1", "7"] {
+            let id = asked(&two).unwrap();
+            core.handle(Event::Unproven(id));
+            core.handle(Event::Saved(true));
+            assert_eq!(is(&core), wanted);
+        }
+        // The provider is back, and the new one was right.
+        let id = asked(&two).unwrap();
+        core.handle(Event::Said(1, Say::Proved { id }));
+        assert_eq!((is(&core), core.store.on_trial()), ("7".into(), false));
+        assert!(!two.try_iter().any(|hear| matches!(hear, Hear::Undone { .. })), "nothing was undone");
+    }
+
+    #[test]
+    fn a_gateway_that_starts_in_the_middle_takes_what_works() {
+        let (mut core, [_one, two], written) = on_trial("power");
+        vlan(&mut core, 1, "7");
+        assert!(asked(&two).is_some());
+        let bytes = written.try_iter().last().unwrap();
+        let mut store = Store::read(Some(&bytes));
+        assert_eq!((store.undone(), store.on_trial()), (vec!["Device.Wan.Vlan".into()], false));
+        // Once it went back, that is what is kept.
+        core.handle(Event::Unproven(1));
+        let bytes = written.try_iter().last().unwrap();
+        assert!(!String::from_utf8(bytes.clone()).unwrap().contains("before"));
+        assert_eq!(Store::read(Some(&bytes)).undone(), Vec::<String>::new());
+        // What nobody needs to reach the controller is not on trial.
+        let (mut core, [_one, two], _written) = on_trial("harmless");
+        core.managers[0].link = false;
+        vlan(&mut core, 1, "7");
+        assert!(asked(&two).is_none() && !core.store.on_trial());
     }
 
     #[test]

@@ -11,7 +11,7 @@ use settings::SETTINGS;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args();
@@ -86,8 +86,10 @@ fn core() -> io::Result<()> {
         manager.environment = manager.settings.iter().filter_map(|name| Some((name.clone(), setting(name)?))).collect();
         manager.environment.push(("DOT1OS_STARTED".into(), started.to_string()));
     }
+    let undo = setting("DOT1OS_UNDO_SECONDS").and_then(|seconds| seconds.parse().ok()).unwrap_or(90);
+    let undo = Duration::from_secs(undo);
     let first = setting("DOT1OS_FIRST").unwrap_or_else(|| "/etc/dot1os/first.json".into());
-    dot1os_core::run(std::env::current_exe()?, &state, managers, first_rows(Path::new(&first)))
+    dot1os_core::run(std::env::current_exe()?, &state, managers, first_rows(Path::new(&first)), undo)
 }
 
 fn first_rows(file: &Path) -> Vec<FirstRow> {

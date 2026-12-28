@@ -174,7 +174,7 @@ First what it takes for somebody to use it for a day, and then the rest.
 | 1 | `firewall`: forwarding, NAT, and nothing let in. The DHCP server names the gateway as router, and the provider's DNS servers | In an emulated router, a computer at home reaches the internet, and one on the provider's side reaches nothing at home. **Done** |
 | 2 | The same on the WHW03 V2 | A laptop uses the internet through it. **Done** |
 | 3 | A computer that never stops asking | [A script](../scripts/home.py) on the laptop does what a home does: pings, names, pages and speed tests. Its times are laid beside the gateway's own counters, so that a fault can be placed on one side or the other. **Done** |
-| 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test |
+| 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test. **Done**, and not yet on a router |
 | 5 | PPPoE, IPv6, a DNS server | Each in a test, and then on a router |
 
 Wi-Fi, in milestone 3, comes between steps 3 and 4. Then a laptop and a phone are behind it, used by a person.
@@ -188,7 +188,7 @@ a day or more belongs before a release, such as 1.0.0 or 1.2.0, and holds up not
 - The gateway never forwards before the firewall is in place.
 - **A change that cuts the gateway off will undo itself.** After a change that could, the gateway waits to
   reach its controller. If it cannot, it goes back and reports it. If the old settings do not reach it
-  either, the fault is elsewhere, and it keeps trying both. This is step 4.
+  either, the fault is elsewhere, and it keeps trying both.
 - Tested in an emulated router first, then on a real one.
 
 ## Milestone 3: Wi-Fi
@@ -209,7 +209,6 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 | 7 | The same on a router | A phone and a laptop use the internet over Wi-Fi. **A computer does**, on a main network and one for guests |
 | 8 | A scan of the neighbours, and a channel chosen by it ([0027](decisions/0027-wi-fi-is-for-homes.md)) | In a test, a radio avoids the channel of a neighbour. A controller reads who is nearby. **Done**, and on a WHW03 V2 |
 | 9 | Devices move to the better radio ([0028](decisions/0028-a-device-is-made-to-use-the-better-radio.md)) | In a test, one that follows and one that does not both end up there. **Done**, and on a WHW03 V2 with a phone |
-| 10 | Transmit power, WPS | Each in a test, and then on a router |
 
 ## Wanted, and in no milestone yet
 

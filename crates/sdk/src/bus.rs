@@ -298,6 +298,11 @@ impl Line {
         self.send(&Say::Ran { id, values, wrong })
     }
 
+    /// The controller answered after the change that a `Prove` was about.
+    pub fn proved(&mut self, id: u64) -> io::Result<()> {
+        self.send(&Say::Proved { id })
+    }
+
     /// Has the owner of a command do it, for a manager that may commit. The answer is a `Ran`
     /// with this number.
     pub fn run(&mut self, id: u64, path: String, values: Values) -> io::Result<()> {

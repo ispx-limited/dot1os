@@ -1,10 +1,10 @@
 //! The USP agent: reads a controller's requests, answers from the model, and
 //! turns changes into commits.
 
-use super::REQUESTS;
 use super::Said;
 use super::model::{BOOT_SAID, CONTROLLER_HEARD, Model};
 use super::pb::{Value, Writer, all, fields, get};
+use super::{CHANGE_UNDONE, REQUESTS};
 use dot1os_bus::{Gather, Hear, Kind, Op, Reason, Refusal, is_instance, template, under};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,6 +20,10 @@ pub struct Output {
     pub runs: Vec<(u64, Running)>,
     /// The numbers of those that are done.
     pub done: Vec<u64>,
+    /// The change with which the controller was reached.
+    pub proved: Option<u64>,
+    /// Whether the connection is of no use, and a new one has to be made.
+    pub hang_up: bool,
 }
 
 pub struct Agent {
@@ -38,6 +42,18 @@ pub struct Agent {
     asked: BTreeMap<u64, (u64, Vec<usize>)>,
     running: Vec<(u64, Running)>,
     runs: u64,
+    proof: Option<Proof>,
+    /// Changes that were undone, and that the controller has not been told of.
+    undone: Vec<Vec<String>>,
+}
+
+/// A change after which the controller has to be reached.
+struct Proof {
+    id: u64,
+    /// The numbers of our questions to it.
+    asked: Vec<String>,
+    /// Whether the change had the time to do its harm.
+    ready: bool,
 }
 
 /// A command that a controller asked for.
@@ -85,6 +101,8 @@ impl Agent {
             asked: BTreeMap::new(),
             running: Vec::new(),
             runs: 0,
+            proof: None,
+            undone: Vec::new(),
         }
     }
 
@@ -118,12 +136,71 @@ impl Agent {
                 }));
             }
         }
+        self.ask_for_proof(&mut out);
+        self.tell_undone(&mut out);
         out
+    }
+
+    /// Asks the controller whether it is there, if a change waits for that.
+    fn ask_for_proof(&mut self, out: &mut Output) {
+        if !self.linked || self.proof.as_ref().is_none_or(|proof| !proof.ready) {
+            return;
+        }
+        // It is for nobody who subscribed. All that counts is that it is answered.
+        let record = self.notify("", |w| {
+            w.bool(2, true).msg(3, |w| {
+                w.str(1, "Device.LocalAgent.").str(2, "X_ISPX-CO_AreYouThere!");
+            });
+        });
+        let number = format!("notify-{}", self.messages);
+        self.proof.as_mut().into_iter().for_each(|proof| proof.asked.push(number.clone()));
+        out.records.push(record);
+    }
+
+    /// Some time went by since a change that has to be proven. Says whether it still has to be.
+    pub fn time_for_proof(&mut self, id: u64) -> Option<Output> {
+        let proof = self.proof.as_mut().filter(|proof| proof.id == id)?;
+        proof.ready = true;
+        // It was asked and did not answer. The connection may be from before the change.
+        let hang_up = !proof.asked.is_empty();
+        let mut out = Output { hang_up, ..Output::default() };
+        if hang_up {
+            proof.asked.clear();
+        } else {
+            self.ask_for_proof(&mut out);
+        }
+        Some(out)
+    }
+
+    fn tell_undone(&mut self, out: &mut Output) {
+        if !self.linked {
+            return;
+        }
+        for paths in std::mem::take(&mut self.undone) {
+            for id in self.model.subscribers("Event", CHANGE_UNDONE) {
+                out.records.push(self.notify(&id, |w| {
+                    w.msg(3, |w| {
+                        w.str(1, "Device.LocalAgent.").str(2, "X_ISPX-CO_ChangeUndone!");
+                        w.entry(3, "Paths", &paths.join(","));
+                    });
+                }));
+            }
+        }
+    }
+
+    /// The link is gone.
+    pub fn link_down(&mut self) {
+        self.linked = false;
     }
 
     pub fn heard(&mut self, hear: Hear) -> Output {
         let mut out = Output::default();
         match hear {
+            Hear::Prove { id } => self.proof = Some(Proof { id, asked: Vec::new(), ready: false }),
+            Hear::Undone { paths } => {
+                self.undone.push(paths);
+                self.tell_undone(&mut out);
+            }
             Hear::Known { defs } => self.model.learn(defs),
             Hear::Changed { values } => {
                 self.model.update(&values);
@@ -217,6 +294,11 @@ impl Agent {
         let header = fields(get(&message, 1)?.bytes()).ok()?;
         let id = get(&header, 1)?.str().to_string();
         let body = fields(get(&message, 2)?.bytes()).ok()?;
+        // An answer to a question of ours. The only one that counts is whether it is there.
+        if get(&body, 1).is_none() {
+            let proof = self.proof.take_if(|proof| proof.asked.contains(&id))?;
+            return Some(Output { proved: Some(proof.id), ..Output::default() });
+        }
         let request = fields(get(&body, 1)?.bytes()).ok()?;
         let (kind, content) = request.first()?;
         let Ok(content) = fields(content.bytes()) else {
@@ -865,6 +947,41 @@ mod tests {
         let result = fields(dig(&out.records[0], &[7, 2, 2, 2, 3, 1])).unwrap();
         let rows = all(&result, 4).map(|o| string(o.bytes(), &[1])).collect::<Vec<_>>();
         assert_eq!(rows, [format!("{SUBSCRIPTIONS}1."), format!("{SUBSCRIPTIONS}12.")]);
+    }
+
+    #[test]
+    fn it_asks_whether_the_controller_is_there() {
+        let answer = |number: &str| {
+            let mut message = Writer::default();
+            message.msg(1, |w| {
+                w.str(1, number);
+            });
+            message.msg(2, |w| {
+                w.msg(2, |w| {
+                    w.msg(8, |_| {});
+                });
+            });
+            let mut record = Writer::default();
+            record.str(2, "os::gateway").str(3, "self::acs").msg(7, |w| {
+                w.bytes(2, &message.buf);
+            });
+            record.buf
+        };
+        let number = |out: &Output| string(&out.records[0], &[7, 2, 1, 1]);
+        let mut agent = agent();
+        agent.link_up();
+        assert!(agent.heard(Hear::Prove { id: 4 }).records.is_empty(), "the change has not done its harm yet");
+        assert_eq!(agent.record(&answer("notify-1")).proved, None, "an answer from before proves nothing");
+        let first = number(&agent.time_for_proof(4).unwrap());
+        assert!(agent.time_for_proof(3).is_none());
+        let late = agent.time_for_proof(4).unwrap();
+        assert!(late.hang_up && late.records.is_empty(), "no answer, so the connection is made again");
+        agent.link_down();
+        assert_eq!(agent.record(&answer(&first)).proved, None);
+        let again = agent.link_up();
+        let asked = string(again.records.last().unwrap(), &[7, 2, 1, 1]);
+        assert_eq!(agent.record(&answer(&asked)).proved, Some(4));
+        assert!(agent.time_for_proof(4).is_none(), "that is over");
     }
 
     #[test]
