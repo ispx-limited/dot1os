@@ -9,6 +9,13 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::time::{Duration, Instant};
 
+/// The hardware address of a port.
+pub fn mac(name: &str) -> Option<[u8; 6]> {
+    let text = fs::read_to_string(format!("/sys/class/net/{name}/address")).ok()?;
+    let bytes = text.trim().split(':').map(|part| u8::from_str_radix(part, 16)).collect::<Result<Vec<_>, _>>().ok()?;
+    bytes.try_into().ok()
+}
+
 /// What the kernel counts for each port, and what TR-181 calls it.
 const COUNTERS: [(&str, &str); 8] = [
     ("BytesSent", "tx_bytes"),

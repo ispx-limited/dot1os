@@ -52,7 +52,8 @@ measured with `iperf3` for 6 to 8 seconds each:
 | Eight connections, down | 938 Mbps | 938 Mbps |
 
 About 940 is all that a port of 1 Gbps can carry. One connection uses one processor core, and that core is full. In both
-columns the interrupts of the network chip were spread over the cores by hand. As the router starts, without that, the
+columns the interrupts of the network chip were spread over the cores by hand. This was before the ports of the home
+were put in a bridge, and has not been measured since. As the router starts, without that, the
 flowtable gave 540, 678, 938 and 935.
 
 **For a developer**, on a 24-core x86-64 machine:

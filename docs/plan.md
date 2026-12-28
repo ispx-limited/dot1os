@@ -199,7 +199,7 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 
 | | Step | Done when |
 |---|---|---|
-| 1 | The home's network is not in the code: its address, its range, its lease, and as many ports as there are | Two emulated routers with different networks and numbers of ports pass the same tests |
+| 1 | The home's network is not in the code: its address, its range, its lease, and as many ports as there are | Emulated routers with different networks and numbers of ports pass. **Done** |
 | 2 | Settings survive a restart of a router | A change is still there after the power was cut, in a test and on a router |
 | 3 | `network` takes the place of `wan` and `lan`: ports, VLANs, bridges and networks are rows ([0023](decisions/0023-every-part-of-a-network-is-a-row.md)) | In a test, a router with two connections to a provider and three home networks, some of them on VLANs, and a controller adds a fourth |
 | 4 | Each network has its ranges, and the firewall works between networks | In a test, a guest reaches the internet and not the main network |

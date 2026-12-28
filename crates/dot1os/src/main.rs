@@ -4,7 +4,7 @@
 
 mod settings;
 
-use dot1os_core::Manager;
+use dot1os_core::{Manager, paths};
 use settings::SETTINGS;
 use std::io;
 use std::path::PathBuf;
@@ -61,16 +61,16 @@ fn core() -> io::Result<()> {
     let mut managers = vec![
         Manager {
             name: "device",
-            owns: &["Device.DeviceInfo."],
-            reads: &[],
+            owns: paths(&["Device.DeviceInfo."]),
+            reads: paths(&[]),
             commits: false,
             user: Some(101),
             environment: device,
         },
         Manager {
             name: "usp",
-            owns: &["Device.LocalAgent.", "usp."],
-            reads: &["Device.", "usp."],
+            owns: paths(&["Device.LocalAgent.", "usp."]),
+            reads: paths(&["Device.", "usp."]),
             commits: true,
             user: Some(102),
             environment: pass("usp"),
@@ -80,52 +80,55 @@ fn core() -> io::Result<()> {
     if std::env::var_os("DOT1OS_WAN").is_some() {
         managers.push(Manager {
             name: "wan",
-            owns: &["Device.Ethernet.Interface.1."],
-            reads: &["Device.DHCPv4.Client."],
+            owns: paths(&["Device.Ethernet.Interface.1."]),
+            reads: paths(&["Device.DHCPv4.Client."]),
             commits: false,
             user: None,
             environment: pass("wan"),
         });
         managers.push(Manager {
             name: "dhcp",
-            owns: &["Device.DHCPv4.Client."],
-            reads: &["Device.Ethernet.Interface.1."],
+            owns: paths(&["Device.DHCPv4.Client."]),
+            reads: paths(&["Device.Ethernet.Interface.1."]),
             commits: false,
             user: Some(103),
             environment: pass("dhcp"),
         });
         managers.push(Manager {
             name: "firewall",
-            owns: &["Device.Firewall.", "Device.NAT."],
-            reads: &["Device.Ethernet.", "ssh."],
+            owns: paths(&["Device.Firewall.", "Device.NAT."]),
+            reads: paths(&["Device.Ethernet.Interface.1.", "Device.IP.Interface.2.", "ssh."]),
             commits: false,
             user: None,
             environment: vec![],
         });
     }
-    if std::env::var_os("DOT1OS_LAN").is_some() {
+    if let Ok(lan) = std::env::var("DOT1OS_LAN") {
+        // The first row of the table is the port to the provider.
+        let row = |(_, row)| format!("Device.Ethernet.Interface.{row}.");
+        let lan_ports = lan.split_whitespace().zip(2..).map(row).collect::<Vec<_>>();
         managers.push(Manager {
             name: "lan",
-            owns: &["Device.Ethernet.Interface.2.", "Device.IP.Interface.2."],
-            reads: &[],
+            owns: [lan_ports, paths(&["Device.IP.Interface.2."])].concat(),
+            reads: paths(&[]),
             commits: false,
             user: None,
             environment: pass("lan"),
         });
         managers.push(Manager {
             name: "dhcp-server",
-            owns: &["Device.DHCPv4.Server."],
-            reads: &["Device.Ethernet.Interface.2.", "Device.IP.Interface.2.", "Device.DHCPv4.Client.", "Device.NAT."],
+            owns: paths(&["Device.DHCPv4.Server."]),
+            reads: paths(&["Device.IP.Interface.2.", "Device.DHCPv4.Client.", "Device.NAT."]),
             commits: false,
             user: Some(104),
-            environment: vec![],
+            environment: pass("dhcp-server"),
         });
     }
     if std::env::var("DOT1OS_SSH").is_ok_and(|ssh| ssh == "yes") {
         managers.push(Manager {
             name: "ssh",
-            owns: &["ssh."],
-            reads: &[],
+            owns: paths(&["ssh."]),
+            reads: paths(&[]),
             commits: false,
             user: None,
             environment: pass("ssh"),
@@ -134,8 +137,8 @@ fn core() -> io::Result<()> {
     if std::env::var_os("DOT1OS_PROOF").is_some() {
         managers.push(Manager {
             name: "proof",
-            owns: &[],
-            reads: &["usp.", "ssh.", "Device.Firewall."],
+            owns: paths(&[]),
+            reads: paths(&["usp.", "ssh.", "Device.Firewall."]),
             commits: false,
             user: None,
             environment: pass("proof"),

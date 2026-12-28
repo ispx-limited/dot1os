@@ -119,6 +119,7 @@ pub struct Answer {
     pub kind: u8,
     pub address: Ipv4Addr,
     pub server: Ipv4Addr,
+    pub mask: Ipv4Addr,
     pub seconds: u32,
     /// The DNS servers, once the gateway is a router. `None` while it is not.
     pub online: Option<Vec<Ipv4Addr>>,
@@ -168,7 +169,8 @@ pub fn write_answer(request: &Request, answer: &Answer) -> Vec<u8> {
     if answer.kind != NAK {
         out.extend([51, 4]);
         out.extend(answer.seconds.to_be_bytes());
-        out.extend([1, 4, 255, 255, 255, 0]);
+        out.extend([1, 4]);
+        out.extend(answer.mask.octets());
         if let Some(dns) = &answer.online {
             out.extend([3, 4]);
             out.extend(answer.server.octets());
@@ -255,7 +257,7 @@ pub mod tests {
         let request = read_request(&write(REQUEST, 7, MAC, None, Some((nine, one)))).unwrap();
         assert_eq!((request.kind, request.wanted, request.server), (REQUEST, Some(nine), Some(one)));
         assert!(request.broadcast && request.client == MAC);
-        let answer = Answer { kind: ACK, address: nine, server: one, seconds: 60, online: None };
+        let answer = Answer { kind: ACK, address: nine, server: one, mask: MASK, seconds: 60, online: None };
         let reply = read(&write_answer(&request, &answer), 7, MAC).unwrap();
         assert_eq!((reply.kind, reply.address, reply.server, reply.seconds), (ACK, nine, one, 60));
         assert_eq!((reply.mask, reply.router, reply.dns.len()), (MASK, None, 0), "not a router yet");
@@ -271,7 +273,7 @@ pub mod tests {
         bytes.extend([61, 3, 9, 8, 7, 255]);
         let request = read_request(&bytes).unwrap();
         assert_eq!(request.client, [9, 8, 7]);
-        let answer = Answer { kind: OFFER, address: MASK, server: MASK, seconds: 1, online: None };
+        let answer = Answer { kind: OFFER, address: MASK, server: MASK, mask: MASK, seconds: 1, online: None };
         assert!(write_answer(&request, &answer).windows(5).any(|part| part == [61, 3, 9, 8, 7]));
         bytes[24] = 10;
         assert_eq!(read_request(&bytes), None, "a relay");
@@ -300,7 +302,14 @@ pub mod tests {
                 ethernet.copy_from_slice(&[1, 6]);
             }
             if let Some(request) = read_request(&bytes) {
-                let answer = Answer { kind: ACK, address: MASK, server: MASK, seconds: 1, online: Some(vec![MASK; 4]) };
+                let answer = Answer {
+                    kind: ACK,
+                    address: MASK,
+                    server: MASK,
+                    mask: MASK,
+                    seconds: 1,
+                    online: Some(vec![MASK; 4]),
+                };
                 assert!(write_answer(&request, &answer).len() <= 548, "the most a client must take");
             }
         }

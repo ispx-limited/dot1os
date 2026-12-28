@@ -1,5 +1,5 @@
-//! The server for the home. It hears of its port and address from the LAN
-//! manager, and answers on that port only.
+//! The server for the home. It hears of the home's network and address from the LAN
+//! manager, and answers there only.
 //!
 //! While there is no way to the provider, it does not call itself a router, so a
 //! computer keeps the internet it has on another port. Leases are short then, so
@@ -14,14 +14,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const PORT: &str = "Device.Ethernet.Interface.2.";
 const ADDRESS: &str = "Device.IP.Interface.2.";
-/// The part of the network that is given out, counted from its start.
-const FIRST: u32 = 100;
-const COUNT: u32 = 150;
 const UPLINK: &str = "Device.DHCPv4.Client.1.";
 const NAT: &str = "Device.NAT.InterfaceSetting.1.Status";
-const LEASE: Duration = Duration::from_secs(3600);
+/// How long an address is left alone that somebody else was found to be using.
+const USED: Duration = Duration::from_secs(3600);
+/// Without a way to the provider.
 const LEASE_OFFLINE: Duration = Duration::from_secs(60);
 /// How long an offer is kept for whoever asked.
 const OFFERED: Duration = Duration::from_secs(30);
@@ -33,27 +31,29 @@ pub fn defs() -> Vec<Def> {
 }
 
 pub fn run() -> io::Result<()> {
+    let setting = |name: &str| std::env::var(name).map_err(|_| io::Error::other(format!("{name} is not set")));
+    let (first, last) = range(&setting("DOT1OS_LAN_POOL")?)?;
+    let lease =
+        setting("DOT1OS_LAN_LEASE")?.parse().map_err(|_| wrong("DOT1OS_LAN_LEASE is not a number of seconds"))?;
     let mut bus = connection()?;
     send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
-    send(&mut bus, &Say::Watch { prefixes: vec![PORT.into(), ADDRESS.into(), UPLINK.into(), NAT.into()] })?;
+    send(&mut bus, &Say::Watch { prefixes: vec![ADDRESS.into(), UPLINK.into(), NAT.into()] })?;
     let mut known = BTreeMap::new();
-    let (name, address) = loop {
+    let (name, (address, mask)) = loop {
         if let Hear::Changed { values } = receive(&mut bus)? {
             known.extend(values);
         }
         let get = |path: String| known.get(&path).cloned().flatten();
-        let address = get(format!("{ADDRESS}IPv4Address.1.IPAddress")).and_then(|address| address.parse().ok());
-        if let (Some(name), Some(address)) = (get(format!("{PORT}Name")), address) {
+        let read = |field: &str| get(format!("{ADDRESS}{field}")).and_then(|address| address.parse().ok());
+        let address = read("IPv4Address.1.IPAddress").zip(read("IPv4Address.1.SubnetMask"));
+        if let (Some(name), Some(address)) = (get(format!("{ADDRESS}Name")), address) {
             break (name, address);
         }
     };
     let socket = crate::socket(&name, 67)?;
-    let mut pool = Pool::new(address);
-    let state = [
-        ("Status", "Enabled".to_string()),
-        ("MinAddress", pool.address(0).to_string()),
-        ("MaxAddress", pool.address(COUNT - 1).to_string()),
-    ];
+    let mut pool = Pool::new(address, mask, first, last, Duration::from_secs(lease))?;
+    let state =
+        [("Status", "Enabled".to_string()), ("MinAddress", first.to_string()), ("MaxAddress", last.to_string())];
     let values = state.map(|(name, value)| (format!("Device.DHCPv4.Server.Pool.1.{name}"), value)).into();
     send(&mut bus, &Say::Publish { values })?;
     // The port and its address are fixed, and the way out is not. If the core goes, so do we.
@@ -97,35 +97,58 @@ struct Lease {
     until: Instant,
 }
 
+fn wrong(what: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, what)
+}
+
+/// Reads `192.168.1.100-192.168.1.249`.
+fn range(text: &str) -> io::Result<(Ipv4Addr, Ipv4Addr)> {
+    let ends = text.split_once('-').and_then(|(first, last)| Some((first.parse().ok()?, last.parse().ok()?)));
+    ends.filter(|(first, last)| first <= last).ok_or_else(|| wrong("DOT1OS_LAN_POOL is not a range of addresses"))
+}
+
 /// The addresses, and who has them. They are not saved: after a restart a client
 /// that asks for the address it had is given it.
 struct Pool {
     server: Ipv4Addr,
+    mask: Ipv4Addr,
+    first: Ipv4Addr,
+    last: Ipv4Addr,
+    lease: Duration,
     leases: BTreeMap<Ipv4Addr, Lease>,
     /// The DNS servers to name, while there is a way to the provider.
     online: Option<Vec<Ipv4Addr>>,
 }
 
 impl Pool {
-    fn new(server: Ipv4Addr) -> Pool {
-        Pool { server, leases: BTreeMap::new(), online: None }
-    }
-
-    fn address(&self, index: u32) -> Ipv4Addr {
-        (u32::from(self.server) & 0xffff_ff00 | (FIRST + index)).into()
+    fn new(server: Ipv4Addr, mask: Ipv4Addr, first: Ipv4Addr, last: Ipv4Addr, lease: Duration) -> io::Result<Pool> {
+        // Neither the first address of a network nor its last is anybody's.
+        let inside = |address: Ipv4Addr| {
+            let host = u32::from(address) & !u32::from(mask);
+            address & mask == server & mask && host != 0 && host != !u32::from(mask)
+        };
+        if !inside(first) || !inside(last) || (first..=last).contains(&server) {
+            return Err(wrong("the range of addresses does not fit in the network of the home, or holds the gateway"));
+        }
+        if lease < LEASE_OFFLINE {
+            return Err(wrong("a lease is a minute at least"));
+        }
+        Ok(Pool { server, mask, first, last, lease, leases: BTreeMap::new(), online: None })
     }
 
     /// Whether this client may have this address.
     fn free(&self, address: Ipv4Addr, client: &[u8], now: Instant) -> bool {
-        (self.address(0)..=self.address(COUNT - 1)).contains(&address)
+        (self.first..=self.last).contains(&address)
             && self.leases.get(&address).is_none_or(|lease| lease.client == client || lease.until <= now)
     }
 
     fn answer(&mut self, request: &Request, now: Instant) -> Option<Answer> {
         let client = request.client.as_slice();
-        let lease = if self.online.is_some() { LEASE } else { LEASE_OFFLINE };
+        let lease = if self.online.is_some() { self.lease } else { LEASE_OFFLINE };
+        let mask = self.mask;
         let (server, online) = (self.server, self.online.clone());
-        let answer = |kind, address| Some(Answer { kind, address, server, seconds: lease.as_secs() as u32, online });
+        let answer =
+            |kind, address| Some(Answer { kind, address, server, mask, seconds: lease.as_secs() as u32, online });
         let ours = request.server == Some(self.server);
         match request.kind {
             DISCOVER => {
@@ -154,7 +177,7 @@ impl Pool {
             }
             DECLINE if ours => {
                 let lease = self.leases.get_mut(&request.wanted?).filter(|lease| lease.client == client)?;
-                *lease = Lease { client: Vec::new(), until: now + LEASE };
+                *lease = Lease { client: Vec::new(), until: now + USED };
                 None
             }
             RELEASE if ours => {
@@ -172,7 +195,8 @@ impl Pool {
         let had = self.leases.iter().find(|(_, lease)| lease.client == client).map(|(address, _)| *address);
         let start =
             client.iter().fold(0x811c_9dc5u32, |hash, byte| (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193));
-        let any = (0..COUNT).map(|step| self.address((start % COUNT + step) % COUNT));
+        let (first, count) = (u32::from(self.first), u32::from(self.last) - u32::from(self.first) + 1);
+        let any = (0..count).map(|step| Ipv4Addr::from(first + (start % count + step) % count));
         had.into_iter().chain(request.wanted).chain(any).find(|address| self.free(*address, client, now))
     }
 }
@@ -182,6 +206,34 @@ mod tests {
     use super::*;
 
     const SERVER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 1);
+
+    const LEASE: Duration = Duration::from_secs(3600);
+
+    fn pool() -> Pool {
+        Pool::new(SERVER, Ipv4Addr::new(255, 255, 255, 0), at(100), at(249), LEASE).unwrap()
+    }
+
+    #[test]
+    fn a_range_must_fit_in_the_network() {
+        let (server, mask) = (Ipv4Addr::new(10, 20, 0, 1), Ipv4Addr::new(255, 255, 252, 0));
+        let new = |text: &str| {
+            let (first, last) = range(text)?;
+            Pool::new(server, mask, first, last, LEASE)
+        };
+        let mut pool = new("10.20.1.0-10.20.3.254").unwrap();
+        assert_eq!(pool.answer(&request(DISCOVER, 5), Instant::now()).unwrap().mask, mask);
+        for text in [
+            "",
+            "10.20.1.9",
+            "10.20.1.9-10.20.1.8",
+            "10.20.0.0-10.20.0.9",
+            "10.20.0.1-10.20.0.9",
+            "10.20.3.9-10.20.4.9",
+            "10.20.3.9-10.20.3.255",
+        ] {
+            assert!(new(text).is_err(), "{text:?}");
+        }
+    }
 
     fn request(kind: u8, client: u8) -> Request {
         Request {
@@ -211,10 +263,10 @@ mod tests {
 
     #[test]
     fn each_client_gets_an_address_of_its_own_until_there_are_none() {
-        let (mut pool, now) = (Pool::new(SERVER), Instant::now());
+        let (mut pool, now) = (pool(), Instant::now());
         let given =
-            (0..COUNT).map(|client| take(&mut pool, client as u8, now)).collect::<std::collections::BTreeSet<_>>();
-        assert_eq!((given.len(), given.first(), given.last()), (COUNT as usize, Some(&at(100)), Some(&at(249))));
+            (0..150).map(|client| take(&mut pool, client as u8, now)).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!((given.len(), given.first(), given.last()), (150, Some(&at(100)), Some(&at(249))));
         assert_eq!(pool.answer(&request(DISCOVER, 200), now), None);
         assert!(pool.answer(&request(DISCOVER, 200), now + LEASE).is_some(), "a lease ends");
     }
@@ -230,7 +282,7 @@ mod tests {
         assert_eq!(put(format!("{UPLINK}DHCPStatus"), "Bound"), None, "it does not forward yet");
         let dns = put(NAT.into(), "Enabled");
         assert_eq!(dns, Some(vec![Ipv4Addr::new(192, 0, 2, 2), Ipv4Addr::new(192, 0, 2, 3)]));
-        let (mut pool, now) = (Pool::new(SERVER), Instant::now());
+        let (mut pool, now) = (pool(), Instant::now());
         assert_eq!(pool.answer(&request(DISCOVER, 5), now).unwrap().seconds, 60, "ask again soon");
         pool.online = dns.clone();
         let offer = pool.answer(&request(DISCOVER, 5), now).unwrap();
@@ -241,8 +293,8 @@ mod tests {
     #[test]
     fn a_client_keeps_its_address_when_the_server_forgets() {
         let now = Instant::now();
-        let address = take(&mut Pool::new(SERVER), 5, now);
-        let mut pool = Pool::new(SERVER);
+        let address = take(&mut pool(), 5, now);
+        let mut pool = pool();
         let renew = Request { holding: address, ..request(REQUEST, 5) };
         assert_eq!(pool.answer(&renew, now).map(|answer| (answer.kind, answer.address)), Some((ACK, address)));
         let other = Request { wanted: Some(address), ..request(DISCOVER, 6) };
@@ -251,7 +303,7 @@ mod tests {
 
     #[test]
     fn an_address_that_is_not_ours_to_give_is_refused() {
-        let (mut pool, now) = (Pool::new(SERVER), Instant::now());
+        let (mut pool, now) = (pool(), Instant::now());
         let taken = take(&mut pool, 5, now);
         for address in [SERVER, at(99), at(250), Ipv4Addr::new(10, 0, 0, 100), taken] {
             let ask = Request { wanted: Some(address), ..request(REQUEST, 6) };
@@ -261,7 +313,7 @@ mod tests {
 
     #[test]
     fn a_client_that_goes_elsewhere_frees_its_address() {
-        let (mut pool, now) = (Pool::new(SERVER), Instant::now());
+        let (mut pool, now) = (pool(), Instant::now());
         pool.answer(&request(DISCOVER, 5), now);
         let other = Request { wanted: Some(at(9)), server: Some(at(2)), ..request(REQUEST, 5) };
         assert_eq!(pool.answer(&other, now), None);
@@ -273,7 +325,7 @@ mod tests {
 
     #[test]
     fn an_address_that_somebody_uses_is_left_alone() {
-        let (mut pool, now) = (Pool::new(SERVER), Instant::now());
+        let (mut pool, now) = (pool(), Instant::now());
         let used = take(&mut pool, 5, now);
         let decline = Request { wanted: Some(used), server: Some(SERVER), ..request(DECLINE, 6) };
         pool.answer(&decline, now);

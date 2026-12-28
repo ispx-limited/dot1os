@@ -12,6 +12,7 @@ const DELETE_ADDRESS: u16 = 21;
 const NEW_ROUTE: u16 = 24;
 const REQUEST_ANSWERED: u16 = 1 | 4;
 const CREATE_OR_REPLACE: u16 = 0x400 | 0x100;
+const CREATE_NEW: u16 = 0x400 | 0x200;
 const IPV4: u8 = 2;
 
 pub struct Netlink {
@@ -29,6 +30,29 @@ impl Netlink {
         // The flag IFF_UP, and the mask that says only it changes.
         body[8..12].copy_from_slice(&1u32.to_ne_bytes());
         body[12..16].copy_from_slice(&1u32.to_ne_bytes());
+        self.ask(NEW_LINK, 0, &body)
+    }
+
+    /// Makes a bridge, which joins ports into one network. It is no error if it is there.
+    pub fn add_bridge(&self, name: &str, mac: [u8; 6]) -> io::Result<()> {
+        let mut body = vec![0; 16];
+        attribute(&mut body, 3, &[name.as_bytes(), b"\0"].concat());
+        // Its own address. Otherwise it takes one of its ports, and changes when they do.
+        attribute(&mut body, 1, &mac);
+        let mut kind = Vec::new();
+        attribute(&mut kind, 1, b"bridge");
+        attribute(&mut body, 18, &kind);
+        match self.ask(NEW_LINK, CREATE_NEW, &body) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+            result => result,
+        }
+    }
+
+    /// Makes a port part of a bridge.
+    pub fn join(&self, port: u32, bridge: u32) -> io::Result<()> {
+        let mut body = vec![0; 16];
+        body[4..8].copy_from_slice(&port.to_ne_bytes());
+        attribute(&mut body, 10, &bridge.to_ne_bytes());
         self.ask(NEW_LINK, 0, &body)
     }
 

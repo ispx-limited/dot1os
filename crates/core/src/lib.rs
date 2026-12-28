@@ -32,14 +32,19 @@ pub struct Manager {
     pub name: &'static str,
     /// It may answer for parameters under these. No two managers may share one. Of a
     /// table that is only status it may own single rows, `Device.A.2.`.
-    pub owns: &'static [&'static str],
+    pub owns: Vec<String>,
     /// It may see values under these.
-    pub reads: &'static [&'static str],
+    pub reads: Vec<String>,
     pub commits: bool,
     /// The user it runs as, when the core is root. `None` stays root.
     pub user: Option<u32>,
     /// Its whole environment. Nothing else is passed on.
     pub environment: Vec<(String, String)>,
+}
+
+/// For a grant that is known when this is written.
+pub fn paths(paths: &[&str]) -> Vec<String> {
+    paths.iter().map(|path| path.to_string()).collect()
 }
 
 impl Manager {
@@ -361,8 +366,14 @@ mod tests {
     /// A core with two managers that are only queues, and a disk that is a queue.
     fn core(name: &str) -> (Core, [Receiver<Hear>; 2], Receiver<Vec<u8>>) {
         let directory = std::env::temp_dir().join(format!("dot1os-core-{}-{name}", std::process::id()));
-        let manager =
-            |name, owns, commits| Manager { name, owns, reads: &["Device."], commits, user: None, environment: vec![] };
+        let manager = |name, owns, commits| Manager {
+            name,
+            owns: paths(owns),
+            reads: paths(&["Device."]),
+            commits,
+            user: None,
+            environment: vec![],
+        };
         let (disk, written) = channel();
         let mut core = Core {
             program: PathBuf::new(),
@@ -438,7 +449,7 @@ mod tests {
         let two = &core.managers[1];
         assert!(!two.may_own(&Def::status("Device.Up", Kind::Uint)));
         assert!(!two.may_own(&Def::config("Device.Port.{i}.Name", Kind::Uint, "")), "a row of configuration");
-        core.managers[0].owns = &["Device.Port."];
+        core.managers[0].owns = paths(&["Device.Port."]);
         assert_eq!(overlap(&core.managers), Some(("one", "two")));
     }
 
