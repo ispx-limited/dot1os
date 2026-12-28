@@ -1,13 +1,14 @@
 //! The core: starts the managers, carries the bus, and holds the state.
 //!
-//! One loop owns everything and never waits for a manager. Each connection has
-//! a thread that reads and a thread that writes. A manager that stops reading
+//! One loop owns everything and never waits, for a manager or for the disk. Each
+//! connection has a thread that reads and a thread that writes, and one more
+//! thread saves. A manager that stops reading
 //! fills its queue and is restarted, and nobody else notices.
 
 mod store;
 
-use dot1os_bus::{Hear, Say, receive, send, under};
-use std::collections::BTreeMap;
+use dot1os_bus::{Hear, Op, Reason, Refusal, Say, receive, send, under};
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
@@ -17,7 +18,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{Sender, SyncSender, channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
-use store::{Changes, Store};
+use store::{Changes, Prepared, Store, save};
 
 const QUEUE: usize = 256;
 const LONGEST_PAUSE: Duration = Duration::from_secs(5);
@@ -40,6 +41,23 @@ enum Event {
     Start(usize),
     Said(usize, Say),
     Gone(usize),
+    Saved(bool),
+}
+
+/// A commit that somebody asked for.
+struct Asked {
+    by: usize,
+    id: u64,
+    ops: Vec<Op>,
+}
+
+/// What is on its way to the disk.
+#[derive(Default)]
+struct Saving {
+    /// The manager that asked for it and its number for it. It may have died
+    /// since, and rows that a new gateway starts with were asked for by nobody.
+    asker: Option<(usize, u64)>,
+    made: Option<Prepared>,
 }
 
 struct Running {
@@ -56,6 +74,9 @@ struct Core {
     failures: Vec<u32>,
     store: Store,
     events: Sender<Event>,
+    asked: VecDeque<Asked>,
+    saving: Option<Saving>,
+    disk: Sender<Vec<u8>>,
 }
 
 /// Runs until the process is stopped. `program` is started once for each
@@ -63,6 +84,19 @@ struct Core {
 pub fn run(program: PathBuf, state: &Path, managers: Vec<Manager>) -> io::Result<()> {
     let (events, inbox) = channel();
     let count = managers.len();
+    let (disk, work) = channel::<Vec<u8>>();
+    let (directory, saved) = (state.to_path_buf(), events.clone());
+    thread::spawn(move || {
+        for bytes in work {
+            let result = save(&directory, &bytes);
+            if let Err(error) = &result {
+                eprintln!("core: cannot save the configuration: {error}");
+            }
+            if saved.send(Event::Saved(result.is_ok())).is_err() {
+                return;
+            }
+        }
+    });
     let mut core = Core {
         program,
         store: Store::open(state)?,
@@ -71,21 +105,72 @@ pub fn run(program: PathBuf, state: &Path, managers: Vec<Manager>) -> io::Result
         failures: vec![0; count],
         managers,
         events,
+        asked: VecDeque::new(),
+        saving: None,
+        disk,
     };
     for index in 0..count {
         core.start(index);
     }
     while let Ok(event) = inbox.recv() {
-        match event {
-            Event::Start(index) => core.start(index),
-            Event::Said(index, say) => core.said(index, say),
-            Event::Gone(index) => core.gone(index),
-        }
+        core.handle(event);
     }
     Ok(())
 }
 
 impl Core {
+    fn handle(&mut self, event: Event) {
+        match event {
+            Event::Start(index) => self.start(index),
+            Event::Said(index, say) => self.said(index, say),
+            Event::Gone(index) => self.gone(index),
+            Event::Saved(ok) => self.saved(ok),
+        }
+        self.save_next();
+    }
+
+    /// Sends the next thing to the disk, if it is free.
+    fn save_next(&mut self) {
+        while self.saving.is_none() {
+            let bytes = if let Some(asked) = self.asked.pop_front() {
+                match self.store.prepare(self.managers[asked.by].name, asked.ops) {
+                    Ok(mut made) => {
+                        let bytes = std::mem::take(&mut made.bytes);
+                        self.saving = Some(Saving { asker: Some((asked.by, asked.id)), made: Some(made) });
+                        bytes
+                    }
+                    Err(refusal) => {
+                        self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) });
+                        continue;
+                    }
+                }
+            } else if let Some(bytes) = self.store.unsaved() {
+                self.saving = Some(Saving::default());
+                bytes
+            } else {
+                return;
+            };
+            let _ = self.disk.send(bytes);
+        }
+    }
+
+    fn saved(&mut self, ok: bool) {
+        let done = self.saving.take().unwrap_or_default();
+        self.store.settle(ok);
+        let Some(made) = done.made else { return };
+        // The change goes out first, so whoever asked for it has seen it when
+        // the answer arrives.
+        let result = if ok {
+            self.spread(&made.changes);
+            Ok(made.touched)
+        } else {
+            Err(Refusal { op: 0, path: String::new(), reason: Reason::NotSaved })
+        };
+        if let Some((by, id)) = done.asker {
+            self.tell(by, Hear::Committed { id, result });
+        }
+    }
+
     fn start(&mut self, index: usize) {
         self.started[index] = Some(Instant::now());
         if let Err(error) = self.try_start(index) {
@@ -135,6 +220,12 @@ impl Core {
     /// grows while it keeps failing.
     fn gone(&mut self, index: usize) {
         self.running.remove(&index);
+        // Its next life counts its commits from the start again, so nothing may
+        // be answered that this one asked. What is being saved still counts.
+        self.asked.retain(|asked| asked.by != index);
+        if let Some(saving) = &mut self.saving {
+            saving.asker = saving.asker.filter(|(by, _)| *by != index);
+        }
         if self.started[index].is_some_and(|at| at.elapsed() > SETTLED) {
             self.failures[index] = 0;
         }
@@ -185,13 +276,7 @@ impl Core {
                     eprintln!("core: {name} may not commit");
                     return self.cut(index);
                 }
-                // The change goes out first, so whoever asked for it has seen
-                // it when the answer arrives.
-                let result = self.store.commit(name, ops).map(|(touched, changes)| {
-                    self.spread(&changes);
-                    touched
-                });
-                self.tell(index, Hear::Committed { id, result });
+                self.asked.push_back(Asked { by: index, id, ops });
             }
         }
     }
@@ -236,6 +321,67 @@ fn pause(failures: u32) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dot1os_bus::{Def, Kind};
+    use std::sync::mpsc::Receiver;
+
+    /// A core with two managers that are only queues, and a disk that is a queue.
+    fn core(name: &str) -> (Core, [Receiver<Hear>; 2], Receiver<Vec<u8>>) {
+        let directory = std::env::temp_dir().join(format!("dot1os-core-{}-{name}", std::process::id()));
+        let manager =
+            |name, commits| Manager { name, owns: &["Device."], reads: &["Device."], commits, environment: vec![] };
+        let (disk, written) = channel();
+        let mut core = Core {
+            program: PathBuf::new(),
+            managers: vec![manager("one", true), manager("two", false)],
+            running: BTreeMap::new(),
+            started: vec![None; 2],
+            failures: vec![0; 2],
+            store: Store::open(&directory).unwrap(),
+            events: channel().0,
+            asked: VecDeque::new(),
+            saving: None,
+            disk,
+        };
+        let heard = [0, 1].map(|index| {
+            let (queue, heard) = sync_channel(QUEUE);
+            let watches = vec!["Device.".to_string()];
+            core.running.insert(index, Running { stream: UnixStream::pair().unwrap().0, queue, watches });
+            heard
+        });
+        (core, heard, written)
+    }
+
+    fn values(heard: &Receiver<Hear>) -> Vec<String> {
+        let changed = |hear| if let Hear::Changed { values } = hear { Some(values) } else { None };
+        heard.try_iter().filter_map(changed).flatten().map(|(path, value)| format!("{path}={value:?}")).collect()
+    }
+
+    #[test]
+    fn a_slow_disk_holds_up_only_the_change_it_is_saving() {
+        let (mut core, [one, two], written) = core("slow");
+        let defs = vec![Def::config("Device.Name", Kind::Text { max: 9 }, "a"), Def::status("Device.Up", Kind::Uint)];
+        core.handle(Event::Said(0, Say::Own { defs, first_rows: vec![] }));
+        values(&one);
+        values(&two);
+        let set = |id, value: &str| {
+            let ops = vec![Op::Set { path: "Device.Name".into(), value: value.into() }];
+            Event::Said(0, Say::Commit { id, ops })
+        };
+        core.handle(set(1, "b"));
+        core.handle(set(2, "c"));
+        core.handle(Event::Said(0, Say::Publish { values: [("Device.Up".into(), "5".into())].into() }));
+        assert_eq!(values(&two), ["Device.Up=Some(\"5\")"], "status goes on while the disk is busy");
+        assert_eq!(written.try_iter().count(), 1, "one save at a time");
+
+        core.handle(Event::Saved(true));
+        assert_eq!(values(&two), ["Device.Name=Some(\"b\")"]);
+        core.handle(Event::Saved(false));
+        assert_eq!(values(&two).len(), 0, "what is not saved is not said");
+        let answers = one.try_iter().filter_map(|hear| {
+            if let Hear::Committed { id, result } = hear { Some((id, result.is_ok())) } else { None }
+        });
+        assert_eq!(answers.collect::<Vec<_>>(), [(1, true), (2, false)]);
+    }
 
     #[test]
     fn a_failing_manager_is_given_longer_each_time() {

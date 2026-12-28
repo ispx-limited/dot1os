@@ -47,6 +47,9 @@ for another, so they all start at once and in any order, and one that crashes co
 without the rest noticing. On a router they ship as one executable, to share memory.
 ([0008](decisions/0008-separate-managers-on-one-bus-in-one-executable.md))
 
+The core never waits for the disk either. A commit is saved by a thread of its own, and is announced
+only once it is safe. Status and everything else carry on in the meantime.
+
 The core starts each manager with its end of the connection already in place. There is no
 socket on disk to find, and a manager cannot claim to be another. What each one may own, see and
 change is listed in one place, `crates/dot1os/src/main.rs`.
