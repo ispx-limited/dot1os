@@ -7,19 +7,15 @@
 //! that computers soon hear when there is one.
 
 use crate::packet::{self, ACK, Answer, DECLINE, DISCOVER, NAK, OFFER, RELEASE, REQUEST, Request};
-use crate::{Ear, learn};
-use dot1os_bus::{Def, Hear, Kind, Say, connection, receive, rows, send};
+use crate::{Ear, Got, Heard, Progress};
+use dot1os_sdk::common::{Enabled, Networks};
+use dot1os_sdk::{Bus, Def, Gather, Link, List, Mac, Next, Number, Object, Picture, Text, Values, object};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::io;
 use std::net::Ipv4Addr;
-use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
-use std::thread;
 use std::time::{Duration, Instant};
 
-const POOLS: &str = "Device.DHCPv4.Server.Pool.";
-const CLIENTS: &str = "Device.DHCPv4.Client.";
-const FIREWALL: &str = "Device.Firewall.Enable";
 /// How long an address is left alone that somebody else was found to be using.
 const USED: Duration = Duration::from_secs(3600);
 /// Without a way to a provider.
@@ -27,73 +23,60 @@ const LEASE_OFFLINE: Duration = Duration::from_secs(60);
 /// How long an offer is kept for whoever asked.
 const OFFERED: Duration = Duration::from_secs(30);
 
-/// The parameters this manager answers for.
-pub fn defs() -> Vec<Def> {
-    let path = |name: &str| format!("{POOLS}{{i}}.{name}");
-    let addresses = || Kind::List { of: Box::new(Kind::Ipv4), most: 4 };
-    let config = |name, kind, default| Def::config(&path(name), kind, default);
-    vec![
-        config("Enable", Kind::Bool, "true"),
-        config("Alias", Kind::Text { max: 64 }, ""),
-        config("Interface", Kind::row(&["Device.IP.Interface."]), ""),
-        config("MinAddress", Kind::Ipv4, ""),
-        config("MaxAddress", Kind::Ipv4, ""),
-        config("LeaseTime", Kind::Int { min: 60, max: 31_536_000 }, "86400"),
-        // Empty is the gateway itself, and the servers that the provider named.
-        config("IPRouters", addresses(), ""),
-        config("DNSServers", addresses(), ""),
-        Def::status(&path("Status"), Kind::choice(&["Enabled", "Disabled", "Error"])),
-        Def::status(&path("Client.{i}.Chaddr"), Kind::Mac),
-        Def::status(&path("Client.{i}.IPv4Address.{i}.IPAddress"), Kind::Ipv4),
-    ]
+object! {
+    /// A range of addresses on a network.
+    pub config struct Range in "Device.DHCPv4.Server.Pool.{i}." {
+        Enable: bool = "true",
+        Alias: Text<64> = "",
+        Interface: Link<Networks> = "",
+        MinAddress: Option<Ipv4Addr> = "",
+        MaxAddress: Option<Ipv4Addr> = "",
+        LeaseTime: Number<60, 31_536_000> = "86400",
+        /// Empty is the gateway itself, and the servers that the provider named.
+        IPRouters: List<Ipv4Addr, 4> = "",
+        DNSServers: List<Ipv4Addr, 4> = "",
+    }
+}
+object! {
+    pub status struct RangeState in "Device.DHCPv4.Server.Pool.{i}." { Status: Enabled }
+}
+object! {
+    /// Somebody who has an address.
+    pub status struct Holder in "Device.DHCPv4.Server.Pool.{i}.Client.{i}." { Chaddr: Mac }
+}
+object! {
+    pub status struct Held in "Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4Address.{i}." { IPAddress: Option<Ipv4Addr> }
+}
+object! {
+    /// An address of the gateway on a network.
+    pub view struct Own in "Device.IP.Interface.{i}.IPv4Address.{i}." {
+        Enable: bool,
+        IPAddress: Option<Ipv4Addr>,
+        SubnetMask: Option<Ipv4Addr>,
+    }
+}
+object! {
+    pub view struct Firewall in "Device.Firewall." { Enable: bool }
 }
 
-type Values = BTreeMap<String, String>;
-
-enum Heard {
-    Bus(Hear),
-    /// On this port.
-    Packet(String, Vec<u8>),
-    Gone,
+/// The parameters this manager answers for.
+pub fn defs() -> Vec<Def> {
+    [Range::defs(), RangeState::defs(), Holder::defs(), Held::defs()].concat()
 }
 
 pub fn run() -> io::Result<()> {
-    let mut bus = connection()?;
-    let mut reader = bus.try_clone()?;
-    let (events, inbox) = channel();
-    let heard = events.clone();
-    thread::spawn(move || {
-        while receive(&mut reader).is_ok_and(|hear| heard.send(Heard::Bus(hear)).is_ok()) {}
-        let _ = heard.send(Heard::Gone);
-    });
-    send(&mut bus, &Say::Own { defs: defs(), first_rows: Vec::new() })?;
-    let watched = ["Device.DHCPv4.", "Device.IP.", FIREWALL];
-    send(&mut bus, &Say::Watch { prefixes: watched.map(String::from).into() })?;
-    let mut values = Values::new();
+    let watched = ["Device.DHCPv4.", "Device.IP.", "Device.Firewall.Enable"];
+    let mut bus = Bus::<Heard>::open(defs(), &watched, || {})?;
+    let tell = bus.teller();
     let mut servers = Servers::default();
-    let mut said = Values::new();
     loop {
         // Leases end without anybody saying so.
-        match inbox.recv_timeout(Duration::from_secs(30)) {
-            Ok(Heard::Bus(Hear::Changed { values: new })) => {
-                learn(&mut values, new);
-                servers.follow(&values, &events);
-            }
-            Ok(Heard::Packet(port, bytes)) => servers.heard(&port, &bytes),
-            Ok(Heard::Bus(_)) | Err(RecvTimeoutError::Timeout) => {}
-            Ok(Heard::Gone) | Err(RecvTimeoutError::Disconnected) => return Ok(()),
+        match bus.next(Duration::from_secs(30))? {
+            Next::Changed => servers.follow(&bus.values, &tell),
+            Next::Own((port, bytes)) => servers.heard(&port, &bytes),
+            Next::Check(..) | Next::Quiet => {}
         }
-        let state = servers.state(Instant::now());
-        let gone = said.keys().filter(|path| !state.contains_key(*path)).cloned().collect::<Vec<_>>();
-        if !gone.is_empty() {
-            send(&mut bus, &Say::Withdraw { prefixes: gone })?;
-        }
-        let new = state.iter().filter(|(path, value)| said.get(*path) != Some(value));
-        let new = new.map(|(path, value)| (path.clone(), value.clone())).collect::<Values>();
-        if !new.is_empty() {
-            send(&mut bus, &Say::Publish { values: new })?;
-        }
-        said = state;
+        bus.show(servers.state(Instant::now()))?;
     }
 }
 
@@ -109,22 +92,18 @@ struct Wanted {
 }
 
 /// Reads a row. `Err` says what is missing or wrong.
-fn read(values: &Values, row: &str) -> Result<Wanted, &'static str> {
-    let get = |row: &str, name: &str| values.get(&format!("{row}{name}")).map_or("", String::as_str);
-    let address = |row: &str, name: &str| get(row, name).parse::<Ipv4Addr>().ok();
-    let network = rows::follow(values, get(row, "Interface")).ok_or("it has no network")?;
-    let port = Some(get(&network, "Name")).filter(|port| !port.is_empty()).ok_or("its network does not work")?;
-    let (first, last) = address(row, "MinAddress").zip(address(row, "MaxAddress")).ok_or("it has no range")?;
+fn read(values: &Values, range: &Range) -> Result<Wanted, &'static str> {
+    let network = range.Interface.0.as_deref().ok_or("it has no network")?;
+    let port = range.Interface.port(values).ok_or("its network does not work")?;
+    let (first, last) = range.MinAddress.zip(range.MaxAddress).ok_or("it has no range")?;
     // A network can have several addresses. The range is in one of them.
-    let own = rows::rows(values, &format!("{network}IPv4Address."));
-    let own = own.iter().filter(|own| matches!(get(own, "Enable"), "true" | "1"));
-    let own = own.filter_map(|own| address(own, "IPAddress").zip(address(own, "SubnetMask")));
+    let own = Own::inside(values, network).into_iter().filter(|(_, own)| own.Enable);
     let (server, mask) = own
-        .into_iter()
+        .filter_map(|(_, own)| own.IPAddress.zip(own.SubnetMask))
         .find(|(server, mask)| server & mask == first & mask)
         .ok_or("its range is not in its network")?;
-    let lease = Duration::from_secs(get(row, "LeaseTime").parse().map_err(|_| "it has no time")?);
-    Ok(Wanted { port: port.into(), server, mask, first, last, lease })
+    let lease = Duration::from_secs(range.LeaseTime.0.unsigned_abs());
+    Ok(Wanted { port, server, mask, first, last, lease })
 }
 
 #[derive(Default)]
@@ -132,27 +111,23 @@ struct Servers {
     ears: BTreeMap<String, Ear>,
     /// By the number of the row, so that they are asked in that order.
     pools: BTreeMap<(usize, String), Pool>,
-    state: Values,
+    state: BTreeMap<String, Enabled>,
 }
 
 impl Servers {
     /// Makes the servers as the rows say. A range that did not change keeps its leases.
-    fn follow(&mut self, values: &Values, events: &Sender<Heard>) {
-        let get = |row: &str, name: &str| values.get(&format!("{row}{name}")).map_or("", String::as_str);
-        let list = |row: &str, name: &str| {
-            get(row, name).split(',').filter_map(|one| one.trim().parse().ok()).collect::<Vec<_>>()
-        };
-        let bound =
-            rows::rows(values, CLIENTS).into_iter().filter(|row| get(row, "DHCPStatus") == "Bound").collect::<Vec<_>>();
-        let online = !bound.is_empty() && get(FIREWALL, "") == "true";
-        let mut theirs = bound.iter().flat_map(|row| list(row, "DNSServers")).collect::<Vec<Ipv4Addr>>();
+    fn follow(&mut self, values: &Values, tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static)) {
+        let bound = Got::all(values).into_iter().map(|(_, got)| got).filter(|got| got.DHCPStatus == Progress::Bound);
+        let bound = bound.collect::<Vec<_>>();
+        let online = !bound.is_empty() && Firewall::read(values, "Device.Firewall.").Enable;
+        let mut theirs = bound.into_iter().flat_map(|got| got.DNSServers.0).collect::<Vec<_>>();
         theirs.dedup();
         theirs.truncate(4);
 
         let mut old = std::mem::take(&mut self.pools);
         self.state.clear();
-        for row in rows::rows(values, POOLS) {
-            let wanted = matches!(get(&row, "Enable"), "true" | "1").then(|| read(values, &row));
+        for (row, range) in Range::all(values) {
+            let wanted = range.Enable.then(|| read(values, &range));
             let kept = old.remove(&(row.len(), row.clone()));
             let pool = match wanted {
                 None => Ok(None),
@@ -162,17 +137,12 @@ impl Servers {
                     None => Pool::new(wanted).map(Some),
                 },
             };
-            let status = match &pool {
-                Ok(None) => "Disabled",
-                Ok(Some(_)) => "Enabled",
-                Err(why) => {
-                    eprintln!("dhcp-server: {}: {why}", row.trim_end_matches('.'));
-                    "Error"
-                }
-            };
-            self.state.insert(format!("{row}Status"), status.into());
+            if let Err(why) = &pool {
+                eprintln!("dhcp-server: {}: {why}", row.trim_end_matches('.'));
+            }
+            self.state.insert(row.clone(), Enabled::of(range.Enable, pool.is_ok()));
             if let Ok(Some(mut pool)) = pool {
-                let (routers, dns) = (list(&row, "IPRouters"), list(&row, "DNSServers"));
+                let (routers, dns) = (range.IPRouters.0, range.DNSServers.0);
                 pool.online = online.then(|| Way {
                     routers: if routers.is_empty() { vec![pool.wanted.server] } else { routers },
                     dns: if dns.is_empty() { theirs.clone() } else { dns },
@@ -180,12 +150,12 @@ impl Servers {
                 self.pools.insert((row.len(), row), pool);
             }
         }
-        let ports = self.pools.values().map(|pool| pool.wanted.port.clone()).collect::<std::collections::BTreeSet<_>>();
+        let ports = self.pools.values().map(|pool| pool.wanted.port.clone()).gather::<std::collections::BTreeSet<_>>();
         self.ears.retain(|port, _| ports.contains(port));
         for port in ports {
-            let of = port.clone();
+            let (of, tell) = (port.clone(), tell.clone());
             let Entry::Vacant(place) = self.ears.entry(port) else { continue };
-            match Ear::open(&of.clone(), 67, events.clone(), move |bytes| Heard::Packet(of.clone(), bytes)) {
+            match Ear::open(&of.clone(), 67, move |bytes| tell((of.clone(), bytes))) {
                 Ok(ear) => drop(place.insert(ear)),
                 Err(error) => eprintln!("dhcp-server: {}: {error}", place.key()),
             }
@@ -211,18 +181,19 @@ impl Servers {
     }
 
     /// The state of each row, and who has an address of it.
-    fn state(&self, now: Instant) -> Values {
-        let mut state = self.state.clone();
+    fn state(&self, now: Instant) -> Picture {
+        let mut picture = Picture::default();
+        self.state.iter().for_each(|(row, state)| picture.say(row, &RangeState { Status: *state }));
         for ((_, row), pool) in &self.pools {
             for (address, lease) in pool.leases.iter().filter(|(_, lease)| lease.taken && lease.until > now) {
                 // The row of a client is the place of its address in the range, which does not change.
                 let place = u32::from(*address) - u32::from(pool.wanted.first) + 1;
-                let mac = lease.mac.map(|byte| format!("{byte:02x}")).join(":");
-                state.insert(format!("{row}Client.{place}.Chaddr"), mac);
-                state.insert(format!("{row}Client.{place}.IPv4Address.1.IPAddress"), address.to_string());
+                picture.say(&format!("{row}Client.{place}."), &Holder { Chaddr: Mac(lease.mac) });
+                let held = Held { IPAddress: Some(*address) };
+                picture.say(&format!("{row}Client.{place}.IPv4Address.1."), &held);
             }
         }
-        state
+        picture
     }
 }
 
@@ -342,6 +313,7 @@ impl Pool {
 mod tests {
     use super::*;
 
+    const POOLS: &str = "Device.DHCPv4.Server.Pool.";
     const SERVER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 1);
     const LEASE: Duration = Duration::from_secs(3600);
 
@@ -384,7 +356,7 @@ mod tests {
     #[test]
     fn each_network_has_its_own_ranges() {
         let mut servers = Servers::default();
-        let events = channel().0;
+        let events = |_: Heard| true;
         let mut values = values();
         servers.follow(&values, &events);
         let pools = servers.pools.values().collect::<Vec<_>>();
@@ -404,10 +376,13 @@ mod tests {
             }
         }
         let state = servers.state(Instant::now());
-        let has = |path: &str| state.get(&format!("{POOLS}{path}")).map(String::as_str);
+        let has = |path: &str| state.get(&format!("{POOLS}{path}"));
         assert_eq!(has("2.Client.1.IPv4Address.1.IPAddress"), Some("192.168.1.200"));
-        assert_eq!(state.keys().filter(|path| path.ends_with("Chaddr")).count(), 3);
-        assert!(!state.keys().any(|path| path.starts_with(&format!("{POOLS}3.Client."))), "nobody is on the other one");
+        assert_eq!(
+            state.len(),
+            3 + 3 * 2,
+            "three ranges, and three who have an address. Nobody is on the other network"
+        );
         assert_eq!(servers.state(Instant::now() + LEASE).len(), 3, "leases end, and the ranges stay");
 
         // A change to one of them leaves the leases of the others.
@@ -415,7 +390,7 @@ mod tests {
         values.insert("Device.DHCPv4.Server.Pool.3.MinAddress".into(), "10.30.0.1".into());
         servers.follow(&values, &events);
         assert_eq!(servers.pools.values().map(|pool| pool.leases.len()).collect::<Vec<_>>(), [2, 0]);
-        assert_eq!(servers.state[&format!("{POOLS}3.Status")], "Error");
+        assert_eq!(servers.state[&format!("{POOLS}3.")], Enabled::Error);
     }
 
     #[test]
@@ -478,7 +453,7 @@ mod tests {
     fn it_is_a_router_only_with_a_way_out() {
         let mut values = values();
         let mut servers = Servers::default();
-        let events = channel().0;
+        let events = |_: Heard| true;
         for (path, without) in [("Device.DHCPv4.Client.1.DHCPStatus", "Selecting"), ("Device.Firewall.Enable", "false")]
         {
             let with = values.insert(path.into(), without.into()).unwrap();

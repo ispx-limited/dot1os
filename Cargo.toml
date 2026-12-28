@@ -28,6 +28,7 @@ dot1os-init = { path = "crates/init" }
 dot1os-management = { path = "crates/management" }
 dot1os-net = { path = "crates/net" }
 dot1os-network = { path = "crates/network" }
+dot1os-sdk = { path = "crates/sdk" }
 dot1os-wifi = { path = "crates/wifi" }
 
 [workspace.lints.rust]

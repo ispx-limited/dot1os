@@ -50,6 +50,7 @@ fn reference() -> String {
         dot1os_management::usp::defs(),
     ]
     .concat();
+    defs.extend(dot1os_core::counts(&defs));
     defs.sort_by(|a, b| a.path.cmp(&b.path));
     for def in defs.iter().filter(|def| def.path.starts_with("Device.")) {
         let kind = shown(&def.kind);

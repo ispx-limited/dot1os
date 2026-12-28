@@ -9,7 +9,7 @@ mod mqtt;
 pub mod pb;
 
 use agent::{Agent, Output};
-use dot1os_bus::{Def, Hear, Kind, Op, Say, connection, receive, send};
+use dot1os_bus::{Def, Gather, Hear, Kind, Op, Say, connection, receive, send};
 use model::{BOOT_SAID, CONTROLLER_HEARD, SUBSCRIPTIONS};
 use std::collections::BTreeMap;
 use std::io;
@@ -97,7 +97,8 @@ pub fn run() -> io::Result<()> {
             && let Some(endpoint) = endpoint(&agent.model.values)
         {
             agent.endpoint.clone_from(&endpoint);
-            let values = BTreeMap::from([("Device.LocalAgent.EndpointID".to_string(), endpoint.clone())]);
+            let values =
+                [("Device.LocalAgent.EndpointID".to_string(), endpoint.clone())].into_iter().gather::<BTreeMap<_, _>>();
             send(&mut bus, &Say::Publish { values })?;
             if let Some(wake) = wake.take().filter(|_| !broker.is_empty()) {
                 let settings = mqtt::Settings {

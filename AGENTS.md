@@ -36,6 +36,9 @@ describe a feature as working unless a test shows it.
 - Merge a finished pull request before starting the next.
 - Run `make lint test` before you finish, and `make image-test` when anything that goes in an image changed. A fix
   comes with a test that fails without it.
+- **Everything is made with the SDK** ([0026](docs/decisions/0026-everything-is-built-with-the-sdk.md)). Describe an object
+  once with `object!`, and never write the same work twice. If the SDK lacks something, add it there, so that the next
+  manager has it. Look at the size of the program after each feature: `make arm`.
 - A manager never waits for another, and never blocks its loop on the network.
 
 ## Words

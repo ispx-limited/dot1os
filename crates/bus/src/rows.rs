@@ -22,6 +22,12 @@ pub fn above(path: &str) -> impl Iterator<Item = &str> {
     ends.filter(|dot| is_instance(path[..*dot].rsplit('.').next().unwrap_or_default())).map(|dot| &path[..=dot])
 }
 
+/// Where the number of the rows of a table is, by the rule of TR-181: `Device.A.B.` has
+/// `Device.A.BNumberOfEntries`.
+pub fn count_of(table: &str) -> String {
+    format!("{}NumberOfEntries", table.trim_end_matches('.'))
+}
+
 /// The real paths meant by one that may hold `*` or `[Name=="value"]`.
 pub fn expand(values: &BTreeMap<String, String>, path: &str) -> Vec<String> {
     let mut found = vec![String::new()];

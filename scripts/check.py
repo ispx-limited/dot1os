@@ -96,12 +96,13 @@ def links():
 
 
 def examples():
-    """The Rust in the README is in the code, whatever its indentation."""
+    """The Rust in the documents is in the code, whatever its indentation."""
     squeeze = lambda text: "".join(text.split())
     code = "".join(squeeze(path.read_text()) for path in sorted(ROOT.glob("crates/**/*.rs")))
-    for example in re.findall(r"```rust\n(.*?)```", (ROOT / "README.md").read_text(), re.S):
-        if squeeze(example) not in code:
-            errors.append(f"README.md: this example is not in the code: {example.strip().splitlines()[0]}")
+    for page in ("README.md", "docs/managers.md"):
+        for example in re.findall(r"```rust\n(.*?)```", (ROOT / page).read_text(), re.S):
+            if squeeze(example) not in code:
+                errors.append(f"{page}: this example is not in the code: {example.strip().splitlines()[0]}")
 
 
 def readme_is_for_everyone():
@@ -112,6 +113,22 @@ def readme_is_for_everyone():
     for number, line in enumerate(text.splitlines(), 1):
         if VENDORS.search(line) or any(re.search(rf"\b{name}", line, re.I) for name in names):
             errors.append(f"README.md:{number}: names a router or a chip, which belongs in docs/routers.md")
+
+
+def managers_use_the_sdk():
+    """A manager says objects, and not text on the bus. The two that have to do without are the
+    one that carries the bus to a controller, and the one that waits for the start to be good."""
+    without = {"bus", "core", "sdk", "speed"}
+    for path in sorted(ROOT.glob("crates/*/src/**/*.rs")):
+        name = path.relative_to(ROOT)
+        code = path.read_text().split("#[cfg(test)]")[0]
+        if name.parts[1] in without or "usp" in name.parts or str(name) == "crates/init/src/lib.rs":
+            continue
+        for number, line in enumerate(code.splitlines(), 1):
+            if re.search(r"collect::<(std::collections::)?BTree|BTree(Map|Set)::from\(", line):
+                errors.append(f"{name}:{number}: sorts first, which costs 4 KB for each type. Use `gather`, see crates/bus")
+            if re.search(r"\bSay::|\bHear::|\bDef::(config|status)\(", line):
+                errors.append(f"{name}:{number}: speaks to the bus by hand. Describe an object and use `Bus`, see crates/sdk")
 
 
 def models():
@@ -165,6 +182,7 @@ dependencies()
 links()
 examples()
 numbers()
+managers_use_the_sdk()
 models()
 pictures()
 readme_is_for_everyone()

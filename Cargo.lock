@@ -48,14 +48,14 @@ dependencies = [
 name = "dot1os-device"
 version = "0.0.0"
 dependencies = [
- "dot1os-bus",
+ "dot1os-sdk",
 ]
 
 [[package]]
 name = "dot1os-dhcp"
 version = "0.0.0"
 dependencies = [
- "dot1os-bus",
+ "dot1os-sdk",
  "socket2",
 ]
 
@@ -63,8 +63,8 @@ dependencies = [
 name = "dot1os-firewall"
 version = "0.0.0"
 dependencies = [
- "dot1os-bus",
  "dot1os-net",
+ "dot1os-sdk",
  "rustix",
 ]
 
@@ -89,6 +89,7 @@ name = "dot1os-management"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
+ "dot1os-sdk",
  "rustix",
  "serde_json",
 ]
@@ -97,7 +98,7 @@ dependencies = [
 name = "dot1os-net"
 version = "0.0.0"
 dependencies = [
- "dot1os-bus",
+ "dot1os-sdk",
  "rustix",
 ]
 
@@ -105,8 +106,15 @@ dependencies = [
 name = "dot1os-network"
 version = "0.0.0"
 dependencies = [
- "dot1os-bus",
  "dot1os-net",
+ "dot1os-sdk",
+]
+
+[[package]]
+name = "dot1os-sdk"
+version = "0.0.0"
+dependencies = [
+ "dot1os-bus",
 ]
 
 [[package]]
@@ -122,6 +130,7 @@ version = "0.0.0"
 dependencies = [
  "dot1os-bus",
  "dot1os-net",
+ "dot1os-sdk",
  "rustix",
 ]
 

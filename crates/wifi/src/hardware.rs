@@ -2,8 +2,10 @@
 //! driver has a way of its own does it in a crate of its own, behind the same calls, and
 //! the rows, the checks and what a controller sees stay the same.
 
+use crate::objects::Device;
 use crate::plan::OnAir;
-use std::collections::BTreeMap;
+use dot1os_sdk::Mac;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 /// A radio, and what it says that it can do. There may be several in one band, and one may
@@ -57,26 +59,25 @@ pub enum State {
     Failed(String),
 }
 
-/// Somebody who is connected.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Station {
-    pub mac: String,
-    /// In dBm.
-    pub signal: Option<i8>,
-    /// In kbps, towards the station and from it.
-    pub down: Option<u32>,
-    pub up: Option<u32>,
-}
-
 /// Somebody who tried to join a network and could not.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Refused {
     /// The port of the network.
     pub network: String,
-    pub mac: String,
+    pub mac: Mac,
     /// The numbers that the standard for Wi-Fi has for why. One of them can be 0.
     pub status: u32,
     pub reason: u32,
+}
+
+/// What has happened by itself since the last time.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct News {
+    /// A radio went on, off or failed.
+    pub radios: bool,
+    /// Who joined or left which network. More about each is asked with `device`.
+    pub moved: BTreeSet<(String, Mac)>,
+    pub refused: Vec<Refused>,
 }
 
 /// Radios are called by their place in all of these. When something changes by itself, a
@@ -95,10 +96,13 @@ pub trait Hardware {
 
     fn states(&mut self) -> BTreeMap<String, State>;
 
-    fn stations(&mut self, network: &str) -> Vec<Station>;
+    /// Everybody who is connected to a network.
+    fn devices(&mut self, network: &str) -> Vec<Device>;
 
-    /// Who could not join since the last time.
-    fn refused(&mut self) -> Vec<Refused>;
+    /// The same about one of them. Nothing if it is not connected.
+    fn device(&mut self, network: &str, who: Mac) -> Option<Device>;
+
+    fn news(&mut self) -> News;
 }
 
 /// A gateway without radios.
@@ -119,11 +123,15 @@ impl Hardware for Nothing {
         BTreeMap::new()
     }
 
-    fn stations(&mut self, _: &str) -> Vec<Station> {
+    fn devices(&mut self, _: &str) -> Vec<Device> {
         Vec::new()
     }
 
-    fn refused(&mut self) -> Vec<Refused> {
-        Vec::new()
+    fn device(&mut self, _: &str, _: Mac) -> Option<Device> {
+        None
+    }
+
+    fn news(&mut self) -> News {
+        News::default()
     }
 }

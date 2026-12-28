@@ -27,11 +27,11 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 1.5 s | 2.9 s | 2 s and 4 s |
+| From the start of the kernel to managed and open to SSH | 1.6 s | 3.1 s | 2 s and 4 s |
 | Memory in use, kernel included | 11 MB | 10 MB | 12 MB |
 
 The start takes 1.3 s or 1.5 s from one run to the next with the same image, and the slower one is given. hostapd is in these
-images, and no radio. With three pretend radios that are given names, all are on the air 7.5 s after the start is good. One of them
+images, and no radio. With three pretend radios that are given names, all are on the air 1 to 1.5 s after the start is good. One of them
 looks for a quiet channel first. The bootloader, and the unpacking of the kernel, are not in the time.
 
 **Size.** The whole system, with SSH and a shell, is 4.1 MB for the emulated router. It is 5.6 MB for a

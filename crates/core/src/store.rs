@@ -3,7 +3,7 @@
 //! Configuration changes only through `commit`, which applies as a whole or
 //! not at all, and is on disk before anyone hears of it.
 
-use dot1os_bus::{Def, Kind, Op, Reason, Refusal, is_instance, rows, template, under};
+use dot1os_bus::{Def, Gather, Kind, Op, Reason, Refusal, is_instance, rows, template, under};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
@@ -64,6 +64,8 @@ pub struct Store {
     status: BTreeMap<String, String>,
     /// What is in use, where that is not what the configuration asks for.
     in_use: BTreeMap<String, String>,
+    /// How many rows each table has.
+    counts: BTreeMap<String, String>,
     /// What the model says, which stays true of its hardware for as long as it lives.
     model: Vec<FirstRow>,
 }
@@ -92,6 +94,7 @@ impl Store {
             defs: BTreeMap::new(),
             status: BTreeMap::new(),
             in_use: BTreeMap::new(),
+            counts: BTreeMap::new(),
             model: Vec::new(),
         })
     }
@@ -111,6 +114,7 @@ impl Store {
             defs: BTreeMap::new(),
             status: BTreeMap::new(),
             in_use: BTreeMap::new(),
+            counts: BTreeMap::new(),
             model: Vec::new(),
         }
     }
@@ -275,6 +279,33 @@ impl Store {
         changes
     }
 
+    /// Notes how many rows these tables have, and returns what is new in it. A table that is
+    /// gone, with the row that it was in, is `None`.
+    pub fn count(&mut self, tables: impl Iterator<Item = (String, Option<usize>)>) -> Changes {
+        let mut changes = Changes::new();
+        for (table, count) in tables {
+            let (path, count) = (rows::count_of(&table), count.map(|count| count.to_string()));
+            if self.counts.get(&path) != count.as_ref() {
+                match &count {
+                    Some(count) => self.counts.insert(path.clone(), count.clone()),
+                    None => self.counts.remove(&path),
+                };
+                changes.insert(path, count);
+            }
+        }
+        changes
+    }
+
+    /// The tables that are directly in this row, or in none if it is empty.
+    pub fn tables_in(&self, row: &str) -> Vec<String> {
+        let start = template(row);
+        let tables = self.defs.keys().filter_map(|path| {
+            let (table, _) = path.strip_prefix(&start)?.split_once("{i}.")?;
+            Some(format!("{row}{table}"))
+        });
+        tables.gather::<BTreeSet<_>>().into_iter().collect()
+    }
+
     /// Whether there is anything in this row.
     pub fn has_row(&self, row: &str) -> bool {
         let status = self.status.range(row.to_string()..).next().is_some_and(|(path, _)| path.starts_with(row));
@@ -315,7 +346,7 @@ impl Store {
         let gone = self.status.keys().filter(|path| prefixes.iter().any(|prefix| under(path, prefix)));
         let gone = gone.cloned().collect::<Vec<_>>();
         gone.iter().for_each(|path| drop(self.status.remove(path)));
-        gone.into_iter().map(|path| (path, None)).collect()
+        gone.into_iter().map(|path| (path, None)).gather()
     }
 
     /// Makes a commit, but does not take it into use. The bytes must be on disk
@@ -533,7 +564,8 @@ impl Store {
     }
 
     pub fn values(&self, prefixes: &[String]) -> Changes {
-        let mut all: Changes = self.status.iter().map(|(p, v)| (p.clone(), Some(v.clone()))).collect();
+        let status = self.status.iter().chain(&self.counts);
+        let mut all: Changes = status.map(|(p, v)| (p.clone(), Some(v.clone()))).gather();
         for def in self.defs.values().filter(|def| def.writable) {
             for path in self.instances(&def.path) {
                 let saved = self.config.values.get(&path).filter(|v| def.kind.accepts(v));
@@ -557,6 +589,13 @@ impl Store {
         let (row, name) = path.split_at(at + 4);
         self.config.rows.iter().filter(|r| template(r) == row).map(|r| format!("{r}{name}")).collect()
     }
+}
+
+/// The number of rows of each table that these are in. Nobody has to say them.
+pub fn counts(defs: &[Def]) -> Vec<Def> {
+    let tables = defs.iter().flat_map(|def| def.path.match_indices("{i}.").map(|(at, _)| &def.path[..at]));
+    let tables = tables.gather::<BTreeSet<_>>().into_iter();
+    tables.map(|table| Def::status(&rows::count_of(table), Kind::Uint)).collect()
 }
 
 /// A commit that is ready to be saved.
