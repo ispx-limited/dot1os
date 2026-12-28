@@ -5,24 +5,13 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: the port to the home, on the bench router.** A computer on it should get an address and log in.
-That works in an emulated router. The gateway does not forward traffic yet, so its DHCP server names no router and
-no DNS server. The steps:
-
-| | Step | Done when |
-|---|---|---|
-| 1 | `lan`: a port with a fixed address, 192.168.1.1. `dhcp`: a server for it | An ordinary DHCP client gets an address in an emulated router, and logs in over that port. **Done** |
-| 2 | The server answers on that port only | A client on the port to the provider gets no answer, in a test. **Done** |
-| 3 | The same on the USG | A laptop on its LAN port gets an address and can log in |
-| 4 | A fresh build | From a clean clone, the image starts the USG from its USB stick, and all of the above still holds |
+**Now: the WHW03 V2, milestone 1, step 3.** It has no console, so it gets nothing that has not worked on the bench
+router first. Its kernel for the first start is OpenWrt's own configuration, without `SMALL=yes`. Then the
+[procedure](#proving-the-way-back) follows.
 
 Which port is which is a setting for now. Working it out is part of milestone 2: the port to the provider is the
 one with a default route that is not the gateway itself and that leads somewhere. An answer from a DHCP server
 alone proves nothing, because there may be one in the home.
-
-**After that, the WHW03 V2.** It has no console, so it gets nothing that has not worked on the USG first. Its
-kernel for the first start is OpenWrt's own configuration, without `SMALL=yes`. Then the
-[procedure](#proving-the-way-back) for step 3 follows.
 
 Done:
 
@@ -43,6 +32,12 @@ Done:
   over the network. It took an address, answered SSH, was managed by a controller, and brought its USP process
   back after it was killed. It was good 9.4 s after the kernel started, and used 17 MB. The first try found that
   a bootloader's words reach the first program as arguments. The emulated routers now do that too.
+
+- The port to the home, on 28 December 2026. A laptop on the LAN port of the USG got an address from it and logged
+  in over that port. The image was then built again from a clean clone, with the kernel, the tools and the program
+  made anew, and written to the router's USB stick. The router started from the stick by itself, and the laptop got
+  a new lease and logged in again. In an emulated router, a client on the port to the provider gets no answer from
+  that DHCP server. The gateway does not forward traffic yet, so the server names no router and no DNS server.
 
 ## What 1.0.0 means
 
