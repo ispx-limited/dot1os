@@ -7,7 +7,6 @@ mod settings;
 use dot1os_core::{Manager, paths};
 use settings::SETTINGS;
 use std::io;
-use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -144,5 +143,5 @@ fn core() -> io::Result<()> {
             environment: pass("proof"),
         });
     }
-    dot1os_core::run(std::env::current_exe()?, &PathBuf::from(state), managers)
+    dot1os_core::run(std::env::current_exe()?, &state, managers)
 }

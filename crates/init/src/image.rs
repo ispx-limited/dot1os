@@ -2,7 +2,7 @@
 //! and values (FIT, in the shape of a device tree), with the kernel, the description of
 //! the hardware, and a checksum for each.
 
-use crate::slot::checksum;
+use dot1os_flash::checksum;
 use std::collections::BTreeMap;
 
 const MARK: u32 = 0xd00d_feed;

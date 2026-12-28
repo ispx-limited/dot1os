@@ -80,6 +80,13 @@ impl Part {
     }
 }
 
+/// CRC-32, as in Ethernet and zlib. Whatever is kept on flash has one.
+pub fn checksum(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |sum, byte| {
+        (0..8).fold(sum ^ u32::from(*byte), |sum, _| (sum >> 1) ^ (0xedb8_8320 & (sum & 1).wrapping_neg()))
+    })
+}
+
 fn read(folder: &Path, file: &str) -> io::Result<String> {
     Ok(fs::read_to_string(folder.join(file))?.trim().to_string())
 }

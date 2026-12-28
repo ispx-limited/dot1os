@@ -13,8 +13,7 @@
 
 > [!WARNING]
 > **dot1os is early and will change a lot before 1.0.** It runs a home router and puts a computer online by cable.
-> It has no Wi-Fi yet, the link to the controller is not encrypted, and settings are lost when a router restarts.
-> **Use it in a lab.**
+> It has no Wi-Fi yet, and the link to the controller is not encrypted. **Use it in a lab.**
 
 dot1os is the software inside the router that an internet provider puts in a home. It is the whole
 system, from the kernel up, written in Rust and open source.
@@ -33,7 +32,8 @@ system, from the kernel up, written in Rust and open source.
   back by itself, with its state, while the rest carry on.
 - **Tested in seconds, at a router's speed.** A fresh clone builds and passes its tests in 4 seconds on a fast
   machine. Whole images then start in emulated routers as slow as real ones, with computers on their ports.
-- **Every change is a commit.** It applies as a whole or not at all, and it is on disk before anyone is told.
+- **Every change is a commit.** It applies as a whole or not at all, and it is saved before anyone is told. It survives
+  restarts and upgrades, and a power cut in the middle of a save leaves the settings from before.
 - **USP, and nothing older.** One live connection to the controller carries every change and event, both ways at
   once. No port has to be open for it. TR-181 is the data model inside, not a translation on top.
 - **Safe by construction.** The compiler refuses unsafe code in every crate but one, which holds a single call. What
@@ -165,7 +165,7 @@ controller speaks to. The home's traffic goes through Linux alone, and none of o
 | Wi-Fi | Next | Settings from the provider and the subscriber, side by side |
 | A bad change undoes itself | Then | With nobody sent out |
 | PPPoE, VLANs, IPv6 | Then | |
-| Settings that survive a restart, encryption, signed upgrades | Then | Upgrades without a restart |
+| Encryption, signed upgrades | Then | Upgrades without a restart |
 | Apps, an SDK | Then | Your own managers and apps |
 
 The [plan](docs/plan.md) says what each step must prove, and the [goals](docs/goals.md) put numbers on it: 20
