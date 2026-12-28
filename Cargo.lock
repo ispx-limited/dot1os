@@ -65,7 +65,6 @@ version = "0.0.0"
 dependencies = [
  "dot1os-net",
  "dot1os-sdk",
- "rustix",
 ]
 
 [[package]]

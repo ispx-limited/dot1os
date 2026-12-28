@@ -9,7 +9,6 @@ publish.workspace = true
 [dependencies]
 dot1os-sdk.workspace = true
 dot1os-net.workspace = true
-rustix.workspace = true
 
 [lints]
 workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "dot1os-net"
-description = "The calls to the kernel that change ports, bridges, VLANs, addresses and routes, and the state of a port"
+description = "How to talk to the kernel, the calls that change ports, bridges, VLANs, addresses and routes, and the state of a port"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
