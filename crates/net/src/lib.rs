@@ -2,11 +2,15 @@
 
 mod generic;
 mod netlink;
+mod talk;
 
 use dot1os_sdk::{Mac, object};
 pub use generic::Generic;
-pub use netlink::{Changes, Member, Netlink, attribute, attributes, number};
+pub use netlink::{Changes, Member, Netlink, number};
+/// The part of the kernel that has the rules of the firewall.
+pub use rustix::net::netlink::NETFILTER;
 use std::fs;
+pub use talk::{ANSWERED, NESTED, Talk, attribute, attributes, message};
 
 /// The hardware address of a port.
 pub fn mac(name: &str) -> Option<[u8; 6]> {

@@ -1,9 +1,7 @@
 //! Hands the kernel a set of rules (nftables, over netlink). The whole set takes
 //! effect at once, or none of it does.
 
-use dot1os_net::attribute;
-use rustix::io::Errno;
-use rustix::net::{AddressFamily, RecvFlags, SendFlags, SocketType, netlink, recv, sendto, socket};
+use dot1os_net::{ANSWERED, NESTED, NETFILTER, Talk, attribute, message};
 use std::io;
 
 const TABLE: &[u8] = b"dot1os\0";
@@ -18,11 +16,8 @@ const NEW_FLOW_TABLE: u16 = 22;
 const SUBSYSTEM: u16 = 10;
 const BEGIN: u16 = 16;
 const END: u16 = 17;
-const REQUEST: u16 = 1;
-const ANSWERED: u16 = 4;
 const CREATE: u16 = 0x400;
 const APPEND: u16 = 0x800;
-const NESTED: u16 = 0x8000;
 const VERDICT: u32 = 0;
 const REGISTER: u32 = 1;
 
@@ -83,39 +78,18 @@ pub struct Chain {
 /// the ports that have a short way between them. They must exist, and connections that
 /// took it are looked at by the new rules.
 pub fn replace(short: &[String], chains: &[Chain]) -> io::Result<()> {
-    let socket = socket(AddressFamily::NETLINK, SocketType::RAW, Some(netlink::NETFILTER))?;
     let (batch, count) = batch(short, chains);
-    sendto(&socket, &batch, SendFlags::empty(), &netlink::SocketAddrNetlink::new(0, 0))?;
-    // The answers are all there by now: one for each message, 0 when it was right.
-    let mut good = 0;
-    let mut buffer = [0; 8192];
-    loop {
-        let length = match recv(&socket, &mut buffer, RecvFlags::DONTWAIT) {
-            Ok((length, _)) => length,
-            Err(Errno::AGAIN) => break,
-            Err(error) => return Err(error.into()),
-        };
-        let mut rest = &buffer[..length];
-        while let Some(size) = rest.get(..4).and_then(|size| size.try_into().ok()).map(u32::from_ne_bytes) {
-            let Some(message) = rest.get(..size as usize).filter(|message| message.len() >= 20) else { break };
-            match i32::from_ne_bytes([message[16], message[17], message[18], message[19]]) {
-                0 => good += 1,
-                code => return Err(io::Error::from_raw_os_error(-code)),
-            }
-            rest = rest.get(message.len().next_multiple_of(4)..).unwrap_or_default();
-        }
-    }
-    if good == count { Ok(()) } else { Err(io::Error::other("the kernel did not answer for every rule")) }
+    Talk::open(Some(NETFILTER))?.ask_together(&batch, count)
 }
 
 /// The messages, and how many of them are answered.
 fn batch(short: &[String], chains: &[Chain]) -> (Vec<u8>, usize) {
     let mut out = Vec::new();
     let mut count = 0;
-    let marker = (SUBSYSTEM).to_be_bytes();
-    message(&mut out, BEGIN, REQUEST, [0, 0, marker[0], marker[1]], &[]);
+    let [high, low] = SUBSYSTEM.to_be_bytes();
+    message(&mut out, BEGIN, 0, &[0, 0, high, low]);
     let mut say = |kind: u16, flags: u16, body: &[u8]| {
-        message(&mut out, SUBSYSTEM << 8 | kind, REQUEST | ANSWERED | flags, [INET, 0, 0, 0], body);
+        message(&mut out, SUBSYSTEM << 8 | kind, ANSWERED | flags, &[&[INET, 0, 0, 0], body].concat());
         count += 1;
     };
     let table = of(1, TABLE);
@@ -145,7 +119,7 @@ fn batch(short: &[String], chains: &[Chain]) -> (Vec<u8>, usize) {
             say(NEW_RULE, CREATE | APPEND, &[&table[..], &of(2, &name), &of(4 | NESTED, &steps(rule))].concat());
         }
     }
-    message(&mut out, END, REQUEST, [0, 0, marker[0], marker[1]], &[]);
+    message(&mut out, END, 0, &[0, 0, high, low]);
     (out, count)
 }
 
@@ -201,15 +175,6 @@ fn steps(rule: &Rule) -> Vec<u8> {
         Then::Shorten => step(b"flow_offload\0", &[of(1, FLOWS)]),
     }
     out
-}
-
-fn message(out: &mut Vec<u8>, kind: u16, flags: u16, head: [u8; 4], body: &[u8]) {
-    out.extend((20 + body.len() as u32).to_ne_bytes());
-    out.extend(kind.to_ne_bytes());
-    out.extend(flags.to_ne_bytes());
-    out.extend([0; 8]);
-    out.extend(head);
-    out.extend(body);
 }
 
 fn of(kind: u16, value: &[u8]) -> Vec<u8> {

@@ -2,15 +2,42 @@
 
 use dot1os_management::usp::pb::{Value, Writer, fields, get};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 /// An emulated router needs longer than a program on this machine.
 const SOON: Duration = Duration::from_secs(30);
 
 /// The broker and the controller in one: it accepts the gateway's connection
-/// and speaks USP down it.
-pub struct Controller(TcpStream, String);
+/// and speaks USP down it. A thread reads what comes, and answers pings as a broker does: a
+/// gateway that hears nothing for 30 s calls again, and a test may be busy for longer.
+pub struct Controller(TcpStream, String, Receiver<(u8, Vec<u8>)>);
+
+impl Drop for Controller {
+    fn drop(&mut self) {
+        let _ = self.0.shutdown(Shutdown::Both);
+    }
+}
+
+/// One packet: its kind, and what is in it.
+fn read(stream: &mut TcpStream) -> std::io::Result<(u8, Vec<u8>)> {
+    let mut byte = [0];
+    stream.read_exact(&mut byte)?;
+    let kind = byte[0];
+    let (mut length, mut place) = (0, 0);
+    loop {
+        stream.read_exact(&mut byte)?;
+        length |= usize::from(byte[0] & 0x7f) << place;
+        place += 7;
+        if byte[0] & 0x80 == 0 {
+            break;
+        }
+    }
+    let mut body = vec![0; length];
+    stream.read_exact(&mut body)?;
+    Ok((kind, body))
+}
 
 impl Controller {
     pub fn accept(broker: &TcpListener, gateway: &str) -> Controller {
@@ -24,8 +51,18 @@ impl Controller {
             }
         };
         stream.set_nonblocking(false).unwrap();
-        stream.set_read_timeout(Some(SOON)).unwrap();
-        let mut controller = Controller(stream, gateway.into());
+        let (mut reader, mut writer) = (stream.try_clone().unwrap(), stream.try_clone().unwrap());
+        let (heard, packets) = channel();
+        std::thread::spawn(move || {
+            while let Ok((kind, body)) = read(&mut reader) {
+                let went =
+                    if kind == 0xc0 { writer.write_all(&[0xd0, 0]).is_ok() } else { heard.send((kind, body)).is_ok() };
+                if !went {
+                    break;
+                }
+            }
+        });
+        let mut controller = Controller(stream, gateway.into(), packets);
         assert_eq!(controller.packet().0, 0x10);
         controller.0.write_all(&[0x20, 2, 0, 0]).unwrap();
         assert_eq!(controller.packet().0, 0x82);
@@ -34,28 +71,17 @@ impl Controller {
     }
 
     fn packet(&mut self) -> (u8, Vec<u8>) {
-        let mut byte = [0];
-        self.0.read_exact(&mut byte).expect("the gateway says something");
-        let kind = byte[0];
-        let (mut length, mut place) = (0, 0);
-        loop {
-            self.0.read_exact(&mut byte).unwrap();
-            length |= usize::from(byte[0] & 0x7f) << place;
-            place += 7;
-            if byte[0] & 0x80 == 0 {
-                break;
-            }
-        }
-        let mut body = vec![0; length];
-        self.0.read_exact(&mut body).unwrap();
-        (kind, body)
+        self.2.recv_timeout(SOON).expect("the gateway says something")
     }
 
     /// Waits until the gateway hangs up. One that hears it from us first calls again, and may
     /// do so in the last moment before it ends.
     #[allow(dead_code)]
-    pub fn wait_for_the_end(mut self) {
-        self.0.read_to_end(&mut Vec::new()).expect("the gateway hangs up");
+    pub fn wait_for_the_end(self) {
+        let started = Instant::now();
+        while self.2.recv_timeout(SOON) != Err(RecvTimeoutError::Disconnected) {
+            assert!(started.elapsed() < SOON, "the gateway does not hang up");
+        }
     }
 
     /// The body of the next USP message.

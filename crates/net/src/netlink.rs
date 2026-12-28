@@ -1,8 +1,9 @@
 //! Asks the kernel to change ports, bridges, VLANs, addresses and routes (rtnetlink),
 //! and hears from it when a port changes.
 
+use crate::talk::{ALL, ANSWERED, NESTED, Talk, attribute, attributes};
 use rustix::io::Errno;
-use rustix::net::{AddressFamily, RecvFlags, SendFlags, SocketType, bind, netlink, recv, sendto, socket};
+use rustix::net::{AddressFamily, RecvFlags, SocketType, bind, netlink, recv, socket};
 use std::fs::File;
 use std::io;
 use std::net::Ipv4Addr;
@@ -16,19 +17,15 @@ const DELETE_ADDRESS: u16 = 21;
 const GET_ADDRESS: u16 = 22;
 const NEW_ROUTE: u16 = 24;
 const DELETE_ROUTE: u16 = 25;
-const REQUEST: u16 = 1;
-const ANSWERED: u16 = 4;
-const ALL: u16 = 0x300;
 const CREATE_OR_REPLACE: u16 = 0x400 | 0x100;
 const CREATE_NEW: u16 = 0x400 | 0x200;
 const IPV4: u8 = 2;
 const BRIDGE: u8 = 7;
-const NESTED: u16 = 0x8000;
 /// The group that hears of every change to a port.
 const LINKS: u32 = 1;
 
 pub struct Netlink {
-    socket: OwnedFd,
+    talk: Talk,
 }
 
 /// How a port of a bridge is in a VLAN.
@@ -45,7 +42,7 @@ pub struct Member {
 
 impl Netlink {
     pub fn open() -> io::Result<Netlink> {
-        Ok(Netlink { socket: socket(AddressFamily::NETLINK, SocketType::RAW, None)? })
+        Ok(Netlink { talk: Talk::open(None)? })
     }
 
     pub fn up(&self, port: u32) -> io::Result<()> {
@@ -119,25 +116,13 @@ impl Netlink {
 
     /// Every IPv4 address that there is: the number of its port, itself and its prefix.
     pub fn addresses(&self) -> io::Result<Vec<(u32, Ipv4Addr, u8)>> {
-        self.say(GET_ADDRESS, ALL, &[IPV4, 0, 0, 0, 0, 0, 0, 0])?;
-        let mut found = Vec::new();
-        let mut buffer = vec![0; 32768];
-        loop {
-            let (length, _) = recv(&self.socket, &mut buffer, RecvFlags::empty())?;
-            for (kind, body) in messages(&buffer[..length]) {
-                match kind {
-                    NEW_ADDRESS if body.len() >= 8 => {
-                        let port = u32::from_ne_bytes([body[4], body[5], body[6], body[7]]);
-                        let local = attributes(&body[8..]).find(|(kind, _)| *kind == 2);
-                        let address = local.and_then(|(_, value)| <[u8; 4]>::try_from(value).ok());
-                        found.extend(address.map(|address| (port, address.into(), body[1])));
-                    }
-                    // The end, or an error, which comes instead of it.
-                    2 | 3 => return Ok(found),
-                    _ => {}
-                }
-            }
-        }
+        let answers = self.talk.ask(GET_ADDRESS, ALL, &[IPV4, 0, 0, 0, 0, 0, 0, 0])?;
+        let one = |body: &Vec<u8>| {
+            let port = u32::from_ne_bytes(body.get(4..8)?.try_into().ok()?);
+            let (_, local) = attributes(&body[8..]).find(|(kind, _)| *kind == 2)?;
+            Some((port, <[u8; 4]>::try_from(local).ok()?.into(), body[1]))
+        };
+        Ok(answers.iter().filter_map(one).collect())
     }
 
     /// The way to everything else, through a router. The smallest `order` is taken first.
@@ -149,28 +134,8 @@ impl Netlink {
         self.change(DELETE_ROUTE, 0, &way_out(port, router, order))
     }
 
-    fn say(&self, kind: u16, flags: u16, body: &[u8]) -> io::Result<()> {
-        let mut message = Vec::with_capacity(16 + body.len());
-        message.extend((16 + body.len() as u32).to_ne_bytes());
-        message.extend(kind.to_ne_bytes());
-        message.extend((REQUEST | flags).to_ne_bytes());
-        message.extend([0; 8]);
-        message.extend(body);
-        sendto(&self.socket, &message, SendFlags::empty(), &netlink::SocketAddrNetlink::new(0, 0))?;
-        Ok(())
-    }
-
     fn change(&self, kind: u16, flags: u16, body: &[u8]) -> io::Result<()> {
-        self.say(kind, ANSWERED | flags, body)?;
-        let mut answer = [0; 4096];
-        let (length, _) = recv(&self.socket, &mut answer, RecvFlags::empty())?;
-        // The answer is an error message, whose code is 0 when all is well.
-        let code = answer[..length].get(16..20).and_then(|code| code.try_into().ok()).map(i32::from_ne_bytes);
-        match code {
-            Some(0) => Ok(()),
-            Some(code) => Err(io::Error::from_raw_os_error(-code)),
-            None => Err(io::ErrorKind::InvalidData.into()),
-        }
+        self.talk.ask(kind, ANSWERED | flags, body).map(drop)
     }
 }
 
@@ -240,36 +205,6 @@ fn way_out(port: u32, router: Ipv4Addr, order: u32) -> Vec<u8> {
     attribute(&mut body, 5, &router.octets());
     attribute(&mut body, 6, &order.to_ne_bytes());
     body
-}
-
-/// Adds one attribute to a message for the kernel.
-pub fn attribute(body: &mut Vec<u8>, kind: u16, value: &[u8]) {
-    body.extend((4 + value.len() as u16).to_ne_bytes());
-    body.extend(kind.to_ne_bytes());
-    body.extend(value);
-    body.resize(body.len().next_multiple_of(4), 0);
-}
-
-/// The messages in what the kernel sent: the kind of each, and what follows its head.
-pub fn messages(mut rest: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
-    std::iter::from_fn(move || {
-        let length = u32::from_ne_bytes(rest.get(..4)?.try_into().ok()?) as usize;
-        let kind = u16::from_ne_bytes(rest.get(4..6)?.try_into().ok()?);
-        let body = rest.get(16..length)?;
-        rest = rest.get(length.next_multiple_of(4)..).unwrap_or_default();
-        Some((kind, body))
-    })
-}
-
-/// The attributes in a message: the kind of each, and its value.
-pub fn attributes(mut rest: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
-    std::iter::from_fn(move || {
-        let length = usize::from(u16::from_ne_bytes(rest.get(..2)?.try_into().ok()?));
-        let kind = u16::from_ne_bytes(rest.get(2..4)?.try_into().ok()?);
-        let value = rest.get(4..length)?;
-        rest = rest.get(length.next_multiple_of(4)..).unwrap_or_default();
-        Some((kind & 0x3fff, value))
-    })
 }
 
 /// The kernel's number for a port.
