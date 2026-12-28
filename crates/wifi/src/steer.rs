@@ -5,7 +5,7 @@
 //! is all there is to it.
 
 use crate::plan::Network;
-use dot1os_sdk::Mac;
+use dot1os_sdk::{Mac, choice};
 use std::time::{Duration, Instant};
 
 /// How often it is looked who is where.
@@ -100,9 +100,42 @@ pub struct Counts {
     pub came_back: u64,
 }
 
+choice!(
+    /// How a move ended.
+    Outcome {
+        Moved,
+        /// It was only asked, and did not go.
+        Stayed,
+        /// It tried another radio and did not get in.
+        CouldNotJoin,
+        /// It did not try another one.
+        CameBack,
+        /// It is nowhere.
+        Gone,
+    }
+);
+
+/// A move that is over.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Record {
+    pub who: Mac,
+    pub from: [u8; 6],
+    /// Nothing if it did not work.
+    pub to: Option<[u8; 6]>,
+    pub forced: bool,
+    pub took: Duration,
+    /// How loud it was, in dBm.
+    pub before: i32,
+    pub after: Option<i32>,
+    pub outcome: Outcome,
+}
+
 struct Move {
     from: Place,
     to: Place,
+    started: Instant,
+    signal: i32,
+    could_not_join: bool,
     until: Instant,
     kept_off: bool,
 }
@@ -146,6 +179,8 @@ pub trait About {
 pub struct Steering {
     devices: Vec<Device>,
     pub counts: Counts,
+    /// The moves that ended since somebody took them from here.
+    pub ended: Vec<Record>,
 }
 
 /// Whether a device on one finds the same network on the other. It joins with the same
@@ -185,7 +220,7 @@ impl Steering {
     pub fn could_not_join(&mut self, who: Mac, now: Instant) {
         let moving =
             self.devices.iter_mut().filter(|device| device.who == who).filter_map(|device| device.moving.as_mut());
-        moving.filter(|moving| moving.kept_off).for_each(|moving| moving.until = now);
+        moving.filter(|moving| moving.kept_off).for_each(|moving| (moving.until, moving.could_not_join) = (now, true));
     }
 
     /// Takes in who is where and how loud, by the port, and says what to do. What else it has to
@@ -218,7 +253,7 @@ impl Steering {
         for device in &mut self.devices {
             let at = found.iter().filter(|(_, who, _)| *who == device.who).collect::<Vec<_>>();
             if let Some(moving) = device.moving.take() {
-                device.moving = go_on(moving, device, now, places, &at, &mut self.counts, &mut acts);
+                device.moving = go_on(moving, device, now, places, &at, &mut self.counts, &mut acts, &mut self.ended);
                 continue;
             }
             // It went to another radio by itself and did not say goodbye. The last one it joined counts.
@@ -281,7 +316,8 @@ impl Steering {
                 continue;
             }
             let until = now + if kept_off { KEPT_OFF } else { ASKED };
-            device.moving = Some(Move { from, to: to.clone(), until, kept_off });
+            let (started, signal, could_not_join) = (now, *signal, false);
+            device.moving = Some(Move { from, to: to.clone(), started, signal, could_not_join, until, kept_off });
         }
         let known = |device: &Device| {
             let here = found.iter().any(|(_, who, _)| *who == device.who);
@@ -293,6 +329,7 @@ impl Steering {
 }
 
 /// The next step of a move, and what it became if that is not its end.
+#[allow(clippy::too_many_arguments)]
 fn go_on(
     mut moving: Move,
     device: &mut Device,
@@ -301,15 +338,29 @@ fn go_on(
     at: &[&(String, Mac, i32)],
     counts: &mut Counts,
     acts: &mut Vec<Act>,
+    ended: &mut Vec<Record>,
 ) -> Option<Move> {
     let (from, who) = (moving.from.network.device.clone(), device.who);
     let still_here = at.iter().any(|(port, ..)| *port == from);
     // Any other radio with this network will do.
-    let elsewhere = at.iter().any(|(port, ..)| {
-        let place = places.iter().find(|place| place.network.device == *port);
-        *port != from && place.is_some_and(|place| same_network(&place.network, &moving.to.network))
+    let elsewhere = at.iter().filter(|(port, ..)| *port != from).find_map(|(port, _, signal)| {
+        let place = places.iter().find(|place| place.network.device == *port)?;
+        same_network(&place.network, &moving.to.network).then_some((place.network.mac, *signal))
     });
-    if elsewhere {
+    let mut end = |moving: &Move, outcome| {
+        ended.push(Record {
+            who,
+            from: moving.from.network.mac,
+            to: elsewhere.map(|(mac, _)| mac),
+            forced: moving.kept_off,
+            took: now.duration_since(moving.started),
+            before: moving.signal,
+            after: elsewhere.map(|(_, signal)| signal),
+            outcome,
+        });
+    };
+    if elsewhere.is_some() {
+        end(&moving, Outcome::Moved);
         *if moving.kept_off { &mut counts.gave_in } else { &mut counts.followed } += 1;
         if moving.kept_off {
             acts.push(Act::LetBack { port: from, who });
@@ -325,6 +376,12 @@ fn go_on(
     if moving.kept_off {
         counts.came_back += 1;
         acts.push(Act::LetBack { port: from, who });
+        let outcome = match (moving.could_not_join, still_here) {
+            (true, _) => Outcome::CouldNotJoin,
+            (_, true) => Outcome::CameBack,
+            _ => Outcome::Gone,
+        };
+        end(&moving, outcome);
     } else {
         counts.stayed += 1;
         if moving.from.policy == Policy::Force {
@@ -333,6 +390,7 @@ fn go_on(
             (moving.kept_off, moving.until) = (true, now + KEPT_OFF);
             return Some(moving);
         }
+        end(&moving, if still_here { Outcome::Stayed } else { Outcome::Gone });
     }
     device.failures += 1;
     let given_up = device.failures >= TRIES;
@@ -439,6 +497,9 @@ mod tests {
         assert_eq!(home.at(12, &[]), []);
         assert_eq!(home.at(13, &[("five", -48)]), [let_back("two")]);
         assert_eq!(home.0.counts, Counts { asked: 1, stayed: 1, forced: 1, gave_in: 1, ..Counts::default() });
+        let [ended] = &home.0.ended[..] else { panic!("one move, though it took two steps") };
+        assert_eq!((ended.forced, ended.took, ended.outcome), (true, Duration::from_secs(8), Outcome::Moved));
+        assert_eq!((ended.before, ended.after), (-40, Some(-48)));
         assert_eq!((home.at(18, &[("five", -90)]), home.at(23, &[("five", -90)])), (vec![], vec![]), "it rests");
         assert_eq!(home.at(80, &[("five", -90)]), []);
         assert_eq!(home.at(85, &[("five", -90)]).len(), 1);
@@ -474,6 +535,7 @@ mod tests {
         assert_eq!(home.at(6, &[]), [], "that was somebody else");
         home.0.could_not_join(PHONE, home.3 + Duration::from_secs(6));
         assert_eq!((home.at(6, &[]), home.0.counts.came_back), (vec![let_back("two")], 1));
+        assert_eq!((home.0.ended[0].outcome, home.0.ended[0].to), (Outcome::CouldNotJoin, None));
         assert_eq!((home.at(10, &[("two", -40)]), home.at(15, &[("two", -40)])), (vec![], vec![]), "it rests");
     }
 

@@ -122,6 +122,9 @@ pub fn key(fields: &[(&'static str, String)], keys: &[&str]) -> String {
 /// After `by` are the fields that a row of a table is known by, which are the unique keys of
 /// TR-181. A controller is told them of each row.
 ///
+/// A name that Rust does not allow, such as one with a hyphen, is behind `as`:
+/// `Signal as "X_EXAMPLE-COM_Signal": u32`.
+///
 /// ```
 /// use dot1os_sdk::{Number, Object, Text, Values, object};
 ///
@@ -141,22 +144,22 @@ pub fn key(fields: &[(&'static str, String)], keys: &[&str]) -> String {
 #[macro_export]
 macro_rules! object {
     ($(#[$about:meta])* pub config struct $name:ident in $($path:literal)|+ $(by $($key:ident),+)? {
-        $($(#[$one:meta])* $field:ident: $type:ty = $first:literal),* $(,)?
+        $($(#[$one:meta])* $field:ident $(as $wire:literal)?: $type:ty = $first:literal),* $(,)?
     }) => {
-        $crate::object! { @ $(#[$about])* $name true [$($path)+] [$($($key)+)?] $($(#[$one])* $field: $type = Some($first), $first;)* }
+        $crate::object! { @ $(#[$about])* $name true [$($path)+] [$($($key)+)?] $($(#[$one])* $field [$($wire)?]: $type = Some($first), $first;)* }
     };
     ($(#[$about:meta])* pub status struct $name:ident in $($path:literal)|+ $(by $($key:ident),+)? {
-        $($(#[$one:meta])* $field:ident: $type:ty),* $(,)?
+        $($(#[$one:meta])* $field:ident $(as $wire:literal)?: $type:ty),* $(,)?
     }) => {
-        $crate::object! { @ $(#[$about])* $name true [$($path)+] [$($($key)+)?] $($(#[$one])* $field: $type = None, "";)* }
+        $crate::object! { @ $(#[$about])* $name true [$($path)+] [$($($key)+)?] $($(#[$one])* $field [$($wire)?]: $type = None, "";)* }
     };
     ($(#[$about:meta])* pub view struct $name:ident in $($path:literal)|+ $(by $($key:ident),+)? {
-        $($(#[$one:meta])* $field:ident: $type:ty),* $(,)?
+        $($(#[$one:meta])* $field:ident $(as $wire:literal)?: $type:ty),* $(,)?
     }) => {
-        $crate::object! { @ $(#[$about])* $name false [$($path)+] [$($($key)+)?] $($(#[$one])* $field: $type = None, "";)* }
+        $crate::object! { @ $(#[$about])* $name false [$($path)+] [$($($key)+)?] $($(#[$one])* $field [$($wire)?]: $type = None, "";)* }
     };
     (@ $(#[$about:meta])* $name:ident $is_own:literal [$($path:literal)+] [$($key:ident)*]
-        $($(#[$one:meta])* $field:ident: $type:ty = $first:expr, $text:literal;)*) => {
+        $($(#[$one:meta])* $field:ident [$($wire:literal)?]: $type:ty = $first:expr, $text:literal;)*) => {
         $(#[$about])*
         #[allow(non_snake_case)]
         #[derive(Debug, Clone, Default, PartialEq)]
@@ -165,7 +168,7 @@ macro_rules! object {
         impl $crate::Object for $name {
             const PATHS: &'static [&'static str] = &[$($path),+];
             const FIELDS: &'static [$crate::Field] = &[$($crate::Field {
-                name: stringify!($field),
+                name: $crate::field_name!($field $($wire)?),
                 kind: <$type as $crate::Value>::kind,
                 first: $first,
             }),*];
@@ -177,13 +180,25 @@ macro_rules! object {
             const IS_OWN: bool = $is_own;
 
             fn read(values: &$crate::Values, row: &str) -> Self {
-                $name { $($field: $crate::read_field(values, row, stringify!($field), $text)),* }
+                $name { $($field: $crate::read_field(values, row, $crate::field_name!($field $($wire)?), $text)),* }
             }
 
             fn parts(&self) -> Vec<&dyn $crate::Written> {
                 vec![$(&self.$field),*]
             }
         }
+    };
+}
+
+/// What a field is called on the bus.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! field_name {
+    ($field:ident) => {
+        stringify!($field)
+    };
+    ($field:ident $wire:literal) => {
+        $wire
     };
 }
 
@@ -202,7 +217,8 @@ pub fn command(path: &str, input: &[Def], output: &[Def]) -> Def {
     Def::status(path, Kind::Command { input: names(input), output: names(output) })
 }
 
-/// Something that can happen, with the fields of this object. Its path ends with `!`.
-pub fn event<T: Object>(path: &str) -> Def {
-    Def::status(path, Kind::Event(T::FIELDS.iter().map(|field| field.name.to_string()).collect()))
+/// Something that can happen, with the fields of these objects. Its path ends with `!`.
+pub fn event(path: &str, fields: &[&[Field]]) -> Def {
+    let names = fields.iter().flat_map(|fields| fields.iter()).map(|field| field.name.to_string());
+    Def::status(path, Kind::Event(names.collect()))
 }

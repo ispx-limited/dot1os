@@ -953,6 +953,10 @@ fn a_device_is_moved_to_the_better_radio() {
         let start = "/etc/dot1os/managers/client -i PORT -c /tmp/PORT.conf >/tmp/PORT.log 2>&1 &";
         router.ssh(22056, &start.replace("PORT", port));
     };
+    let event = "Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!";
+    let row = [("ID", "steered"), ("NotifType", "Event"), ("ReferenceList", event), ("Enable", "true")];
+    let row = row.map(|(name, value)| (name, value.to_string())).to_vec();
+    controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
     // Only 2.4 GHz is on the air for them at first.
     let radio = |controller: &mut Controller, yes: &str| {
         let answer = controller.ask(4, |w| {
@@ -974,6 +978,23 @@ fn a_device_is_moved_to_the_better_radio() {
     // Whoever was asked counts under the first two, and whoever was made to under the others.
     for name in ["BTMAttempts", "BTMSuccesses", "BlacklistAttempts", "BlacklistSuccesses"] {
         until(&mut controller, &format!("DataElements.Network.MultiAPSteeringSummaryStats.{name}"), "1");
+    }
+    // Each move is told when it is over, and can be read as long as the device is there.
+    let mut told = [controller.message(), controller.message()].map(|message| text_of(&message));
+    told.sort_by_key(|told| told.contains("Blacklist"));
+    for (told, who, how) in
+        [(&told[0], "02:00:00:00:03:00", "BTM Request"), (&told[1], "02:00:00:00:04:00", "Blacklist")]
+    {
+        for part in ["Steered!", who, how, "Moved", "X_ISPX-CO_SignalBefore", "X_ISPX-CO_SignalAfter"] {
+            assert!(told.contains(part), "no {part}: {told}");
+        }
+    }
+    let history = controller.ask(1, |w| {
+        w.str(1, &format!("Device.WiFi.{node}Radio.2.BSS.2.STA.*.MultiAPSTA.SteeringHistory."));
+    });
+    let history = text_of(&history);
+    for part in ["BTM Request", "Blacklist", "APOrigin", "APDestination", "SteeringHistory.1.", "Moved"] {
+        assert!(history.contains(part), "no {part}: {history}");
     }
 }
 

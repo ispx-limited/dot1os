@@ -22,7 +22,7 @@ object! {
 }
 
 pub fn defs() -> Vec<Def> {
-    [Failure::defs(), vec![event::<Failure>(FAILED)]].concat()
+    [Failure::defs(), vec![event(FAILED, &[Failure::FIELDS])]].concat()
 }
 
 /// How many can be read.
