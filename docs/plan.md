@@ -5,8 +5,12 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: Wi-Fi.** A laptop is online through a WHW03 V2 by cable, at 940 Mbps over several connections and about 600 over
-one ([measured](goals.md#measured)). Milestone 3 is next, and the rest of [milestone 2](#steps-1) follows it.
+**Now: two decisions, and then Wi-Fi.** A laptop is online through a WHW03 V2 by cable, at 940 Mbps over several
+connections and about 600 over one ([measured](goals.md#measured)). Wi-Fi waits for
+[0021](decisions/0021-a-radio-says-what-it-can-do.md) and
+[0022](decisions/0022-a-model-is-a-description-that-its-maker-owns.md), which are proposed. The ports, and the address of
+the home's network, are fixed in the code today, and 0022 says that they must not be. The rest of
+[milestone 2](#steps-1) follows Wi-Fi.
 Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. Nothing else waits for them.
 
 Which port is which is a setting for now. Working it out is part of milestone 2: the port to the provider is the
