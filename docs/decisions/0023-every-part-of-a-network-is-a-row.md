@@ -34,6 +34,15 @@ the firewall, Wi-Fi names and controllers are rows. Code goes through them, and 
   is refused as a whole. The first rows come from the description of the model
   ([0022](0022-a-model-is-a-description-that-its-maker-owns.md)).
 - **IPv4 and IPv6 are both addresses of a network**, and neither is an extra.
+- **The gateway keeps TR-181 rows and nothing simpler.** There is no object of ours called a network. A controller that
+  shows its user "Guest, VLAN 20, on this Wi-Fi name" sends every row that this takes, in one request, and all of it
+  applies or none. It reads its simple view back from the rows. The gateway adds, changes and removes no configuration by
+  itself, and does not mend what is odd and allowed.
+- **`network` says what it wants, and not the steps.** It hands the whole picture to the
+  [hardware interface](0005-linux-and-its-drivers-stay.md): these ports, these VLANs, these networks. Linux is one way to
+  make it so. The crate of a chip makes the same picture its own way, says what it can do, and says what it did not take.
+- **One bridge that knows VLANs, where the chip has one switch.** A bridge for each VLAN works in Linux and keeps many
+  switch chips from doing the work themselves. Then all traffic goes through the processor.
 - **Tests use two or more of everything.** A test with one of a thing does not show that two work.
 
 ## Consequences
@@ -41,6 +50,10 @@ the firewall, Wi-Fi names and controllers are rows. Code goes through them, and 
 - `DOT1OS_WAN`, `DOT1OS_LAN` and the settings beside them go when the tables are there. They are a step on the way.
 - Settings have to be saved on a router first. Until then a commit is lost at a restart.
 - The process with the right to change ports is one and not two. It still reads nothing from the network.
+- What a chip could not take still has to work, through the processor. The controller can see that it does, because that
+  is why a gateway is slow.
+- The hardware interface has a simulated chip from the start, one that refuses some things. Without it, the limits of a
+  chip show up on a router.
 - `network` has to work out the difference between two sets of rows, and change only that. A change to the guest network
   must not interrupt the main one.
 - A simple home is still a few rows, and nobody has to see the rest.
