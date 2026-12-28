@@ -1,0 +1,12 @@
+# Not a real router. It stands for the smallest and slowest one that dot1os should still be
+# quick on: half the speed of a WHW03 V2, on one core.
+[router]
+name = "Small"
+chip = "virt"
+memory_mb = 64
+
+[image]
+most_bytes = 6291456
+
+[emulator]
+speed = 3

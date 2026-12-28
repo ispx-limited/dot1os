@@ -89,7 +89,10 @@ impl Router {
         std::fs::create_dir_all(&folder).unwrap();
         let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
         std::fs::write(path("dot1os.conf"), settings).unwrap();
-        std::fs::write(path("first.json"), first(rows)).unwrap();
+        // Without any, it starts with those of its model.
+        if !rows.is_empty() {
+            std::fs::write(path("first.json"), first(rows)).unwrap();
+        }
         for (file, text) in managers {
             std::fs::create_dir_all(folder.join("managers")).unwrap();
             std::fs::write(folder.join("managers").join(file), text).unwrap();
@@ -783,29 +786,47 @@ fn a_device_with_several_radios_has_a_row_for_each() {
     }
 }
 
-/// Sockets where the maker wants them, with one that this unit does not have, and a home
-/// whose rows have gaps too.
+/// The model of a maker, in a folder of its own: sockets where the maker wants them, with one
+/// that this unit does not have, and a home whose rows have gaps too.
+const MODEL: &str = r#"
+[router]
+name = "Somebody's router"
+chip = "virt"
+memory_mb = 128
+country = "GB"
+
+[ports]
+5 = { label = "WAN", at = "virtio0" }
+2 = { at = "virtio2" }
+1 = { label = "FIBRE", at = "virtio9" }
+
+[start]
+"IP.Interface.10" = { LowerLayers = "Ethernet.Interface.5" }
+"DHCPv4.Client.1" = { Interface = "IP.Interface.10" }
+"Bridging.Bridge.3" = { Alias = "home" }
+"Bridging.Bridge.3.Port.4" = { ManagementPort = true }
+"Bridging.Bridge.3.Port.5" = { LowerLayers = "Ethernet.Interface.2" }
+"IP.Interface.20" = { LowerLayers = "Bridging.Bridge.3.Port.4" }
+"IP.Interface.20.IPv4Address.1" = { IPAddress = "192.168.7.1", SubnetMask = "255.255.255.0" }
+"DHCPv4.Server.Pool.1" = { Interface = "IP.Interface.20", MinAddress = "192.168.7.100", MaxAddress = "192.168.7.249" }
+
+[image]
+most_bytes = 6291456
+
+[emulator]
+speed = 2
+"#;
+
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
-fn a_model_chooses_the_numbers_of_its_rows() {
-    let rows = "
-        Ethernet.Interface#5 place=virtio0 Alias=cpe-WAN
-        Ethernet.Interface#2 place=virtio2
-        Ethernet.Interface#1 place=virtio9 Alias=cpe-FIBRE
-        IP.Interface#10 LowerLayers=Ethernet.Interface.5
-        Bridging.Bridge#3
-        Bridging.Bridge.3.Port#4 ManagementPort=true
-        Bridging.Bridge.3.Port LowerLayers=Ethernet.Interface.2
-        IP.Interface#20 LowerLayers=Bridging.Bridge.3.Port.4
-        IP.Interface.20.IPv4Address IPAddress=192.168.7.1 SubnetMask=255.255.255.0
-        DHCPv4.Client Interface=IP.Interface.10
-        DHCPv4.Server.Pool Interface=IP.Interface.20 MinAddress=192.168.7.100 MaxAddress=192.168.7.249 LeaseTime=3600
-        NAT.InterfaceSetting Interface=IP.Interface.10
-        Firewall.Policy SourceInterface=IP.Interface.20 DestinationInterface=IP.Interface.10 TargetChain=Accept
-    ";
+fn a_maker_keeps_its_model_in_a_folder_of_its_own() {
+    let model = std::env::temp_dir().join(format!("dot1os-model-{}", std::process::id()));
+    std::fs::create_dir_all(&model).unwrap();
+    std::fs::write(model.join("router.toml"), MODEL).unwrap();
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
     let settings = for_controller(&broker);
-    let router = Router::start_from("linksys-whw03v2", &settings, 22052, &internet(22052), "quick", &[], rows);
+    let router = Router::start_from(model.to_str().unwrap(), &settings, 22052, &internet(22052), "quick", &[], "");
+    let _ = std::fs::remove_dir_all(&model);
     let mut controller = Controller::accept(&broker, "os::02D105-E1");
     controller.message();
     controller.message();
@@ -825,6 +846,8 @@ fn a_model_chooses_the_numbers_of_its_rows() {
     );
     assert_eq!((read("IP.Interface.10.Status"), read("Bridging.Bridge.3.Port.5.Name")), ("Up".into(), "eth2".into()));
     router.good_after();
+    let parts = router.ssh(22052, "/init parts");
+    assert!(parts.contains(r#"1 = { label = "eth0", at = "virtio0" }"#) && parts.contains("[radios]"), "{parts}");
     let (ok, said) = Computer::start(&router, "lan2").dhcp();
     assert!(ok && said.contains("obtained from 192.168.7.1"), "{said}");
     let started = Instant::now();

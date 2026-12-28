@@ -5,7 +5,7 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: Wi-Fi on a real router, and models as folders.** In emulated routers, phones connect over Wi-Fi in every band. A WHW03 V2 has a main network and one for guests on a VLAN, which a controller added
+**Now: Wi-Fi on a real router.** In emulated routers, phones connect over Wi-Fi in every band. A WHW03 V2 has a main network and one for guests on a VLAN, which a controller added
 while it ran. How fast it is, is [measured](goals.md#measured). The next steps are those of
 [milestone 3](#milestone-3-wi-fi). The rest of [milestone 2](#steps-1) follows them.
 Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. Nothing else waits for them.
@@ -204,7 +204,7 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 | | Managers are described by files, a maker's like ours ([0024](decisions/0024-whoever-writes-a-manager-describes-it-the-same-way.md)) | A program that is not ours adds fields, says no to a change, and is started again. **Done** |
 | 3 | `network` takes the place of `wan` and `lan`: ports, VLANs, bridges and networks are rows ([0023](decisions/0023-every-part-of-a-network-is-a-row.md)) | In a test, a router with two connections to a provider and three home networks, some of them on VLANs, and a controller adds a fourth. **Done**, and on a WHW03 V2 with one provider and two networks |
 | 4 | Each network has its ranges, and the firewall works between networks | In a test, a guest reaches the internet and not the main network. **Done**, and on a WHW03 V2 |
-| 5 | A model is a folder that `pack.sh` is given, from anywhere, and it is checked | An image is made from a folder outside this repository, and a wrong one is refused |
+| 5 | A model is a folder that `pack.sh` is given, from anywhere, and it is checked | An image is made from a folder outside this repository, and a wrong one is refused. **Done** |
 | 6 | Radios say what they can do, and Wi-Fi names are rows on them, with WPA3 | In a test, a client connects in each band that the kernel can pretend, 6 GHz included, and lands in the right network. **Done** |
 | 7 | The same on a router | A phone and a laptop use the internet over Wi-Fi |
 

@@ -34,8 +34,8 @@ arrives, becomes a commit: checked as a whole, applied as a whole, and recorded.
 ([0003](decisions/0003-the-configuration-is-declarative-and-changes-are-commits.md),
 [0007](decisions/0007-provider-and-subscriber-settings-are-separate-layers.md))
 
-Today a commit is checked, applied, recorded and saved. A new gateway starts with the rows in a file of its model,
-`image/routers/<router>.first.json`. They are ordinary configuration, and a controller can change or delete them.
+Today a commit is checked, applied, recorded and saved. A new gateway starts with the rows of
+its [model](routers.md#describe-a-model). They are ordinary configuration, and a controller can change or delete them.
 
 **Decided and not built:** a change that could cut the gateway off, such as one to the WAN, is applied and then watched.
 If the controller cannot be reached, the gateway goes back to the settings before it and reports that. There is no step
@@ -100,8 +100,8 @@ flowchart LR
   that to the part that makes it real, which is Linux today and can be a chip. It does this again after each change, and
   changes only what differs. A row that makes no sense is left out and has the status `Error`, and the rest go on.
 - **Linux says when a port changes**, so nothing is asked again and again. Only the counters are read, every ten seconds.
-- **A socket is found by its name**, `Device.Ethernet.Interface.[Name=="wan"]`, or by the number of its row. The profile of a
-  model can [choose the number](routers.md#numbers-of-rows), and it stays the same from then on.
+- **A socket is found by its name**, `Device.Ethernet.Interface.[Name=="wan"]`, or by the number of its row. A model
+  can [choose the number](routers.md#describe-a-model), and it stays the same from then on.
 - **What a network is for is in the rows that point at it.** One with a DHCP client and NAT faces a provider. One with a
   pool gives out addresses. With several providers, the first DHCP client in the table is preferred, and there is no
   switch to the other one yet when it only stops working further away.
@@ -176,7 +176,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | Folder | What it holds |
 |---|---|
 | `chips` | One folder for each chip family, with the configuration of its kernel |
-| `routers` | One file for each router: its chip, device tree, memory, room and speed |
+| `routers` | A folder for each [model](routers.md#describe-a-model): its parts, its flash, and what it starts with |
 | `kernel` | How a kernel is built, and what every one of them has |
 | `tools` | hostapd and the firmware of radios. SSH and a shell, for images made to find faults with |
 | `emulator` | An emulated router that is as fast as a real one |
