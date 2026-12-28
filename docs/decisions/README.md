@@ -29,6 +29,6 @@ a new record replaces it.
 | 0018 | [USP is the only way to manage a gateway](0018-usp-is-the-only-way-to-manage-a-gateway.md) | Accepted |
 | 0019 | [An old MIPS router is on the bench](0019-an-old-mips-router-is-on-the-bench.md) | Accepted |
 | 0020 | [One image for every unit, and each proves who it is](0020-one-image-for-every-unit-and-each-proves-who-it-is.md) | Accepted |
-| 0021 | [A radio says what it can do](0021-a-radio-says-what-it-can-do.md) | Proposed |
-| 0022 | [A model is a description that its maker owns](0022-a-model-is-a-description-that-its-maker-owns.md) | Proposed |
+| 0021 | [A radio says what it can do](0021-a-radio-says-what-it-can-do.md) | Accepted |
+| 0022 | [A model is a description that its maker owns](0022-a-model-is-a-description-that-its-maker-owns.md) | Accepted |
 <!-- index end -->

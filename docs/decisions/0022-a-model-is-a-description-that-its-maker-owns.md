@@ -1,6 +1,6 @@
 # 0022: A model is a description that its maker owns
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-28
 
 ## Context
@@ -42,9 +42,11 @@ and what it means, or which button resets.
   ([0013](0013-an-image-holds-only-what-its-router-needs.md)). A parameter that TR-181 lacks starts with `X_` and the
   maker's number, as TR-181 asks.
 - **The controller sees it.** Lights go in `Device.LEDs.`, which has their place on the case. TR-181 has nothing for what
-  is printed beside a socket. That goes in the `Alias` of the port, after the `cpe-` that TR-181 puts before a name which the gateway gave. A provider's support can read it there.
+  is printed beside a socket. That goes in the `Alias` of the port, after the `cpe-` that TR-181 puts before a name
+  which the gateway gave. A provider's support can read it there.
 
-**Nothing about a home is fixed in the code.** Addresses, ranges, leases, ports and what each is for are configuration. The
+**Nothing about a home is fixed in the code.** Addresses, ranges, leases, ports and what each is for are
+configuration. The
 description gives the first values, and a commit changes them.
 
 ## Consequences

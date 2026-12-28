@@ -5,12 +5,9 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: two decisions, and then Wi-Fi.** A laptop is online through a WHW03 V2 by cable, at 940 Mbps over several
-connections and about 600 over one ([measured](goals.md#measured)). Wi-Fi waits for
-[0021](decisions/0021-a-radio-says-what-it-can-do.md) and
-[0022](decisions/0022-a-model-is-a-description-that-its-maker-owns.md), which are proposed. The ports, and the address of
-the home's network, are fixed in the code today, and 0022 says that they must not be. The rest of
-[milestone 2](#steps-1) follows Wi-Fi.
+**Now: nothing about a home is fixed in the code, and then Wi-Fi.** A laptop is online through a WHW03 V2 by cable, at
+940 Mbps over several connections and about 600 over one ([measured](goals.md#measured)). The next steps are those of
+[milestone 3](#milestone-3-wi-fi). The rest of [milestone 2](#steps-1) follows them.
 Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. Nothing else waits for them.
 
 Which port is which is a setting for now. Working it out is part of milestone 2: the port to the provider is the
@@ -193,5 +190,19 @@ a day or more belongs before a release, such as 1.0.0 or 1.2.0, and holds up not
   reach its controller. If it cannot, it goes back and reports it. If the old settings do not reach it
   either, the fault is elsewhere, and it keeps trying both. This is step 4.
 - Tested in an emulated router first, then on a real one.
+
+## Milestone 3: Wi-Fi
+
+What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md) and
+[0022](decisions/0022-a-model-is-a-description-that-its-maker-owns.md).
+
+| | Step | Done when |
+|---|---|---|
+| 1 | The home's network is not in the code: its address, its range, its lease, and as many ports as there are | Two emulated routers with different networks and numbers of ports pass the same tests |
+| 2 | A model is a folder that `pack.sh` is given, from anywhere, and it is checked | An image is made from a folder outside this repository, and a wrong one is refused |
+| 3 | Settings survive a restart of a router | A change is still there after the power was cut, in a test and on a router |
+| 4 | Those settings are commits | A controller changes the home's address and range |
+| 5 | Radios say what they can do, and networks are configuration, with WPA3 | In a test, a client connects in each band that the kernel can pretend, 6 GHz included |
+| 6 | The same on a router | A phone and a laptop use the internet over Wi-Fi |
 
 The later milestones get their steps when they are next.

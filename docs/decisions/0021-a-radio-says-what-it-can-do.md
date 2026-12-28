@@ -1,6 +1,6 @@
 # 0021: A radio says what it can do
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-28
 
 ## Context
