@@ -806,6 +806,59 @@ fn a_device_with_several_radios_has_a_row_for_each() {
     }
 }
 
+/// Two neighbours are on the air, and a third radio is turned on. It listens, and takes the
+/// channel where nobody is.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_radio_keeps_away_from_the_neighbours() {
+    let radio = |number: u32, rest: &str| {
+        format!(
+            "WiFi.Radio#{number} place=hwsim{} RegulatoryDomain=GB OperatingFrequencyBand=2.4GHz {rest}
+             WiFi.SSID SSID=Home{number} LowerLayers=WiFi.Radio.{number}
+             WiFi.AccessPoint SSIDReference=WiFi.SSID.{number} Security.KeyPassphrase=some-password\n",
+            number - 1
+        )
+    };
+    let rows = [
+        HOME,
+        &radio(1, "AutoChannelEnable=false Channel=1"),
+        &radio(2, "AutoChannelEnable=false Channel=6"),
+        &radio(3, "Enable=false"),
+    ]
+    .concat();
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker);
+    let router = Router::start_from("linksys-whw03v2", &settings, 22054, &internet(22054), "quick", &[], &rows);
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    let on = |controller: &mut Controller, radio: u32| {
+        let started = Instant::now();
+        while controller.read(&format!("Device.WiFi.Radio.{radio}.Status")) != "Up" {
+            assert!(started.elapsed() < Duration::from_secs(40), "radio {radio} is off");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        controller.read(&format!("Device.WiFi.Radio.{radio}.Channel"))
+    };
+    assert_eq!((on(&mut controller, 1), on(&mut controller, 2)), ("1".into(), "6".into()));
+    let enable = |controller: &mut Controller, yes: &str| {
+        let answer = controller.ask(4, |w| {
+            w.msg(2, |w| {
+                w.str(1, "Device.WiFi.Radio.3.").msg(2, |w| {
+                    w.str(1, "Enable").str(2, yes);
+                });
+            });
+        });
+        assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
+    };
+    enable(&mut controller, "true");
+    assert_eq!(on(&mut controller, 3), "11", "{}", router.console());
+    assert!(router.console().contains("heard 2 neighbours"), "{}", router.console());
+    assert_eq!(router.console().matches("takes channel").count(), 1, "it listens once\n{}", router.console());
+    let ports = router.ssh(22054, "ls /sys/class/net");
+    assert!(!ports.contains("look"), "the port that it listened with is gone: {ports}");
+}
+
 /// The model of a maker, in a folder of its own: sockets where the maker wants them, with one
 /// that this unit does not have, and a home whose rows have gaps too.
 const MODEL: &str = r#"

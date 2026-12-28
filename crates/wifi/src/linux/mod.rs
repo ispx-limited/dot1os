@@ -4,11 +4,13 @@
 mod conf;
 mod joins;
 mod kernel;
+mod scan;
 mod server;
 
-use crate::hardware::{Hardware, News, Radio, State};
+use crate::hardware::{Band, Hardware, News, Radio, State};
+use crate::neighbours::{Heard, choose};
 use crate::objects::Device;
-use crate::plan::OnAir;
+use crate::plan::{OnAir, block};
 use dot1os_sdk::{Gather, Mac};
 use joins::Joins;
 use kernel::{Found, Kernel};
@@ -25,17 +27,30 @@ pub use server::end_old;
 /// How long the kernel has to read the rules of a country.
 const RULES: Duration = Duration::from_secs(1);
 
-/// What hostapd wrote for the radio in this place, or that it ended.
-struct Said {
-    place: String,
-    life: u64,
-    line: Option<String>,
+/// What the threads have to tell of the radio in a place.
+enum Said {
+    /// What hostapd wrote, or that it ended.
+    Line { place: String, life: u64, line: Option<String> },
+    /// Who else is on the air there.
+    Heard { place: String, heard: io::Result<Heard> },
+}
+
+/// How the channel of a radio was chosen, when it was left to us. It stays until the radio is
+/// off or is asked for something else.
+struct Choice {
+    asked: (String, Band, u32),
+    among: Vec<u32>,
+    /// Nothing while it listens.
+    done: bool,
+    /// Nothing if it could not listen. Then hostapd chooses.
+    channel: Option<u32>,
 }
 
 pub struct Linux {
     kernel: Kernel,
     found: Vec<Found>,
     servers: BTreeMap<String, Server>,
+    choices: BTreeMap<String, Choice>,
     joins: Joins,
     /// Whether a radio is in another state than when somebody last asked for news.
     radios_changed: bool,
@@ -56,6 +71,7 @@ impl Linux {
             kernel,
             found,
             servers,
+            choices: BTreeMap::new(),
             joins: Joins::default(),
             radios_changed: false,
             lives: 0,
@@ -67,32 +83,104 @@ impl Linux {
     }
 
     fn listen(&mut self) {
-        while let Ok(Said { place, life, line }) = self.inbox.try_recv() {
-            if let Some(server) = self.servers.get_mut(&place).filter(|server| server.life == life) {
-                self.radios_changed |= server.heard(line.as_deref());
-                if let Some(line) = line {
-                    self.joins.heard(&line, Instant::now());
+        while let Ok(said) = self.inbox.try_recv() {
+            match said {
+                Said::Line { place, life, line } => {
+                    let server = self.servers.get_mut(&place).filter(|server| server.life == life);
+                    let Some(server) = server else { continue };
+                    self.radios_changed |= server.heard(line.as_deref());
+                    if let Some(line) = line {
+                        self.joins.heard(&line, Instant::now());
+                    }
                 }
+                Said::Heard { place, heard } => self.heard(&place, heard),
             }
         }
     }
 
-    fn start(&mut self, found: &Found, air: &OnAir) -> io::Result<Server> {
-        // Linux makes one port for each device by itself, and an earlier hostapd may have left
-        // more. Another radio of the same device keeps its own.
-        let kept = self.servers.values().flat_map(Server::ports).gather::<BTreeSet<_>>();
+    /// Chooses the channel, now that it is known who else is there.
+    fn heard(&mut self, place: &str, heard: io::Result<Heard>) {
+        let Some(choice) = self.choices.get_mut(place) else { return };
+        let (_, band, width) = &choice.asked;
+        match heard {
+            Ok(heard) => {
+                choice.channel = choose(band, &choice.among, *width, &heard);
+                let (count, channel) = (heard.neighbours.len(), choice.channel.unwrap_or(0));
+                println!("wifi: {place}: heard {count} neighbours, and takes channel {channel}");
+            }
+            Err(error) => eprintln!("wifi: {place}: cannot listen for neighbours: {error}"),
+        }
+        choice.done = true;
+        self.radios_changed = true;
+    }
+
+    /// What a radio should do, with a channel. Nothing while it still listens for one.
+    fn with_channel(&mut self, place: &str, air: &OnAir) -> Option<OnAir> {
+        if air.channel.is_some() {
+            return Some(air.clone());
+        }
+        let asked = (air.country.clone(), air.band.clone(), air.width);
+        match self.choices.get(place) {
+            Some(choice) if !choice.done => return None,
+            Some(choice) if choice.asked == asked => return Some(OnAir { channel: choice.channel, ..air.clone() }),
+            _ => {}
+        }
+        let found = self.found.iter().find(|found| found.place == place)?.clone();
+        let among = conf::choices(air, &found);
+        if among.len() < 2 {
+            return Some(OnAir { channel: among.first().copied(), ..air.clone() });
+        }
+        // What it did before is in the way of listening.
+        if let Some(server) = self.servers.remove(place) {
+            server.stop();
+        }
+        if let Err(error) = self.clear(&found) {
+            eprintln!("wifi: {place}: cannot listen for neighbours: {error}");
+        }
+        let raw = found.bands.iter().filter(|raw| raw.name() == air.band.name).flat_map(|raw| &raw.channels);
+        // Every channel on which somebody can be heard who is in the way of one of these.
+        let near = |number: u32| {
+            let mut covered = among.iter().filter_map(|one| block(&air.band, *one, air.width, true)).flatten();
+            air.band.overlapping || covered.any(|one| one == number)
+        };
+        let frequencies =
+            raw.filter(|(_, channel)| channel.allowed && near(channel.number)).map(|(frequency, _)| *frequency);
+        let frequencies = frequencies.collect::<Vec<_>>();
+        let (sender, wake, at) = (self.sender.clone(), self.wake.clone(), place.to_string());
+        thread::spawn(move || {
+            let heard = scan::listen(&found, &frequencies);
+            if sender.send(Said::Heard { place: at, heard }).is_ok() {
+                wake();
+            }
+        });
+        self.choices.insert(place.into(), Choice { asked, among, done: false, channel: None });
+        None
+    }
+
+    /// Takes away the ports of a radio. Linux makes one for each device by itself, and an earlier
+    /// hostapd may have left more. Another radio of the same device keeps its own.
+    fn clear(&self, found: &Found) -> io::Result<()> {
+        let listens = self.choices.iter().filter(|(_, choice)| !choice.done);
+        let listens = listens.filter_map(|(place, _)| self.found.iter().find(|found| found.place == *place));
+        let kept = self.servers.values().flat_map(Server::ports).chain(listens.map(scan::port));
+        let kept = kept.gather::<BTreeSet<_>>();
         for port in self.kernel.interfaces()? {
             if port.device == found.device && !kept.contains(&port.name) {
                 self.kernel.remove_interface(port.index)?;
             }
         }
+        Ok(())
+    }
+
+    fn start(&mut self, found: &Found, air: &OnAir) -> io::Result<Server> {
+        self.clear(found)?;
         let first = air.networks.first().ok_or(io::ErrorKind::InvalidInput)?;
         self.kernel.add_interface(found, &first.device, first.mac)?;
         self.lives += 1;
         let (sender, wake) = (self.sender.clone(), self.wake.clone());
         let (place, life) = (found.place.clone(), self.lives);
         Server::start(found, air, life, move |line| {
-            if sender.send(Said { place: place.clone(), life, line }).is_ok() {
+            if sender.send(Said::Line { place: place.clone(), life, line }).is_ok() {
                 wake();
             }
         })
@@ -119,6 +207,13 @@ impl Hardware for Linux {
 
     fn make(&mut self, wanted: &BTreeMap<String, OnAir>) {
         self.listen();
+        // A choice is for as long as the radio is meant to be on. One that listens is waited for.
+        self.choices.retain(|place, choice| !choice.done || wanted.contains_key(place));
+        let with = wanted.iter().filter(|(_, air)| !air.networks.is_empty());
+        let with = with.map(|(place, air)| (place.clone(), air.clone())).collect::<Vec<_>>();
+        let ready = with.into_iter().filter_map(|(place, air)| Some((place.clone(), self.with_channel(&place, &air)?)));
+        let ready = ready.collect::<Vec<_>>().into_iter().gather::<BTreeMap<_, _>>();
+        let wanted = &ready;
         let found = |place: &str| self.found.iter().find(|found| found.place == place);
         let stays = |place: &String, server: &Server| {
             found(place).zip(wanted.get(place)).is_some_and(|(found, air)| server.can_become(found, air))
@@ -129,7 +224,7 @@ impl Hardware for Linux {
         old.iter().filter_map(|place| self.servers.get(place)).for_each(Server::ask_to_stop);
         old.iter().filter_map(|place| self.servers.remove(place)).for_each(Server::stop);
         self.broken.retain(|place, _| wanted.contains_key(place));
-        for (place, air) in wanted.iter().filter(|(_, air)| !air.networks.is_empty()) {
+        for (place, air) in wanted {
             if let Some(server) = self.servers.get_mut(place) {
                 server.become_like(air);
                 continue;
@@ -157,7 +252,10 @@ impl Hardware for Linux {
             other => other.clone(),
         };
         let broken = self.broken.iter().map(|(place, why)| (place.clone(), State::Failed(why.clone())));
-        self.servers.iter().map(|(place, server)| (place.clone(), state(server))).chain(broken).gather()
+        let listens = self.choices.iter().filter(|(_, choice)| !choice.done);
+        let listens = listens.map(|(place, _)| (place.clone(), State::Starting));
+        let servers = self.servers.iter().map(|(place, server)| (place.clone(), state(server)));
+        servers.chain(listens).chain(broken).gather()
     }
 
     fn devices(&mut self, network: &str) -> Vec<Device> {
@@ -178,6 +276,17 @@ impl Hardware for Linux {
             refused: self.joins.refused(Instant::now()),
         }
     }
+}
+
+/// The beacon of a neighbour, for `make fuzz`.
+#[cfg(fuzzing)]
+pub fn fuzz_beacon(bytes: &[u8]) {
+    let mut about = Vec::new();
+    dot1os_net::attribute(&mut about, 2, &5180u32.to_ne_bytes());
+    dot1os_net::attribute(&mut about, 7, &(-5000i32).to_ne_bytes());
+    dot1os_net::attribute(&mut about, 6, &bytes[..bytes.len().min(2048)]);
+    scan::neighbour(&about);
+    scan::neighbour(bytes);
 }
 
 /// What hostapd says of whoever is nearby, for `make fuzz`.

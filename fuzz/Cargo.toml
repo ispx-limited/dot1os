@@ -41,3 +41,10 @@ path = "targets/joins.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "beacon"
+path = "targets/beacon.rs"
+test = false
+doc = false
+bench = false

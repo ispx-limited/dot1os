@@ -4,6 +4,7 @@
 use crate::talk::{ALL, ANSWERED, Talk, attribute, attributes};
 use rustix::net::netlink;
 use std::io;
+use std::time::{Duration, Instant};
 
 /// The part that knows the numbers of the others.
 const CONTROL: u16 = 16;
@@ -17,15 +18,54 @@ pub struct Generic {
 impl Generic {
     /// The part of the kernel with this name. It is not there in a kernel without it.
     pub fn open(name: &str) -> io::Result<Generic> {
-        let talk = Talk::open(Some(netlink::GENERIC))?;
+        let (talk, about) = Generic::about(name)?;
+        let number = attributes(&about).find(|(kind, _)| *kind == 1);
+        let number = number.and_then(|(_, value)| Some(u16::from_ne_bytes(value.try_into().ok()?)));
+        Ok(Generic { talk, family: number.ok_or(io::ErrorKind::InvalidData)? })
+    }
+
+    fn about(name: &str) -> io::Result<(Talk, Vec<u8>)> {
         let mut asked = Vec::new();
         attribute(&mut asked, 2, &[name.as_bytes(), b"\0"].concat());
-        let mut part = Generic { talk, family: CONTROL };
-        let answers = part.ask(GET_FAMILY, &asked)?;
-        let number = answers.iter().flat_map(|answer| attributes(answer)).find(|(kind, _)| *kind == 1);
-        let number = number.and_then(|(_, value)| Some(u16::from_ne_bytes(value.try_into().ok()?)));
-        part.family = number.ok_or(io::ErrorKind::InvalidData)?;
-        Ok(part)
+        let control = Generic { talk: Talk::open(Some(netlink::GENERIC))?, family: CONTROL };
+        let about = control.ask(GET_FAMILY, &asked)?.concat();
+        Ok((control.talk, about))
+    }
+
+    /// Has it do something, and waits until it says that it was one of `ends`, about whatever
+    /// `is_ours` finds in what it says. Returns which one.
+    pub fn ask_and_wait(
+        &self,
+        (name, group): (&str, &str),
+        (command, body): (u8, &[u8]),
+        ends: &[u8],
+        is_ours: impl Fn(&[u8]) -> bool,
+        longest: Duration,
+    ) -> io::Result<u8> {
+        let (_, about) = Generic::about(name)?;
+        let groups = attributes(&about).filter(|(kind, _)| *kind == 7).flat_map(|(_, groups)| attributes(groups));
+        let number = groups.map(|(_, one)| one).find_map(|one| {
+            let find = |wanted| attributes(one).find(|(kind, _)| *kind == wanted).map(|(_, value)| value);
+            let same = find(1)?.strip_suffix(b"\0")? == group.as_bytes();
+            same.then_some(u32::from_ne_bytes(find(2)?.try_into().ok()?))
+        });
+        // It listens first, or the end could be missed. A socket that has asked something can no
+        // longer join a group, so this is another one.
+        let talk = Talk::open(Some(netlink::GENERIC))?;
+        talk.hear(number.ok_or(io::ErrorKind::Unsupported)?, longest)?;
+        self.ask(command, body)?;
+        let started = Instant::now();
+        while started.elapsed() < longest {
+            for message in talk.next()? {
+                if let Some((command, rest)) = message.first().zip(message.get(4..))
+                    && ends.contains(command)
+                    && is_ours(rest)
+                {
+                    return Ok(*command);
+                }
+            }
+        }
+        Err(io::ErrorKind::TimedOut.into())
     }
 
     /// Has it do something, and returns the attributes of each answer.
