@@ -1,0 +1,7 @@
+{
+  "name": "firewall",
+  "when": "DOT1OS_WAN",
+  "root": true,
+  "owns": ["Device.Firewall.", "Device.NAT."],
+  "reads": ["Device.Ethernet.Interface.1.", "Device.IP.Interface.2.", "ssh."]
+}

@@ -86,6 +86,10 @@ pub enum Reason {
     TooMany,
     /// The change was right, and could not be saved.
     NotSaved,
+    /// Its owner said no. `why` says the rest.
+    Refused,
+    /// Its owner did not say anything in time.
+    NoAnswer,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +98,9 @@ pub struct Refusal {
     pub op: usize,
     pub path: String,
     pub reason: Reason,
+    /// What the owner has to say about it. Empty when the core refused.
+    #[serde(default)]
+    pub why: String,
 }
 
 /// What a manager says to the core.
@@ -115,6 +122,11 @@ pub enum Say {
         id: u64,
         ops: Vec<Op>,
     },
+    /// The answer to a `Check`: nothing, or the path that is wrong and why.
+    Checked {
+        id: u64,
+        wrong: Option<(String, String)>,
+    },
 }
 
 /// What the core says to a manager.
@@ -125,6 +137,9 @@ pub enum Hear {
     /// Values under a watched prefix. `None` means it is gone. The first one
     /// after a `Watch` holds everything there is.
     Changed { values: BTreeMap<String, Option<String>> },
+    /// What a commit would change of what this manager owns, before it is accepted. For a
+    /// manager that asked for it in its file. `None` means that it would be gone.
+    Check { id: u64, values: BTreeMap<String, Option<String>> },
     /// For each operation of the commit, the path it touched, or why none of
     /// it was applied.
     Committed { id: u64, result: Result<Vec<String>, Refusal> },

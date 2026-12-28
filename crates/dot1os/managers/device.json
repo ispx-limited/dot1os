@@ -1,0 +1,6 @@
+{
+  "name": "device",
+  "user": 101,
+  "owns": ["Device.DeviceInfo."],
+  "settings": ["DOT1OS_OUI", "DOT1OS_SERIAL", "DOT1OS_MODEL", "DOT1OS_HARDWARE"]
+}

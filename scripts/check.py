@@ -116,8 +116,7 @@ def readme_is_for_everyone():
 
 def pictures():
     """The managers in the two pictures are the ones that the code starts."""
-    code = (ROOT / "crates" / "dot1os" / "src" / "main.rs").read_text()
-    managers = set(re.findall(r'^ +name: "([\w-]+)"', code, re.M))
+    managers = {path.stem for path in ROOT.glob("crates/dot1os/managers/*.json")}
     for page, left_out in [("README.md", {"dhcp-server", "ssh", "proof"}), ("docs/architecture.md", {"proof"})]:
         row = re.search(r"^ +core <--> (.+)$", (ROOT / page).read_text(), re.M)
         drawn = set(row[1].split(" & ")) if row else set()
