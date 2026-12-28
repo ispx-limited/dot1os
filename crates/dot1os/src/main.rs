@@ -2,9 +2,11 @@
 //! `core` starts the others. As the first program of a kernel it is `init`,
 //! whatever its arguments.
 
+mod managers;
 mod settings;
 
 use dot1os_core::{FirstRow, Manager};
+use managers::OURS;
 use settings::SETTINGS;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,20 +23,12 @@ fn main() -> ExitCode {
     let name = std::env::args().nth(1).unwrap_or_default();
     let result = match name.as_str() {
         "core" => core(),
-        "dhcp" => dot1os_dhcp::run(),
-        "dhcp-server" => dot1os_dhcp::server::run(),
-        "firewall" => dot1os_firewall::run(),
-        "network" => dot1os_network::run(),
         "parts" => {
             print!("{}", parts(dot1os_network::sockets(), dot1os_wifi::radios()));
             Ok(())
         }
-        "proof" => dot1os_init::proof(),
         "slot" => dot1os_init::slot::run(),
-        "ssh" => dot1os_management::ssh::run(),
-        "device" => dot1os_device::run(),
-        "usp" => dot1os_management::usp::run(),
-        "wifi" => dot1os_wifi::run(),
+        _ if let Some(ours) = OURS.iter().find(|ours| ours.name == name) => (ours.run)(),
         _ => {
             eprintln!(
                 "usage: dot1os core\n       dot1os slot [1|2|write FILE]\n       dot1os parts\n\nSettings, from the environment:"
@@ -68,19 +62,6 @@ fn parts(sockets: Vec<(String, String)>, radios: Vec<(String, Vec<String>)>) -> 
     out
 }
 
-/// Our own managers. A maker's are in the same form, in a folder.
-const OURS: [&str; 9] = [
-    include_str!("../managers/device.json"),
-    include_str!("../managers/usp.json"),
-    include_str!("../managers/network.json"),
-    include_str!("../managers/wifi.json"),
-    include_str!("../managers/dhcp.json"),
-    include_str!("../managers/firewall.json"),
-    include_str!("../managers/dhcp-server.json"),
-    include_str!("../managers/ssh.json"),
-    include_str!("../managers/proof.json"),
-];
-
 fn core() -> io::Result<()> {
     let setting = |name: &str| std::env::var(name).ok();
     let state = setting("DOT1OS_STATE").unwrap_or_else(|| "/var/lib/dot1os".into());
@@ -88,7 +69,7 @@ fn core() -> io::Result<()> {
     let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
 
     let mut managers =
-        OURS.map(|text| Manager::read(text).map_err(io::Error::other)).into_iter().collect::<Result<Vec<_>, _>>()?;
+        OURS.iter().map(|ours| Manager::read(ours.file).map_err(io::Error::other)).collect::<Result<Vec<_>, _>>()?;
     for theirs in from_folder(Path::new(&folder)) {
         // One with the name of ours takes its place.
         match managers.iter_mut().find(|ours| ours.name == theirs.name) {

@@ -7,6 +7,7 @@ check.py --write  write the parts of the documents that are generated here
 Standard library only.
 """
 
+import json
 import re
 import subprocess
 import sys
@@ -141,13 +142,25 @@ def models():
 
 
 def pictures():
-    """The managers in the two pictures are the ones that the code starts."""
-    managers = {path.stem for path in ROOT.glob("crates/dot1os/managers/*.json")}
+    """The managers in the two pictures are the ones that the code starts, and those that set
+    up Linux are the ones with the right to."""
+    managers = [json.loads(path.read_text()) for path in sorted(ROOT.glob("crates/dot1os/managers/*.json"))]
     for page, left_out in [("README.md", {"dhcp-server", "ssh", "proof"}), ("docs/architecture.md", {"proof"})]:
-        row = re.search(r"^ +core <--> (.+)$", (ROOT / page).read_text(), re.M)
-        drawn = set(row[1].split(" & ")) if row else set()
-        if drawn != managers - left_out:
-            errors.append(f"{page}: the picture and the managers differ: {', '.join(sorted(drawn ^ (managers - left_out)))}")
+        drawn = [manager for manager in managers if manager["name"] not in left_out]
+        names = lambda some: " & ".join(manager["name"] for manager in some)
+        page = ROOT / page
+        old = new = page.read_text()
+        for row, wanted in [
+            (r"^( +core <--> ).+$", names(drawn)),
+            (r"^( +)\S.*( -->\|set up\| linux)$", names(one for one in drawn if "network" in one.get("rights", []))),
+        ]:
+            new, found = re.subn(row, lambda at: at[1] + wanted + "".join(at.groups()[1:]), new, flags=re.M)
+            if found != 1:
+                errors.append(f"{page.relative_to(ROOT)}: the picture has no row of managers")
+        if new != old and "--write" in sys.argv:
+            page.write_text(new)
+        elif new != old:
+            errors.append(f"{page.relative_to(ROOT)}: the picture and the managers differ, run make docs")
 
 
 def numbers():

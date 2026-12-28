@@ -1,11 +1,15 @@
 //! Keeps `docs/reference.md` the same as the code. `make docs` writes it.
 
-use dot1os_bus::{Def, Kind};
+use dot1os_bus::{Def, Kind, under};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+#[path = "../src/managers.rs"]
+mod managers;
 #[path = "../src/settings.rs"]
 mod settings;
+
+use managers::OURS;
 
 fn shown(kind: &Kind) -> String {
     match kind {
@@ -29,17 +33,7 @@ fn shown(kind: &Kind) -> String {
 
 /// Everything that our managers answer for.
 fn defs() -> Vec<Def> {
-    let mut defs = [
-        dot1os_device::defs(),
-        dot1os_dhcp::defs(),
-        dot1os_dhcp::server::defs(),
-        dot1os_firewall::defs(),
-        dot1os_network::defs(),
-        dot1os_wifi::defs(),
-        dot1os_management::ssh::defs(),
-        dot1os_management::usp::defs(),
-    ]
-    .concat();
+    let mut defs = OURS.iter().flat_map(|ours| (ours.defs)()).collect::<Vec<_>>();
     defs.extend(dot1os_core::counts(&defs));
     defs.sort_by(|a, b| a.path.cmp(&b.path));
     defs
@@ -134,14 +128,30 @@ fn every_setting_the_code_reads_is_listed() {
 /// Every setting is given to the manager that the list names, and to no other.
 #[test]
 fn the_files_of_our_managers_ask_for_the_settings_they_read() {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("managers");
     let mut given = BTreeSet::new();
-    for entry in std::fs::read_dir(folder).unwrap() {
-        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
-        let manager = dot1os_core::Manager::read(&text).unwrap();
+    for ours in OURS {
+        let manager = dot1os_core::Manager::read(ours.file).unwrap();
         given.extend(manager.settings.iter().map(|setting| (setting.clone(), manager.name.clone())));
     }
     let outside = ["core", "init", "slot"];
     let listed = settings::SETTINGS.iter().filter(|setting| !outside.contains(&setting.reader));
     assert_eq!(given, listed.map(|setting| (setting.name.to_string(), setting.reader.to_string())).collect());
+}
+
+/// The file grants, and the code asks. Neither is made from the other, so that a mistake in one
+/// of them is found here and not by a parameter that is missing on a router.
+#[test]
+fn each_of_our_managers_owns_what_it_answers_for_and_no_more() {
+    for ours in OURS {
+        let manager = dot1os_core::Manager::read(ours.file).unwrap();
+        assert_eq!(manager.name, ours.name, "the name in its file");
+        let defs = (ours.defs)();
+        let owned = |def: &&Def| manager.owns.iter().any(|prefix| under(&def.path, prefix));
+        let outside = defs.iter().filter(|def| !owned(def)).map(|def| &def.path).collect::<Vec<_>>();
+        assert!(outside.is_empty(), "{} may not own {outside:?}", ours.name);
+        let unused = |prefix: &&String| !defs.iter().any(|def| under(&def.path, prefix));
+        assert_eq!(manager.owns.iter().find(unused), None, "{} has nothing there", ours.name);
+    }
+    let files = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("managers")).unwrap().count();
+    assert_eq!(files, OURS.len(), "every file has its line in src/managers.rs");
 }

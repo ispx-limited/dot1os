@@ -95,4 +95,25 @@ page = (HERE.parent / "docs" / "routers.md").read_text()
 said, rows, _ = run(page.split("```toml\n")[1].split("```")[0])
 assert not said and rows["Device.WiFi.Radio.5"]["values"]["Channel"] == "36", said
 
-print("ok: models")
+# Each manager has a user of its own, and a maker's takes the place of ours.
+with tempfile.TemporaryDirectory() as folder:
+    ours, theirs = Path(folder) / "ours", Path(folder) / "theirs"
+    for path in (ours, theirs):
+        path.mkdir()
+
+    def users(*files):
+        for path, name, about in files:
+            (path / name).write_text(about)
+        return subprocess.run([sys.executable, HERE / "users.py", ours, theirs], capture_output=True, text=True)
+
+    lines = users(
+        (ours, "a.json", '{"name": "a", "user": 101}'),
+        (ours, "b.json", '{"name": "b", "root": true}'),
+        (theirs, "x.json", '{"name": "a", "user": 200}'),
+        (theirs, "wrong.json", "nonsense"),
+    ).stdout.splitlines()
+    assert lines == ["root:x:0:0:root:/root:/bin/sh", "a:x:200:200::/:"], lines
+    done = users((theirs, "y.json", '{"name": "y", "user": 200}'))
+    assert done.returncode and "a and y have the same user, 200" in done.stderr, done.stderr
+
+print("ok: models and users")
