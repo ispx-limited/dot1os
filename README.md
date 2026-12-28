@@ -13,7 +13,7 @@
 
 > [!WARNING]
 > **dot1os is early and will change a lot before 1.0.** It starts as the whole system on a first home router, and
-> a USP controller manages it. A computer on its LAN port reaches the internet, so far in emulated routers only, and
+> a USP controller manages it. A computer on its LAN port reaches the internet. It has no Wi-Fi yet, and
 > the link to the controller is not encrypted. **Use it in a lab.**
 
 dot1os is the software inside the router that an internet provider puts in a home. It is the whole
