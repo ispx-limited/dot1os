@@ -65,7 +65,7 @@ something points at it. Both can be made in the same commit.
 
 **Rows for hardware.** A table whose `Alias` has the kind `Place` holds what is built in, such as radios. Say
 where each part is, and you are told its row. The number of the row says nothing: there can be a 2 and a 5 with
-nothing between them, and a model can [choose them](routers.md#numbers-of-rows). A row stays when its part is gone, and a controller can
+nothing between them, and a model can [choose them](routers.md#describe-a-model). A row stays when its part is gone, and a controller can
 change its settings but not add or delete it.
 
 **What you hear**

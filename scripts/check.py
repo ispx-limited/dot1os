@@ -106,12 +106,20 @@ def examples():
 
 def readme_is_for_everyone():
     """The README names no router and no chip. Those are in docs/routers.md."""
-    names = {part for path in ROOT.glob("image/routers/*.conf") for part in path.stem.split("-")} - {"small"}
+    names = {part for path in ROOT.glob("image/routers/*/") for part in path.name.split("-")} - {"small"}
     names |= {"whw03", "velop", "unifi"}
     text = (ROOT / "README.md").read_text()
     for number, line in enumerate(text.splitlines(), 1):
         if VENDORS.search(line) or any(re.search(rf"\b{name}", line, re.I) for name in names):
             errors.append(f"README.md:{number}: names a router or a chip, which belongs in docs/routers.md")
+
+
+def models():
+    """The models in this repository are right."""
+    for path in sorted(ROOT.glob("image/routers/*/")):
+        out = subprocess.run([sys.executable, ROOT / "image" / "model.py", path, "--check"], capture_output=True, text=True)
+        if out.returncode:
+            errors.extend(out.stderr.replace(f"{ROOT}/", "").strip().splitlines())
 
 
 def pictures():
@@ -157,6 +165,7 @@ dependencies()
 links()
 examples()
 numbers()
+models()
 pictures()
 readme_is_for_everyone()
 documents_move_with_code()

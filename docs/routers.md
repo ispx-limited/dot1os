@@ -13,11 +13,11 @@ How fast each one is, is on [the goals page](goals.md#measured).
 
     make image-parts
     make arm
-    image/pack.sh <router> <settings folder> <output file>
+    image/pack.sh <model> <settings folder> <output file>
 
-The router is the name of a file in `image/routers`. The settings folder holds `dot1os.conf`, with lines of `NAME=value`
-from [the reference](reference.md#settings). It may hold `first.json`, the rows to start with in
-place of those of the model, `password`, for the broker, and `authorized_keys`, which adds
+The model is a [folder](#describe-a-model), by its path, or by its name if it is in `image/routers`. The settings folder is for one gateway or
+one lab. It holds `dot1os.conf`, with lines of `NAME=value` from [the reference](reference.md#settings). It may hold a `router.toml` with
+what is different from the model, such as the country, `password`, for the broker, and `authorized_keys`, which adds
 SSH and a shell. The bench router takes `make mips` instead of `make arm`.
 
 Read [how not to break it](plan.md#it-must-not-be-bricked) before you write an image to a router. The way to do it the
@@ -27,43 +27,56 @@ new image from dot1os itself:
     ssh root@<router> "cat > /tmp/image" < <output file>
     ssh root@<router> "/init slot write /tmp/image && reboot -f"
 
-## Radios
+## Describe a model
 
-What a radio can do is asked of the radio. A model says only what cannot be found out:
+A model is a folder with one file, `router.toml`. The folder can be anywhere, so a maker keeps it in a repository of its own.
 
-- **Which firmware it needs**, in the file of the router: `WIFI_FIRMWARE`, and `WIFI_BOARD` for the name of the router's own data.
-- **Which row it has**, as in the next part.
+```toml
+[router]
+name = "Somebody's router"
+chip = "ipq40xx"            # A folder in image/chips
+device_tree = "qcom/some-router"
+memory_mb = 512
+country = "GB"              # If it is sold in one country. Without one the radios stay off
 
-A gateway comes without a country. Until `RegulatoryDomain` is set, its radios are off.
+[ports]                     # The number in the data model, what is printed beside it, and where it is
+1 = { label = "LAN", at = "c000000.switch-p4" }
+5 = { label = "WAN", at = "c000000.switch-p5" }
 
-## Numbers of rows
+[radios]
+2 = { at = "a000000.wifi" }
+5 = { at = "a800000.wifi", AutoChannelEnable = false, Channel = 36 }
 
-The profile of a model, `<router>.first.json`, says which number each part has, and that is the same on every unit and after
-every restart:
+[start]                     # What a new router starts with, in the names of TR-181
+"IP.Interface.1" = { Alias = "internet", LowerLayers = "Ethernet.Interface.5" }
+"DHCPv4.Client.1" = { Interface = "IP.Interface.1" }
 
-```json
-[
-  {"table": "Device.Ethernet.Interface.", "number": 5, "place": "c000000.switch-p5", "values": {"Alias": "cpe-WAN"}},
-  {"table": "Device.WiFi.Radio.", "number": 2, "place": "a000000.wifi"},
-  {"table": "Device.IP.Interface.", "number": 10, "values": {"LowerLayers": "Device.Ethernet.Interface.5"}}
-]
+[image]
+most_bytes = 6291456
 ```
 
-- **`place` is where a socket or a radio is**, by the name of its device in Linux. If the device has several ports or radios,
-  which one it is follows: `-p5`, `-radio1`. The names that Linux gives, such as `eth0`, can depend on the order in which
-  things start.
-- **`Alias` is for people**, such as what is printed beside the socket. It begins with `cpe-`. Without one it is made from the
-  place.
-- **Numbers may have gaps.** A part that the profile does not know gets the lowest number that is free, and never one that
-  the profile keeps for another. A part of the profile that is not there has the status `NotPresent`.
-- **Other rows can have a number too**, such as a Wi-Fi name or an IP interface. Without one they follow the last. Those that a
-  controller adds always do.
-- **A number that was given stays**, also when a later profile has another.
+**To begin one**, start any image on the router and run `/init parts`. It writes `[ports]` and `[radios]` for you, and you
+put in the labels. The models in `image/routers` show the other sections: `[wifi]` for the firmware that radios need, `[flash]` for a
+router that has two systems, and `[emulator]`.
 
-**A controller should not read anything into a number.** Which band a radio is in, and two may share one, is in
-`OperatingFrequencyBand`. Which part it is, is in `Alias`.
+**It is checked when an image is made.** Whatever is wrong is said with its line, such as a name that the data model does not
+have, a value that does not fit, or a row that stands on one that is not there. To check without making an image:
+
+    python3 image/model.py <model> --check
+
+**About the numbers**
+
+- They are the same on every unit and after every restart, and may have gaps.
+- They say nothing. Which band a radio is in, and two may share one, is in `OperatingFrequencyBand`. Which part it is, is in
+  `Alias`, which is made from the label. **A controller should not read anything into a number.**
+- A part that the model does not know gets the lowest number that is free, and never one that the model keeps for another.
+- A part of the model that is not there has the status `NotPresent`.
+- A number that was given stays, also when a later model has another.
+
+**What a radio can do is not in the file**, because the radio says it. Any setting of a socket or a radio can be beside `at`, in the
+names of TR-181.
 
 ## Add one
 
-A router with a chip that is already in `image/chips` needs a file in `image/routers`, a measurement of its speed, and a
+A router with a chip that is already in `image/chips` needs a [model](#describe-a-model), a measurement of its speed, and a
 start on the real thing ([0016](decisions/0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md)).

@@ -1,0 +1,77 @@
+[router]
+name = "Linksys WHW03 V2, a Velop"
+chip = "ipq40xx"
+device_tree = "qcom/qcom-ipq4019-whw03v2"
+memory_mb = 512
+
+# Each socket and radio: its number in the data model, and where it is. `/init parts` on a
+# router lists what is there. The label is what is printed beside a socket.
+[ports]
+1 = { label = "LAN", at = "c000000.switch-p4" }
+2 = { label = "WAN", at = "c000000.switch-p5" }
+
+[radios]
+1 = { at = "a000000.wifi" }
+2 = { at = "a800000.wifi" }
+3 = { at = "0000:01:00.0" }
+
+# The firmware of its two main radios, and the name of its own data in there. The third one has
+# another firmware, which is left out until larger images have been tried.
+[wifi]
+firmware = ["ath10k/QCA4019/hw1.0"]
+board = "linksys-whw03v2"
+
+# What a new router starts with, in the names of TR-181. A controller can change all of it.
+[start]
+"IP.Interface.1" = { Alias = "internet", LowerLayers = "Ethernet.Interface.2" }
+"DHCPv4.Client.1" = { Interface = "IP.Interface.1" }
+"NAT.InterfaceSetting.1" = { Alias = "internet", Interface = "IP.Interface.1" }
+
+"Bridging.Bridge.1" = { Alias = "home" }
+"Bridging.Bridge.1.Port.1" = { Alias = "gateway", ManagementPort = true }
+"Bridging.Bridge.1.Port.2" = { Alias = "lan", LowerLayers = "Ethernet.Interface.1" }
+"IP.Interface.2" = { Alias = "home", LowerLayers = "Bridging.Bridge.1.Port.1" }
+"IP.Interface.2.IPv4Address.1" = { IPAddress = "192.168.1.1", SubnetMask = "255.255.255.0" }
+
+[start."DHCPv4.Server.Pool.1"]
+Alias = "home"
+Interface = "IP.Interface.2"
+MinAddress = "192.168.1.100"
+MaxAddress = "192.168.1.249"
+LeaseTime = 3600
+
+[start."Firewall.Policy.1"]
+Alias = "home to internet"
+SourceInterface = "IP.Interface.2"
+DestinationInterface = "IP.Interface.1"
+TargetChain = "Accept"
+
+[image]
+# The room for a kernel.
+most_bytes = 6291456
+# What the bootloader wants: a FIT image with this configuration, loaded here.
+fit = "config@1"
+load = 0x80208000
+
+[flash]
+# The two systems.
+systems = ["kernel", "alt_kernel"]
+# Where the bootloader counts starts. After three without a good one it uses the other system.
+start_count = "s_env"
+# Where it keeps its settings, and the one for the system that it starts.
+bootloader_settings = "u_env"
+bootloader_slot = "boot_part"
+# Where the configuration is kept. Its last 8 MB are used, far behind the image in that slot.
+settings = "alt_rootfs"
+
+[emulator]
+# How fast the emulated one runs: 2 to this power, in billionths of a second, for each
+# instruction. Set by `dot1os-speed` on both, on 28 December 2026:
+#
+#                                   router   emulated
+#   messages written and read, /s     2000       1126
+#   bus round trips, /s               9750       9087
+#   programs started and ended, /s     632        895
+#
+# The router has four cores and the emulated one has one.
+speed = 2

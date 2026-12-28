@@ -25,6 +25,10 @@ fn main() -> ExitCode {
         "dhcp-server" => dot1os_dhcp::server::run(),
         "firewall" => dot1os_firewall::run(),
         "network" => dot1os_network::run(),
+        "parts" => {
+            print!("{}", parts(dot1os_network::sockets(), dot1os_wifi::radios()));
+            Ok(())
+        }
         "proof" => dot1os_init::proof(),
         "slot" => dot1os_init::slot::run(),
         "ssh" => dot1os_management::ssh::run(),
@@ -32,7 +36,9 @@ fn main() -> ExitCode {
         "usp" => dot1os_management::usp::run(),
         "wifi" => dot1os_wifi::run(),
         _ => {
-            eprintln!("usage: dot1os core\n       dot1os slot [1|2|write FILE]\n\nSettings, from the environment:");
+            eprintln!(
+                "usage: dot1os core\n       dot1os slot [1|2|write FILE]\n       dot1os parts\n\nSettings, from the environment:"
+            );
             for setting in SETTINGS {
                 eprintln!("  {:<26}{:<13}{}", setting.name, setting.reader, setting.meaning.replace('`', ""));
             }
@@ -46,6 +52,20 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The sockets and radios of this router, as the file of its model has them.
+fn parts(sockets: Vec<(String, String)>, radios: Vec<(String, Vec<String>)>) -> String {
+    let mut out =
+        String::from("# What is in this router. Give each socket the label that is printed beside it.\n[ports]\n");
+    for (index, (name, at)) in sockets.iter().enumerate() {
+        out += &format!("{} = {{ label = \"{name}\", at = \"{at}\" }}\n", index + 1);
+    }
+    out += "\n[radios]\n";
+    for (index, (at, bands)) in radios.iter().enumerate() {
+        out += &format!("{} = {{ at = \"{at}\" }} # {}\n", index + 1, bands.join(", "));
+    }
+    out
 }
 
 /// Our own managers. A maker's are in the same form, in a folder.

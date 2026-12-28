@@ -2,7 +2,7 @@
 # Starts an image in an emulated router that is as fast, and has as much memory,
 # as a real one.
 #
-#   start.sh <router> <image> <name> [more for QEMU]
+#   start.sh <model> <image> <name> [more for QEMU]
 #
 # The folder of the image is /lab in there, for sockets that stand for cables.
 #
@@ -11,7 +11,8 @@
 # memory or flash. Only a router does.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
-. "$here/routers/$1.conf"
+model=$(python3 "$here/model.py" "$1" --shell)
+eval "$model"
 image=$2 name=$3
 shift 3
 folder=$(cd "$(dirname "$image")" && pwd)

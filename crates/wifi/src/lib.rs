@@ -90,6 +90,14 @@ pub fn defs() -> Vec<Def> {
     defs
 }
 
+/// The radios that are here: where each is, and its bands.
+pub fn radios() -> Vec<(String, Vec<String>)> {
+    let found = Linux::open(Arc::new(|| {})).and_then(|mut linux| linux.look());
+    let mut found = found.map(|(radios, _)| radios).unwrap_or_default();
+    found.sort_by(|a, b| a.place.cmp(&b.place));
+    found.into_iter().map(|radio| (radio.place.clone(), radio.names())).collect()
+}
+
 enum Event {
     Bus(Hear),
     /// A port came, went or changed, and with it perhaps a radio.

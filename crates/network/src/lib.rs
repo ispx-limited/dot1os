@@ -214,6 +214,15 @@ fn carrier(device: &str) -> bool {
     fs::read_to_string(format!("/sys/class/net/{device}/carrier")).is_ok_and(|text| text.trim() == "1")
 }
 
+/// The sockets that are here: the name that Linux has for each, and where it is.
+pub fn sockets() -> Vec<(String, String)> {
+    let mut found = Ports::default();
+    found.new_places();
+    let mut all = found.asked.into_iter().collect::<Vec<_>>();
+    all.sort_by(|a, b| a.1.cmp(&b.1));
+    all
+}
+
 /// The sockets of the router, each with a row that it keeps.
 #[derive(Default)]
 struct Ports {

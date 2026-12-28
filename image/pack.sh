@@ -1,9 +1,10 @@
 #!/bin/sh
 # Puts dot1os and its settings inside a kernel, and leaves one file that starts.
 #
-#   pack.sh <router> <settings folder> <output file> [emulated|quick]
+#   pack.sh <model> <settings folder> <output file> [emulated|quick]
 #
-# The router is a file in image/routers. With `emulated` the image is for the
+# The model is a folder with a router.toml, anywhere, by its path, or the name of one in
+# image/routers. It is checked first (see docs/routers.md). With `emulated` the image is for the
 # emulated router that is as fast as that one. `quick` is the same in two files, the
 # kernel as it was built and <output file>.files, because putting one inside the other
 # links the kernel again and writes hundreds of megabytes to disk.
@@ -12,12 +13,15 @@
 #
 # The settings folder holds what belongs to one gateway or one lab, and never
 # goes into the repository: dot1os.conf, and if they are used, password, authorized_keys,
-# first.json, the rows to start with in place of those of the model, and managers, a folder with the files of a maker's managers and their programs (see
+# router.toml, with what is different from the model, first.json, all the rows to start with, for tests, and managers, a folder with the files of a maker's managers and their programs (see
 # docs/managers.md). With authorized_keys the image gets SSH and a shell.
 set -eu
 settings=$(cd "$2" && pwd) output=$3
 here=$(cd "$(dirname "$0")/.." && pwd)
-. "$here/image/routers/$1.conf"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 "$here/image/model.py" "$1" "$settings" "$work"
+. "$work/model.sh"
 if [ -n "${4:-}" ]; then
     # The emulated router takes a bare kernel, and has a pretend flash chip.
     CHIP=virt FIT= DEVICE_TREE= WIFI_FIRMWARE= START_COUNT="NAND simulator partition 0" SLOT_SETTING="NAND simulator partition 1 boot_part"
@@ -25,7 +29,6 @@ if [ -n "${4:-}" ]; then
     STATE="NAND simulator partition 4"
 fi
 . "$here/image/chips/$CHIP/chip.conf"
-work=$(mktemp -d)
 tools=$(docker create "dot1os-tools:$CHIP" none)
 trap 'docker rm "$tools" > /dev/null; rm -rf "$work"' EXIT
 cp "$here/target/$RUST/release/dot1os" "$work/init"
@@ -56,12 +59,8 @@ printf '/bin/sh\n' > "$work/shells"
     fi
     echo "dir /etc/dot1os 755 0 0"
     # What a new gateway starts with: of this one, or else of its model.
-    for file in "$settings/first.json" "$here/image/routers/$1.first.json"; do
-        [ -e "$file" ] || continue
-        cp "$file" "$work/first.json"
-        echo "file /etc/dot1os/first.json /work/first.json 644 0 0"
-        break
-    done
+    [ ! -e "$settings/first.json" ] || cp "$settings/first.json" "$work/first.json"
+    echo "file /etc/dot1os/first.json /work/first.json 644 0 0"
     if [ -d "$settings/managers" ]; then
         cp -R "$settings/managers" "$work/managers"
         echo "dir /etc/dot1os/managers 755 0 0"
@@ -124,7 +123,7 @@ docker run --rm -v "$work:/work" -u 0 -e ARCH="$ARCH" -e CROSS_COMPILE="$CROSS" 
     cp $KERNEL /work/kernel
     [ -z '${DEVICE_TREE:-}' ] || make -s '${DEVICE_TREE:-}.dtb'
     if [ -n '${FIT:-}' ]; then
-        sh ../openwrt/scripts/mkits.sh -A arm -C none -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \$LINUX -D '$1' \
+        sh ../openwrt/scripts/mkits.sh -A arm -C none -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \$LINUX -D '$MODEL' \
             -k \$PWD/$KERNEL -d \$PWD/arch/arm/boot/dts/${DEVICE_TREE:-}.dtb -o /tmp/its
         mkimage -f /tmp/its /work/kernel > /dev/null
     elif [ $KERNEL = vmlinux ]; then
