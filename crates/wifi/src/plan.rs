@@ -188,7 +188,7 @@ impl Drawing<'_> {
         }
         let good = |width: &&u32| match channel {
             Some(channel) => block(band, channel, **width, known).is_some() && roomy(band, **width),
-            None => roomy(band, **width),
+            None => roomy(band, **width) && fits_somewhere(band, **width, known),
         };
         Some(widths.iter().rev().find(good).copied().unwrap_or(20))
     }
@@ -344,17 +344,62 @@ pub fn block(band: &Band, channel: u32, width: u32, known: bool) -> Option<Vec<u
     all.iter().all(good).then_some(all)
 }
 
-/// Whether there is room for three of this width, so that neighbours can keep apart.
+fn fits_somewhere(band: &Band, width: u32, known: bool) -> bool {
+    band.channels.iter().any(|channel| block(band, channel.number, width, known).is_some())
+}
+
+/// Whether this width is a good choice where nobody asked for one. Up to 80 MHz it is, unless
+/// channels lie over each other. A wider one needs room for three, so that neighbours can
+/// keep apart.
 fn roomy(band: &Band, width: u32) -> bool {
-    let allowed = band.channels.iter().filter(|channel| channel.allowed).map(|channel| channel.number);
-    if width == 20 {
+    if width == 20 || width <= 80 && !band.overlapping {
         return true;
     }
-    if band.overlapping {
-        let (first, last) = (allowed.clone().min().unwrap_or(0), allowed.max().unwrap_or(0));
-        return (last - first) * 5 + 20 >= 3 * width;
-    }
+    let allowed = band.channels.iter().filter(|channel| channel.allowed).map(|channel| channel.number);
     let mut places = allowed.filter_map(|channel| block(band, channel, width, true)).collect::<Vec<_>>();
     places.dedup();
-    places.len() >= 3
+    !band.overlapping && places.len() >= 3
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn band(numbers: impl IntoIterator<Item = u32>, widths: &[u32], overlapping: bool) -> Band {
+        let channel = |number| Channel { number, allowed: true, radar: false };
+        let channels = numbers.into_iter().map(channel).collect();
+        Band { channels, widths: widths.to_vec(), overlapping, ..Band::default() }
+    }
+
+    #[test]
+    fn a_wide_channel_covers_its_neighbours() {
+        let five = band([36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 149, 153, 157, 161], &[20, 40, 80, 160], false);
+        for (channel, width, covers) in [
+            (44, 40, Some(vec![44, 48])),
+            (44, 80, Some(vec![36, 40, 44, 48])),
+            (64, 160, Some(vec![36, 40, 44, 48, 52, 56, 60, 64])),
+            (157, 80, Some(vec![149, 153, 157, 161])),
+            (104, 80, None),
+        ] {
+            assert_eq!(block(&five, channel, width, true), covers, "{channel} at {width}");
+        }
+        let two = band(1..=13, &[20, 40], true);
+        assert_eq!(block(&two, 1, 40, true), Some(vec![1, 5]));
+        assert_eq!(block(&two, 13, 40, true), Some(vec![13, 9]));
+    }
+
+    #[test]
+    fn the_width_that_nobody_asked_for_is_a_good_one() {
+        let widest = |band: &Band| {
+            let good = |width: &&u32| roomy(band, **width) && fits_somewhere(band, **width, true);
+            band.widths.iter().rev().find(good).copied().unwrap_or(20)
+        };
+        // A radio with the low end of a band only, and one with all of it.
+        assert_eq!(widest(&band([36, 40, 44, 48], &[20, 40, 80], false)), 80);
+        assert_eq!(widest(&band((36..=64).step_by(4).chain((100..=144).step_by(4)), &[20, 40, 80, 160], false)), 80);
+        assert_eq!(widest(&band((1..=93).step_by(4), &[20, 40, 80, 160, 320], false)), 160);
+        assert_eq!(widest(&band((1..=233).step_by(4), &[20, 40, 80, 160, 320], false)), 320);
+        assert_eq!(widest(&band(1..=13, &[20, 40], true)), 20);
+        assert_eq!(widest(&band([36], &[20, 40, 80], false)), 20);
+    }
 }

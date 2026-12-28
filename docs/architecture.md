@@ -143,8 +143,9 @@ flowchart LR
 - **A new name on a radio does not disturb those who are connected to it.** A change of the channel, or of the oldest name on the
   radio, does.
 - **Passwords go one way.** A controller can set one, and nobody but `wifi` can read it.
-- **`Auto` for the width** is the widest channel that has room for three of its kind, so that neighbours can keep apart. Where
-  hostapd chooses the channel, it takes one that needs no wait for radar.
+- **`Auto` for the width** is 80 MHz at most, and wider only where three such channels fit. In the 2.4 GHz band it is 20 MHz.
+- **`Auto` for the channel** is the quietest one that needs no wait for radar. In the 2.4 GHz band it is one of 1, 6 and 11, because
+  the last channels are heard badly.
 - **One password will do.** If only one of `KeyPassphrase` and `SAEPassphrase` is set, it counts for WPA2 and WPA3.
 
 Links over several bands at once, which came with Wi-Fi 7, are not built.

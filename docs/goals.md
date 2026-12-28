@@ -61,6 +61,16 @@ About 940 is all that a port of 1 Gbps can carry. One connection uses one proces
 the bridge costs shows there. In the first two columns the interrupts of the network chip were spread over the cores by
 hand. The last one is as the router starts.
 
+**Over Wi-Fi.** The same router, and one computer with two antennas that hears it at about -60 dBm, on 28 December
+2026. `iperf3`, four connections, 6 seconds:
+
+| | Down | Up |
+|---|---|---|
+| 5 GHz, 80 MHz wide | 377 Mbps | 237 Mbps |
+
+It joins in 0.3 s and has an address 0.1 s later. Both radios are on the air about 14 s after the kernel starts. Where a
+neighbour uses the same channel in 2.4 GHz and the signal is weak, up to one join in four took more than one try.
+
 **For a developer**, on a 24-core x86-64 machine:
 
 | | Measured | How |

@@ -1,7 +1,7 @@
 # Guide for AI tools
 
 dot1os is an operating system for broadband gateways. It is at an early stage. It runs a home router, is
-managed over USP, and puts a home with several networks online by cable. Wi-Fi works in emulated routers. [The plan](docs/plan.md) says what is missing. Do not
+managed over USP, and puts a home with several networks online by cable and over Wi-Fi. [The plan](docs/plan.md) says what is missing. Do not
 describe a feature as working unless a test shows it.
 
 ## Read first
