@@ -10,7 +10,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 GOOD = """
 [router]
-name = "Test"
+maker = "Somebody"
+model = "Test"
 chip = "virt"
 memory_mb = 64
 country = "GB"
@@ -62,24 +63,28 @@ assert rows["Device.WiFi.Radio.6"]["values"]["RegulatoryDomain"] == "DE"
 assert rows["Device.IP.Interface.10.IPv4Address.1"]["values"] == {"IPAddress": "198.51.100.1", "SubnetMask": "255.255.255.0"}
 
 for old, new, line, why in [
-    ("[ports]", "[ports", 8, "line 8"),
-    ('chip = "virt"', 'chip = "vlrt"', 4, "there is no chip vlrt"),
+    ("[ports]", "[ports", 9, "line 9"),
+    ('chip = "virt"', 'chip = "vlrt"', 5, "there is no chip vlrt"),
     ('chip = "virt"', "", 2, "has to say chip"),
-    ("memory_mb = 64", 'memory_mb = "64"', 5, "is a number"),
-    ("memory_mb = 64", "memory = 64", 5, "has no memory"),
-    ("[image]", "[imag]", 15, "no section [imag]"),
-    ('at = "virtio2"', 'at = "virtio0"', 10, "same place as 5"),
-    ('2 = { at = "virtio2" }', "2 = { }", 10, "where it is"),
-    ("2 = {", "0 = {", 10, "not a number from 1"),
-    ('"Ethernet.Interface.5" }', '"Ethernet.Interface.3" }', 20, "is not there"),
-    ('"Ethernet.Interface.5" }', '"WiFi.Radio.6" }', 20, "It is a row, such as Ethernet.Interface.1"),
-    ('IPAddress = "192.0.2.1"', 'IPAddress = "192.0.2"', 19, "It is IPv4 address"),
-    ('IPAddress = "192.0.2.1"', 'Address = "192.0.2.1"', 19, "has no Address"),
-    ('SSID = "Main"', 'SSID = "Main", Status = "Up"', 21, "cannot be set"),
-    ('"IP.Interface.10" =', '"IP.Interface.11" =', 19, "is inside IP.Interface.10"),
-    ('"WiFi.SSID.6" =', '"WiFi.SSID" =', 21, "is not a row"),
-    ('"WiFi.SSID.6" =', '"WiFi.Name.6" =', 21, "no table WiFi.Name."),
-    ('"WiFi.SSID.6" =', '"WiFi.Radio.7" =', 21, "belongs in [ports] or [radios]"),
+    ("memory_mb = 64", 'memory_mb = "64"', 6, "is a number"),
+    ("memory_mb = 64", "memory = 64", 6, "has no memory"),
+    ('maker = "Somebody"', "", 2, "has to say maker"),
+    ('maker = "Somebody"', 'maker = "Some\\nbody"', 3, "text on one line"),
+    ('model = "Test"', f'model = "{"x" * 65}"', 4, "up to 64"),
+    ('model = "Test"', 'model = "Test"\noui = "2d105"', 5, "six hexadecimal digits"),
+    ("[image]", "[imag]", 16, "no section [imag]"),
+    ('at = "virtio2"', 'at = "virtio0"', 11, "same place as 5"),
+    ('2 = { at = "virtio2" }', "2 = { }", 11, "where it is"),
+    ("2 = {", "0 = {", 11, "not a number from 1"),
+    ('"Ethernet.Interface.5" }', '"Ethernet.Interface.3" }', 21, "is not there"),
+    ('"Ethernet.Interface.5" }', '"WiFi.Radio.6" }', 21, "It is a row, such as Ethernet.Interface.1"),
+    ('IPAddress = "192.0.2.1"', 'IPAddress = "192.0.2"', 20, "It is IPv4 address"),
+    ('IPAddress = "192.0.2.1"', 'Address = "192.0.2.1"', 20, "has no Address"),
+    ('SSID = "Main"', 'SSID = "Main", Status = "Up"', 22, "cannot be set"),
+    ('"IP.Interface.10" =', '"IP.Interface.11" =', 20, "is inside IP.Interface.10"),
+    ('"WiFi.SSID.6" =', '"WiFi.SSID" =', 22, "is not a row"),
+    ('"WiFi.SSID.6" =', '"WiFi.Name.6" =', 22, "no table WiFi.Name."),
+    ('"WiFi.SSID.6" =', '"WiFi.Radio.7" =', 22, "belongs in [ports] or [radios]"),
 ]:
     assert old in GOOD, old
     said, _, _ = run(GOOD.replace(old, new, 1))

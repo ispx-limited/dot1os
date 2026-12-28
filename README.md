@@ -135,7 +135,7 @@ Our managers are made with [the same SDK](docs/managers.md#in-rust) that yours g
 
 ### Grant only what is needed
 
-This file is everything the device manager may do: publish under one path, and read four settings. It sees nothing of
+This file is everything the device manager may do: publish under one path, and read six settings. It sees nothing of
 the others and cannot change the configuration.
 
 ```json
@@ -143,7 +143,7 @@ the others and cannot change the configuration.
   "name": "device",
   "user": 101,
   "owns": ["Device.DeviceInfo."],
-  "settings": ["DOT1OS_OUI", "DOT1OS_SERIAL", "DOT1OS_MODEL", "DOT1OS_HARDWARE"]
+  "settings": ["DOT1OS_OUI", "DOT1OS_SERIAL", "DOT1OS_MANUFACTURER", "DOT1OS_MODEL", "DOT1OS_CLASS", "DOT1OS_HARDWARE"]
 }
 ```
 

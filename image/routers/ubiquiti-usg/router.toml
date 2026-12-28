@@ -1,7 +1,8 @@
 # Two 500 MHz cores. A bench router with a console (decision 0019), that starts one file from a
 # USB stick inside it: `vmlinux.64` on the first partition.
 [router]
-name = "Ubiquiti UniFi Security Gateway"
+maker = "Ubiquiti"
+model = "UniFi Security Gateway"
 chip = "octeon"
 device_tree = "cavium-octeon/cn5020_ubnt_usg"
 memory_mb = 512
