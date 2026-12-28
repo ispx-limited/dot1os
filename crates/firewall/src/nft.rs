@@ -47,6 +47,8 @@ pub enum Match {
     Ipv4,
     /// The number of the protocol above IP.
     Protocol(u8),
+    /// The first packet of a TCP connection, in either direction.
+    TcpBegins,
     /// These bytes, this far into the header of that protocol.
     Header(u32, Vec<u8>),
 }
@@ -59,6 +61,9 @@ pub enum Then {
     Masquerade,
     /// Say that the sender has no address, and go on to the next rule.
     Unaddressed,
+    /// Have TCP send no larger pieces than fit through the port it leaves by, and go on to the next
+    /// rule. Not everybody is told when a packet was too large.
+    Fit,
     /// Let the rest of the connection take the short way between the ports, and go on
     /// to the next rule.
     Shorten,
@@ -151,6 +156,14 @@ fn steps(rule: &Rule) -> Vec<u8> {
                 step(b"cmp\0", &compare(0, bytes));
                 continue;
             }
+            Match::TcpBegins => {
+                // The flag SYN, 13 bytes into the head.
+                step(b"payload\0", &[number(1, REGISTER), number(2, 2), number(3, 13), number(4, 1)]);
+                let mask = value(4, &[2]);
+                step(b"bitwise\0", &[number(1, REGISTER), number(2, REGISTER), number(3, 1), mask, value(5, &[0])]);
+                step(b"cmp\0", &compare(1, &[0]));
+                continue;
+            }
             Match::From(name) => (6, port(name)),
             Match::To(name) => (7, port(name)),
             Match::Ipv4 => (15, vec![2]),
@@ -171,6 +184,17 @@ fn steps(rule: &Rule) -> Vec<u8> {
             let (place, sum) =
                 ([number(2, 1), number(3, 12), number(4, 4)], [number(6, 1), number(7, 10), number(8, 1)]);
             step(b"payload\0", &[place.concat(), number(5, REGISTER), sum.concat()]);
+        }
+        Then::Fit => {
+            // What the way there has room for, without the heads. Then option 2 of TCP, whose value is
+            // 2 bytes after its beginning and 2 long. The kernel only ever makes it smaller.
+            step(b"rt\0", &[number(1, REGISTER), number(2, 3)]);
+            step(
+                b"byteorder\0",
+                &[1, 1, 1, 2, 2].iter().zip(1..).map(|(value, kind)| number(kind, *value)).collect::<Vec<_>>(),
+            );
+            let option = [of(2, &[2]), number(3, 2), number(4, 2), number(6, 1), number(7, REGISTER)];
+            step(b"exthdr\0", &option);
         }
         Then::Shorten => step(b"flow_offload\0", &[of(1, FLOWS)]),
     }

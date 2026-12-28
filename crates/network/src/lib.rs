@@ -12,7 +12,7 @@ mod picture;
 use dot1os_net::{Changes, Stats, carrier};
 use dot1os_sdk::{Bus, Gather, Object, Picture as Said, Values};
 use hardware::{Hardware, Linux, devices, ours};
-use objects::{Address, Bridge, Named, Network, PORTS, Port, SocketState, State, Status, Termination};
+use objects::{Address, Bridge, Named, Network, PORTS, PPP, Port, Ppp, SocketState, State, Status, Termination};
 use picture::{Drawn, Picture, draw};
 use std::collections::BTreeMap;
 use std::fs;
@@ -35,7 +35,14 @@ type Sockets = BTreeMap<(String, u32), (String, String)>;
 
 pub fn run() -> io::Result<()> {
     let changes = Changes::open()?;
-    let watched = ["Device.Ethernet.", "Device.Bridging.", "Device.IP.", "Device.WiFi.SSID.", "Device.DHCPv4.Client."];
+    let watched = [
+        "Device.Ethernet.",
+        "Device.Bridging.",
+        "Device.IP.",
+        "Device.WiFi.SSID.",
+        "Device.DHCPv4.Client.",
+        "Device.PPP.",
+    ];
     // If the core goes, so do we. The network stays as it is.
     let mut bus = Bus::<PortChanged>::open(defs(), &watched, || {})?;
     let tell = bus.teller();
@@ -111,9 +118,16 @@ fn states(values: &Values, drawn: &Drawn, faults: &BTreeMap<String, String>, sai
         Some(device) if carrier(device) => Status::Up,
         Some(_) => Status::Down,
     };
+    // Linux calls a connection over PPP up also while nobody is at the other end.
+    let waits = |row: &str| {
+        let ppp = Network::read(values, row).LowerLayers.0.filter(|below| below.starts_with(PPP));
+        ppp.is_some_and(|ppp| &*Ppp::read(values, &ppp).Status != "Up")
+    };
     let mut named = |row: &str, on| {
         let name = drawn.names.get(row).cloned().unwrap_or_default().into();
-        said.say(row, &Named { Status: status(row, on, None), Name: name });
+        let status = status(row, on, None);
+        let status = if status == Status::Up && waits(row) { Status::Down } else { status };
+        said.say(row, &Named { Status: status, Name: name });
     };
     Termination::all(values).iter().for_each(|(row, one)| named(row, one.Enable));
     Port::all(values).iter().for_each(|(row, one)| named(row, one.Enable));

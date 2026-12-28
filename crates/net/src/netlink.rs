@@ -65,6 +65,13 @@ impl Netlink {
         self.change(NEW_LINK, 0, &body)
     }
 
+    /// Changes the largest packet that a port sends.
+    pub fn resize(&self, port: u32, size: u32) -> io::Result<()> {
+        let mut body = link(0, port);
+        attribute(&mut body, 4, &size.to_ne_bytes());
+        self.change(NEW_LINK, 0, &body)
+    }
+
     /// Makes a bridge. It has an address of its own, because otherwise it takes one of its
     /// ports, and changes when they do.
     pub fn add_bridge(&self, name: &str, mac: [u8; 6]) -> io::Result<()> {
@@ -211,7 +218,8 @@ fn address_body(port: u32, address: Ipv4Addr, prefix: u8) -> Vec<u8> {
 
 fn way_body(port: u32, way: &Way) -> Vec<u8> {
     // The main table, made at boot, a plain route.
-    let near = if way.router.is_some() { 0 } else { 253 };
+    // Everywhere may be at the other end of a line, and the rest is on the network itself.
+    let near = if way.router.is_some() || way.prefix == 0 { 0 } else { 253 };
     let mut body = vec![IPV4, way.prefix, 0, 0, 254, 3, near, 1];
     // The router is on this port, also where its address is not one of the network. A provider
     // may give each subscriber an address with a mask that has room for nobody else.

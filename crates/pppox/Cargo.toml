@@ -1,0 +1,18 @@
+[package]
+name = "dot1os-pppox"
+description = "The kernel's side of PPPoE: frames to find a provider with, and a session that the kernel carries traffic over. It has unsafe code, for calls that Rust has no safe form of"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rustix.workspace = true
+
+# As in `flash`: denied, and allowed in the places that say why (decision 0012).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"

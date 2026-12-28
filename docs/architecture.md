@@ -8,9 +8,9 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> device & dhcp-server & dhcp & firewall & network & ssh & usp & wifi
+        core <--> device & dhcp-server & dhcp & firewall & network & ppp & ssh & usp & wifi
         linux[Linux: ports, radios, addresses, routes, firewall, NAT]
-        firewall & network & wifi -->|set up| linux
+        firewall & network & ppp & wifi -->|set up| linux
     end
     provider([provider and internet]) <-->|traffic| linux <-->|traffic| home([home])
 ```
@@ -200,6 +200,8 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
 | `net` | How to talk to the kernel, the calls that change ports, bridges, VLANs, addresses and routes, and the state of a port |
 | `network` | The network manager: ports, VLANs, bridges, IP interfaces, addresses and routes, any number of each |
+| `ppp` | The PPP manager: finds a provider over PPPoE, logs in, and gets an address. The kernel carries the traffic |
+| `pppox` | The kernel's side of PPPoE: frames to find a provider with, and a session that the kernel carries traffic over. It has unsafe code, for calls that Rust has no safe form of |
 | `sdk` | What a manager is made with: objects of the data model described once, and a bus that says only what is new |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
 | `wifi` | The Wi-Fi manager: what each radio can do, the networks on it, and who is connected. It runs hostapd |

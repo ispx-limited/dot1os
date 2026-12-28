@@ -20,6 +20,7 @@ dependencies = [
  "dot1os-init",
  "dot1os-management",
  "dot1os-network",
+ "dot1os-ppp",
  "dot1os-wifi",
  "serde",
  "serde_json",
@@ -107,6 +108,23 @@ version = "0.0.0"
 dependencies = [
  "dot1os-net",
  "dot1os-sdk",
+]
+
+[[package]]
+name = "dot1os-ppp"
+version = "0.0.0"
+dependencies = [
+ "dot1os-net",
+ "dot1os-pppox",
+ "dot1os-sdk",
+ "rustix",
+]
+
+[[package]]
+name = "dot1os-pppox"
+version = "0.0.0"
+dependencies = [
+ "rustix",
 ]
 
 [[package]]

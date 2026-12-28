@@ -16,7 +16,7 @@ serde = { version = "1", features = ["derive"] }
 # The same.
 serde_json = "1"
 # Calls to the kernel that the standard library lacks: mount, restart, netlink. Safe to use from here.
-rustix = { version = "1", features = ["fs", "mount", "net", "process", "system", "thread"] }
+rustix = { version = "1", features = ["event", "fs", "mount", "net", "process", "system", "thread"] }
 # Ties a DHCP socket to one port, which neither the standard library nor rustix can do safely.
 socket2 = { version = "0.6", features = ["all"] }
 
@@ -30,6 +30,8 @@ dot1os-init = { path = "crates/init" }
 dot1os-management = { path = "crates/management" }
 dot1os-net = { path = "crates/net" }
 dot1os-network = { path = "crates/network" }
+dot1os-ppp = { path = "crates/ppp" }
+dot1os-pppox = { path = "crates/pppox" }
 dot1os-sdk = { path = "crates/sdk" }
 dot1os-wifi = { path = "crates/wifi" }
 

@@ -39,3 +39,10 @@ impl Enabled {
         }
     }
 }
+
+/// A number that nobody can guess.
+pub fn random() -> std::io::Result<u32> {
+    let mut bytes = [0; 4];
+    std::io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut bytes)?;
+    Ok(u32::from_ne_bytes(bytes))
+}

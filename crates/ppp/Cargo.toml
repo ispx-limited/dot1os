@@ -1,0 +1,16 @@
+[package]
+name = "dot1os-ppp"
+description = "The PPP manager: finds a provider over PPPoE, logs in, and gets an address. The kernel carries the traffic"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-net.workspace = true
+dot1os-pppox.workspace = true
+dot1os-sdk.workspace = true
+rustix.workspace = true
+
+[lints]
+workspace = true

@@ -25,6 +25,8 @@ pub struct Linux {
     /// The VLANs of each port, as they were set last. Nothing is known at first.
     members: BTreeMap<String, Vec<Member>>,
     dns: Option<Vec<Ipv4Addr>>,
+    /// The ports whose size was changed here.
+    sizes: BTreeSet<String>,
 }
 
 impl Linux {
@@ -32,7 +34,7 @@ impl Linux {
         let kernel = Netlink::open()?;
         // Programs on the gateway talk to each other through this one.
         kernel.up(number("lo")?)?;
-        Ok(Linux { kernel, members: BTreeMap::new(), dns: None })
+        Ok(Linux { kernel, members: BTreeMap::new(), dns: None, sizes: BTreeSet::new() })
     }
 
     fn bridge(&mut self, name: &str, picture: &Picture) -> io::Result<()> {
@@ -101,7 +103,8 @@ impl Linux {
         let there = self.kernel.addresses()?;
         // A socket that nobody uses any more had an address when somebody did.
         let sockets = crate::devices().into_iter().filter(|device| crate::is_socket(device));
-        let used = picture.sockets.iter().chain(picture.bridges.keys()).chain(picture.vlans.keys()).cloned();
+        let made = picture.bridges.keys().chain(picture.vlans.keys()).chain(&picture.connections);
+        let used = picture.sockets.iter().chain(made).cloned();
         for device in &sockets.chain(used).gather::<BTreeSet<_>>() {
             let Ok(index) = number(device) else { continue };
             let none = BTreeSet::new();
@@ -117,6 +120,11 @@ impl Linux {
             }
         }
         Ok(())
+    }
+
+    fn size(&self, device: &str, size: u32) -> io::Result<()> {
+        let now = dot1os_net::read(device, "mtu");
+        if now.is_empty() || now == size.to_string() { Ok(()) } else { self.kernel.resize(number(device)?, size) }
     }
 
     fn ways(&self, wanted: &BTreeSet<Way>) -> io::Result<()> {
@@ -181,7 +189,22 @@ impl Hardware for Linux {
         for (name, vlan) in &picture.vlans {
             note(name, self.vlan(name, &vlan.on, vlan.id));
         }
-        for device in picture.sockets.iter().chain(picture.vlans.keys()) {
+        for name in &picture.connections {
+            note(name, number(name).and_then(|port| self.kernel.up(port)));
+        }
+        // One that is under another has to be larger first, and smaller last. The next time will do.
+        self.sizes.extend(picture.sizes.keys().cloned());
+        for device in self.sizes.clone() {
+            let wanted = picture.sizes.get(&device).copied();
+            // A port that has no room for more keeps its size, and PPP sees that.
+            if let Err(error) = self.size(&device, wanted.unwrap_or(1500)) {
+                eprintln!("network: {device} cannot have packets of another size: {error}");
+            }
+            if wanted.is_none() {
+                self.sizes.remove(&device);
+            }
+        }
+        for device in picture.sockets.iter().chain(picture.vlans.keys()).chain(&picture.connections) {
             note(device, believe_routers(device, picture.outside.contains(device)));
         }
         if let Err(error) = self.addresses(picture, &mut wrong) {
