@@ -1,8 +1,10 @@
 //! Writes the settings of hostapd for one radio. This is the one place that knows its words.
 
-use super::kernel::{Found, GHZ_2, GHZ_6, RawBand};
+use super::kernel::{Found, GHZ_2, GHZ_5, GHZ_6, RawBand};
 use crate::neighbours;
 use crate::plan::{Network, OnAir, block};
+use crate::steer::{ASKED, Act, Can};
+use dot1os_sdk::Mac;
 use std::fmt::Write;
 
 /// The channels to choose from when nobody asked for one.
@@ -122,6 +124,8 @@ pub fn network(network: &Network, air: &OnAir, first: bool, found: &Found) -> St
     if let Some(most) = network.most {
         set("max_num_sta", &most.to_string());
     }
+    // A device may be asked to go to another radio.
+    set("bss_transition", "1");
     // WPA3 is a part of WPA2 by this name.
     set("wpa", "2");
     // The seventh generation asks for the larger cipher and the newer key.
@@ -152,6 +156,57 @@ pub fn network(network: &Network, air: &OnAir, first: bool, found: &Found) -> St
         set("wpa_passphrase", password);
     }
     out
+}
+
+/// What hostapd says of a device, as what the device can do.
+pub fn can(about: &str) -> Can {
+    let find = |name: &str| about.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix('='));
+    let bytes = |text: &str| -> Vec<u8> {
+        let pairs = text.as_bytes().as_chunks::<2>().0.iter();
+        pairs.map_while(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()).collect()
+    };
+    // The standard gives a number to each kind of channel, and a device lists those that it has.
+    let kind = |class: &u8| match class {
+        81..=84 => Some(GHZ_2),
+        115..=130 => Some(GHZ_5),
+        131..=137 => Some(GHZ_6),
+        _ => None,
+    };
+    let mut kinds = bytes(find("supp_op_classes").unwrap_or_default()).iter().filter_map(kind).collect::<Vec<_>>();
+    kinds.sort_unstable();
+    kinds.dedup();
+    Can {
+        bands: kinds.into_iter().map(|kind| RawBand { kind, ..RawBand::default() }.name()).collect(),
+        wpa3: matches!(find("AKMSuiteSelector"), Some("00-0f-ac-8" | "00-0f-ac-24")),
+        // The bit for it is the 19th.
+        be_asked: bytes(find("ext_capab").unwrap_or_default()).get(2).is_some_and(|part| part & 8 != 0),
+    }
+}
+
+/// How hostapd is told of a step of a move, and by which port.
+pub fn step(act: &Act) -> (&str, String) {
+    match act {
+        Act::Ask { port, who, to, force } => {
+            let mac = Mac(to.network.mac);
+            let class = match (to.frequency, to.channel) {
+                (..5000, _) => 81,
+                (5000..5900, ..=48) => 115,
+                (5000..5900, ..=64) => 118,
+                (5000..5900, ..=144) => 121,
+                (5000..5900, _) => 124,
+                _ => 131,
+            };
+            // In units of 102.4 ms.
+            let notice = ASKED.as_millis() / 102;
+            let end = if *force { format!(" disassoc_imminent=1 disassoc_timer={notice}") } else { String::new() };
+            // Where to go: its address, nothing special about it, the kind of channel, and the channel.
+            let to = format!("neighbor={mac},0x0000,{class},{},7,0301ff", to.channel);
+            (port, format!("BSS_TM_REQ {who} pref=1 abridged=1 valid_int=255{end} {to}"))
+        }
+        Act::KeepOff { port, who } => (port, format!("DENY_ACL ADD_MAC {who}")),
+        Act::LetBack { port, who } => (port, format!("DENY_ACL DEL_MAC {who}")),
+        Act::Forget { port, who } => (port, format!("DEAUTHENTICATE {who} tx=0")),
+    }
 }
 
 /// What the radio says that it can do in the fourth generation, in hostapd's words.
@@ -202,4 +257,19 @@ fn vht(can: u32, width: u32) -> String {
 
 fn words(can: u32, words: &[(u32, &str)]) -> String {
     words.iter().filter(|(bit, _)| can & bit != 0).map(|(_, word)| format!("[{word}]")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_says_what_it_can_do() {
+        let about = "02:00:00:00:03:00\nflags=[AUTH][ASSOC]\nAKMSuiteSelector=00-0f-ac-8\n\
+                     supp_op_classes=51515354737475767778797a7b7c7d7e7f808182\next_capab=0400480200000040\n";
+        let known = can(about);
+        assert_eq!((known.bands, known.wpa3, known.be_asked), (vec!["2.4GHz".into(), "5GHz".into()], true, true));
+        assert_eq!(can("FAIL\n"), Can::default());
+        assert_eq!(can("supp_op_classes=8zz\next_capab=04"), Can::default());
+    }
 }

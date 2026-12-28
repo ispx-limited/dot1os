@@ -36,4 +36,5 @@ a new record replaces it.
 | 0025 | [OpenSSL is the one cryptography library](0025-openssl-is-the-one-cryptography-library.md) | Accepted |
 | 0026 | [Everything is built with the SDK that others get](0026-everything-is-built-with-the-sdk.md) | Accepted |
 | 0027 | [Wi-Fi is for homes](0027-wi-fi-is-for-homes.md) | Accepted |
+| 0028 | [A device is made to use the better radio](0028-a-device-is-made-to-use-the-better-radio.md) | Accepted |
 <!-- index end -->

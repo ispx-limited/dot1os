@@ -184,6 +184,18 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.StatusCode` | unsigned number | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.TimeStamp` | date and time | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventDataNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.ID` | where the hardware is | yes | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.ID` | where the hardware is | yes | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.RCPISteeringThreshold` | number, 0 to 220 | yes | `70` |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.SteeringPolicy` | number, 0 to 2 | yes | `1` |
+| `Device.WiFi.DataElements.Network.Device.{i}.RadioNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.DeviceNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BTMAttempts` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BTMFailures` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BTMSuccesses` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistAttempts` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistFailures` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistSuccesses` | large unsigned number | no | - |
 | `Device.WiFi.NeighboringWiFiDiagnostic()` | command that takes nothing and gives `Status`, `Result.{i}.Radio`, `Result.{i}.SSID`, `Result.{i}.BSSID`, `Result.{i}.Mode`, `Result.{i}.Channel`, `Result.{i}.SignalStrength`, `Result.{i}.SecurityModeEnabled`, `Result.{i}.OperatingFrequencyBand`, `Result.{i}.OperatingStandards`, `Result.{i}.OperatingChannelBandwidth`, `Result.{i}.BeaconPeriod` | no | - |
 | `Device.WiFi.Radio.{i}.Alias` | where the hardware is | yes | - |
 | `Device.WiFi.Radio.{i}.AutoChannelEnable` | boolean | yes | `true` |
@@ -250,5 +262,7 @@ of each row.
 | `Device.WiFi.AccessPoint.{i}.` | `Alias`, `SSIDReference` |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.` | `MACAddress` |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.` | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.` | `ID` |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.` | `ID` |
 | `Device.WiFi.Radio.{i}.` | `Alias`, `Name` |
 | `Device.WiFi.SSID.{i}.` | `Alias`, `BSSID`, `Name` |

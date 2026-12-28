@@ -105,6 +105,40 @@ object! {
     }
 }
 
+/// The table that networks of several gateways have, for what TR-181 has nowhere else. This
+/// gateway is one row of it.
+pub const NODES: &str = "Device.WiFi.DataElements.Network.Device.";
+pub const MOVES: &str = "Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.";
+
+object! {
+    pub config struct Node in "Device.WiFi.DataElements.Network.Device.{i}." by ID { ID: Place = "" }
+}
+object! {
+    /// When a device is moved away from a radio.
+    pub config struct NodeRadio in "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}." by ID {
+        ID: Place = "",
+        /// 0 is never, 2 is that it is asked, and 1 that it has to go.
+        SteeringPolicy: Number<0, 2> = "1",
+        /// Below this it is too weak. In half dB from -110 dBm, so 70 is -75 dBm.
+        RCPISteeringThreshold: Number<0, 220> = "70",
+    }
+}
+object! {
+    /// The ID that others see, which TR-181 makes from an address.
+    pub view struct NodeName in "Device.WiFi.DataElements.Network.Device.{i}." { ID: Text<64> }
+}
+object! {
+    /// How often devices were asked to move, and kept off a radio, and what came of it.
+    pub status struct Moves in "Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats." {
+        BTMAttempts: u64,
+        BTMSuccesses: u64,
+        BTMFailures: u64,
+        BlacklistAttempts: u64,
+        BlacklistSuccesses: u64,
+        BlacklistFailures: u64,
+    }
+}
+
 choice!(Ended { Complete, Error });
 object! {
     /// What comes of the command that looks who is nearby.
@@ -135,6 +169,7 @@ pub const LOOK_AROUND: &str = "Device.WiFi.NeighboringWiFiDiagnostic()";
 pub fn defs() -> Vec<Def> {
     let mut defs = [Radio::defs(), RadioState::defs(), Name::defs(), NameState::defs(), Point::defs()].concat();
     defs.extend([PointState::defs(), Security::defs(), SecurityState::defs(), Device::defs()].concat());
+    defs.extend([Node::defs(), NodeRadio::defs(), Moves::defs()].concat());
     defs.push(command(LOOK_AROUND, &[], &[Nearby::defs(), Neighbour::defs()].concat()));
     defs.extend(crate::refusals::defs());
     defs.extend(Stats::defs().into_iter().filter(|def| def.path.starts_with("Device.WiFi.")));
