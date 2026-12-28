@@ -4,9 +4,10 @@
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::FileExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct Part {
+    folder: PathBuf,
     device: File,
     pub size: u32,
     /// The smallest piece that can be written.
@@ -38,7 +39,17 @@ impl Part {
             size: number("size")?,
             page: number("writesize")?,
             block: number("erasesize")?,
+            folder,
         })
+    }
+
+    /// How many blocks are worn out. Some kinds of flash cannot say, and have none.
+    pub fn bad_blocks(&self) -> io::Result<u32> {
+        match read(&self.folder, "bad_blocks") {
+            Ok(count) => count.parse().map_err(|_| io::ErrorKind::InvalidData.into()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn read(&self, at: u32, into: &mut [u8]) -> io::Result<()> {

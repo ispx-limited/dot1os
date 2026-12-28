@@ -19,8 +19,12 @@ The router is the name of a file in `image/routers`. The settings folder holds `
 from [the reference](reference.md#settings). It may hold `password`, for the broker, and `authorized_keys`, which adds
 SSH and a shell. The bench router takes `make mips` instead of `make arm`.
 
-Read [how not to break it](plan.md#it-must-not-be-bricked) before you write an image to a router. The way to do it on the
-WHW03 V2 is [in the plan](plan.md#proving-the-way-back).
+Read [how not to break it](plan.md#it-must-not-be-bricked) before you write an image to a router. The way to do it the
+first time on the WHW03 V2 is [in the plan](plan.md#proving-the-way-back). After that, a router with two slots takes a
+new image from dot1os itself:
+
+    ssh root@<router> "cat > /tmp/image" < <output file>
+    ssh root@<router> "/init slot write /tmp/image && reboot -f"
 
 ## Add one
 

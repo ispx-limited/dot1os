@@ -57,6 +57,7 @@ pub fn run() -> ! {
         settings.iter().find(|(name, _)| name == "DOT1OS_PROOF_SECONDS").and_then(|(_, value)| value.parse().ok());
     thread::spawn(move || watch(Duration::from_secs(limit.unwrap_or(300))));
 
+    slot::remember(&settings);
     // A program without rights may then use the ports that DHCP needs.
     let _ = fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0");
     let _ = fs::write("/proc/sys/kernel/hostname", "dot1os");

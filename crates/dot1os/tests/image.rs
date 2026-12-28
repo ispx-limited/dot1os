@@ -477,6 +477,29 @@ fn the_bootloader_is_told_which_system_to_start() {
     assert!(first().contains("eb 70 74 f0"), "{}", first());
 }
 
+/// The system came from slot 2, so that is the one it may write. 150000 bytes are more
+/// than one block of the flash.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_new_image_goes_in_the_slot_that_this_one_came_from() {
+    let (router, _controller) = managed("linksys-whw03v2", 22042);
+    let ssh = |command: &str| router.ssh(22042, command);
+    ssh(r"(printf '\320\015\376\355\000\002\111\360'; dd if=/dev/urandom bs=149992 count=1) 2>/dev/null >/tmp/image
+          dd if=/tmp/image of=/tmp/short bs=140000 count=1 2>/dev/null");
+    let empty = "00000000  ff ff ff ff";
+    assert!(ssh("/init slot write /tmp/image 2>&1 || true").contains("no slots"), "nobody said where it came from");
+    // The first program notes this at the start, from flash that is empty in here.
+    ssh("printf 2 >/run/dot1os/slot");
+    assert!(ssh("/init slot write /tmp/short 2>&1 || true").contains("not a whole image"));
+    assert!(ssh("hexdump -C /dev/mtd3 | head -n 1").starts_with(empty), "nothing was written");
+    for _ in 0..2 {
+        assert!(ssh("/init slot write /tmp/image").contains("slot 2 has the new image"));
+        let written = ssh("dd if=/dev/mtd3 bs=150000 count=1 2>/dev/null | hexdump -C");
+        assert!(written == ssh("hexdump -C /tmp/image"), "what is there is not what was sent");
+    }
+    assert!(ssh("hexdump -C /dev/mtd2 | head -n 1").starts_with(empty), "the way back was touched");
+}
+
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_start_that_is_not_proven_is_ended() {
