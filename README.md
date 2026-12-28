@@ -19,14 +19,15 @@
 dot1os is the software inside the router that an internet provider puts in a home. It is the whole
 system, from the kernel up, written in Rust and open source.
 
-- **Up in a blink.** An emulated router is known to its controller
-  [one second](docs/goals.md#measured) after it is switched on. In a container it takes a tenth of one.
+- **Up in a blink.** [One second](docs/goals.md#measured) after the kernel starts, the router has an address,
+  its controller manages it and you can log in. That is at the speed of a 716 MHz home router, and not of a
+  desktop.
 - **Tiny.** The whole system is one file of 2.2 MB, with Linux, the control plane, SSH and a shell in it.
   It runs in 7 MB of memory, kernel included.
-- **Tested in seconds.** From a fresh clone, 3 seconds builds it and runs every test, on a 24-core
-  machine. No board, no virtual machine, no cross-compiler.
-- **Hard to knock over.** Every feature is a process of its own. Kill one and it is back in under a
-  tenth of a second, with its state, while the rest carry on.
+- **Tested in seconds, at a router's speed.** A fresh clone builds and passes its tests in 3 seconds on a fast
+  machine. Whole images then start in emulated routers as slow as real ones, with limits on time and memory.
+- **Hard to knock over.** Every feature is a process of its own. Kill one and it comes
+  back by itself, with its state, while the rest carry on.
 - **Every change is a commit.** It applies as a whole or not at all, it is on disk before anyone is told,
   and it survives a restart.
 - **Speaks the standards.** TR-181 is the data model inside, not a translation on top. USP manages it
@@ -71,8 +72,9 @@ It introduces itself as `os::02D105-0001`. It is the same program a router runs,
 
 ### Start the whole system
 
-With Docker, this builds a kernel, puts dot1os inside, starts it in an emulated 32-bit ARM router, manages
-it and logs in to it. The first line takes a few minutes, once. The second takes under half a minute.
+With Docker, this builds a kernel, puts dot1os inside, starts it in emulated 32-bit ARM routers as slow as
+real ones, manages it and logs in to it. The first line takes a few minutes, once. The second takes under half a
+minute.
 
 ```sh
 make image-parts

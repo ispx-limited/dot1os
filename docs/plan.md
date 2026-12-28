@@ -20,7 +20,8 @@ Done:
 - Milestone 1, step 2, on 28 December 2026. One file with Linux 6.12, dot1os as the first program, SSH and
   a shell. `make image-test` starts it in an emulated 32-bit ARM router on every change to it, manages it,
   logs in, and checks that a start which is not proven good ends itself. The image with the router's own
-  kernel is 2.6 MB of the 6 MB allowed, and has not been started.
+  kernel is 2.6 MB of the 6 MB allowed, and has not been started. The emulated router is set to the speed
+  of the real one, and starts in 1.1 s.
 
 ## What 1.0.0 means
 

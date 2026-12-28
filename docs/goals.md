@@ -17,25 +17,33 @@ What a gateway should feel like, as numbers that can be checked.
 
 ## Measured
 
-On 28 December 2026, on a 24-core x86-64 machine. It has few
-features, so these numbers will grow. The targets are what they must stay under.
+All on 28 December 2026.
 
-| Goal | Measured | How |
+**At a router's speed.** Whole images in an emulated router that is set to the speed of a real one
+([0016](decisions/0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md)). `make image-test` measures
+these, and fails when one goes over its limit.
+
+| | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
+|---|---|---|---|
+| From the start of the kernel to managed and open to SSH | 1.1 s | 2.0 s | 2 s and 4 s |
+| Memory in use, kernel included | 7 MB | 6 MB | 12 MB |
+
+It has few features yet, so these will grow. The bootloader, and the unpacking of the kernel, are not in the
+time.
+
+**Size.** The whole system, with SSH and a shell, is 2.2 MB for the emulated router and 2.6 MB with the kernel
+for a WHW03 V2. In a container the control plane alone is 1.1 MB.
+
+**On a real WHW03 V2**, as a program on the system it had: all processes together used 1 MB.
+
+**For a developer**, on a 24-core x86-64 machine:
+
+| | Measured | How |
 |---|---|---|
-| Emulated router switched on, to known to a controller | 1.03 s | The whole image, 32-bit ARM in QEMU, with DHCP. No bootloader. One start, by the controller's clock |
-| Size of that image, with SSH and a shell | 2.2 MB | 2.6 MB with the kernel for a WHW03 V2 |
-| Memory in use in that router, kernel included | 7 MB | `free` |
-| Start of the container, to known to a controller | 0.10 to 0.12 s | Five starts, by the controller's clock. 0.14 s the first time ever |
-| Fresh clone, to every test passed | 3 s | `git clone`, then `make test`, with Rust and its packages already downloaded |
+| Fresh clone, to every test passed | 3 s | `make test`, with Rust and its packages already downloaded |
 | Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-usp` |
-| Memory for all processes | under 2 MB | The kernel's own count, with shared memory shared out |
-| Size of the container image | 1.13 MB | `docker images` |
-| Tools and source, with Rust and a full build | 2.3 GB | `du` |
-
-On a WHW03 V2 home router, all processes together used 1 MB.
-
-The test that kills two managers, waits for them and then restarts the whole gateway takes 0.06 s.
-The start and the recovery from a crash are tests, and fail over 2 seconds and 1 second.
+| Build an image, start it at three settings and test it | 25 s | `make image-test`, with the kernels already built |
+| Tools and source, with Rust and a full build | 2.3 GB | `du`, without the kernels, which take 5 GB as containers |
 
 ## Restart time
 

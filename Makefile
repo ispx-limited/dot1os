@@ -25,10 +25,10 @@ arm: ## Build the program for a 32-bit ARM router, and check its size
 	@size=$$(wc -c < $(ARM)); echo "$(ARM): $$size bytes of $(LIMIT)"; test $$size -le $(LIMIT)
 
 image-parts: ## Build the kernels, the tools and the emulator. Once, and then only when they change
-	docker build -q --build-arg CHIP=ipq40xx --build-arg MACHINE=whw03v2 -t dot1os-kernel:whw03v2 image/kernel
-	docker build -q --build-arg CHIP=armsr --build-arg MACHINE=virt -t dot1os-kernel:virt image/kernel
+	for chip in $(notdir $(wildcard image/chips/*)); do \
+	    docker build -q --build-arg CHIP=$$chip -t dot1os-kernel:$$chip -f image/kernel/Dockerfile image || exit 1; done
 	docker build -q -t dot1os-tools image/tools
 	docker build -q -t dot1os-emulator image/emulator
 
-image-test: arm ## Start whole images in an emulated router
-	cargo test --locked -p dot1os --test image -- --ignored
+image-test: arm ## Start whole images in emulated routers, as fast as real ones
+	cargo test --locked -p dot1os --test image -- --ignored --nocapture

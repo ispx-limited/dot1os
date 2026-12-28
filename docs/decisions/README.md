@@ -24,4 +24,5 @@ a new record replaces it.
 | 0013 | [An image holds only what its router needs](0013-an-image-holds-only-what-its-router-needs.md) | Accepted |
 | 0014 | [Documents change with the code](0014-documents-change-with-the-code.md) | Accepted |
 | 0015 | [The kernel is OpenWrt's source in our own shape](0015-the-kernel-is-openwrts-source-in-our-own-shape.md) | Accepted |
+| 0016 | [A kernel for each chip, and a small file for each router](0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md) | Accepted |
 <!-- index end -->

@@ -19,54 +19,38 @@ struct Router {
 }
 
 impl Router {
-    /// Packs an image with these settings and starts it.
-    fn start(name: &str, settings: &str, ssh: u16) -> Router {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let folder = std::env::temp_dir().join(format!("dot1os-image-{}-{name}", std::process::id()));
+    /// Packs an image with these settings and starts it in an emulated router
+    /// that is as fast as `like`.
+    fn start(like: &str, settings: &str, ssh: u16) -> Router {
+        let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image");
+        let script = |name: &str| image.join(name).to_str().unwrap().to_string();
+        let name = format!("dot1os-image-{}-{ssh}", std::process::id());
+        let folder = std::env::temp_dir().join(&name);
         std::fs::create_dir_all(&folder).unwrap();
         let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
         std::fs::write(path("dot1os.conf"), settings).unwrap();
         assert!(run("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", &path("key")]).status.success());
         std::fs::copy(path("key.pub"), path("authorized_keys")).unwrap();
-        let pack = root.join("image/pack.sh");
-        let packed = run(pack.to_str().unwrap(), &["virt", folder.to_str().unwrap(), &path("image")]);
+        let packed = run(&script("pack.sh"), &[like, folder.to_str().unwrap(), &path("image"), "emulated"]);
         assert!(packed.status.success(), "{}", String::from_utf8_lossy(&packed.stderr));
 
-        let router = Router { name: format!("dot1os-image-{}-{name}", std::process::id()), folder };
-        let share = format!("{}:/lab:ro", router.folder.display());
+        let router = Router { name, folder };
         let net = format!("user,id=wan,hostfwd=tcp:127.0.0.1:{ssh}-:22");
-        // With -no-reboot the emulator ends when the router restarts.
-        let started = run(
-            "docker",
-            &[
-                "run",
-                "-d",
-                "--network",
-                "host",
-                "--name",
-                &router.name,
-                "-v",
-                &share,
-                "dot1os-emulator",
-                "qemu-system-arm",
-                "-M",
-                "virt",
-                "-cpu",
-                "cortex-a7",
-                "-m",
-                "256",
-                "-nographic",
-                "-no-reboot",
-                "-kernel",
-                "/lab/image",
-                "-netdev",
-                &net,
-                "-device",
-                "virtio-net-device,netdev=wan",
-            ],
-        );
+        let image = router.folder.join("image");
+        let device = ["-netdev", &net, "-device", "virtio-net-device,netdev=wan"];
+        let started =
+            run(&script("emulator/start.sh"), &[&[like, image.to_str().unwrap(), &router.name], &device[..]].concat());
         assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
         router
+    }
+
+    /// Seconds from the start of the kernel to a start that is proven good, by
+    /// the router's own clock.
+    fn good_after(&self) -> f32 {
+        let said = "init: this start is good, ";
+        self.wait_for(said, 60);
+        let console = self.console();
+        console.split(said).nth(1).unwrap().split(' ').next().unwrap().parse().unwrap()
     }
 
     /// What the router has said on its serial port.
@@ -118,9 +102,9 @@ impl Drop for Router {
     }
 }
 
-#[test]
-#[ignore = "needs an emulator, see make image-test"]
-fn an_image_starts_is_managed_and_can_be_logged_in_to() {
+/// Starts, is managed and is logged in to, all within these seconds and with
+/// at most this memory in use.
+fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
     // 10.0.2.2 is this machine, as the emulated router sees it.
     let settings = format!(
@@ -129,25 +113,29 @@ fn an_image_starts_is_managed_and_can_be_logged_in_to() {
          DOT1OS_PROOF=ssh.Listening,usp.ControllerHeard\nDOT1OS_PROOF_SECONDS=60\n",
         broker.local_addr().unwrap().port()
     );
-    let router = Router::start("good", &settings, 22022);
+    let router = Router::start(like, &settings, ssh);
     let mut controller = Controller::accept(&broker, "os::02D105-E1");
     assert_eq!(text(&controller.message(), &[1, 8, 8, 3]), "E1");
     assert_eq!(text(&controller.message(), &[1, 8, 3, 2]), "Boot!");
     assert!(!router.console().contains("this start is good"), "the controller has not answered yet");
     assert_eq!(controller.read("Device.DHCPv4.Client.1.IPAddress"), "10.0.2.15");
-    router.wait_for("this start is good", 20);
+    let took = router.good_after();
     controller.set("FriendlyName", "Lounge");
     assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "Lounge");
 
-    let users = router.ssh(22022, "ps w");
+    let users = router.ssh(ssh, "ps w");
     for (user, name) in [("root", "link"), ("dhcp", "dhcp"), ("usp", "usp"), ("system", "system")] {
         let runs = |line: &str| line.contains(&format!(" {user} ")) && line.contains(&format!("/init {name}"));
         assert!(users.lines().any(runs), "{name} is not run by {user}:\n{users}");
     }
-    let open = router.ssh(22022, "netstat -ltn; ls -ld / /run /etc/dot1os.conf; free");
+    let open = router.ssh(ssh, "netstat -ltn; ls -ld / /run /etc/dot1os.conf; free");
     let listening = open.lines().filter(|line| line.contains("LISTEN")).collect::<Vec<_>>();
     assert!(listening.iter().all(|line| line.contains(":22 ")), "something else listens: {listening:?}");
     assert!(open.contains("drwxr-xr-x") && !open.contains("drwxrwxrwt"), "{open}");
+    let memory = open.lines().find(|line| line.starts_with("Mem:")).unwrap();
+    let used = memory.split_whitespace().nth(2).unwrap().parse::<u32>().unwrap() / 1024;
+    println!("{like}: good after {took} s of {seconds}, {used} MB of {megabytes} in use");
+    assert!(took <= seconds && used <= megabytes);
     let contents = std::fs::read_to_string(router.folder.join("image.contents")).unwrap();
     for part in ["linux 6.", "dropbear 2", "busybox 1", "serde_json 1", "rustix 1"] {
         assert!(contents.lines().any(|line| line.starts_with(part)), "{part} is not in the list:\n{contents}");
@@ -156,11 +144,23 @@ fn an_image_starts_is_managed_and_can_be_logged_in_to() {
 
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
+fn a_velop_starts_is_managed_and_can_be_logged_in_to() {
+    a_good_start("linksys-whw03v2", 22022, 2.0, 12);
+}
+
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_small_and_slow_router_does_too() {
+    a_good_start("small", 22024, 4.0, 12);
+}
+
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
 fn a_start_that_is_not_proven_is_ended() {
     let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E2\nDOT1OS_WAN=eth0\nDOT1OS_SSH=yes\n\
                     DOT1OS_PROOF=ssh.Listening,usp.ControllerHeard\nDOT1OS_PROOF_SECONDS=10\n";
-    let router = Router::start("bad", settings, 22023);
-    router.wait_for("restarting: this start was not proven in time", 60);
-    router.wait_for("reboot: Restarting system", 10);
+    let router = Router::start("linksys-whw03v2", settings, 22023);
+    router.wait_for("restarting: this start was not proven in time", 90);
+    router.wait_for("reboot: Restarting system", 20);
     assert!(!router.console().contains("this start is good"));
 }

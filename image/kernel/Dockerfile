@@ -1,4 +1,4 @@
-# Linux for a router: the release from kernel.org, OpenWrt's patches for the
+# Linux for a family of chips: the release from kernel.org, OpenWrt's patches for the
 # chip, and a configuration of our own. See decision 0015.
 #
 # The result keeps its build tree, so that putting a file system inside the
@@ -20,17 +20,16 @@ RUN git init -q openwrt && cd openwrt && git remote add origin https://github.co
 
 FROM source AS patched
 ARG CHIP
-COPY patch.sh check.sh /build/
-RUN sh patch.sh "$CHIP"
+COPY kernel/patch.sh kernel/check.sh chips /build/
+RUN sh patch.sh "$(cat "/build/$CHIP/openwrt")"
 
 FROM patched AS built
 ARG CHIP
-ARG MACHINE
-COPY *.config /build/
+COPY kernel/common.config /build/
 ENV ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- KBUILD_BUILD_USER=dot1os KBUILD_BUILD_HOST=dot1os
-RUN cd linux && : > .config \
-    && for file in "../openwrt/target/linux/generic/config-6.12" "../openwrt/target/linux/$CHIP/config-6.12" \
-           "../openwrt/target/linux/$CHIP/armv7/config-6.12" ../common.config "../$MACHINE.config"; do \
+RUN from=openwrt/target/linux/$(cat "$CHIP/openwrt") && cd linux && : > .config \
+    && for file in "../openwrt/target/linux/generic/config-6.12" "../$from/config-6.12" "../$from/armv7/config-6.12" \
+           ../common.config "../$CHIP/kernel.config"; do \
            [ ! -e "$file" ] || cat "$file" >> .config; done \
-    && make -s olddefconfig && sh ../check.sh ../common.config "../$MACHINE.config" \
+    && make -s olddefconfig && sh ../check.sh ../common.config "../$CHIP/kernel.config" \
     && make -s -j"$(nproc)" zImage
