@@ -43,7 +43,7 @@ text = {"Text": {"max": 16}}
 say({"Own": {"first_rows": [], "defs": [
     {"path": COLOUR, "kind": text, "writable": True, "default": "white"},
     {"path": SHOWS, "kind": text, "writable": False, "default": ""},
-    {"path": LAMPS + "Lamp.{i}.Name", "kind": text, "writable": False, "default": ""},
+    {"path": LAMPS + "Lamp.{i}.Name", "kind": text, "writable": False, "default": "", "key": True},
     {"path": LAMPS + "Broke!", "kind": {"Event": ["Name"]}, "writable": False, "default": ""},
 ]}})
 say({"Watch": {"prefixes": [COLOUR]}})

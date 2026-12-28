@@ -11,6 +11,7 @@ pub const FAILED: &str = "Device.WiFi.DataElements.FailedConnectionEvent.FailedC
 const TABLE: &str = "Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.";
 
 object! {
+    /// TR-181 has no key for these: the same device can fail twice.
     pub status struct Failure in "Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}." {
         BSSID: Mac,
         MACAddress: Mac,

@@ -22,7 +22,7 @@ const WAITS: [u64; 5] = [1, 2, 4, 8, 16];
 
 choice!(Progress { Selecting, Bound });
 object! {
-    pub config struct Asked in "Device.DHCPv4.Client.{i}." {
+    pub config struct Asked in "Device.DHCPv4.Client.{i}." by Alias, Interface {
         Enable: bool = "true",
         Alias: Text<64> = "",
         Interface: Link<Networks> = "",

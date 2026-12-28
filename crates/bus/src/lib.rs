@@ -130,15 +130,24 @@ pub struct Def {
     /// only a commit changes it. The others are published by their manager.
     pub writable: bool,
     pub default: String,
+    /// Whether a row is known by it, as TR-181 says of a unique key. A controller is told
+    /// these of a row, because its number says nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub key: bool,
 }
 
 impl Def {
     pub fn status(path: &str, kind: Kind) -> Def {
-        Def { path: path.into(), kind, writable: false, default: String::new() }
+        Def { path: path.into(), kind, writable: false, default: String::new(), key: false }
     }
 
     pub fn config(path: &str, kind: Kind, default: &str) -> Def {
-        Def { path: path.into(), kind, writable: true, default: default.into() }
+        Def { path: path.into(), kind, writable: true, default: default.into(), key: false }
+    }
+
+    /// The same, and a row is known by it.
+    pub fn as_key(self) -> Def {
+        Def { key: true, ..self }
     }
 }
 

@@ -29,6 +29,8 @@ pub trait Object: Sized {
     /// Where it is. `{i}` stands for the number of a row. The same fields can be in several places.
     const PATHS: &'static [&'static str];
     const FIELDS: &'static [Field];
+    /// The fields that a row is known by.
+    const KEYS: &'static [&'static str];
     /// Whether this adds the fields to the data model, and does not only look at them.
     const IS_OWN: bool;
 
@@ -40,7 +42,7 @@ pub trait Object: Sized {
 
     /// What the core is told of its fields.
     fn defs() -> Vec<Def> {
-        if Self::IS_OWN { defs(Self::PATHS, Self::FIELDS) } else { Vec::new() }
+        if Self::IS_OWN { defs(Self::PATHS, Self::FIELDS, Self::KEYS) } else { Vec::new() }
     }
 
     /// Every row of it, with the path of each.
@@ -59,13 +61,14 @@ fn read_all<T: Object>(values: &Values, rows: Vec<String>) -> Vec<(String, T)> {
     rows.into_iter().map(|row| (row.clone(), T::read(values, &row))).collect()
 }
 
-fn defs(paths: &[&str], fields: &[Field]) -> Vec<Def> {
+fn defs(paths: &[&str], fields: &[Field], keys: &[&str]) -> Vec<Def> {
     let def = |path: &&str, field: &Field| {
         let path = format!("{path}{}", field.name);
-        match field.first {
+        let def = match field.first {
             Some(first) => Def::config(&path, (field.kind)(), first),
             None => Def::status(&path, (field.kind)()),
-        }
+        };
+        Def { key: keys.contains(&field.name), ..def }
     };
     paths.iter().flat_map(|path| fields.iter().map(move |field| def(path, field))).collect()
 }
@@ -91,6 +94,12 @@ pub fn written(fields: &[Field], parts: Vec<&dyn Written>) -> Vec<(&'static str,
     fields.iter().zip(parts).filter_map(one).collect()
 }
 
+/// What a row is known by: its keys, with commas between them.
+pub fn key(fields: &[(&'static str, String)], keys: &[&str]) -> String {
+    let keys = fields.iter().filter(|(name, _)| keys.contains(name)).map(|(_, value)| value.as_str());
+    keys.collect::<Vec<_>>().join(",")
+}
+
 /// Describes an object of the data model. The fields have the names of TR-181, and each is
 /// named here and nowhere else.
 ///
@@ -99,12 +108,15 @@ pub fn written(fields: &[Field], parts: Vec<&dyn Written>) -> Vec<(&'static str,
 /// - `view` is what somebody else owns, or what is in use of one's own `config`. It adds nothing
 ///   to the data model.
 ///
+/// After `by` are the fields that a row of a table is known by, which are the unique keys of
+/// TR-181. A controller is told them of each row.
+///
 /// ```
 /// use dot1os_sdk::{Number, Object, Text, Values, object};
 ///
 /// object! {
 ///     /// What somebody wants of a lamp.
-///     pub config struct Lamp in "Device.X_02D105_Lamps.Lamp.{i}." {
+///     pub config struct Lamp in "Device.X_02D105_Lamps.Lamp.{i}." by Name {
 ///         Name: Text<16> = "",
 ///         Brightness: Number<0, 100> = "50",
 ///     }
@@ -117,22 +129,22 @@ pub fn written(fields: &[Field], parts: Vec<&dyn Written>) -> Vec<(&'static str,
 /// ```
 #[macro_export]
 macro_rules! object {
-    ($(#[$about:meta])* pub config struct $name:ident in $($path:literal)|+ {
+    ($(#[$about:meta])* pub config struct $name:ident in $($path:literal)|+ $(by $($key:ident),+)? {
         $($(#[$one:meta])* $field:ident: $type:ty = $first:literal),* $(,)?
     }) => {
-        $crate::object! { @ $(#[$about])* $name true [$($path)+] $($(#[$one])* $field: $type = Some($first), $first;)* }
+        $crate::object! { @ $(#[$about])* $name true [$($path)+] [$($($key)+)?] $($(#[$one])* $field: $type = Some($first), $first;)* }
     };
-    ($(#[$about:meta])* pub status struct $name:ident in $($path:literal)|+ {
+    ($(#[$about:meta])* pub status struct $name:ident in $($path:literal)|+ $(by $($key:ident),+)? {
         $($(#[$one:meta])* $field:ident: $type:ty),* $(,)?
     }) => {
-        $crate::object! { @ $(#[$about])* $name true [$($path)+] $($(#[$one])* $field: $type = None, "";)* }
+        $crate::object! { @ $(#[$about])* $name true [$($path)+] [$($($key)+)?] $($(#[$one])* $field: $type = None, "";)* }
     };
-    ($(#[$about:meta])* pub view struct $name:ident in $($path:literal)|+ {
+    ($(#[$about:meta])* pub view struct $name:ident in $($path:literal)|+ $(by $($key:ident),+)? {
         $($(#[$one:meta])* $field:ident: $type:ty),* $(,)?
     }) => {
-        $crate::object! { @ $(#[$about])* $name false [$($path)+] $($(#[$one])* $field: $type = None, "";)* }
+        $crate::object! { @ $(#[$about])* $name false [$($path)+] [$($($key)+)?] $($(#[$one])* $field: $type = None, "";)* }
     };
-    (@ $(#[$about:meta])* $name:ident $is_own:literal [$($path:literal)+]
+    (@ $(#[$about:meta])* $name:ident $is_own:literal [$($path:literal)+] [$($key:ident)*]
         $($(#[$one:meta])* $field:ident: $type:ty = $first:expr, $text:literal;)*) => {
         $(#[$about])*
         #[allow(non_snake_case)]
@@ -145,6 +157,11 @@ macro_rules! object {
                 name: stringify!($field),
                 kind: <$type as $crate::Value>::kind,
                 first: $first,
+            }),*];
+            const KEYS: &'static [&'static str] = &[$({
+                // A key that is not a field does not compile.
+                let _ = |object: &$name| { let _ = &object.$key; };
+                stringify!($key)
             }),*];
             const IS_OWN: bool = $is_own;
 

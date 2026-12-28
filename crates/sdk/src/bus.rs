@@ -1,6 +1,6 @@
 //! A manager's end of the bus.
 
-use crate::object::written;
+use crate::object::{key, written};
 use crate::{Object, Values};
 use dot1os_bus::{Def, Gather, Hear, Say, connection, receive, send, template};
 use std::any::Any;
@@ -237,14 +237,17 @@ impl Line {
         self.publish(row, written(T::FIELDS, object.parts()))
     }
 
-    /// The same for something that comes and goes, such as a device. `key` is what it is known
-    /// by, and it keeps its number in this table until it is gone.
-    pub fn say_in<T: Object>(&mut self, table: &str, key: &str, object: &T) -> io::Result<()> {
-        let row = self.numbers.entry(table.into()).or_default().row(table, key);
-        self.say(&row, object)
+    /// The same for something that comes and goes, such as a device. It is known by its keys,
+    /// and keeps its number in this table until it is gone.
+    pub fn say_in<T: Object>(&mut self, table: &str, object: &T) -> io::Result<()> {
+        const { assert!(!T::KEYS.is_empty(), "say what a row is known by, with `by`") };
+        let fields = written(T::FIELDS, object.parts());
+        let row = self.numbers.entry(table.into()).or_default().row(table, &key(&fields, T::KEYS));
+        self.publish(&row, fields)
     }
 
-    /// It has gone, and everything that was said about it.
+    /// It has gone, and everything that was said about it. `key` is the text of its key, or of
+    /// all of them with commas between them.
     pub fn gone_from(&mut self, table: &str, key: &str) -> io::Result<()> {
         let number = self.numbers.get_mut(table).and_then(|numbers| numbers.rows.remove(key));
         let Some(number) = number else { return Ok(()) };
@@ -336,9 +339,11 @@ impl Picture {
     }
 
     /// Something that comes and goes, as in `Bus::say_in`.
-    pub fn say_in<T: Object>(&mut self, table: &str, key: &str, object: &T) {
-        let values = self.comers.entry(table.into()).or_default().entry(key.into()).or_default();
-        values.extend(written(T::FIELDS, object.parts()).into_iter().map(|(name, value)| (name.to_string(), value)));
+    pub fn say_in<T: Object>(&mut self, table: &str, object: &T) {
+        const { assert!(!T::KEYS.is_empty(), "say what a row is known by, with `by`") };
+        let fields = written(T::FIELDS, object.parts());
+        let values = self.comers.entry(table.into()).or_default().entry(key(&fields, T::KEYS)).or_default();
+        values.extend(fields.into_iter().map(|(name, value)| (name.to_string(), value)));
     }
 
     fn add(&mut self, row: &str, fields: Vec<(&str, String)>) {
@@ -394,7 +399,7 @@ mod tests {
         }
     }
     object! {
-        pub status struct Bulb in "Device.Lamp.{i}.Bulb.{i}." {
+        pub status struct Bulb in "Device.Lamp.{i}.Bulb.{i}." by Address {
             Heat: Option<Number<-50, 200>>,
             Mood: Mood,
             Address: Option<Ipv4Addr>,
@@ -408,6 +413,8 @@ mod tests {
         let (ours, mut core) = UnixStream::pair().unwrap();
         let defs = [Lamp::defs(), Bulb::defs(), Shown::defs()].concat();
         assert_eq!(defs.len(), 8, "a view adds nothing");
+        let keys = defs.iter().filter(|def| def.key).map(|def| def.path.as_str()).collect::<Vec<_>>();
+        assert_eq!(keys, ["Device.Lamp.{i}.Bulb.{i}.Address"]);
         let bus = Bus::on(ours, defs, &["Device.Lamp."], || {}).unwrap();
         for _ in 0..2 {
             receive::<Say>(&mut core).unwrap();
@@ -471,14 +478,15 @@ mod tests {
             }
             all
         };
-        let bulb = |heat| Bulb { Heat: heat, ..Bulb::default() };
-        bus.say_in(table, "left", &bulb(Some(Number(40)))).unwrap();
-        bus.say_in(table, "left", &bulb(Some(Number(40)))).unwrap();
-        bus.say_in(table, "right", &bulb(None)).unwrap();
-        bus.say_in(table, "left", &bulb(Some(Number(999)))).unwrap();
-        bus.gone_from(table, "left").unwrap();
+        let at = |last| Some(Ipv4Addr::new(192, 0, 2, last));
+        let bulb = |last, heat| Bulb { Heat: heat, Address: at(last), ..Bulb::default() };
+        bus.say_in(table, &bulb(1, Some(Number(40)))).unwrap();
+        bus.say_in(table, &bulb(1, Some(Number(40)))).unwrap();
+        bus.say_in(table, &bulb(2, None)).unwrap();
+        bus.say_in(table, &bulb(1, Some(Number(999)))).unwrap();
+        bus.gone_from(table, "192.0.2.1").unwrap();
         let mut picture = Picture::default();
-        picture.say_in(table, "new", &bulb(None));
+        picture.say_in(table, &bulb(3, None));
         bus.show(picture).unwrap();
         let row =
             |number: u32, rest: &[&str]| rest.iter().map(|one| format!("{table}{number}.{one}")).collect::<Vec<_>>();
@@ -488,12 +496,12 @@ mod tests {
         assert_eq!(
             heard(bus),
             [
-                row(1, &["Address=", "Heat=40", "Mood=Fine"]),
-                row(2, &["Address=", "Mood=Fine"]),
+                row(1, &["Address=192.0.2.1", "Heat=40", "Mood=Fine"]),
+                row(2, &["Address=192.0.2.2", "Mood=Fine"]),
                 row(1, &["Heat=200"]),
                 less(1),
                 vec![format!("-{table}2.Address"), format!("-{table}2.Mood")],
-                row(3, &["Address=", "Mood=Fine"]),
+                row(3, &["Address=192.0.2.3", "Mood=Fine"]),
             ]
         );
     }

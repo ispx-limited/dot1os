@@ -15,7 +15,7 @@ choice!(
 );
 
 object! {
-    pub config struct Radio in "Device.WiFi.Radio.{i}." {
+    pub config struct Radio in "Device.WiFi.Radio.{i}." by Alias {
         Alias: Place = "",
         Enable: bool = "true",
         RegulatoryDomain: Text<3> = "",
@@ -37,7 +37,7 @@ object! {
     }
 }
 object! {
-    pub status struct RadioState in "Device.WiFi.Radio.{i}." {
+    pub status struct RadioState in "Device.WiFi.Radio.{i}." by Name {
         Status: Status,
         Name: Text<64>,
         SupportedFrequencyBands: List<Text<8>, 8>,
@@ -52,7 +52,7 @@ object! {
     }
 }
 object! {
-    pub config struct Name in "Device.WiFi.SSID.{i}." {
+    pub config struct Name in "Device.WiFi.SSID.{i}." by Alias {
         Alias: Text<64> = "",
         Enable: bool = "true",
         LowerLayers: Link<Radios> = "",
@@ -60,7 +60,7 @@ object! {
     }
 }
 object! {
-    pub status struct NameState in "Device.WiFi.SSID.{i}." {
+    pub status struct NameState in "Device.WiFi.SSID.{i}." by Name, BSSID {
         Status: Status,
         /// The port that Linux has for it. Empty while it is not on the air.
         Name: Text<16>,
@@ -69,7 +69,7 @@ object! {
     }
 }
 object! {
-    pub config struct Point in "Device.WiFi.AccessPoint.{i}." {
+    pub config struct Point in "Device.WiFi.AccessPoint.{i}." by Alias, SSIDReference {
         Alias: Text<64> = "",
         Enable: bool = "true",
         SSIDReference: Link<Names> = "",
@@ -94,7 +94,7 @@ object! {
 }
 object! {
     /// Somebody who is connected.
-    pub status struct Device in "Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}." {
+    pub status struct Device in "Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}." by MACAddress {
         MACAddress: Mac,
         Active: bool,
         /// In dBm.

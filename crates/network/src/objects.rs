@@ -30,17 +30,17 @@ tables!(Vlans = "Device.Bridging.Bridge.{i}.VLAN.");
 tables!(BridgePorts = "Device.Bridging.Bridge.{i}.Port.");
 
 object! {
-    pub config struct Socket in "Device.Ethernet.Interface.{i}." { Alias: Place = "" }
+    pub config struct Socket in "Device.Ethernet.Interface.{i}." by Alias { Alias: Place = "" }
 }
 object! {
-    pub status struct SocketState in "Device.Ethernet.Interface.{i}." {
+    pub status struct SocketState in "Device.Ethernet.Interface.{i}." by Name {
         Name: Text<16>,
         Status: Status,
         MACAddress: Text<17>,
     }
 }
 object! {
-    pub config struct Termination in "Device.Ethernet.VLANTermination.{i}." {
+    pub config struct Termination in "Device.Ethernet.VLANTermination.{i}." by Alias {
         Enable: bool = "true",
         Alias: Text<64> = "",
         LowerLayers: Link<Ports> = "",
@@ -48,13 +48,13 @@ object! {
     }
 }
 object! {
-    pub config struct Bridge in "Device.Bridging.Bridge.{i}." {
+    pub config struct Bridge in "Device.Bridging.Bridge.{i}." by Alias {
         Enable: bool = "true",
         Alias: Text<64> = "",
     }
 }
 object! {
-    pub config struct Port in "Device.Bridging.Bridge.{i}.Port.{i}." {
+    pub config struct Port in "Device.Bridging.Bridge.{i}.Port.{i}." by Alias {
         Enable: bool = "true",
         Alias: Text<64> = "",
         /// The gateway's own end of the bridge.
@@ -64,7 +64,7 @@ object! {
     }
 }
 object! {
-    pub config struct Vlan in "Device.Bridging.Bridge.{i}.VLAN.{i}." {
+    pub config struct Vlan in "Device.Bridging.Bridge.{i}.VLAN.{i}." by Alias, VLANID {
         Enable: bool = "true",
         Alias: Text<64> = "",
         Name: Text<64> = "",
@@ -73,7 +73,7 @@ object! {
 }
 object! {
     /// That a port is in a VLAN.
-    pub config struct VlanPort in "Device.Bridging.Bridge.{i}.VLANPort.{i}." {
+    pub config struct VlanPort in "Device.Bridging.Bridge.{i}.VLANPort.{i}." by Alias, VLAN, Port {
         Enable: bool = "true",
         Alias: Text<64> = "",
         VLAN: Link<Vlans> = "",
@@ -82,14 +82,14 @@ object! {
     }
 }
 object! {
-    pub config struct Network in "Device.IP.Interface.{i}." {
+    pub config struct Network in "Device.IP.Interface.{i}." by Alias {
         Enable: bool = "true",
         Alias: Text<64> = "",
         LowerLayers: Link<Below> = "",
     }
 }
 object! {
-    pub config struct Address in "Device.IP.Interface.{i}.IPv4Address.{i}." {
+    pub config struct Address in "Device.IP.Interface.{i}.IPv4Address.{i}." by Alias, IPAddress, SubnetMask {
         Enable: bool = "true",
         Alias: Text<64> = "",
         IPAddress: Option<Ipv4Addr> = "",
@@ -99,7 +99,7 @@ object! {
 object! {
     /// A row that has a port of Linux.
     pub status struct Named in "Device.Ethernet.VLANTermination.{i}." | "Device.Bridging.Bridge.{i}.Port.{i}."
-        | "Device.IP.Interface.{i}." {
+        | "Device.IP.Interface.{i}." by Name {
         Status: Status,
         Name: Text<16>,
     }

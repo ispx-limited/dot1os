@@ -25,7 +25,7 @@ const OFFERED: Duration = Duration::from_secs(30);
 
 object! {
     /// A range of addresses on a network.
-    pub config struct Range in "Device.DHCPv4.Server.Pool.{i}." {
+    pub config struct Range in "Device.DHCPv4.Server.Pool.{i}." by Alias {
         Enable: bool = "true",
         Alias: Text<64> = "",
         Interface: Link<Networks> = "",
@@ -42,10 +42,10 @@ object! {
 }
 object! {
     /// Somebody who has an address.
-    pub status struct Holder in "Device.DHCPv4.Server.Pool.{i}.Client.{i}." { Chaddr: Mac }
+    pub status struct Holder in "Device.DHCPv4.Server.Pool.{i}.Client.{i}." by Chaddr { Chaddr: Mac }
 }
 object! {
-    pub status struct Held in "Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4Address.{i}." { IPAddress: Option<Ipv4Addr> }
+    pub status struct Held in "Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4Address.{i}." by IPAddress { IPAddress: Option<Ipv4Addr> }
 }
 object! {
     /// An address of the gateway on a network.

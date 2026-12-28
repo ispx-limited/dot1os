@@ -119,7 +119,7 @@ subscribed, and in the documents follows from it. To add a value is one more lin
 ```rust
 object! {
     /// Somebody who is connected.
-    pub status struct Device in "Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}." {
+    pub status struct Device in "Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}." by MACAddress {
         MACAddress: Mac,
         Active: bool,
         /// In dBm.

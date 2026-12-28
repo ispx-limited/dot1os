@@ -4,7 +4,7 @@ use dot1os_sdk::{Bus, Number, Object, Text, object};
 
 object! {
     /// What somebody asks for, and what it is at first.
-    pub config struct Lamp in "Device.X_02D105_Lamps.Lamp.{i}." {
+    pub config struct Lamp in "Device.X_02D105_Lamps.Lamp.{i}." by Name {
         Name: Text<16> = "",
         Brightness: Number<0, 100> = "50",
     }
