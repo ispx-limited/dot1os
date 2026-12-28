@@ -27,11 +27,11 @@ impl Router {
     /// that is as fast as `like`.
     /// `wan` says what its first port is connected to. The second one is `lan`.
     fn start(like: &str, settings: &str, ssh: u16, wan: &str) -> Router {
-        Router::start_from(like, settings, ssh, wan, "quick")
+        Router::start_from(like, settings, ssh, wan, "quick", &[])
     }
 
     /// `how` is `emulated` for one file, as a real router gets it, or `quick`.
-    fn start_from(like: &str, settings: &str, ssh: u16, wan: &str, how: &str) -> Router {
+    fn start_from(like: &str, settings: &str, ssh: u16, wan: &str, how: &str, managers: &[(&str, &str)]) -> Router {
         let image = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image");
         let script = |name: &str| image.join(name).to_str().unwrap().to_string();
         let name = format!("dot1os-image-{}-{ssh}", std::process::id());
@@ -39,6 +39,10 @@ impl Router {
         std::fs::create_dir_all(&folder).unwrap();
         let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
         std::fs::write(path("dot1os.conf"), settings).unwrap();
+        for (file, text) in managers {
+            std::fs::create_dir_all(folder.join("managers")).unwrap();
+            std::fs::write(folder.join("managers").join(file), text).unwrap();
+        }
         assert!(run("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", &path("key")]).status.success());
         std::fs::copy(path("key.pub"), path("authorized_keys")).unwrap();
         let packed = run(&script("pack.sh"), &[like, folder.to_str().unwrap(), &path("image"), how]);
@@ -208,7 +212,7 @@ fn managed(like: &str, ssh: u16) -> (Router, Controller) {
 
 fn managed_from(like: &str, ssh: u16, how: &str) -> (Router, Controller) {
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
-    let router = Router::start_from(like, &for_controller(&broker), ssh, &internet(ssh), how);
+    let router = Router::start_from(like, &for_controller(&broker), ssh, &internet(ssh), how, &[]);
     let controller = Controller::accept(&broker, "os::02D105-E1");
     (router, controller)
 }
@@ -524,6 +528,30 @@ fn a_change_is_kept_on_flash() {
             router.ssh(22044, "ls /var/lib/dot1os; kill -9 $(ps w | grep '[/]init core' | sed 's/^ *//; s/ .*//')");
         assert_eq!(files, "", "nothing is kept anywhere else");
     }
+}
+
+/// A maker's manager in the image, as a shell script. It runs as its own user, and what it
+/// publishes reaches the controller.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn an_image_can_carry_the_managers_of_a_maker() {
+    let file = r#"{"name": "heat", "program": "/etc/dot1os/managers/heat.sh", "user": 222, "owns": ["Device.X_02D105_Heat."]}"#;
+    let own = r#"{"Own":{"defs":[{"path":"Device.X_02D105_Heat.Now","kind":"Uint","writable":false,"default":""}],"first_rows":[]}}"#;
+    let publish = r#"{"Publish":{"values":{"Device.X_02D105_Heat.Now":"41"}}}"#;
+    // The length of each in four bytes, and then the message.
+    let say = |message: &str| format!("printf '\\000\\000\\000\\{:03o}%s' '{message}' >&0\n", message.len());
+    let script = format!("#!/bin/sh\n{}{}cat >/dev/null\n", say(own), say(publish));
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let managers = [("heat.json", file), ("heat.sh", script.as_str()), ("wrong.json", "{")];
+    let settings = for_controller(&broker);
+    let router = Router::start_from("linksys-whw03v2", &settings, 22046, &internet(22046), "quick", &managers);
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    assert_eq!(controller.read("Device.X_02D105_Heat.Now"), "41");
+    router.good_after();
+    assert!(router.ssh(22046, "ps w | grep '[h]eat.sh'").contains(" 222 "), "it has a user of its own");
+    assert!(router.console().contains("wrong.json is left out"));
 }
 
 /// An image as `pack.sh` makes it, with nothing in it that starts, for this hardware.

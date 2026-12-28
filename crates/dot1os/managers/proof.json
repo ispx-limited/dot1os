@@ -1,0 +1,7 @@
+{
+  "name": "proof",
+  "when": "DOT1OS_PROOF",
+  "root": true,
+  "reads": ["usp.", "ssh.", "Device.Firewall."],
+  "settings": ["DOT1OS_PROOF", "DOT1OS_START_COUNT"]
+}

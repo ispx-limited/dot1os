@@ -75,3 +75,18 @@ fn every_setting_the_code_reads_is_listed() {
     found.remove("DOT1OS_STARTED");
     assert_eq!(found.iter().map(String::as_str).collect::<BTreeSet<_>>(), known);
 }
+
+/// Every setting is given to the manager that the list names, and to no other.
+#[test]
+fn the_files_of_our_managers_ask_for_the_settings_they_read() {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("managers");
+    let mut given = BTreeSet::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
+        let manager = dot1os_core::Manager::read(&text).unwrap();
+        given.extend(manager.settings.iter().map(|setting| (setting.clone(), manager.name.clone())));
+    }
+    let outside = ["core", "init", "slot"];
+    let listed = settings::SETTINGS.iter().filter(|setting| !outside.contains(&setting.reader));
+    assert_eq!(given, listed.map(|setting| (setting.name.to_string(), setting.reader.to_string())).collect());
+}

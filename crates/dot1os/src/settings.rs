@@ -18,6 +18,7 @@ pub const SETTINGS: &[Setting] = &[
         "core",
         "Where the configuration is kept: a folder, or `flash:` and a part of the flash. `/var/lib/dot1os` if not set.",
     ),
+    setting("DOT1OS_MANAGERS", "core", "A folder with files of more managers. `/etc/dot1os/managers` if not set."),
     setting("DOT1OS_WAN", "wan", "The port to the provider, such as `eth0`. Without it the network is left alone."),
     setting("DOT1OS_LAN", "lan", "The ports to the home, such as `eth1 eth2`. They become one network."),
     setting(

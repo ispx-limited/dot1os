@@ -11,8 +11,9 @@
 # <output file>.contents lists what is in it, with versions.
 #
 # The settings folder holds what belongs to one gateway or one lab, and never
-# goes into the repository: dot1os.conf, and if they are used, password and
-# authorized_keys. With authorized_keys the image gets SSH and a shell.
+# goes into the repository: dot1os.conf, and if they are used, password, authorized_keys and
+# managers, a folder with the files of a maker's managers and their programs (see
+# docs/managers.md). With authorized_keys the image gets SSH and a shell.
 set -eu
 settings=$(cd "$2" && pwd) output=$3
 here=$(cd "$(dirname "$0")/.." && pwd)
@@ -47,6 +48,16 @@ printf '/bin/sh\n' > "$work/shells"
         cp "$settings/password" "$work/"
         # Only the USP manager may read it.
         echo "file /etc/usp.password /work/password 400 102 102"
+    fi
+    if [ -d "$settings/managers" ]; then
+        cp -R "$settings/managers" "$work/managers"
+        echo "dir /etc/dot1os 755 0 0"
+        echo "dir /etc/dot1os/managers 755 0 0"
+        for file in "$work"/managers/*; do
+            mode=755
+            case "$file" in *.json) mode=644 ;; esac
+            echo "file /etc/dot1os/managers/${file##*/} /work/managers/${file##*/} $mode 0 0"
+        done
     fi
     if [ -e "$settings/authorized_keys" ]; then
         cp "$settings/authorized_keys" "$work/"

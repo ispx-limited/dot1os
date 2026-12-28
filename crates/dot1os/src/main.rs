@@ -4,9 +4,10 @@
 
 mod settings;
 
-use dot1os_core::{Manager, paths};
+use dot1os_core::Manager;
 use settings::SETTINGS;
 use std::io;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -33,7 +34,7 @@ fn main() -> ExitCode {
         _ => {
             eprintln!("usage: dot1os core\n       dot1os slot [1|2|write FILE]\n\nSettings, from the environment:");
             for setting in SETTINGS {
-                eprintln!("  {:<26}{}", setting.name, setting.meaning.replace('`', ""));
+                eprintln!("  {:<26}{:<13}{}", setting.name, setting.reader, setting.meaning.replace('`', ""));
             }
             return ExitCode::FAILURE;
         }
@@ -47,101 +48,63 @@ fn main() -> ExitCode {
     }
 }
 
-fn core() -> io::Result<()> {
-    let state = std::env::var("DOT1OS_STATE").unwrap_or_else(|_| "/var/lib/dot1os".into());
-    let pass = |reader: &str| {
-        let names = SETTINGS.iter().filter(|setting| setting.reader == reader).map(|setting| setting.name);
-        names.filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?))).collect::<Vec<_>>()
-    };
-    let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
-    let mut device = pass("device");
-    device.push(("DOT1OS_STARTED".into(), started.to_string()));
+/// Our own managers. A maker's are in the same form, in a folder.
+const OURS: [&str; 9] = [
+    include_str!("../managers/device.json"),
+    include_str!("../managers/usp.json"),
+    include_str!("../managers/wan.json"),
+    include_str!("../managers/dhcp.json"),
+    include_str!("../managers/firewall.json"),
+    include_str!("../managers/lan.json"),
+    include_str!("../managers/dhcp-server.json"),
+    include_str!("../managers/ssh.json"),
+    include_str!("../managers/proof.json"),
+];
 
-    let mut managers = vec![
-        Manager {
-            name: "device",
-            owns: paths(&["Device.DeviceInfo."]),
-            reads: paths(&[]),
-            commits: false,
-            user: Some(101),
-            environment: device,
-        },
-        Manager {
-            name: "usp",
-            owns: paths(&["Device.LocalAgent.", "usp."]),
-            reads: paths(&["Device.", "usp."]),
-            commits: true,
-            user: Some(102),
-            environment: pass("usp"),
-        },
-    ];
-    // The rest is for a gateway that is a whole machine, and starts when asked for.
-    if std::env::var_os("DOT1OS_WAN").is_some() {
-        managers.push(Manager {
-            name: "wan",
-            owns: paths(&["Device.Ethernet.Interface.1."]),
-            reads: paths(&["Device.DHCPv4.Client."]),
-            commits: false,
-            user: None,
-            environment: pass("wan"),
-        });
-        managers.push(Manager {
-            name: "dhcp",
-            owns: paths(&["Device.DHCPv4.Client."]),
-            reads: paths(&["Device.Ethernet.Interface.1."]),
-            commits: false,
-            user: Some(103),
-            environment: pass("dhcp"),
-        });
-        managers.push(Manager {
-            name: "firewall",
-            owns: paths(&["Device.Firewall.", "Device.NAT."]),
-            reads: paths(&["Device.Ethernet.Interface.1.", "Device.IP.Interface.2.", "ssh."]),
-            commits: false,
-            user: None,
-            environment: vec![],
-        });
+fn core() -> io::Result<()> {
+    let setting = |name: &str| std::env::var(name).ok();
+    let state = setting("DOT1OS_STATE").unwrap_or_else(|| "/var/lib/dot1os".into());
+    let folder = setting("DOT1OS_MANAGERS").unwrap_or_else(|| "/etc/dot1os/managers".into());
+    let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
+
+    let mut managers =
+        OURS.map(|text| Manager::read(text).map_err(io::Error::other)).into_iter().collect::<Result<Vec<_>, _>>()?;
+    for theirs in from_folder(Path::new(&folder)) {
+        // One with the name of ours takes its place.
+        match managers.iter_mut().find(|ours| ours.name == theirs.name) {
+            Some(ours) => *ours = theirs,
+            None => managers.push(theirs),
+        }
     }
-    if let Ok(lan) = std::env::var("DOT1OS_LAN") {
-        // The first row of the table is the port to the provider.
-        let row = |(_, row)| format!("Device.Ethernet.Interface.{row}.");
-        let lan_ports = lan.split_whitespace().zip(2..).map(row).collect::<Vec<_>>();
-        managers.push(Manager {
-            name: "lan",
-            owns: [lan_ports, paths(&["Device.IP.Interface.2."])].concat(),
-            reads: paths(&[]),
-            commits: false,
-            user: None,
-            environment: pass("lan"),
-        });
-        managers.push(Manager {
-            name: "dhcp-server",
-            owns: paths(&["Device.DHCPv4.Server."]),
-            reads: paths(&["Device.IP.Interface.2.", "Device.DHCPv4.Client.", "Device.NAT."]),
-            commits: false,
-            user: Some(104),
-            environment: pass("dhcp-server"),
-        });
-    }
-    if std::env::var("DOT1OS_SSH").is_ok_and(|ssh| ssh == "yes") {
-        managers.push(Manager {
-            name: "ssh",
-            owns: paths(&["ssh."]),
-            reads: paths(&[]),
-            commits: false,
-            user: None,
-            environment: pass("ssh"),
-        });
-    }
-    if std::env::var_os("DOT1OS_PROOF").is_some() {
-        managers.push(Manager {
-            name: "proof",
-            owns: paths(&[]),
-            reads: paths(&["usp.", "ssh.", "Device.Firewall."]),
-            commits: false,
-            user: None,
-            environment: pass("proof"),
-        });
+    managers.retain(|manager| match manager.when.as_deref().map(|when| when.split_once('=').ok_or(when)) {
+        None => true,
+        Some(Ok((name, value))) => setting(name).is_some_and(|set| set == value),
+        Some(Err(name)) => setting(name).is_some(),
+    });
+    for manager in &mut managers {
+        manager.environment = manager.settings.iter().filter_map(|name| Some((name.clone(), setting(name)?))).collect();
+        manager.environment.push(("DOT1OS_STARTED".into(), started.to_string()));
+        if manager.name == "lan" {
+            // The ports to the home are rows of a table that `wan` has the first one of. This
+            // goes when `network` has the whole table (decision 0023).
+            let ports = setting("DOT1OS_LAN").unwrap_or_default();
+            let row = |(_, row)| format!("Device.Ethernet.Interface.{row}.");
+            manager.owns.extend(ports.split_whitespace().zip(2..).map(row));
+        }
     }
     dot1os_core::run(std::env::current_exe()?, &state, managers)
+}
+
+/// The managers that a maker put in the image, by the names of their files. One that is
+/// wrong is left out, and the rest go on.
+fn from_folder(folder: &Path) -> Vec<Manager> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().filter_map(|entry| Some(entry.ok()?.path()));
+    let mut files = entries.filter(|path| path.extension().is_some_and(|kind| kind == "json")).collect::<Vec<_>>();
+    files.sort();
+    let read = |path: &PathBuf| {
+        let manager =
+            std::fs::read_to_string(path).map_err(|error| error.to_string()).and_then(|text| Manager::read(&text));
+        manager.map_err(|wrong| eprintln!("core: {} is left out: {wrong}", path.display())).ok()
+    };
+    files.iter().filter_map(read).collect()
 }

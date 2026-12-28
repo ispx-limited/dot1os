@@ -32,4 +32,5 @@ a new record replaces it.
 | 0021 | [A radio says what it can do](0021-a-radio-says-what-it-can-do.md) | Accepted |
 | 0022 | [A model is a description that its maker owns](0022-a-model-is-a-description-that-its-maker-owns.md) | Accepted |
 | 0023 | [Every part of a network is a row in a table](0023-every-part-of-a-network-is-a-row.md) | Accepted |
+| 0024 | [Whoever writes a manager describes it the same way](0024-whoever-writes-a-manager-describes-it-the-same-way.md) | Accepted |
 <!-- index end -->

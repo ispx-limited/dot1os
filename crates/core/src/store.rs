@@ -160,7 +160,12 @@ impl Store {
     /// The configuration that `ops` make of `config`.
     fn next(&self, config: &Config, author: &str, ops: Vec<Op>) -> Result<(Config, Vec<String>, Changes), Refusal> {
         if ops.len() > OPS_IN_A_COMMIT {
-            return Err(Refusal { op: OPS_IN_A_COMMIT, path: String::new(), reason: Reason::TooMany });
+            return Err(Refusal {
+                op: OPS_IN_A_COMMIT,
+                path: String::new(),
+                reason: Reason::TooMany,
+                why: String::new(),
+            });
         }
         let mut next = config.clone();
         let mut changes = Changes::new();
@@ -170,6 +175,7 @@ impl Store {
                 op: index,
                 path,
                 reason,
+                why: String::new(),
             })?;
             touched.push(path);
         }

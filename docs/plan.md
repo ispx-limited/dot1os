@@ -80,7 +80,7 @@ An internet provider can put dot1os on one supported router, in a real home, and
 | 2 | It carries traffic | A laptop on the LAN port has working internet, and a bad WAN change undoes itself. **The first part is done** |
 | 3 | Wi-Fi, next | A phone stays connected all day, with settings from the provider and the subscriber |
 | 4 | Safe to leave alone | Encrypted management, [one image for every unit](decisions/0020-one-image-for-every-unit-and-each-proves-who-it-is.md), signed upgrades, a user for each manager, fuzzing, a way to report flaws |
-| 5 | Ready for a provider | Apps in containers, the SDK, and a second router model |
+| 5 | Ready for a provider | Apps in containers, that say what they need and are installed over USP, and a second router model |
 | | **1.0.0** | The list above is true |
 
 A milestone starts when the one before it is done, except where [the steps](#steps-1) say otherwise.
@@ -201,6 +201,7 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 |---|---|---|
 | 1 | The home's network is not in the code: its address, its range, its lease, and as many ports as there are | Emulated routers with different networks and numbers of ports pass. **Done** |
 | 2 | Settings survive a restart of a router | A change is still there after the power was cut, in a test and on a router. **Done**, but for pulling the plug of the real one |
+| | Managers are described by files, a maker's like ours ([0024](decisions/0024-whoever-writes-a-manager-describes-it-the-same-way.md)) | A program that is not ours adds fields, says no to a change, and is started again. **Done** |
 | 3 | `network` takes the place of `wan` and `lan`: ports, VLANs, bridges and networks are rows ([0023](decisions/0023-every-part-of-a-network-is-a-row.md)) | In a test, a router with two connections to a provider and three home networks, some of them on VLANs, and a controller adds a fourth |
 | 4 | Each network has its ranges, and the firewall works between networks | In a test, a guest reaches the internet and not the main network |
 | 5 | A model is a folder that `pack.sh` is given, from anywhere, and it is checked | An image is made from a folder outside this repository, and a wrong one is refused |

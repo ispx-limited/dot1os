@@ -1,0 +1,7 @@
+{
+  "name": "lan",
+  "when": "DOT1OS_LAN",
+  "root": true,
+  "owns": ["Device.IP.Interface.2."],
+  "settings": ["DOT1OS_LAN", "DOT1OS_LAN_ADDRESS"]
+}

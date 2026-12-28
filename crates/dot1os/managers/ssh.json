@@ -1,0 +1,6 @@
+{
+  "name": "ssh",
+  "when": "DOT1OS_SSH=yes",
+  "root": true,
+  "owns": ["ssh."]
+}

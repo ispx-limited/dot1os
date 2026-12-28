@@ -1,0 +1,8 @@
+{
+  "name": "dhcp-server",
+  "when": "DOT1OS_LAN",
+  "user": 104,
+  "owns": ["Device.DHCPv4.Server."],
+  "reads": ["Device.IP.Interface.2.", "Device.DHCPv4.Client.", "Device.NAT."],
+  "settings": ["DOT1OS_LAN_POOL", "DOT1OS_LAN_LEASE"]
+}

@@ -19,7 +19,7 @@ dot1os is the software inside the router that an internet provider puts in a hom
 system, from the kernel up, written in Rust and open source.
 
 - **Fast.** Up to [938 Mbps](docs/goals.md#measured) through a home router, with NAT and the firewall on.
-- **Up in a blink.** 1.3 seconds after the kernel starts, the router has an address, its controller manages it and you
+- **Up in a blink.** 1.5 seconds after the kernel starts, the router has an address, its controller manages it and you
   can log in. That is at the speed of a home router, and not of a desktop.
 - **Tiny.** The whole system is one file of 2.4 MB, with Linux, the control plane, SSH and a shell in it.
   It runs in 10 MB of memory, kernel included.
@@ -122,19 +122,20 @@ Def::config("Device.DeviceInfo.ProvisioningCode", Kind::Text { max: 64 }, ""),
 
 ### Grant only what is needed
 
-This is everything the device manager may do: publish under one path. It sees nothing of the others and
-cannot change the configuration.
+This file is everything the device manager may do: publish under one path, and read four settings. It sees nothing of
+the others and cannot change the configuration.
 
-```rust
-Manager {
-    name: "device",
-    owns: paths(&["Device.DeviceInfo."]),
-    reads: paths(&[]),
-    commits: false,
-    user: Some(101),
-    environment: device,
-},
+```json
+{
+  "name": "device",
+  "user": 101,
+  "owns": ["Device.DeviceInfo."],
+  "settings": ["DOT1OS_OUI", "DOT1OS_SERIAL", "DOT1OS_MODEL", "DOT1OS_HARDWARE"]
+}
 ```
+
+Yours is written the same way, in any language, and nothing of ours has to change. It can add its own fields to a standard
+object, or take the place of a manager of ours. [How to write one](docs/managers.md)
 
 ## How it fits together
 
@@ -166,7 +167,8 @@ controller speaks to. The home's traffic goes through Linux alone, and none of o
 | A bad change undoes itself | Then | With nobody sent out |
 | PPPoE, VLANs, IPv6 | Then | |
 | Encryption, signed upgrades | Then | Upgrades without a restart |
-| Apps, an SDK | Then | Your own managers and apps |
+| Your own managers | Works now | In any language, as part of an image |
+| Apps in containers | Then | Installed by the provider, with rights that it can see |
 
 The [plan](docs/plan.md) says what each step must prove, and the [goals](docs/goals.md) put numbers on it: 20
 seconds from power to Wi-Fi is one of them.

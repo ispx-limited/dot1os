@@ -19,9 +19,15 @@ impl Drop for Gateway {
 }
 
 fn start(broker: &TcpListener, state: &Path) -> Gateway {
+    start_with(broker, state, Path::new("/nowhere"))
+}
+
+/// `managers` is a folder with files of more managers.
+fn start_with(broker: &TcpListener, state: &Path, managers: &Path) -> Gateway {
     let child = Command::new(env!("CARGO_BIN_EXE_dot1os"))
         .arg("core")
         .env("DOT1OS_STATE", state)
+        .env("DOT1OS_MANAGERS", managers)
         .env("DOT1OS_OUI", "02D105")
         .env("DOT1OS_SERIAL", "T1")
         .env("DOT1OS_USP_BROKER", broker.local_addr().unwrap().to_string())
@@ -98,4 +104,73 @@ fn a_change_outlives_a_crash_and_a_restart() {
     controller.message();
     controller.message();
     assert_eq!(controller.read(NAME), "Lounge");
+}
+
+/// A maker adds a manager, in another language, with nothing changed in ours. Beside it
+/// are files that are wrong, and none of them stops the gateway.
+#[test]
+fn a_maker_brings_its_own_manager() {
+    let maker = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/maker");
+    let folder = state("maker-files");
+    std::fs::create_dir_all(&folder).unwrap();
+    let file = std::fs::read_to_string(maker.join("lights.json")).unwrap();
+    std::fs::write(folder.join("lights.json"), file.replace('@', maker.to_str().unwrap())).unwrap();
+    std::fs::write(folder.join("broken.json"), "{").unwrap();
+    let greedy = r#"{"name": "greedy", "program": "/bin/true", "user": 201, "owns": ["Device."]}"#;
+    std::fs::write(folder.join("greedy.json"), greedy).unwrap();
+    std::fs::write(folder.join("missing.json"), r#"{"name": "missing", "program": "/no/such", "user": 202}"#).unwrap();
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("maker");
+    let gateway = start_with(&broker, &state, &folder);
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+    let (colour, shows) = ("Device.DeviceInfo.X_02D105_Colour", "Device.DeviceInfo.X_02D105_Shows");
+    let soon = Instant::now();
+    while controller
+        .ask(1, |w| {
+            w.str(1, colour);
+        })
+        .windows(5)
+        .all(|part| part != b"white")
+    {
+        assert!(soon.elapsed() < Duration::from_secs(5), "the maker's manager did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    controller.set("X_02D105_Colour", "green");
+    assert_eq!((controller.read(colour), controller.read(shows)), ("green".into(), "green".into()));
+
+    let refused = |answer: &[u8]| {
+        let error = dig(answer, &[3]);
+        let code = if let Some(Value::Fixed32(code)) = get(&fields(&error).unwrap(), 1) { code } else { 0 };
+        (code, text(&error, &[2]))
+    };
+    let answer = controller.set("X_02D105_Colour", "purple");
+    assert_eq!(refused(&answer).0, 7012);
+    assert!(refused(&answer).1.contains("there is no purple light"), "{:?}", refused(&answer).1);
+    let answer = controller.set("X_02D105_Colour", "slow");
+    assert_eq!(refused(&answer).0, 7003, "it did not answer");
+    assert_eq!(controller.read(colour), "green");
+    controller.set("FriendlyName", "Lounge");
+    assert_eq!(controller.read(NAME), "Lounge", "ours go on as before");
+
+    // It is held to the same as ours: killed, it comes back, and its setting was saved.
+    kill(&gateway, "lights");
+    drop(gateway);
+    let _gateway = start_with(&broker, &state, &folder);
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+    let soon = Instant::now();
+    while controller
+        .ask(1, |w| {
+            w.str(1, shows);
+        })
+        .windows(5)
+        .all(|part| part != b"green")
+    {
+        assert!(soon.elapsed() < Duration::from_secs(5), "its setting was not kept");
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }

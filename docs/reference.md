@@ -10,6 +10,7 @@ that reads it.
 | Name | Read by | Meaning |
 |---|---|---|
 | `DOT1OS_STATE` | core | Where the configuration is kept: a folder, or `flash:` and a part of the flash. `/var/lib/dot1os` if not set. |
+| `DOT1OS_MANAGERS` | core | A folder with files of more managers. `/etc/dot1os/managers` if not set. |
 | `DOT1OS_WAN` | wan | The port to the provider, such as `eth0`. Without it the network is left alone. |
 | `DOT1OS_LAN` | lan | The ports to the home, such as `eth1 eth2`. They become one network. |
 | `DOT1OS_LAN_ADDRESS` | lan | The gateway's address in the home and the size of its network, such as `192.168.1.1/24`. |

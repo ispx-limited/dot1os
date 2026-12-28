@@ -1,0 +1,8 @@
+{
+  "name": "lights",
+  "program": "@/lights.py",
+  "user": 200,
+  "extends": ["Device.DeviceInfo.X_02D105_"],
+  "reads": ["Device.DeviceInfo."],
+  "checks": true
+}

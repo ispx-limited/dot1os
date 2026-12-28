@@ -1,0 +1,8 @@
+{
+  "name": "usp",
+  "user": 102,
+  "owns": ["Device.LocalAgent.", "usp."],
+  "reads": ["Device.", "usp."],
+  "commits": true,
+  "settings": ["DOT1OS_USP_BROKER", "DOT1OS_USP_CONTROLLER", "DOT1OS_USP_PASSWORD_FILE"]
+}

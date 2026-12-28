@@ -119,6 +119,8 @@ impl Agent {
                     }
                 }
             }
+            // It does not ask for these.
+            Hear::Check { .. } => {}
             Hear::Committed { id, result } => {
                 if let Some((change, objects)) = self.asked.remove(&id) {
                     out.records.extend(self.committed(change, &objects, result));
@@ -378,7 +380,7 @@ impl Agent {
             }
             Err(refusal) => {
                 let code = code(&refusal, change.verb, self.model.supports(&refusal.path));
-                let why = format!("{}: {}", refusal.path, reason(refusal.reason));
+                let why = format!("{}: {}", refusal.path, reason(&refusal));
                 if !change.partial {
                     let message = self.pending.remove(&id)?.message;
                     return Some(self.error(&message, code, &why));
@@ -525,17 +527,20 @@ fn code(refusal: &Refusal, verb: Verb, supported: bool) -> u32 {
         Reason::NotWritable => 7013,
         Reason::BadValue => 7012,
         Reason::TooMany => 7005,
-        Reason::NotSaved => 7003,
+        Reason::NotSaved | Reason::NoAnswer => 7003,
+        Reason::Refused => 7012,
     }
 }
 
-fn reason(reason: Reason) -> &'static str {
-    match reason {
+fn reason(refusal: &Refusal) -> &str {
+    match refusal.reason {
         Reason::UnknownPath => "there is no such path",
         Reason::NotWritable => "this cannot be changed",
         Reason::BadValue => "this value is not allowed",
         Reason::TooMany => "there are too many",
         Reason::NotSaved => "the change could not be saved",
+        Reason::NoAnswer => "what this belongs to did not answer",
+        Reason::Refused => &refusal.why,
     }
 }
 
@@ -647,7 +652,12 @@ mod tests {
         for (partial, trail) in [(false, &[7, 2, 2, 3][..]), (true, &[7, 2, 2, 2, 4, 1, 2, 1][..])] {
             let mut agent = agent();
             agent.record(&set("Device.DeviceInfo.", "UpTime", "1", partial));
-            let refusal = Refusal { op: 0, path: "Device.DeviceInfo.UpTime".into(), reason: Reason::NotWritable };
+            let refusal = Refusal {
+                op: 0,
+                path: "Device.DeviceInfo.UpTime".into(),
+                reason: Reason::NotWritable,
+                why: String::new(),
+            };
             let out = agent.heard(Hear::Committed { id: 1, result: Err(refusal) });
             let failure = fields(dig(&out.records[0], trail)).unwrap();
             assert_eq!(get(&failure, 1), Some(Value::Fixed32(7013)));

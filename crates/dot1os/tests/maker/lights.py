@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""A manager as a maker could write it, in 60 lines and without a library.
+
+It adds two fields of its own to an object of ours: the colour of a light, which a controller
+sets, and what the light shows. It says no to a colour that the light does not have.
+"""
+
+import json
+import socket
+
+COLOUR = "Device.DeviceInfo.X_02D105_Colour"
+SHOWS = "Device.DeviceInfo.X_02D105_Shows"
+
+# The core gives each manager its end of the bus as standard input.
+bus = socket.socket(fileno=0)
+
+
+def say(message):
+    body = json.dumps(message).encode()
+    bus.sendall(len(body).to_bytes(4, "big") + body)
+
+
+def take(count):
+    data = b""
+    while len(data) < count:
+        part = bus.recv(count - len(data))
+        if not part:
+            raise SystemExit  # The core has gone, and so do we.
+        data += part
+    return data
+
+
+def hear():
+    return json.loads(take(int.from_bytes(take(4), "big")))
+
+
+text = {"Text": {"max": 16}}
+say({"Own": {"first_rows": [], "defs": [
+    {"path": COLOUR, "kind": text, "writable": True, "default": "white"},
+    {"path": SHOWS, "kind": text, "writable": False, "default": ""},
+]}})
+say({"Watch": {"prefixes": [COLOUR]}})
+
+while True:
+    [(kind, body)] = hear().items()
+    if kind == "Check":
+        colour = body["values"].get(COLOUR)
+        wrong = None if colour in ("white", "green", "slow") else [COLOUR, f"there is no {colour} light"]
+        if colour != "slow":  # For the test: an owner that does not answer.
+            say({"Checked": {"id": body["id"], "wrong": wrong}})
+    elif kind == "Changed" and body["values"].get(COLOUR):
+        # Here a real one would turn on the light.
+        say({"Publish": {"values": {SHOWS: body["values"][COLOUR]}}})

@@ -11,7 +11,8 @@ mod store;
 use dot1os_bus::{Def, Hear, Op, Reason, Refusal, Say, receive, send, template, under};
 use dot1os_flash::Part;
 use log::Log;
-use std::collections::{BTreeMap, VecDeque};
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
@@ -30,32 +31,104 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(5);
 /// A manager that ran this long was working, so its next restart is at once.
 const SETTLED: Duration = Duration::from_secs(30);
 
-/// A manager and what it is granted.
+/// How long the owner of a parameter has to say whether a change is right.
+const ANSWER: Duration = Duration::from_secs(2);
+
+/// A manager and what it is granted, as its file says (decision 0024).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Manager {
-    pub name: &'static str,
+    pub name: String,
+    /// What to start, with the name as its argument. Ours are all in one program.
+    #[serde(default)]
+    pub program: Option<PathBuf>,
+    /// The setting that has to be there for it to run, or `NAME=value`.
+    #[serde(default)]
+    pub when: Option<String>,
     /// It may answer for parameters under these. No two managers may share one. Of a
     /// table that is only status it may own single rows, `Device.A.2.`.
+    #[serde(default)]
     pub owns: Vec<String>,
+    /// Fields that it adds to what another one owns, such as `Device.A.{i}.X_02D105_`.
+    #[serde(default)]
+    pub extends: Vec<String>,
     /// It may see values under these.
+    #[serde(default)]
     pub reads: Vec<String>,
+    #[serde(default)]
     pub commits: bool,
-    /// The user it runs as, when the core is root. `None` stays root.
+    /// It is asked before a change to what it owns is accepted.
+    #[serde(default)]
+    pub checks: bool,
+    /// The user it runs as, when the core is root.
+    #[serde(default)]
     pub user: Option<u32>,
-    /// Its whole environment. Nothing else is passed on.
+    /// It stays root. One of these two has to be said.
+    #[serde(default)]
+    pub root: bool,
+    /// The settings that it is given. Nothing else of the environment is passed on.
+    #[serde(default)]
+    pub settings: Vec<String>,
+    #[serde(skip)]
     pub environment: Vec<(String, String)>,
 }
 
-/// For a grant that is known when this is written.
-pub fn paths(paths: &[&str]) -> Vec<String> {
-    paths.iter().map(|path| path.to_string()).collect()
-}
-
 impl Manager {
+    /// Reads the file of a manager. The text says what is wrong with it.
+    pub fn read(text: &str) -> Result<Manager, String> {
+        let manager = serde_json::from_str::<Manager>(text).map_err(|error| error.to_string())?;
+        let plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
+        if manager.name.is_empty() || !manager.name.bytes().all(plain) {
+            return Err("the name must be small letters, digits and hyphens".into());
+        }
+        if manager.root == manager.user.is_some_and(|user| user != 0) {
+            return Err("it must say either a user or root".into());
+        }
+        if manager.owns.iter().chain(&manager.reads).any(|path| path.is_empty() || path.contains('{')) {
+            return Err("what it owns and reads must be real paths".into());
+        }
+        // Only what a maker may add by the rules of TR-181, with a name that is long enough
+        // to be somebody's.
+        let added =
+            |path: &String| path.rsplit('.').next().is_some_and(|name| name.starts_with("X_") && name.len() > 4);
+        if !manager.extends.iter().all(added) {
+            return Err("fields that it adds must begin with X_ and the maker's number".into());
+        }
+        Ok(manager)
+    }
+
     fn may_own(&self, def: &Def) -> bool {
         // Rows of configuration come and go, so nobody can be given one of them.
         let row = |prefix| !def.writable && under(&def.path, &template(prefix));
-        self.owns.iter().any(|prefix| under(&def.path, prefix) || row(prefix))
+        self.owns.iter().any(|prefix| under(&def.path, prefix) || row(prefix)) || self.adds(&def.path)
     }
+
+    /// Whether it adds this field, by its path in the data model.
+    fn adds(&self, path: &str) -> bool {
+        self.extends.iter().any(|added| path.starts_with(added.as_str()))
+    }
+
+    fn may_publish(&self, path: &str) -> bool {
+        self.owns.iter().any(|prefix| under(path, prefix)) || self.adds(&template(path))
+    }
+}
+
+/// Leaves out each manager that wants what an earlier one has. A gateway starts without a
+/// manager whose file is wrong, because one that does not start is worse.
+fn that_fit(managers: Vec<Manager>) -> Vec<Manager> {
+    let share = |a: &Manager, b: &Manager| {
+        let owns = a.owns.iter().any(|one| b.owns.iter().any(|two| under(one, two) || under(two, one)));
+        let adds = |one: &String, two: &String| one.starts_with(two.as_str()) || two.starts_with(one.as_str());
+        a.name == b.name || owns || a.extends.iter().any(|one| b.extends.iter().any(|two| adds(one, two)))
+    };
+    let mut fit = Vec::<Manager>::new();
+    for manager in managers {
+        match fit.iter().find(|other| share(other, &manager)) {
+            Some(other) => eprintln!("core: {} is left out, {} has what it wants", manager.name, other.name),
+            None => fit.push(manager),
+        }
+    }
+    fit
 }
 
 /// Where the configuration is kept.
@@ -82,21 +155,13 @@ impl Keep {
     }
 }
 
-/// Two managers that were granted the same thing.
-fn overlap(managers: &[Manager]) -> Option<(&'static str, &'static str)> {
-    let share =
-        |a: &Manager, b: &Manager| a.owns.iter().any(|one| b.owns.iter().any(|two| under(one, two) || under(two, one)));
-    managers
-        .iter()
-        .enumerate()
-        .find_map(|(index, a)| managers[index + 1..].iter().find(|b| share(a, b)).map(|b| (a.name, b.name)))
-}
-
 enum Event {
     Start(usize),
     Said(usize, Say),
     Gone(usize),
     Saved(bool),
+    /// The owners had long enough to answer this check.
+    Late(u64),
 }
 
 /// A commit that somebody asked for.
@@ -115,6 +180,14 @@ struct Saving {
     made: Option<Prepared>,
 }
 
+/// A commit that its owners are asked about.
+struct Checking {
+    number: u64,
+    asker: (usize, u64),
+    made: Prepared,
+    waiting: BTreeSet<usize>,
+}
+
 struct Running {
     stream: UnixStream,
     queue: SyncSender<Hear>,
@@ -130,6 +203,8 @@ struct Core {
     store: Store,
     events: Sender<Event>,
     asked: VecDeque<Asked>,
+    checking: Option<Checking>,
+    checks: u64,
     saving: Option<Saving>,
     disk: Sender<Vec<u8>>,
 }
@@ -137,9 +212,7 @@ struct Core {
 /// Runs until the process is stopped. `program` is started once for each
 /// manager, with the manager's name as its only argument.
 pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>) -> io::Result<()> {
-    if let Some((one, two)) = overlap(&managers) {
-        return Err(io::Error::other(format!("{one} and {two} may not own the same parameters")));
-    }
+    let managers = that_fit(managers);
     let (events, inbox) = channel();
     let count = managers.len();
     let (disk, work) = channel::<Vec<u8>>();
@@ -165,6 +238,8 @@ pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>) -> io::Result<
         managers,
         events,
         asked: VecDeque::new(),
+        checking: None,
+        checks: 0,
         saving: None,
         disk,
     };
@@ -184,32 +259,76 @@ impl Core {
             Event::Said(index, say) => self.said(index, say),
             Event::Gone(index) => self.gone(index),
             Event::Saved(ok) => self.saved(ok),
+            Event::Late(number) => {
+                if self.checking.as_ref().is_some_and(|checking| checking.number == number) {
+                    self.refuse(Refusal { op: 0, path: String::new(), reason: Reason::NoAnswer, why: String::new() });
+                }
+            }
         }
         self.save_next();
     }
 
-    /// Sends the next thing to the disk, if it is free.
+    /// Sends the next thing to the disk, if it is free. A commit goes past its owners first.
     fn save_next(&mut self) {
-        while self.saving.is_none() {
-            let bytes = if let Some(asked) = self.asked.pop_front() {
-                match self.store.prepare(self.managers[asked.by].name, asked.ops) {
-                    Ok(mut made) => {
-                        let bytes = std::mem::take(&mut made.bytes);
-                        self.saving = Some(Saving { asker: Some((asked.by, asked.id)), made: Some(made) });
-                        bytes
-                    }
-                    Err(refusal) => {
-                        self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) });
-                        continue;
-                    }
+        while self.saving.is_none() && self.checking.is_none() {
+            if let Some(asked) = self.asked.pop_front() {
+                match self.store.prepare(&self.managers[asked.by].name, asked.ops) {
+                    Ok(made) => self.check((asked.by, asked.id), made),
+                    Err(refusal) => self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) }),
                 }
             } else if let Some(bytes) = self.store.unsaved() {
                 self.saving = Some(Saving::default());
-                bytes
+                let _ = self.disk.send(bytes);
             } else {
                 return;
-            };
+            }
+        }
+    }
+
+    /// Asks each owner that wants to be asked about its part of a commit. Nothing waits for
+    /// the answers but the commits behind it.
+    fn check(&mut self, asker: (usize, u64), made: Prepared) {
+        self.checks += 1;
+        let number = self.checks;
+        let mut waiting = BTreeSet::new();
+        for index in 0..self.managers.len() {
+            let manager = &self.managers[index];
+            if !manager.checks || index == asker.0 {
+                continue;
+            }
+            let values = made.changes.iter().filter(|(path, _)| manager.may_publish(path));
+            let values = values.map(|(path, value)| (path.clone(), value.clone())).collect::<Changes>();
+            if !values.is_empty() {
+                waiting.insert(index);
+                self.tell(index, Hear::Check { id: number, values });
+            }
+        }
+        let asked = !waiting.is_empty();
+        self.checking = Some(Checking { number, asker, made, waiting });
+        if asked {
+            let events = self.events.clone();
+            thread::spawn(move || {
+                thread::sleep(ANSWER);
+                let _ = events.send(Event::Late(number));
+            });
+        }
+        self.checked();
+    }
+
+    /// Saves the commit once every owner has agreed.
+    fn checked(&mut self) {
+        if let Some(mut checking) = self.checking.take_if(|checking| checking.waiting.is_empty()) {
+            let bytes = std::mem::take(&mut checking.made.bytes);
+            self.saving = Some(Saving { asker: Some(checking.asker), made: Some(checking.made) });
             let _ = self.disk.send(bytes);
+        }
+    }
+
+    fn refuse(&mut self, refusal: Refusal) {
+        if let Some(checking) = self.checking.take() {
+            self.store.settle(false);
+            let (by, id) = checking.asker;
+            self.tell(by, Hear::Committed { id, result: Err(refusal) });
         }
     }
 
@@ -223,7 +342,7 @@ impl Core {
             self.spread(&made.changes);
             Ok(made.touched)
         } else {
-            Err(Refusal { op: 0, path: String::new(), reason: Reason::NotSaved })
+            Err(Refusal { op: 0, path: String::new(), reason: Reason::NotSaved, why: String::new() })
         };
         if let Some((by, id)) = done.asker {
             self.tell(by, Hear::Committed { id, result });
@@ -241,8 +360,8 @@ impl Core {
     fn try_start(&mut self, index: usize) -> io::Result<()> {
         let manager = &self.managers[index];
         let (ours, theirs) = UnixStream::pair()?;
-        let mut command = Command::new(&self.program);
-        command.arg(manager.name).env_clear().envs(manager.environment.iter().cloned());
+        let mut command = Command::new(manager.program.as_ref().unwrap_or(&self.program));
+        command.arg(&manager.name).env_clear().envs(manager.environment.iter().cloned());
         command.stdin(Stdio::from(OwnedFd::from(theirs)));
         if let Some(user) = manager.user.filter(|_| std::fs::metadata("/proc/self").is_ok_and(|me| me.uid() == 0)) {
             command.uid(user).gid(user);
@@ -283,6 +402,12 @@ impl Core {
         // Its next life counts its commits from the start again, so nothing may
         // be answered that this one asked. What is being saved still counts.
         self.asked.retain(|asked| asked.by != index);
+        if self.checking.as_ref().is_some_and(|checking| checking.asker.0 == index) {
+            self.checking = None;
+            self.store.settle(false);
+        } else if self.checking.as_ref().is_some_and(|checking| checking.waiting.contains(&index)) {
+            self.refuse(Refusal { op: 0, path: String::new(), reason: Reason::NoAnswer, why: String::new() });
+        }
         if let Some(saving) = &mut self.saving {
             saving.asker = saving.asker.filter(|(by, _)| *by != index);
         }
@@ -301,12 +426,14 @@ impl Core {
 
     fn said(&mut self, index: usize, say: Say) {
         let manager = &self.managers[index];
-        let name = manager.name;
+        let name = manager.name.clone();
         match say {
             Say::Own { mut defs, first_rows } => {
-                defs.retain(|def| manager.may_own(def));
+                let others = || self.managers.iter().enumerate().filter(|(other, _)| *other != index);
+                // A field that another one adds here is not the owner's of the table.
+                defs.retain(|def| manager.may_own(def) && !others().any(|(_, other)| other.adds(&def.path)));
                 let mut changes = self.store.own(defs.clone());
-                changes.extend(self.store.first_rows(name, first_rows));
+                changes.extend(self.store.first_rows(&name, first_rows));
                 for watcher in self.running.keys().copied().collect::<Vec<_>>() {
                     let watches = &self.running[&watcher].watches;
                     let new = self.store.known(watches).into_iter().filter(|def| defs.contains(def));
@@ -319,7 +446,7 @@ impl Core {
             }
             Say::Publish { mut values } => {
                 values.retain(|path, _| {
-                    let granted = manager.owns.iter().any(|prefix| under(path, prefix));
+                    let granted = manager.may_publish(path);
                     if !granted {
                         eprintln!("core: {name} may not publish {path}");
                     }
@@ -344,6 +471,16 @@ impl Core {
                     return self.cut(index);
                 }
                 self.asked.push_back(Asked { by: index, id, ops });
+            }
+            Say::Checked { id, wrong } => {
+                let Some(checking) = self.checking.as_mut().filter(|checking| checking.number == id) else { return };
+                if !checking.waiting.remove(&index) {
+                    return;
+                }
+                match wrong {
+                    None => self.checked(),
+                    Some((path, why)) => self.refuse(Refusal { op: 0, path, reason: Reason::Refused, why }),
+                }
             }
         }
     }
@@ -391,16 +528,19 @@ mod tests {
     use dot1os_bus::Kind;
     use std::sync::mpsc::Receiver;
 
+    fn paths(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|path| path.to_string()).collect()
+    }
+
     /// A core with two managers that are only queues, and a disk that is a queue.
     fn core(name: &str) -> (Core, [Receiver<Hear>; 2], Receiver<Vec<u8>>) {
         let directory = std::env::temp_dir().join(format!("dot1os-core-{}-{name}", std::process::id()));
-        let manager = |name, owns, commits| Manager {
-            name,
+        let manager = |name: &str, owns: &[&str], commits| Manager {
+            name: name.into(),
             owns: paths(owns),
             reads: paths(&["Device."]),
             commits,
-            user: None,
-            environment: vec![],
+            ..Manager::default()
         };
         let (disk, written) = channel();
         let mut core = Core {
@@ -415,6 +555,8 @@ mod tests {
             store: Store::open(&directory).unwrap(),
             events: channel().0,
             asked: VecDeque::new(),
+            checking: None,
+            checks: 0,
             saving: None,
             disk,
         };
@@ -462,7 +604,6 @@ mod tests {
     #[test]
     fn a_manager_answers_only_for_what_it_was_granted() {
         let (mut core, [_one, two], _written) = core("grants");
-        assert_eq!(overlap(&core.managers), None);
         let port = || vec![Def::status("Device.Port.{i}.Up", Kind::Uint)];
         let publish = |by, path: &str| Event::Said(by, Say::Publish { values: [(path.into(), "1".into())].into() });
         let own = |by, defs| Event::Said(by, Say::Own { defs, first_rows: vec![] });
@@ -478,7 +619,85 @@ mod tests {
         assert!(!two.may_own(&Def::status("Device.Up", Kind::Uint)));
         assert!(!two.may_own(&Def::config("Device.Port.{i}.Name", Kind::Uint, "")), "a row of configuration");
         core.managers[0].owns = paths(&["Device.Port."]);
-        assert_eq!(overlap(&core.managers), Some(("one", "two")));
+        let fit = that_fit(std::mem::take(&mut core.managers));
+        assert_eq!(fit.iter().map(|manager| manager.name.as_str()).collect::<Vec<_>>(), ["one"], "the first one stays");
+    }
+
+    #[test]
+    fn a_file_says_what_a_manager_is() {
+        let good = r#"{"name": "led", "user": 200, "extends": ["Device.WiFi.Radio.{i}.X_02D105_"], "checks": true}"#;
+        let manager = Manager::read(good).unwrap();
+        assert!(manager.checks && !manager.commits && manager.program.is_none());
+        assert!(manager.may_own(&Def::config("Device.WiFi.Radio.{i}.X_02D105_Colour", Kind::Uint, "0")));
+        assert!(!manager.may_own(&Def::config("Device.WiFi.Radio.{i}.Channel", Kind::Uint, "0")));
+        assert!(
+            manager.may_publish("Device.WiFi.Radio.3.X_02D105_Heat")
+                && !manager.may_publish("Device.WiFi.Radio.3.Channel")
+        );
+        for bad in [
+            "",
+            r#"{"name": "led"}"#,
+            r#"{"name": "led", "user": 0}"#,
+            r#"{"name": "led", "user": 5, "root": true}"#,
+            r#"{"name": "../led", "user": 5}"#,
+            r#"{"name": "led", "user": 5, "owns": [""]}"#,
+            r#"{"name": "led", "user": 5, "extends": ["Device.WiFi.Radio.{i}."]}"#,
+            r#"{"name": "led", "user": 5, "extends": ["Device.WiFi.Radio.{i}.X_"]}"#,
+            r#"{"name": "led", "user": 5, "ownz": []}"#,
+        ] {
+            assert!(Manager::read(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// `two` owns a value and wants to be asked. `one` changes it.
+    #[test]
+    fn an_owner_is_asked_first() {
+        let (mut core, [one, two], written) = core("asked");
+        core.managers[1].owns = paths(&["Device.Speed"]);
+        core.managers[1].checks = true;
+        let own = Say::Own { defs: vec![Def::config("Device.Speed", Kind::Uint, "1")], first_rows: vec![] };
+        core.handle(Event::Said(1, own));
+        let set = |id, value: &str| {
+            let ops = vec![Op::Set { path: "Device.Speed".into(), value: value.into() }];
+            Event::Said(0, Say::Commit { id, ops })
+        };
+        let asked = |heard: &Receiver<Hear>| {
+            heard
+                .try_iter()
+                .find_map(|hear| if let Hear::Check { id, values } = hear { Some((id, values)) } else { None })
+        };
+        let answer = |heard: &Receiver<Hear>| {
+            let one = heard
+                .try_iter()
+                .find_map(|hear| if let Hear::Committed { id, result } = hear { Some((id, result)) } else { None });
+            one.map(|(id, result)| (id, result.map_err(|refusal| (refusal.reason, refusal.why)).map(|_| ())))
+        };
+        core.handle(set(1, "9"));
+        core.handle(set(2, "3"));
+        core.handle(set(3, "4"));
+        let (check, values) = asked(&two).unwrap();
+        assert_eq!(values["Device.Speed"].as_deref(), Some("9"));
+        assert_eq!(written.try_iter().count(), 0, "nothing is saved before the answer");
+        core.handle(Event::Said(0, Say::Checked { id: check, wrong: None }));
+        assert_eq!(answer(&one), None, "only the owner is believed");
+        core.handle(Event::Said(
+            1,
+            Say::Checked { id: check, wrong: Some(("Device.Speed".into(), "too fast".into())) },
+        ));
+        assert_eq!(answer(&one), Some((1, Err((Reason::Refused, "too fast".into())))));
+
+        let (check, _) = asked(&two).expect("the next one follows");
+        core.handle(Event::Said(1, Say::Checked { id: check, wrong: None }));
+        assert_eq!(written.try_iter().count(), 1);
+        core.handle(Event::Saved(true));
+        assert_eq!(answer(&one), Some((2, Ok(()))));
+
+        let (check, _) = asked(&two).unwrap();
+        core.handle(Event::Late(check - 1));
+        assert_eq!(answer(&one), None, "that was about another one");
+        core.handle(Event::Late(check));
+        assert_eq!(answer(&one), Some((3, Err((Reason::NoAnswer, String::new())))));
+        assert_eq!(core.store.values(&["Device.".into()])["Device.Speed"].as_deref(), Some("3"));
     }
 
     #[test]

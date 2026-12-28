@@ -70,8 +70,11 @@ encrypted yet, and somebody who takes the router apart can read it.
 
 The core starts each manager with its end of the connection already in place. There is no
 socket on disk to find, and a manager cannot claim to be another. What each one may own, see and
-change is listed in one place, `crates/dot1os/src/main.rs`. No two may own the same thing, and the core does not
-start if they do. They can share a table of status: `wan` answers for the first port, and `lan` for the rest.
+change is in a file of its own, in `crates/dot1os/managers`. A maker adds managers with files of the same kind, or
+puts its own in the place of one of ours ([how](managers.md)). No two may own the same thing. The later one is left out.
+
+A commit goes past the managers that asked to be asked, and each looks at its own part. If one says no, nothing of the
+commit applies, and the controller hears why. One that does not answer within two seconds counts as a no. They can share a table of status: `wan` answers for the first port, and `lan` for the rest.
 
 The ports to the home are in a bridge, so they are one network, and the gateway has its address there. The DHCP client
 hears and speaks on the port to the provider only, and the server in the home's network only. The gateway does not tell the provider's network where the
