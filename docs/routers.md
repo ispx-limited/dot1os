@@ -4,7 +4,7 @@ What dot1os runs on, and what works there. A router is on this page once dot1os 
 
 | Router | For | Works | Missing or not tried |
 |---|---|---|---|
-| Linksys WHW03 V2, a Velop | Homes, once 1.0.0 is out | Both ports, several networks on VLANs, NAT, the firewall, Wi-Fi in 2.4 and 5 GHz, and the way back to the last system that worked | Its third radio, whose firmware makes the image larger than 6 MB |
+| Linksys WHW03 V2, a Velop | Homes, once 1.0.0 is out | Both ports, several networks on VLANs, NAT, the firewall, Wi-Fi in 2.4 and 5 GHz, a channel chosen by the neighbours, moving devices to the better radio, undoing a change that cuts it off, and the way back to the last system that worked | Its third radio, whose firmware makes the image larger than 6 MB |
 | Ubiquiti UniFi Security Gateway | The bench only ([0019](decisions/0019-an-old-mips-router-is-on-the-bench.md)) | Start, management, the first LAN port | The second LAN port has not been tried. NAT is on, and nobody has used it |
 
 How fast each one is, is on [the goals page](goals.md#measured).

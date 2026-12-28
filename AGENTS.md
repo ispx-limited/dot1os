@@ -32,7 +32,8 @@ describe a feature as working unless a test shows it.
 - Change the documents in the same pull request as the code, and run `make docs`
   ([0014](docs/decisions/0014-documents-change-with-the-code.md)). When a feature starts to work, read `README.md`,
   this page and everything in `docs/` but the decisions, from top to bottom, for what it made untrue. Changing the
-  lines you remember is not enough.
+  lines you remember is not enough. `make lint` fails when a `feat` leaves the README as it was, unless a commit says why in
+  a line that starts with `Readme-unchanged:`.
 - Merge a finished pull request before starting the next.
 - Run `make lint test` before you finish, and `make image-test` when anything that goes in an image changed. A fix
   comes with a test that fails without it.

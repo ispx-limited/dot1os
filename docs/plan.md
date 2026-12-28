@@ -5,9 +5,8 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Now: Wi-Fi on a real router.** In emulated routers, phones connect over Wi-Fi in every band. A WHW03 V2 has a main network and one for guests on a VLAN, which a controller added
-while it ran. How fast it is, is [measured](goals.md#measured). The next steps are those of
-[milestone 3](#milestone-3-wi-fi). The rest of [milestone 2](#steps-1) follows them.
+**Next: IPv6 and PPPoE**, which is step 5 of [milestone 2](#steps-1). The steps of [milestone 3](#milestone-3-wi-fi) are built, and all of
+them have run on a WHW03 V2. What is left of it is a phone that stays connected all day. How fast it is, is [measured](goals.md#measured).
 Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. Nothing else waits for them.
 
 Which socket is for the provider is in the rows of the model. Working it out is part of milestone 2: the one with a
@@ -57,6 +56,13 @@ Done:
   counters meanwhile. Open connections take the kernel's flowtable, and [the speed](goals.md#measured) was measured
   before and after.
 
+- Milestone 3, steps 1 to 9, on 28 December 2026. In emulated routers, phones connect over Wi-Fi in every band. A WHW03 V2 has a main
+  network and one for guests on a VLAN, which a controller added while it ran. It chooses its channels by the neighbours, tells a controller
+  who is nearby, and moved a phone between its radios, both ways, while somebody carried it through a house.
+
+- Milestone 2, step 4, on 28 December 2026. A controller turned off the network that the WHW03 V2 reaches it by. The router was cut off after
+  3 s and back 92 s after the change, with only that change undone and nobody touching it. A harmless change stayed.
+
 ## What 1.0.0 means
 
 **dot1os is the whole operating system.** The router starts our kernel, our kernel starts dot1os, and
@@ -77,9 +83,9 @@ An internet provider can put dot1os on one supported router, in a real home, and
 |---|---|---|
 | 0 | Control plane in a container | Done |
 | 1 | It runs on a real router | We can SSH in, a controller manages it, and it always finds its way back. **All but the 20 restarts** |
-| 2 | It carries traffic | A laptop on the LAN port has working internet, and a bad WAN change undoes itself. **The first part is done** |
-| 3 | Wi-Fi, next | A phone stays connected all day, with settings from the provider and the subscriber |
-| 4 | Safe to leave alone | Encrypted management, [one image for every unit](decisions/0020-one-image-for-every-unit-and-each-proves-who-it-is.md), signed upgrades, a user for each manager, fuzzing, a way to report flaws |
+| 2 | It carries traffic | A laptop on the LAN port has working internet, and a bad WAN change undoes itself. **Done**, but for PPPoE and IPv6 |
+| 3 | Wi-Fi | A phone stays connected all day, with settings from the provider and the subscriber. **All steps are built**. The day has not been tried, and the subscriber has no settings of their own yet |
+| 4 | Safe to leave alone | Encrypted management, [one image for every unit](decisions/0020-one-image-for-every-unit-and-each-proves-who-it-is.md), signed upgrades, a way to report flaws. **Done already:** fuzzing, and a user for each manager but `ssh` and `proof` |
 | 5 | Ready for a provider | Apps in containers, that say what they need and are installed over USP, and a second router model |
 | | **1.0.0** | The list above is true |
 
@@ -174,10 +180,10 @@ First what it takes for somebody to use it for a day, and then the rest.
 | 1 | `firewall`: forwarding, NAT, and nothing let in. The DHCP server names the gateway as router, and the provider's DNS servers | In an emulated router, a computer at home reaches the internet, and one on the provider's side reaches nothing at home. **Done** |
 | 2 | The same on the WHW03 V2 | A laptop uses the internet through it. **Done** |
 | 3 | A computer that never stops asking | [A script](../scripts/home.py) on the laptop does what a home does: pings, names, pages and speed tests. Its times are laid beside the gateway's own counters, so that a fault can be placed on one side or the other. **Done** |
-| 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test. **Done**, and not yet on a router |
-| 5 | PPPoE, IPv6, a DNS server | Each in a test, and then on a router |
+| 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test. **Done**, and on a WHW03 V2 |
+| 5 | PPPoE, IPv6, a DNS server | Each in a test, and then on a router. **Next** |
 
-Wi-Fi, in milestone 3, comes between steps 3 and 4. Then a laptop and a phone are behind it, used by a person.
+Wi-Fi, in milestone 3, came between steps 3 and 4.
 
 **How long a test runs.** While we build, minutes: long enough to show that a change works and how fast it is. A run of
 a day or more belongs before a release, such as 1.0.0 or 1.2.0, and holds up nothing else.
@@ -186,9 +192,7 @@ a day or more belongs before a release, such as 1.0.0 or 1.2.0, and holds up not
 
 - Towards a provider by DHCP, also on a VLAN, and later PPPoE. At home DHCP and a firewall, and later a DNS server. IPv4, and later IPv6.
 - The gateway never forwards before the firewall is in place.
-- **A change that cuts the gateway off will undo itself.** After a change that could, the gateway waits to
-  reach its controller. If it cannot, it goes back and reports it. If the old settings do not reach it
-  either, the fault is elsewhere, and it keeps trying both.
+- **A change that cuts the gateway off undoes itself**, as [the architecture](architecture.md#configuration-and-commits) says.
 - Tested in an emulated router first, then on a real one.
 
 ## Milestone 3: Wi-Fi
@@ -206,7 +210,7 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 | 4 | Each network has its ranges, and the firewall works between networks | In a test, a guest reaches the internet and not the main network. **Done**, and on a WHW03 V2 |
 | 5 | A model is a folder that `pack.sh` is given, from anywhere, and it is checked | An image is made from a folder outside this repository, and a wrong one is refused. **Done** |
 | 6 | Radios say what they can do, and Wi-Fi names are rows on them, with WPA3 | In a test, a client connects in each band that the kernel can pretend, 6 GHz included, and lands in the right network. **Done** |
-| 7 | The same on a router | A phone and a laptop use the internet over Wi-Fi. **A computer does**, on a main network and one for guests |
+| 7 | The same on a router | A phone and a laptop use the internet over Wi-Fi. **A computer does**, on a main network and one for guests. A phone has been on both networks |
 | 8 | A scan of the neighbours, and a channel chosen by it ([0027](decisions/0027-wi-fi-is-for-homes.md)) | In a test, a radio avoids the channel of a neighbour. A controller reads who is nearby. **Done**, and on a WHW03 V2 |
 | 9 | Devices move to the better radio ([0028](decisions/0028-a-device-is-made-to-use-the-better-radio.md)) | In a test, one that follows and one that does not both end up there. **Done**, and on a WHW03 V2 with a phone |
 
@@ -224,7 +228,7 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 | | A smaller program | The same image, told that it is an extender |
 |---|---|---|
 | Runs only what it needs | Yes | Yes |
-| Program | 1.20 MB, measured without the firewall, DHCP, SSH and USP | 1.46 MB |
+| Program | 1.20 MB, measured without the firewall, DHCP, SSH and USP | 1.47 MB |
 | Image | Hardly smaller, because the kernel and hostapd are most of it | 5.6 MB |
 | To build and test | Two of each | One |
 | A gateway can become an extender | With another image | With a setting |

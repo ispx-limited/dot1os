@@ -18,7 +18,8 @@ make lint test
 ```
 
 If it says that a page is out of date, `make docs` writes the generated ones. The rest are yours to
-update, in the same pull request as the code.
+update, in the same pull request as the code. A new feature changes the README as well, or a commit says why not, in a line that
+starts with `Readme-unchanged:`.
 
 If you changed something that reads from the network, run `make fuzz` too. Something new that does gets a file in
 `fuzz/targets`. With a new or newer dependency, run `make advisories`. Both need Docker.

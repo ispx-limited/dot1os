@@ -27,25 +27,29 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 1.6 s | 3.1 s | 2 s and 4 s |
+| From the start of the kernel to managed and open to SSH | 1.75 s | 3.2 s | 2 s and 4 s |
 | Memory in use, kernel included | 11 MB | 10 MB | 12 MB |
 
-The start takes 1.3 s or 1.5 s from one run to the next with the same image, and the slower one is given. hostapd is in these
+The first took 1.75 s in each of five runs, and the second 3.1 to 3.2 s. hostapd is in these
 images, and no radio. With three pretend radios that are given names, all are on the air 1 to 1.5 s after the start is good. One of them
 looks for a quiet channel first. The bootloader, and the unpacking of the kernel, are not in the time.
 
-**Size.** The whole system, with SSH and a shell, is 4.1 MB for the emulated router. It is 5.6 MB for a
+**Size.** The whole system, with SSH and a shell, is 4.2 MB for the emulated router. It is 5.6 MB for a
 WHW03 V2, whose kernel still has OpenWrt's own configuration, with the firmware of two radios. hostapd with its cryptography
-is 1.1 MB of each. In a container the control plane alone is 1.2 MB.
+is 1.1 MB of each. The control plane is 1.5 MB of each before
+it is packed. In a container it is all there is, and 1.8 MB.
 
 **On real routers.** On a Ubiquiti USG, two old 500 MHz MIPS cores, as the whole system: 8.6 s from the start of the
 kernel to managed, most of it waiting for the network port, and 18 MB in use. On a WHW03 V2, as the
 whole system: under 9.6 s and 14 MB. A restart took under 22 s from the command to managed, with the bootloader in
-it. That was before NAT and the firewall. It has no Wi-Fi yet, so it is not the target for a restart.
+it. That was before NAT, the firewall and Wi-Fi, so it does not show that the target for a restart is met.
 
 **A new image on a router.** On a WHW03 V2, from sending it over the network to a start that is proven good: 24 s,
 in several tries. 3 s of that is the sending and writing. With an image that could never be good, the last good one was
 back 238 s after the restart, after three tries of a minute each, with nobody touching the router.
+
+**A change that cuts the gateway off.** On a WHW03 V2, a controller turned off the network that it was reached by. It was cut off
+after 3 s, and managed again 92 s after the change. 90 s of that is the time that the controller has to answer, which is a setting.
 
 **Through a gateway, with NAT.** A WHW03 V2 with a computer on its LAN port and another on its WAN side, both at 1 Gbps,
 measured with `iperf3` for 6 to 8 seconds each. The last column is how it is now:
@@ -75,10 +79,11 @@ neighbour uses the same channel in 2.4 GHz and the signal is weak, up to one joi
 
 | | Measured | How |
 |---|---|---|
-| Fresh clone, to every test passed | 4 s | `make test`, with Rust and its packages already downloaded |
-| Change the largest manager and run its tests | 0.9 s | `cargo test -p dot1os-management` |
-| Build an image, start it at three settings and test it, with computers on its ports | 77 s | `make image-test`, with the kernels already built |
-| Tools and source, with Rust and a full build | 2.6 GB | `du`, without the three kernels, which are containers of up to 3 GB each |
+| Fresh clone, to every test passed | 9 s | `make test`, with Rust and its packages already downloaded |
+| Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-wifi` |
+| The same for the ways in, whose tests take longest | 0.9 s | `cargo test -p dot1os-management` |
+| Build the program, start 20 whole images and test them, with computers on their ports and phones on their radios | 59 s | `make image-test`, with the kernels already built |
+| Tools and source, with Rust and a full build | 3.1 GB, a little over the target | `du`, without the three kernels, which are containers of up to 3 GB each |
 
 ## Restart time
 
