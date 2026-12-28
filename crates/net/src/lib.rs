@@ -17,6 +17,21 @@ pub fn mac(name: &str) -> Option<[u8; 6]> {
     bytes.try_into().ok()
 }
 
+/// Where a port is in the hardware: its device, and which of the ports of that device it is.
+/// The name that Linux gives it may depend on the order in which devices start.
+pub fn place(name: &str) -> String {
+    let folder = format!("/sys/class/net/{name}");
+    let device = fs::canonicalize(format!("{folder}/device")).ok();
+    let Some(device) = device.as_ref().and_then(|path| path.file_name()?.to_str()) else { return name.into() };
+    let read = |file: &str| fs::read_to_string(format!("{folder}/{file}")).unwrap_or_default().trim().to_string();
+    let port = match (read("phys_port_name"), read("dev_port")) {
+        (port, _) if !port.is_empty() => format!("-{port}"),
+        (_, port) if !port.is_empty() && port != "0" => format!("-{port}"),
+        _ => String::new(),
+    };
+    format!("{device}{port}")
+}
+
 /// What the kernel counts for each port, and what TR-181 calls it.
 const COUNTERS: [(&str, &str); 8] = [
     ("BytesSent", "tx_bytes"),
@@ -49,16 +64,17 @@ pub fn defs() -> Vec<Def> {
     defs
 }
 
-/// A port, as row `row` of the table of ports.
+/// A port, in its row of the table of ports.
 pub struct Port {
     name: String,
-    row: u32,
+    /// Such as `Device.Ethernet.Interface.2.`.
+    row: String,
     said: BTreeMap<String, String>,
 }
 
 impl Port {
-    pub fn new(name: &str, row: u32) -> Port {
-        Port { name: name.into(), row, said: BTreeMap::new() }
+    pub fn new(name: &str, row: &str) -> Port {
+        Port { name: name.into(), row: row.into(), said: BTreeMap::new() }
     }
 
     /// What has changed since the last time. The counters change always, so they are read
@@ -68,7 +84,7 @@ impl Port {
             let text = fs::read_to_string(format!("/sys/class/net/{}/{file}", self.name));
             text.unwrap_or_default().trim().to_string()
         };
-        let path = |field: &str| format!("Device.Ethernet.Interface.{}.{field}", self.row);
+        let path = |field: &str| format!("{}{field}", self.row);
         let status = if read("carrier") == "1" { "Up" } else { "Down" };
         let mut now = BTreeMap::from([
             (path("Name"), self.name.clone()),
@@ -90,7 +106,7 @@ mod tests {
 
     #[test]
     fn a_port_says_only_what_is_new() {
-        let mut port = Port::new("lo", 7);
+        let mut port = Port::new("lo", "Device.Ethernet.Interface.7.");
         let first = port.news(false);
         assert_eq!(first["Device.Ethernet.Interface.7.Name"], "lo");
         assert!(Kind::Ulong.accepts(&first["Device.Ethernet.Interface.7.Stats.BytesReceived"]));

@@ -226,8 +226,8 @@ struct Core {
     asked: VecDeque<Asked>,
     checking: Option<Checking>,
     checks: u64,
-    /// The rows to start with, until they are in.
-    first: Vec<Op>,
+    /// Whether the rows of the model are still to come.
+    first: bool,
     saving: Option<Saving>,
     disk: Sender<Vec<u8>>,
 }
@@ -240,7 +240,8 @@ pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>, first: Vec<Fir
     let count = managers.len();
     let (disk, work) = channel::<Vec<u8>>();
     let (mut keep, mut store) = Keep::open(state)?;
-    let first = store.model(first);
+    let has_model = !first.is_empty();
+    store.model(first);
     let saved = events.clone();
     thread::spawn(move || {
         for bytes in work {
@@ -264,7 +265,7 @@ pub fn run(program: PathBuf, state: &str, managers: Vec<Manager>, first: Vec<Fir
         asked: VecDeque::new(),
         checking: None,
         checks: 0,
-        first,
+        first: has_model,
         saving: None,
         disk,
     };
@@ -475,10 +476,10 @@ impl Core {
                     }
                 }
                 self.spread(&changes);
-                if !self.first.is_empty()
-                    && let Some(changes) = self.store.first(&self.first)
+                if self.first
+                    && let Some(changes) = self.store.first()
                 {
-                    self.first.clear();
+                    self.first = false;
                     self.spread(&changes);
                 }
             }
@@ -493,12 +494,15 @@ impl Core {
                 let changes = self.store.publish(values);
                 self.spread(&changes);
             }
-            Say::Found { table, alias } => {
+            Say::Found { table, place } => {
                 if !manager.owns.iter().any(|prefix| under(&table, prefix)) {
                     return eprintln!("core: {name} may not find {table}");
                 }
-                let changes = self.store.found(&name, &table, &alias);
+                let (row, changes) = self.store.found(&name, &table, &place);
                 self.spread(&changes);
+                if let Some(row) = row {
+                    self.tell(index, Hear::Place { place, row });
+                }
             }
             Say::Withdraw { mut prefixes } => {
                 prefixes.retain(|prefix| manager.may_publish(prefix));
@@ -647,7 +651,7 @@ mod tests {
             asked: VecDeque::new(),
             checking: None,
             checks: 0,
-            first: Vec::new(),
+            first: false,
             saving: None,
             disk,
         };

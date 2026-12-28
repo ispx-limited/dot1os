@@ -150,6 +150,7 @@ fn boot_subscription() -> Op {
         [("ID", "default-boot"), ("NotifType", "Event"), ("ReferenceList", "Device.Boot!"), ("Enable", "true")];
     Op::Add {
         table: SUBSCRIPTIONS.into(),
+        number: None,
         values: values.map(|(name, value)| (name.to_string(), value.to_string())).into(),
     }
 }

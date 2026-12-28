@@ -29,6 +29,9 @@ pub struct Commit {
 struct Config {
     values: BTreeMap<String, String>,
     rows: BTreeSet<String>,
+    /// Where the hardware is that a row stands for.
+    #[serde(default)]
+    places: BTreeMap<String, String>,
     /// The next instance number for each table. Numbers are not used twice, so
     /// a controller that remembers an old one never reaches a different row.
     next: BTreeMap<String, u32>,
@@ -41,10 +44,13 @@ struct Config {
 #[serde(deny_unknown_fields)]
 pub struct FirstRow {
     pub table: String,
-    /// For a part of the hardware: the number that its row has on every gateway of this
-    /// model. Numbers may have gaps, and say nothing about the part.
+    /// The number that the row has on every gateway of this model. Numbers may have gaps, and
+    /// say nothing about what is in the row.
     #[serde(default)]
     pub number: Option<u32>,
+    /// For a part of the hardware: where it is, as Linux has it.
+    #[serde(default)]
+    pub place: Option<String>,
     #[serde(default)]
     pub values: BTreeMap<String, String>,
 }
@@ -160,38 +166,44 @@ impl Store {
         }
     }
 
-    /// Takes in what the model says, and returns it as changes.
-    pub fn model(&mut self, rows: Vec<FirstRow>) -> Vec<Op> {
+    /// Takes in what the model says.
+    pub fn model(&mut self, rows: Vec<FirstRow>) {
         self.model = rows;
-        let add = |row: &FirstRow| Op::Add { table: row.table.clone(), values: row.values.clone() };
-        self.model.iter().map(add).collect()
     }
 
-    /// A number for a new row. For a part of the hardware it is the one that the model gives
-    /// it. The others never get one that is kept for a part which has not been found yet.
-    fn number(&self, config: &Config, table: &str, place: Option<&String>) -> u32 {
-        let next = config.next.get(table).copied().unwrap_or(1);
-        let Some(place) = place else { return next };
-        let about = self.model.iter().filter(|row| row.table == table);
-        let kept = about.filter_map(|row| Some((row.values.get("Alias")?, row.number?))).collect::<Vec<_>>();
-        let there = |number: u32| config.rows.contains(&format!("{table}{number}."));
-        match kept.iter().find(|(alias, number)| *alias == place && *number > 0 && !there(*number)) {
-            Some((_, number)) => *number,
-            None => {
-                (1..).find(|number| !there(*number) && kept.iter().all(|(_, other)| other != number)).unwrap_or(next)
-            }
-        }
+    /// The number for a part of the hardware: what the model gives it, or else the lowest that
+    /// is free and is not kept for a part which has not been found yet.
+    fn number(&self, table: &str, about: Option<&FirstRow>) -> u32 {
+        let there = |number: u32| self.config.rows.contains(&format!("{table}{number}."));
+        let kept = |number: u32| self.model.iter().any(|row| row.table == table && row.number == Some(number));
+        let given = about.and_then(|row| row.number).filter(|number| *number > 0 && !there(*number));
+        given.or_else(|| (1..).find(|number| !there(*number) && !kept(*number))).unwrap_or(u32::MAX)
     }
 
     /// The row for a part of the hardware, which is made when it is seen for the first time.
-    pub fn found(&mut self, author: &str, table: &str, place: &str) -> Changes {
-        if !self.is_hardware(table) || self.row_at(&self.config, table, place).is_some() {
-            return Changes::new();
+    pub fn found(&mut self, author: &str, table: &str, place: &str) -> (Option<String>, Changes) {
+        let known = |config: &Config| {
+            let mut places = config.places.iter();
+            places.find(|(row, at)| table_of(row) == table && *at == place).map(|(row, _)| row.clone())
+        };
+        if !self.is_hardware(table) {
+            return (None, Changes::new());
         }
-        let about = |row: &&FirstRow| row.table == table && row.values.get("Alias").is_some_and(|alias| alias == place);
-        let model = self.model.iter().find(about).map(|row| row.values.clone());
-        let values = model.unwrap_or_else(|| BTreeMap::from([("Alias".to_string(), place.to_string())]));
-        self.add_quietly(author, vec![Op::Add { table: table.into(), values }])
+        if let Some(row) = known(&self.config) {
+            return (Some(row), Changes::new());
+        }
+        let about = self.model.iter().find(|row| row.table == table && row.place.as_deref() == Some(place)).cloned();
+        let number = self.number(table, about.as_ref());
+        let mut values = about.map(|row| row.values).unwrap_or_default();
+        values.entry("Alias".into()).or_insert_with(|| format!("cpe-{place}").chars().take(64).collect());
+        let changes = self.add_quietly(author, vec![Op::Add { table: table.into(), number: Some(number), values }]);
+        let row = format!("{table}{number}.");
+        for config in [Some(&mut self.config), self.waiting.as_mut()].into_iter().flatten() {
+            if config.rows.contains(&row) {
+                config.places.insert(row.clone(), place.into());
+            }
+        }
+        (known(&self.config), changes)
     }
 
     /// Whether the rows of this table stand for parts of the hardware.
@@ -199,15 +211,10 @@ impl Store {
         self.defs.get(&format!("{}{{i}}.Alias", template(table))).is_some_and(|def| def.kind == Kind::Place)
     }
 
-    fn row_at(&self, config: &Config, table: &str, place: &str) -> Option<String> {
-        let mut rows = rows::rows(&config.values, table).into_iter();
-        rows.find(|row| config.values.get(&format!("{row}Alias")).is_some_and(|alias| alias == place))
-    }
-
-    /// Whether only the hardware decides about this.
+    /// Whether only the hardware or the model decides about this.
     fn is_fixed(&self, op: &Op) -> bool {
         match op {
-            Op::Add { table, .. } => self.is_hardware(table),
+            Op::Add { table, number, .. } => number.is_some() || self.is_hardware(table),
             Op::Delete { path } => self.is_hardware(&table_of(path)),
             Op::Set { path, .. } => self.defs.get(&template(path)).is_some_and(|def| def.kind == Kind::Place),
         }
@@ -216,26 +223,31 @@ impl Store {
     /// The rows that a model of gateway starts with, all or none of them. They wait until
     /// every table is there, because managers start in any order. `None` is not yet.
     ///
-    /// Nothing happens on a gateway where one of the tables has ever had a row: it has a
-    /// configuration, and that is not overwritten.
-    pub fn first(&mut self, rows: &[Op]) -> Option<Changes> {
-        let known = |op: &Op| match op {
-            Op::Add { table, values } => {
-                let columns = self.columns(table);
-                let field = |name: &String| columns.iter().any(|def| def.path.ends_with(&format!("{{i}}.{name}")));
-                !columns.is_empty() && values.keys().all(field)
-            }
-            _ => true,
+    /// Nothing is added on a gateway where one of the tables has ever had a row: it has a
+    /// configuration, and that is not overwritten. Its hardware is the same all the same.
+    pub fn first(&mut self) -> Option<Changes> {
+        let known = |row: &FirstRow| {
+            let columns = self.columns(&row.table);
+            let field = |name: &String| columns.iter().any(|def| def.path.ends_with(&format!("{{i}}.{name}")));
+            !columns.is_empty() && row.values.keys().all(field)
         };
-        if !rows.iter().all(known) {
+        if !self.model.iter().all(known) {
             return None;
         }
-        // The rows of the hardware are there before anybody has chosen anything.
-        let used = |op: &Op| matches!(op, Op::Add { table, .. } if self.config.next.contains_key(table) && !self.is_hardware(table));
-        if rows.iter().any(used) {
-            return Some(Changes::new());
+        let (hardware, others): (Vec<_>, Vec<_>) =
+            self.model.clone().into_iter().partition(|row| self.is_hardware(&row.table));
+        let mut changes = Changes::new();
+        for row in hardware {
+            match row.place {
+                Some(place) => changes.extend(self.found("the model", &row.table, &place).1),
+                None => eprintln!("core: a row of the model for {} does not say its place", row.table),
+            }
         }
-        Some(self.add_quietly("the model", rows.to_vec()))
+        if !others.is_empty() && !others.iter().any(|row| self.config.next.contains_key(&row.table)) {
+            let add = |row: FirstRow| Op::Add { table: row.table, number: row.number, values: row.values };
+            changes.extend(self.add_quietly("the model", others.into_iter().map(add).collect()));
+        }
+        Some(changes)
     }
 
     /// Records what a manager reports, and returns what is new in it.
@@ -421,7 +433,7 @@ impl Store {
                 self.set(config, path, value, changes)?;
                 Ok(path.clone())
             }
-            Op::Add { table, values } => {
+            Op::Add { table, number, values } => {
                 let no = |reason| (table.clone(), reason);
                 // A table inside a row that is called by its name. The row may be one that this
                 // commit makes, whose number nobody knows yet.
@@ -443,20 +455,15 @@ impl Store {
                 {
                     return Err(no(Reason::UnknownPath));
                 }
-                // The model says something about hardware that has been found already.
-                let place = values.get("Alias").filter(|_| self.is_hardware(table));
-                if let Some(row) = place.and_then(|place| self.row_at(config, table, place)) {
-                    for (name, value) in values {
-                        self.set(config, &format!("{row}{name}"), value, changes)?;
-                    }
-                    return Ok(row);
-                }
                 let direct = config.rows.iter().filter(|row| table_of(row) == *table).count();
                 if direct >= ROWS_IN_A_TABLE {
                     return Err(no(Reason::TooMany));
                 }
-                let number = self.number(config, table, place);
+                let number = number.or_else(|| config.next.get(table).copied()).unwrap_or(1);
                 let row = format!("{table}{number}.");
+                if number == 0 || config.rows.contains(&row) {
+                    return Err((row, Reason::Taken));
+                }
                 let next = config.next.entry(table.clone()).or_insert(1);
                 *next = number.saturating_add(1).max(*next);
                 config.rows.insert(row.clone());
@@ -617,7 +624,7 @@ mod tests {
     }
 
     fn add(id: &str) -> Op {
-        Op::Add { table: TABLE.into(), values: [("ID".to_string(), id.to_string())].into() }
+        Op::Add { table: TABLE.into(), number: None, values: [("ID".to_string(), id.to_string())].into() }
     }
 
     #[test]
@@ -722,79 +729,96 @@ mod tests {
         assert!(store.first_rows("usp", vec![add("boot")]).is_empty());
     }
 
-    /// A gateway with two lamps in it, and a table for people beside them.
+    fn lamps() -> Vec<Def> {
+        vec![
+            Def::config("Device.Lamp.{i}.Alias", Kind::Place, ""),
+            Def::config("Device.Lamp.{i}.Colour", Kind::Text { max: 8 }, "white"),
+            Def::config("Device.Person.{i}.Alias", Kind::Text { max: 8 }, ""),
+            Def::config("Device.Person.{i}.Lamp", Kind::row(&["Device.Lamp."]), ""),
+        ]
+    }
+
+    /// The model has its lamps at 2 and 5, and a person at 7 who has the second one.
+    const MODEL: &str = r#"[
+        {"table": "Device.Lamp.", "number": 5, "place": "high", "values": {"Alias": "cpe-TOP", "Colour": "blue"}},
+        {"table": "Device.Lamp.", "number": 2, "place": "low"},
+        {"table": "Device.Person.", "number": 7, "values": {"Alias": "me", "Lamp": "Device.Lamp.5"}},
+        {"table": "Device.Person.", "values": {"Alias": "you"}}]"#;
+
+    /// They start in any order, and before or after the model is looked at.
+    #[test]
+    fn a_model_says_which_number_its_rows_have() {
+        let orders = [["low", "extra", "high", "other"], ["other", "high", "extra", "low"]];
+        for (round, (order, early)) in
+            orders.into_iter().flat_map(|order| [(order, 0), (order, 2), (order, 4)]).enumerate()
+        {
+            let path = directory(&format!("model-{round}"));
+            let mut store = Store::open(&path).unwrap();
+            store.model(serde_json::from_str(MODEL).unwrap());
+            store.own(lamps());
+            let mut rows = BTreeMap::new();
+            for (at, place) in order.into_iter().enumerate() {
+                if at == early {
+                    store.first();
+                }
+                rows.insert(place, store.found("lamps", "Device.Lamp.", place).0.unwrap());
+            }
+            store.first();
+            assert_eq!(
+                (rows["low"].as_str(), rows["high"].as_str()),
+                ("Device.Lamp.2.", "Device.Lamp.5."),
+                "{order:?}"
+            );
+            let others = BTreeSet::from([rows["extra"].as_str(), rows["other"].as_str()]);
+            assert_eq!(others, ["Device.Lamp.1.", "Device.Lamp.3."].into());
+            let values = store.values(&["Device.".into()]);
+            let value = |path: &str| values[&format!("Device.{path}")].clone().unwrap();
+            assert_eq!((value("Lamp.5.Alias"), value("Lamp.5.Colour")), ("cpe-TOP".into(), "blue".into()));
+            assert_eq!((value("Lamp.2.Alias"), value("Lamp.2.Colour")), ("cpe-low".into(), "white".into()));
+            assert_eq!((value("Person.7.Lamp"), value("Person.8.Alias")), ("Device.Lamp.5".into(), "you".into()));
+
+            // The same after a restart, whichever is there, and with a model that has changed.
+            commit(&path, &mut store, vec![set("Device.Lamp.5.Colour", "green")]).unwrap();
+            let mut store = Store::open(&path).unwrap();
+            store.model(serde_json::from_str(&MODEL.replace("\"number\": 5", "\"number\": 9")).unwrap());
+            store.own(lamps());
+            store.first();
+            assert_eq!(store.found("lamps", "Device.Lamp.", "high").0.as_deref(), Some("Device.Lamp.5."));
+            let values = store.values(&["Device.".into()]);
+            assert_eq!(values["Device.Lamp.5.Colour"].as_deref(), Some("green"));
+            assert_eq!(rows::rows(&store.config.values, "Device.Person.").len(), 2);
+        }
+    }
+
+    /// A gateway that was in use before its hardware had rows gets them, and nothing else.
+    #[test]
+    fn hardware_gets_rows_on_a_gateway_that_is_in_use() {
+        let path = directory("in-use");
+        let mut store = Store::open(&path).unwrap();
+        store.own(lamps());
+        let person = Op::Add { table: "Device.Person.".into(), number: None, values: BTreeMap::new() };
+        commit(&path, &mut store, vec![person]).unwrap();
+        store.model(serde_json::from_str(MODEL).unwrap());
+        store.first();
+        let count = |table: &str| rows::rows(&store.config.values, table).len();
+        assert_eq!((count("Device.Lamp."), count("Device.Person.")), (2, 1));
+    }
+
     #[test]
     fn hardware_has_rows_that_nobody_can_add_or_delete() {
         let path = directory("hardware");
         let mut store = Store::open(&path).unwrap();
-        let defs = || {
-            vec![
-                Def::config("Device.Lamp.{i}.Alias", Kind::Place, ""),
-                Def::config("Device.Lamp.{i}.Colour", Kind::Text { max: 8 }, "white"),
-                Def::config("Device.Person.{i}.Alias", Kind::Text { max: 8 }, ""),
-            ]
-        };
-        store.own(defs());
-        let add = |table: &str, values: &[(&str, &str)]| Op::Add {
-            table: table.into(),
-            values: values.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect(),
-        };
-        store.found("lamps", "Device.Lamp.", "cpe-left");
-        let new = store.found("lamps", "Device.Lamp.", "cpe-right");
-        assert_eq!(new["Device.Lamp.2.Alias"].as_deref(), Some("cpe-right"));
-        assert!(store.found("lamps", "Device.Lamp.", "cpe-left").is_empty(), "it has a row");
-        assert!(store.found("lamps", "Device.Person.", "cpe-x").is_empty(), "people are not hardware");
-
-        // The model says something about one that is there, and about one that is not there yet.
-        let model = [
-            add("Device.Lamp.", &[("Alias", "cpe-right"), ("Colour", "red")]),
-            add("Device.Lamp.", &[("Alias", "cpe-top"), ("Colour", "blue")]),
-            add("Device.Person.", &[("Alias", "me")]),
-        ];
-        assert!(!store.first(&model).unwrap().is_empty());
-        store.found("lamps", "Device.Lamp.", "cpe-top");
-        commit(&path, &mut store, vec![set("Device.Lamp.1.Colour", "green")]).unwrap();
-        let mut store = Store::open(&path).unwrap();
-        store.own(defs());
-        let values = store.values(&["Device.Lamp.".into()]);
-        let colours = [1, 2, 3].map(|row| values[&format!("Device.Lamp.{row}.Colour")].clone().unwrap());
-        assert_eq!(colours, ["green", "red", "blue"]);
-        assert_eq!(values.len(), 6);
-
+        store.own(lamps());
+        store.found("lamps", "Device.Lamp.", "left");
+        assert_eq!(store.found("lamps", "Device.Person.", "x").0, None, "people are not hardware");
+        let add = |table: &str, number| Op::Add { table: table.into(), number, values: BTreeMap::new() };
         for op in [
-            add("Device.Lamp.", &[("Alias", "cpe-left")]),
+            add("Device.Lamp.", None),
+            add("Device.Person.", Some(4)),
             Op::Delete { path: "Device.Lamp.1.".into() },
             set("Device.Lamp.1.Alias", "x"),
         ] {
             assert_eq!(commit(&path, &mut store, vec![op]).unwrap_err().reason, Reason::NotWritable);
-        }
-    }
-
-    /// The model has its lamps at 2 and 5, and they start in either order.
-    #[test]
-    fn a_model_says_which_number_its_hardware_has() {
-        let model = r#"[{"table": "Device.Lamp.", "number": 5, "values": {"Alias": "cpe-high", "Colour": "blue"}},
-                        {"table": "Device.Lamp.", "number": 2, "values": {"Alias": "cpe-low"}}]"#;
-        for (name, order) in [("up", ["low", "extra", "high", "other"]), ("down", ["other", "high", "extra", "low"])] {
-            for is_new in [true, false] {
-                let mut store = Store::open(&directory(&format!("model-{name}-{is_new}"))).unwrap();
-                store.own(vec![
-                    Def::config("Device.Lamp.{i}.Alias", Kind::Place, ""),
-                    Def::config("Device.Lamp.{i}.Colour", Kind::Text { max: 8 }, "white"),
-                ]);
-                let first = store.model(serde_json::from_str(model).unwrap());
-                order.iter().for_each(|place| drop(store.found("lamps", "Device.Lamp.", &format!("cpe-{place}"))));
-                // A gateway that has been in use does not start with the rows of its model again.
-                if is_new {
-                    store.first(&first);
-                }
-                let values = store.values(&["Device.Lamp.".into()]);
-                let alias = |number: u32| values[&format!("Device.Lamp.{number}.Alias")].clone().unwrap();
-                assert_eq!((alias(2), alias(5)), ("cpe-low".into(), "cpe-high".into()), "{order:?}");
-                assert_eq!(values["Device.Lamp.5.Colour"].as_deref(), Some("blue"));
-                let others = BTreeSet::from([alias(1), alias(3)]);
-                assert_eq!(others, ["cpe-extra".to_string(), "cpe-other".into()].into());
-            }
         }
     }
 
@@ -811,6 +835,7 @@ mod tests {
         ]);
         let add = |table: &str, values: &[(&str, &str)]| Op::Add {
             table: table.into(),
+            number: None,
             values: values.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect(),
         };
         let delete = |row: &str| Op::Delete { path: row.into() };

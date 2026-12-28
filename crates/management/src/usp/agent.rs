@@ -120,7 +120,7 @@ impl Agent {
                 }
             }
             // It does not ask for these.
-            Hear::Check { .. } => {}
+            Hear::Check { .. } | Hear::Place { .. } => {}
             Hear::Committed { id, result } => {
                 if let Some((change, objects)) = self.asked.remove(&id) {
                     out.records.extend(self.committed(change, &objects, result));
@@ -514,7 +514,7 @@ fn settings<'a>(objects: impl Iterator<Item = Value<'a>>) -> impl Iterator<Item 
 fn adds<'a>(objects: impl Iterator<Item = Value<'a>>) -> Vec<Object> {
     settings(objects)
         .map(|(table, values)| Object {
-            ops: vec![Op::Add { table: table.clone(), values: values.into_iter().collect() }],
+            ops: vec![Op::Add { table: table.clone(), number: None, values: values.into_iter().collect() }],
             requested: table,
             outcome: Ok(Vec::new()),
         })
