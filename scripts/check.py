@@ -119,8 +119,8 @@ def pictures():
     code = (ROOT / "crates" / "dot1os" / "src" / "main.rs").read_text()
     managers = set(re.findall(r'^ +name: "([\w-]+)"', code, re.M))
     for page, left_out in [("README.md", {"dhcp-server", "ssh", "proof"}), ("docs/architecture.md", {"proof"})]:
-        rows = re.findall(r"^  ((?:[\w-]+ +)+[\w-]+)$", (ROOT / page).read_text(), re.M)
-        drawn = next((set(row.split()) for row in rows if "usp" in row.split()), set())
+        row = re.search(r"^ +core <--> (.+)$", (ROOT / page).read_text(), re.M)
+        drawn = set(row[1].split(" & ")) if row else set()
         if drawn != managers - left_out:
             errors.append(f"{page}: the picture and the managers differ: {', '.join(sorted(drawn ^ (managers - left_out)))}")
 

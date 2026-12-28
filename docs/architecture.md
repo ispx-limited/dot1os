@@ -3,29 +3,27 @@
 How the parts fit together. Each choice has a [decision record](decisions/README.md)
 with the reasons and what was turned down.
 
-```
-+------------------------------------------------------------------------------+
-| core: starts the managers, carries the bus, keeps the state and the commits  |
-+--+---------+--------+--------+----------+-------------+-----------+-------+--+
-   |         |        |        |          |             |           |       |
-  usp     device     wan     dhcp     firewall     dhcp-server     lan     ssh
-   |         |        |        |          |             |           |       |
-+--+---------+--------+--------+----------+-------------+-----------+-------+--+
-|          Linux: ports, addresses, routes, the firewall's rules, NAT          |
-+------------+--------------------------------------------------------------+--+
-             |                                                              |
-  provider and controller                                                 home
+```mermaid
+flowchart TB
+    controller([controller]) <-->|USP over MQTT| usp
+    subgraph gateway
+        init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
+        core <--> usp & device & ssh & wan & dhcp & firewall & lan & dhcp-server
+        linux[Linux: ports, addresses, routes, firewall, NAT]
+        wan & firewall & lan -->|set up| linux
+    end
+    provider([provider and internet]) <-->|traffic| linux <-->|traffic| home([home])
 ```
 
-This is what runs on a router today. Each name in the middle row is a process.
+This is what runs on a router today. `init`, the core and each manager around it are processes.
 
 - **The core is the bus.** Every manager has one connection, to the core, and none to another manager.
 - **`usp` is a manager like the rest.** It is the only one that may commit. It calls the controller through an MQTT
   broker, by way of Linux like any other program.
 - **Managers tell Linux what to do, and Linux does it.** `wan`, `lan` and `firewall` set ports, addresses, routes and
   rules. The traffic of the home passes through the kernel and through none of our processes.
-- **`init` is not in the picture.** It is the first program. It starts the core, and watches whether the start is good
-  with the help of a small manager called `proof`.
+- **`init` is the first program.** It starts the core, and watches whether the start is good. A small manager that is
+  not in the picture, `proof`, helps it.
 
 Decided and not there yet: Wi-Fi, a local API, apps, and [a layer](#hardware-interface) between the managers and Linux.
 
