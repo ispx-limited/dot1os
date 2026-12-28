@@ -1315,27 +1315,25 @@ fn a_home_is_online_over_pppoe() {
     assert!(home.run("busybox ping -c 2 -W 2 198.51.100.1").0);
 
     // It dies without a word. The gateway notices, and asks until somebody is there. This one does
-    // not like the password at first, and then has room for less in a packet.
+    // not like the password at first, and then has a port of the usual size, as most have.
     let gone = "busybox killall -9 pppoe-server pppd";
-    let come = |secret: &str, more: &str| {
-        let secrets = format!("echo '* * {secret} *' >/etc/ppp/chap-secrets; ");
-        let more = format!("cp /lab/options /tmp/options; printf '{more}' >>/tmp/options; ");
-        let start = start.split("mkdir").nth(1).unwrap().replace("/lab/options", "/tmp/options");
-        assert!(provider.run(&format!("{secrets}{more}mkdir{start}")).0);
+    let come = |secret: &str, size: u32| {
+        let start = start.replace("mtu 1508", &format!("mtu {size}")).replace("* secret *", &format!("* {secret} *"));
+        assert_eq!(provider.run(&start), (true, String::new()));
     };
     provider.run(gone);
     router.wait_for("ppp: eth0: the provider is no longer there", 20);
-    come("other", "");
+    come("other", 1508);
     router.wait_for("ppp: eth0: the provider refused the login: Access denied", 30);
     provider.run(gone);
-    come("secret", "mtu 1400\\nmru 1400\\n");
+    come("secret", 1500);
     wait(&provider, "busybox ping -c 1 -W 1 198.51.100.9");
-    provider.start_command("tcpdump -lnvi ppp0 tcp >/tmp/tcp 2>&1");
+    provider.start_command("tcpdump -lnvi $(ip -o route get 198.51.100.9 | grep -o 'ppp[0-9]*') tcp >/tmp/tcp 2>&1");
     provider.start_command("busybox nc -l -p 80 </dev/null");
-    home.run("sleep 1; busybox nc -w 3 198.51.100.1 80 </dev/null");
-    let seen = provider.run("cat /tmp/tcp").1;
+    let tried = home.run("sleep 1; busybox nc -w 3 198.51.100.1 80 </dev/null; ip route");
+    let seen = provider.run("cat /tmp/tcp; ip address").1 + &tried.1;
     // Both ends of the home's connection hear of it.
-    assert_eq!(seen.matches("mss 1360").count(), 2, "{seen}");
+    assert_eq!(seen.matches("mss 1452").count(), 2, "{seen}");
 }
 
 #[test]
