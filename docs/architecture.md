@@ -154,8 +154,8 @@ flowchart LR
   the one that it is from.
 
 Each DHCP client and server hears and speaks on the port of its own network only. The gateway does not tell one network
-where its address in another one is, and believes a computer that says it is an IPv6 router only on a network with a DHCP
-client. Who has which address is in `Device.DHCPv4.Server.Pool.{i}.Client.`.
+where its address in another one is, and believes a computer that says it is an IPv6 router only on a network
+that faces a provider. Who has which address is in `Device.DHCPv4.Server.Pool.{i}.Client.`.
 
 The firewall is closed before it is opened. Its first rules let in answers, pings and what DHCP and IPv6 need. The
 rest follows as the networks appear, and each new set replaces the old one in one step. Only then does the gateway start

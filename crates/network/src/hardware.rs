@@ -269,8 +269,7 @@ impl Hardware for Linux {
             eprintln!("network: cannot read the addresses: {error}");
         }
         // One that is back is no longer gone.
-        let given =
-            picture.addresses6.iter().flat_map(|(_, all)| all.iter().map(|(address, _)| network6(*address, 64)));
+        let given = picture.addresses6.values().flat_map(|all| all.iter().map(|(address, _)| network6(*address, 64)));
         let given = given.gather::<BTreeSet<_>>();
         self.gone.retain(|(_, prefix, _)| !given.contains(prefix));
         self.tidy();

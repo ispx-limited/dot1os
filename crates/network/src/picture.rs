@@ -469,8 +469,11 @@ pub fn network6(address: Ipv6Addr, length: u8) -> Ipv6Addr {
     Ipv6Addr::from(u128::from(address) & u128::MAX.checked_shl(128 - u32::from(length)).unwrap_or(0))
 }
 
+/// A prefix and its length.
+type Block = (Ipv6Addr, u8);
+
 /// `2001:db8::/56 1000 2000`, and perhaps a part of it that is kept back.
-fn read_lease(text: &str) -> Option<(Ipv6Addr, u8, u64, u64, Option<(Ipv6Addr, u8)>)> {
+fn read_lease(text: &str) -> Option<(Ipv6Addr, u8, u64, u64, Option<Block>)> {
     let prefix = |text: &str| {
         let (address, length) = text.split_once('/')?;
         let length = length.parse().ok().filter(|length| *length <= 128)?;
