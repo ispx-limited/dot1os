@@ -86,6 +86,15 @@ def dependencies():
             errors.append(f"Cargo.toml: {line.split()[0]} needs a comment above it that says what needs it")
 
 
+def secrets():
+    """No private key is in the repository, and nothing that a running lab wrote."""
+    for name in git("ls-files").splitlines():
+        if "/clab-" in name:
+            errors.append(f"{name}: containerlab wrote this, and it does not belong here")
+        elif (ROOT / name).is_file() and re.search(rb"^-----BEGIN [A-Z ]*PRIVATE KEY-----", (ROOT / name).read_bytes(), re.M):
+            errors.append(f"{name}: is a private key")
+
+
 def links():
     skip = {".worktrees", "target"}
     for page in ROOT.rglob("*.md"):
@@ -198,6 +207,7 @@ decisions()
 crates()
 dependencies()
 links()
+secrets()
 examples()
 numbers()
 managers_use_the_sdk()
