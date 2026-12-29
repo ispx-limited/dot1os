@@ -67,12 +67,19 @@ A runtime of somebody else, as OpenWrt 24.10.4 packs it for this kind of chip: c
 - **`apps` saves that folder to flash**, as one whole file: a few seconds after it changed, and when the app stops. After a power cut an app has what was saved last, and dot1os
   answers for no more than that.
 - **Flash has a budget.** A router's file says how often its flash may be erased. From that and the size of the part, the gateway knows how much may be written in a day for the
-  flash to last ten years, and the apps that are installed share it evenly. A save counts, and so does a commit of an app, which writes the configuration. An app that has used its
-  share is saved when it stops and its commits are refused, until the next day. Ten years is our choice.
+  flash to last ten years, or what the provider set, and the apps that are installed share it evenly. A save counts, and so does a commit of an app, which writes the configuration. An app that has used its
+  share is saved when it stops and its commits are refused, until the next day.
 - **The gateway knows how worn the part is**, as UBI counts it, and a controller can read it.
 - **A router says where they are kept**, in `[flash]` of [its file](0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md), and how: as UBI volumes on NAND, as files where
   the flash has a block layer and a file system already, and in a folder for a container. For a WHW03 V2 it is in `alt_rootfs`, before the configuration, where no image reaches.
 - **A controller of the provider names the image by its digest**, over its own link. A tag alone is refused. No signature is asked for, and `Signature` is not used.
+
+**Nothing is refused for good. What is risky is off until the provider turns it on, by its name.**
+
+- `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_Allowed` is a list of what apps there may ask for beyond the fence: `ShareParentNetwork`, `HostObject` and `Privileged`. It is
+  empty until a provider's profile or a controller sets it. An install that asks for what is not in it fails, and says which.
+- An app that has one of these is marked, and the subscriber's page shows it, as below.
+- The limits that we chose are settings too: the memory for all apps, what an app gets that asks for none, and how long the flash should last.
 
 **The container is made by our program**, with what the kernel has: namespaces for mounts, processes, the network, IPC and users, a root that cannot be written, cgroup v2, no
 capabilities, no new privileges, and a seccomp list of what is allowed.
@@ -83,7 +90,8 @@ capabilities, no new privileges, and a seccomp list of what is allowed.
 - **Its `/proc` has its own processes, and the figures of the whole gateway**, such as memory and load, which apps report. Nothing in it can be written.
 - **The seccomp list begins as [the one that Docker ships](https://github.com/moby/profiles/blob/main/seccomp/default.json)**, which years of apps run under, less what a
   role would have to give. The calls that two samples make were traced on 29 December 2026, and all are in it.
-- **`Privileged` and `HostObject` are refused.** There are no files of the gateway to give: it is one program in memory, and what it knows is in the data model.
+- **`HostObject` puts a file or a folder of the gateway into the app**, where it is allowed. Most of what a gateway knows is in the data model, and an app should look there first.
+- **`Privileged` takes the fence away**, where it is allowed: every right, no user namespace and no list of calls. Its memory and its processes are still limited.
 - **All apps together have one limit of memory**, which the router's file sets, so that they cannot take what the system needs. When one has no memory left, it is stopped, and
   never a manager. An app that asks for none gets 8 MB.
 - **An app that fails does not make a start bad.** `apps` and the Broker start once the gateway is managed, and are not in the time of the start.
@@ -101,9 +109,9 @@ capabilities, no new privileges, and a seccomp list of what is allowed.
 - **`PortMapping` lets the home or the internet reach it**, as [a port that is opened](https://github.com/ispx-limited/dot1os/issues/98) to a device at home.
 - **Its resolver is the gateway**, in an `/etc/resolv.conf` that we write ([#96](https://github.com/ispx-limited/dot1os/issues/96)).
 - **It may send a ping without a right**, by the kernel's ping sockets.
-- **The gateway's own network is for an app that asks for it** with `ShareParentNetwork`, where the provider's profile allows that at all. Two of the samples measure the line as the
-  gateway itself and need it. Such an app sees every packet, so it is marked as below. It is in no user namespace, because a right over that network cannot be held from
-  inside one. It is not root, and has that one right and the rest of the fence.
+- **The gateway's own network is for an app that asks for it** with `ShareParentNetwork`, where it is allowed. Two of the samples measure the line as the gateway itself and need
+  it. Such an app sees every packet. It is in no user namespace, because a right over that network cannot be held from inside one. It is not root, and has that one right and
+  the rest of the fence.
 
 **What an app may do is asked for at the install, in the fields of TR-181, and the provider sees it.**
 
@@ -130,7 +138,7 @@ dot1os has a few roles with names for what apps often need, such as to read the 
   ([0007](0007-provider-and-subscriber-settings-are-separate-layers.md)), and when there are, an app writes where a controller does.
 - **A change of an app that may cut the gateway off is undone**, unless a controller that is not an app answers after it
   ([0034](0034-controllers-and-brokers-are-rows.md)).
-- **A role that gives the lookups or the connections of the home is marked**, and so is the gateway's own network. The data model lists which apps have one, so that
+- **A role that gives the lookups or the connections of the home is marked**, and so is each thing that the provider had to allow. The data model lists which apps have one, so that
   [the subscriber's page](https://github.com/ispx-limited/dot1os/issues/97) can show them and turn them off ([0011](0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md)).
 - **What an app wrote is known to be its own.** The core keeps what each value was before. When the app is removed, its rows go, and a value that nobody set since is as before.
 
@@ -144,11 +152,11 @@ dot1os has a few roles with names for what apps often need, such as to read the 
 | A file in a layer that lands outside, a device, or a program that runs as root | Unpacking as root | The same, and no devices, and nothing gains rights when it runs |
 | The gateway's own `/proc` and `/sys` | Core patterns, helpers of the kernel | No `/sys`. In `/proc` the processes are the app's, and nothing can be written |
 | Devices | Disks and memory as files | Five harmless ones. A user namespace cannot make more |
-| A right such as to administer or to load code | `CAP_SYS_ADMIN`, `CAP_SYS_MODULE` | None are given. What a role gives is from a short list, and counts in the app's namespaces |
+| A right such as to administer or to load code | `CAP_SYS_ADMIN`, `CAP_SYS_MODULE` | None are given. What a role gives counts in the app's namespaces. All of them only with `Privileged`, where a provider allowed it |
 | A new namespace in which the app is root again | [CVE-2022-0185](https://nvd.nist.gov/vuln/detail/CVE-2022-0185) | The seccomp list has no call to make one, or to mount |
 | Old cgroups | [CVE-2022-0492](https://nvd.nist.gov/vuln/detail/CVE-2022-0492) | cgroup v2 only, and it is not in the container |
 | The socket of the runtime, mounted in the app | Whoever has it has the system | There is none. The sockets of USP are the app's own, with its roles |
-| The network of the gateway | A shared namespace | Only where the provider allowed it and the install asked. Marked, and shown to the subscriber |
+| The network and the files of the gateway | A shared namespace, a mount | Only where the provider allowed it by name and the install asked. Marked, and shown to the subscriber |
 | Using all of something | Processes, memory, CPU, the log, flash | Limits in the cgroup, a part of the log for each, a budget at the Broker and one for flash |
 | A flaw in the kernel | [CVE-2022-0847](https://nvd.nist.gov/vuln/detail/CVE-2022-0847) | Not closed by any container. The list of calls makes it harder, and an upgrade ends it |
 
@@ -157,7 +165,7 @@ dot1os has a few roles with names for what apps often need, such as to read the 
 
 The owner chose on 29 December 2026: a runner of our own, USP for apps so that those that exist run unchanged, rights by the fields of TR-181 and not by templates, that an app may
 change what a role allows, the firewall included, that this is for 0.2.0, and that the rule of the plan about memory did not have to be kept. It is kept all the same, because of
-what was measured. Also: that a change of an app that cuts the gateway off is undone, that roles which look at the home are marked, and that a digest from the provider is enough
+what was measured. Also: that nothing is refused for good, and what is risky is for the provider to turn on by name, that a change of an app that cuts the gateway off is undone, that roles which look at the home are marked, and that a digest from the provider is enough
 without a signature. The rest is proposed here.
 
 ## Consequences
@@ -170,8 +178,10 @@ without a signature. The rest is proposed here.
 - Nothing limits today how often a controller commits, and each commit writes the whole configuration to 8 MB of flash that is used in turn. The budget is made for apps. A
   controller is the provider, and stays without one.
 - Of the twelve samples that are containers, nine run with what is here: portal, probe, bufferbloat, usp-metrics, device-identity, parental-control, dns-filter, iot-guard and lmap,
-  once the tables that each reads are there. bfd and ipoe-health run where the gateway's own network is allowed. inventory reads files of a gateway, and does not run.
-- An app with the gateway's own network is fenced in less than the others. A provider that allows it trusts that app with every packet of the home.
+  once the tables that each reads are there. bfd and ipoe-health run where the gateway's own network is allowed, and inventory where files of the gateway are.
+- An app with the gateway's own network or its files is fenced in less than the others, and a privileged one not at all. A provider that allows one trusts that app with the
+  gateway, and the test of the ways out does not hold for it.
+- A provider is never stopped by us from running an app. It is stopped until it has said so.
 - An app on its own link hears nothing that devices at home say to all, so it cannot find them by itself.
 - It needs from 0.2.0: the DNS server (#96), opened ports (#98), the log (#99) and the subscriber's page (#97).
 - An app made for another system runs here, and is refused more often: it has to ask for each thing.
