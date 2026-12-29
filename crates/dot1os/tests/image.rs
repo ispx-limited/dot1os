@@ -1558,19 +1558,14 @@ fn the_clock_is_set_and_a_server_that_lies_is_not_believed() {
             let stamp = ((since_1970() + 86400 + 2_208_988_800) as u32).to_be_bytes();
             for at in [32, 40] {
                 packet[at..at + 4].copy_from_slice(&stamp);
+                // Or it says that it had the question for longer than it took, and is not even listened to.
+                packet[at + 4..at + 8].fill(0);
             }
             let _ = liar.send_to(&packet, from);
         }
     });
     let free = || std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let (one, two) = (free(), free());
-    // They are there first, because whoever is alone is believed.
-    let servers = format!("dot1os-image-{}-servers", std::process::id());
-    let both = format!("({}) & {}", chrony(one), chrony(two));
-    let start = ["run", "-d", "--network", "host", "--name", &servers, "dot1os-emulator", "sh", "-c", &both];
-    let started = run("docker", &start);
-    let _servers = Computer(servers.clone());
-    assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
     let settings = format!("{}DOT1OS_BUILT=1750000000\n", for_controller(&broker));
     let rows = format!(
@@ -1580,6 +1575,16 @@ fn the_clock_is_set_and_a_server_that_lies_is_not_believed() {
         Time.Client Servers=10.0.2.2 Port={lies}"
     );
     let router = Router::start_from("linksys-whw03v2", &settings, 22086, &internet(22086), "quick", &[], &rows);
+    // The liar is there from the start. The others come when everybody was asked for the first time with a network, which is about
+    // ten seconds after the start.
+    router.wait_for("Network unreachable", 30);
+    std::thread::sleep(Duration::from_secs(13));
+    let servers = format!("dot1os-image-{}-servers", std::process::id());
+    let both = format!("({}) & {}", chrony(one), chrony(two));
+    let start = ["run", "-d", "--network", "host", "--name", &servers, "dot1os-emulator", "sh", "-c", &both];
+    let started = run("docker", &start);
+    let _servers = Computer(servers.clone());
+    assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
     let mut controller = Controller::accept(&broker, "os::02D105-E1");
     controller.message();
     controller.message();

@@ -129,7 +129,8 @@ A client of NTP version 4 ([0031](decisions/0031-the-gateway-asks-for-the-time-w
 - With the number of 64 bits in it that the question had. It is made by chance, in the place of our own time, so nobody can answer who did not see the question.
 - From a server that knows the time itself, to within a second, and that is not further than 15 steps from a real clock.
 - Not earlier than when the image was made, and not kept by the server for longer than the whole way took.
-- In agreement with more than half of those who answered. One alone is believed, so name three.
+- In agreement with more than half of those who answered. At the start more than half of all have to answer, for about a quarter of a minute. After that one alone is
+  believed, so name three.
 
 **Where we do something else**
 
