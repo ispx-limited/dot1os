@@ -7,7 +7,7 @@
 
 **The tiny, fast operating system for broadband gateways.**
 
-[Get started](#get-started) · [See it work](#see-it-work) · [Plan to 1.0](docs/plan.md) · [Reference](docs/reference.md) · [Decisions](docs/decisions/README.md)
+[Get started](#get-started) · [See it work](#see-it-work) · [Roadmap](https://github.com/ispx-limited/dot1os/milestones) · [Reference](docs/reference.md) · [Decisions](docs/decisions/README.md)
 
 </div>
 
@@ -214,7 +214,7 @@ controller speaks to. The home's traffic goes through Linux alone, and none of o
 | Apps in containers | Then | Installed by the provider, with rights that it can see |
 | Mesh, for homes that need more than one access point | Then | |
 
-The [plan](docs/plan.md) says what each step must prove, and the [goals](docs/goals.md) put numbers on it: 20
+The [roadmap](https://github.com/ispx-limited/dot1os/milestones) says what comes in each version, and the [goals](docs/goals.md) put numbers on it: 20
 seconds from power to Wi-Fi is one of them.
 
 ## Made for the people who use it

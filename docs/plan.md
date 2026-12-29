@@ -5,9 +5,8 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Next: a DNS server, and PPPoE and IPv6 for a home on a real router**, which are what is left of [milestone 2](#steps-1). The steps of [milestone 3](#milestone-3-wi-fi) are built, and all of
-them have run on a WHW03 V2. What is left of it is a phone that stays connected all day. How fast it is, is [measured](goals.md#measured).
-Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. Nothing else waits for them.
+**What is next is on [the board](https://github.com/orgs/ispx-limited/projects/2)**, and what comes in each version is in [the milestones](https://github.com/ispx-limited/dot1os/milestones). This page says what 1.0.0 means,
+and has what was done and how it works. The steps below that are still open have issues there. How fast it is, is [measured](goals.md#measured).
 
 Which socket is for the provider is in the rows of the model. Working it out is part of milestone 2: the one with a
 default route that is not the gateway itself and that leads somewhere. An answer from a DHCP server alone proves nothing,
@@ -77,19 +76,7 @@ An internet provider can put dot1os on one supported router, in a real home, and
 - The [targets](goals.md) are met, measured on that router.
 - It has run for 30 days in more than one home without a visit or a power cut to fix it.
 
-## Milestones
-
-| | Milestone | Done when |
-|---|---|---|
-| 0 | Control plane in a container | Done |
-| 1 | It runs on a real router | We can SSH in, a controller manages it, and it always finds its way back. **All but the 20 restarts** |
-| 2 | It carries traffic | A laptop on the LAN port has working internet, and a bad WAN change undoes itself. **Done**, but for IPv6 and PPPoE on a real router |
-| 3 | Wi-Fi | A phone stays connected all day, with settings from the provider and the subscriber. **All steps are built**. The day has not been tried, and the subscriber has no settings of their own yet |
-| 4 | Safe to leave alone | Encrypted management, [one image for every unit](decisions/0020-one-image-for-every-unit-and-each-proves-who-it-is.md), signed upgrades, a way to report flaws. **Done already:** fuzzing, and a user for each manager but `ssh` and `proof` |
-| 5 | Ready for a provider | Apps in containers, that say what they need and are installed over USP, and a second router model |
-| | **1.0.0** | The list above is true |
-
-A milestone starts when the one before it is done, except where [the steps](#steps-1) say otherwise.
+The versions on the way are [milestones on GitHub](https://github.com/ispx-limited/dot1os/milestones). The numbered ones below are from before there were versions.
 
 ## Milestone 1: it runs on a real router
 
@@ -237,5 +224,3 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 | Image | Hardly smaller, because the kernel and hostapd are most of it | 5.7 MB |
 | To build and test | Two of each | One |
 | A gateway can become an extender | With another image | With a setting |
-
-The later milestones get their steps when they are next.
