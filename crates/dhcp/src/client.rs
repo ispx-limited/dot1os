@@ -50,6 +50,7 @@ object! {
         IPRouters: List<Ipv4Addr, 4>,
         DNSServers: List<Ipv4Addr, 4>,
         DHCPServer: Option<Ipv4Addr>,
+        NTPServers as "X_ISPX-CO_NTPServers": List<Ipv4Addr, 4>,
         /// What else is reached this way (RFC 3442): `10.0.0.0/8 192.0.2.1`, or without a router.
         Routes as "X_ISPX-CO_Routes": List<Text<34>, 16>,
     }
@@ -273,6 +274,7 @@ impl Client {
             IPRouters: List(reply.routers.clone()),
             DNSServers: List(reply.dns.clone()),
             DHCPServer: reply.server,
+            NTPServers: List(reply.ntp.clone()),
             Routes: reply.routes.iter().map(route).collect(),
         }
     }

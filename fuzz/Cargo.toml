@@ -13,6 +13,7 @@ libfuzzer-sys = "0.4"
 dot1os-dhcp = { path = "../crates/dhcp" }
 dot1os-management = { path = "../crates/management" }
 dot1os-ppp = { path = "../crates/ppp" }
+dot1os-time = { path = "../crates/time" }
 dot1os-wifi = { path = "../crates/wifi" }
 
 [[bin]]
@@ -53,6 +54,13 @@ bench = false
 [[bin]]
 name = "ppp"
 path = "targets/ppp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "time"
+path = "targets/time.rs"
 test = false
 doc = false
 bench = false

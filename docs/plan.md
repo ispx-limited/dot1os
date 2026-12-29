@@ -138,7 +138,7 @@ Passed means that it came back with nobody touching it.
 
 ### Known about this router
 
-- The device definition in OpenWrt allows a kernel of 6 MB. Our image is 5.75 MB with Wi-Fi and the firmware of two of its three radios. The
+- The device definition in OpenWrt allows a kernel of 6 MB. Our image is 5.78 MB with Wi-Fi and the firmware of two of its three radios. The
   bootloader's own settings say that it loads 13 MB, and dot1os does not use the rest of its slot. Whether a larger
   image starts has not been tried.
 - The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart. OpenWrt's
@@ -173,7 +173,8 @@ First what it takes for somebody to use it for a day, and then the rest.
 | 7 | IPv6: DHCPv6 with a prefix for the home, over DHCP and PPPoE alike | In a test, each network at home has addresses out of the prefix, and drops them when it changes. **Done**, against three servers of others. A WHW03 V2 got an address and DNS servers from another router, which had no prefix to give, so the home has not been tried on one |
 | 8 | DHCPv6 at home with addresses, for each network that wants it, and prefixes for other routers there (RFC 9818) | In a test, a computer gets an address, and a router a prefix that is reached. **Done**, in a lab with one dot1os behind another |
 | 9 | A whole router in a container ([0030](decisions/0030-a-container-is-a-router-like-any-other.md)) | In containerlab, a home is online through it over DHCP and PPPoE. **Done** |
-| 10 | A DNS server | In a test, and then on a router |
+| 10 | The time ([0031](decisions/0031-the-gateway-asks-for-the-time-with-a-client-of-its-own.md)) | In a test, the clock starts wrong, two servers of others set it, and one that lies is not believed. **Done**. Not yet on a router |
+| 11 | A DNS server | In a test, and then on a router |
 
 Wi-Fi, in milestone 3, came between steps 3 and 4.
 

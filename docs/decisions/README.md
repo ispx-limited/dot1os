@@ -39,4 +39,5 @@ a new record replaces it.
 | 0028 | [A device is made to use the better radio](0028-a-device-is-made-to-use-the-better-radio.md) | Accepted |
 | 0029 | [The way to the provider is ours, and follows the RFCs](0029-the-way-to-the-provider-is-ours-and-follows-the-rfcs.md) | Accepted |
 | 0030 | [A container is a router like any other](0030-a-container-is-a-router-like-any-other.md) | Accepted |
+| 0031 | [The gateway asks for the time with a client of its own](0031-the-gateway-asks-for-the-time-with-a-client-of-its-own.md) | Accepted |
 <!-- index end -->

@@ -41,9 +41,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dot1os-clock"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "rustix",
+]
+
+[[package]]
 name = "dot1os-dhcp"
 version = "0.0.0"
 dependencies = [
+ "dot1os-clock",
  "dot1os-sdk",
  "socket2",
 ]
@@ -55,6 +64,7 @@ dependencies = [
  "dot1os-dhcp",
  "dot1os-management",
  "dot1os-ppp",
+ "dot1os-time",
  "dot1os-wifi",
  "libfuzzer-sys",
 ]
@@ -99,6 +109,17 @@ name = "dot1os-sdk"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
+ "dot1os-clock",
+]
+
+[[package]]
+name = "dot1os-time"
+version = "0.0.0"
+dependencies = [
+ "dot1os-clock",
+ "dot1os-net",
+ "dot1os-sdk",
+ "socket2",
 ]
 
 [[package]]

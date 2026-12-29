@@ -5,13 +5,13 @@
 mod managers;
 mod settings;
 
-use dot1os_core::{FirstRow, Manager};
+use dot1os_core::{FirstRow, Manager, Right};
 use managers::OURS;
 use settings::SETTINGS;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args();
@@ -67,7 +67,7 @@ fn core() -> io::Result<()> {
     let setting = |name: &str| std::env::var(name).ok();
     let state = setting("DOT1OS_STATE").unwrap_or_else(|| "/var/lib/dot1os".into());
     let folder = setting("DOT1OS_MANAGERS").unwrap_or_else(|| "/etc/dot1os/managers".into());
-    let started = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
+    let started = dot1os_clock::running().as_secs();
 
     let mut managers =
         OURS.iter().map(|ours| Manager::read(ours.file).map_err(io::Error::other)).collect::<Result<Vec<_>, _>>()?;
@@ -83,14 +83,17 @@ fn core() -> io::Result<()> {
         Some(Ok((name, value))) => setting(name).is_some_and(|set| set == value),
         Some(Err(name)) => setting(name).is_some(),
     });
+    let clock = setting("DOT1OS_CLOCK").is_none_or(|clock| clock != "no");
     for manager in &mut managers {
+        manager.rights.retain(|right| clock || *right != Right::Clock);
         manager.environment = manager.settings.iter().filter_map(|name| Some((name.clone(), setting(name)?))).collect();
         manager.environment.push(("DOT1OS_STARTED".into(), started.to_string()));
     }
     let undo = setting("DOT1OS_UNDO_SECONDS").and_then(|seconds| seconds.parse().ok()).unwrap_or(90);
     let undo = Duration::from_secs(undo);
     let first = setting("DOT1OS_FIRST").unwrap_or_else(|| "/etc/dot1os/first.json".into());
-    dot1os_core::run(std::env::current_exe()?, &state, managers, first_rows(Path::new(&first)), undo)
+    let built = setting("DOT1OS_BUILT").filter(|_| clock).and_then(|built| built.parse().ok()).map(Duration::from_secs);
+    dot1os_core::run(std::env::current_exe()?, &state, managers, first_rows(Path::new(&first)), undo, built)
 }
 
 fn first_rows(file: &Path) -> Vec<FirstRow> {

@@ -33,7 +33,8 @@ tools=$(docker create "dot1os-tools:$CHIP" none)
 trap 'docker rm "$tools" > /dev/null; rm -rf "$work"' EXIT
 cp "$here/target/$RUST/release/dot1os" "$work/init"
 # What the model says comes first, so that one gateway or one lab can say something else.
-cat "$work/model.conf" "$settings/dot1os.conf" > "$work/dot1os.conf"
+# When it was made comes before both. The clock starts there, and no server can say that it is earlier.
+{ printf 'DOT1OS_BUILT=%s\n' "${SOURCE_DATE_EPOCH:-$(date +%s)}"; cat "$work/model.conf" "$settings/dot1os.conf"; } > "$work/dot1os.conf"
 [ -z "${START_COUNT:-}" ] || printf '\nDOT1OS_START_COUNT=%s\n' "$START_COUNT" >> "$work/dot1os.conf"
 [ -z "${SLOT_SETTING:-}" ] || printf 'DOT1OS_SLOT_SETTING=%s\n' "$SLOT_SETTING" >> "$work/dot1os.conf"
 [ -z "${STATE:-}" ] || printf 'DOT1OS_STATE=flash:%s\n' "$STATE" >> "$work/dot1os.conf"

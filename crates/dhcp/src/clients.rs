@@ -60,9 +60,7 @@ pub struct Clock {
 
 impl Clock {
     pub fn read() -> Clock {
-        let text = std::fs::read_to_string("/proc/uptime").unwrap_or_default();
-        let seconds = text.split('.').next().and_then(|seconds| seconds.parse().ok()).unwrap_or(0);
-        Clock { now: Instant::now(), seconds }
+        Clock { now: Instant::now(), seconds: dot1os_clock::running().as_secs() }
     }
 
     pub fn seconds(&self, moment: Instant) -> u64 {

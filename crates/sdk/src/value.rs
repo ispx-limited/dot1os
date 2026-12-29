@@ -4,7 +4,6 @@
 use crate::Values;
 use dot1os_bus::{Kind, rows};
 use std::net::{Ipv4Addr, Ipv6Addr};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 pub trait Value: Sized {
     fn kind() -> Kind;
@@ -208,17 +207,15 @@ impl Mac {
     }
 }
 
-/// A moment, in seconds since 1970. Nothing is a gateway whose clock nobody has set.
+/// A moment, in seconds since 1970. Nothing is a gateway that does not know the time.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Time(pub Option<u64>);
 
 impl Time {
-    /// A clock that says less than this, a day in 2023, was not set.
-    const SET: u64 = 1_700_000_000;
-
+    /// What the clock says, if it is right. The kernel knows that, and the year does not show it, because
+    /// a gateway starts with the time of its last change.
     pub fn now() -> Time {
-        let clock = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
-        Time(Some(clock).filter(|seconds| *seconds > Time::SET))
+        Time(dot1os_clock::is_right().then(|| dot1os_clock::read().as_secs()))
     }
 }
 
@@ -386,6 +383,6 @@ mod tests {
         assert_eq!(at(1_735_689_599), "2024-12-31T23:59:59Z");
         assert_eq!(at(1_735_689_600), "2025-01-01T00:00:00Z");
         assert_eq!(Time(None).write(), "0001-01-01T00:00:00Z", "nobody has set the clock");
-        assert!(Time::now().0.is_some());
+        assert_eq!(Time::now().0.is_some(), dot1os_clock::is_right());
     }
 }

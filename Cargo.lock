@@ -13,6 +13,7 @@ name = "dot1os"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
+ "dot1os-clock",
  "dot1os-core",
  "dot1os-device",
  "dot1os-dhcp",
@@ -21,6 +22,7 @@ dependencies = [
  "dot1os-management",
  "dot1os-network",
  "dot1os-ppp",
+ "dot1os-time",
  "dot1os-wifi",
  "serde",
  "serde_json",
@@ -35,10 +37,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dot1os-clock"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "rustix",
+]
+
+[[package]]
 name = "dot1os-core"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
+ "dot1os-clock",
  "dot1os-flash",
  "rustix",
  "serde",
@@ -49,6 +60,7 @@ dependencies = [
 name = "dot1os-device"
 version = "0.0.0"
 dependencies = [
+ "dot1os-clock",
  "dot1os-sdk",
 ]
 
@@ -56,6 +68,7 @@ dependencies = [
 name = "dot1os-dhcp"
 version = "0.0.0"
 dependencies = [
+ "dot1os-clock",
  "dot1os-sdk",
  "socket2",
 ]
@@ -132,6 +145,7 @@ name = "dot1os-sdk"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
+ "dot1os-clock",
 ]
 
 [[package]]
@@ -139,6 +153,16 @@ name = "dot1os-speed"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
+]
+
+[[package]]
+name = "dot1os-time"
+version = "0.0.0"
+dependencies = [
+ "dot1os-clock",
+ "dot1os-net",
+ "dot1os-sdk",
+ "socket2",
 ]
 
 [[package]]

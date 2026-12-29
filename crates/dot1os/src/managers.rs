@@ -33,6 +33,7 @@ pub const OURS: &[Ours] = ours! {
     "wifi": dot1os_wifi::run, dot1os_wifi::defs;
     "dhcp": dot1os_dhcp::run, dot1os_dhcp::defs;
     "ppp": dot1os_ppp::run, dot1os_ppp::defs;
+    "time": dot1os_time::run, dot1os_time::defs;
     "firewall": dot1os_firewall::run, dot1os_firewall::defs;
     "dhcp-server": dot1os_dhcp::server::run, dot1os_dhcp::server::defs;
     "ssh": dot1os_management::ssh::run, dot1os_management::ssh::defs;
