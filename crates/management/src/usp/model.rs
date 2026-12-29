@@ -48,6 +48,19 @@ impl Model {
             || wanted.ends_with('.') && self.defs.range(wanted.clone()..).next().is_some_and(|(p, _)| under(p, &wanted))
     }
 
+    /// The parameters at or under a path, which may hold `*` or a search, as the data model has them.
+    pub fn supported(&self, path: &str) -> impl Iterator<Item = &str> {
+        let wanted = Model::kind(path);
+        let all = self.defs.range(wanted.clone()..).map(|(path, _)| path.as_str());
+        let near = wanted.clone();
+        all.take_while(move |path| path.starts_with(&near)).filter(move |path| under(path, &wanted) || *path == wanted)
+    }
+
+    /// A path with `{i}` for every row, however that was written.
+    pub fn kind(path: &str) -> String {
+        template(&strip(path))
+    }
+
     /// The definition of a path, which may hold `*` or a search.
     pub fn def(&self, path: &str) -> Option<&Def> {
         self.defs.get(&template(&strip(path)))

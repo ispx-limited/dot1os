@@ -143,6 +143,16 @@ fn two_controllers_manage_one_gateway() {
         let values = format!(r#""BrokerAddress": "127.0.0.1", "BrokerPort": "{port}", "TransportProtocol": "{kind}""#);
         row("MQTT.Client", number, &values)
     };
+    let role = |role: u32, number: u32, targets: &str, may: &str| {
+        let rights =
+            ["Param", "Obj", "InstantiatedObj", "CommandEvent"].map(|name| format!(r#""{name}": "{may}""#)).join(", ");
+        let values = format!(r#""Enable": "true", "Order": "{number}", "Targets": "{targets}", {rights}"#);
+        row(&format!("LocalAgent.ControllerTrust.Role.{role}.Permission"), number, &values)
+    };
+    let controller = |number: u32, name: &str| {
+        let role = format!("Device.LocalAgent.ControllerTrust.Role.{number}");
+        row("LocalAgent.Controller", number, &format!(r#""EndpointID": "{name}", "AssignedRole": "{role}""#))
+    };
     let mtp = |controller: u32, number: u32, client: u32| {
         let values = format!(r#""MQTT.Reference": "Device.MQTT.Client.{client}""#);
         row(&format!("LocalAgent.Controller.{controller}.MTP"), number, &values)
@@ -151,8 +161,13 @@ fn two_controllers_manage_one_gateway() {
         client(1, main, "TLS"),
         client(2, second, "TLS"),
         client(3, partner, "TCP/IP"),
-        row("LocalAgent.Controller", 1, r#""EndpointID": "self::test""#),
-        row("LocalAgent.Controller", 2, r#""EndpointID": "self::partner""#),
+        row("LocalAgent.ControllerTrust.Role", 1, r#""Name": "Provider", "Enable": "true""#),
+        row("LocalAgent.ControllerTrust.Role", 2, r#""Name": "Partner", "Enable": "true""#),
+        role(1, 1, "Device.", "rwxn"),
+        role(2, 1, "Device.DeviceInfo.,Device.MQTT.Client.*.Status", "r--n"),
+        role(2, 2, "Device.LocalAgent.Subscription.", "rw--"),
+        controller(1, "self::test"),
+        controller(2, "self::partner"),
         mtp(1, 1, 1),
         mtp(1, 2, 2),
         mtp(2, 1, 3),
@@ -178,6 +193,14 @@ fn two_controllers_manage_one_gateway() {
     let status =
         |controller: &mut Controller| [1, 2, 3].map(|row| controller.read(&format!("Device.MQTT.Client.{row}.Status")));
     assert_eq!(status(&mut two), ["Connected", "Disabled", "Connected"]);
+    // The partner may not change it, and does not know that there are others.
+    let refused = dig(&two.set("FriendlyName", "Mine"), &[3]);
+    assert_eq!(get(&fields(&refused).unwrap(), 1), Some(Value::Fixed32(7006)));
+    assert_eq!(one.read(NAME), "Lounge");
+    let others = two.ask(1, |w| {
+        w.str(1, "Device.LocalAgent.Controller.");
+    });
+    assert!(!String::from_utf8_lossy(&others).contains("self::test"));
 
     // The first broker is gone, for good. The partner notices nothing.
     drop(one);

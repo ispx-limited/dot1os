@@ -65,6 +65,23 @@ There can be several controllers, connected at once, and several brokers for eac
 
 For one of each, `DOT1OS_USP_BROKER` and `DOT1OS_USP_CONTROLLER` are enough. They become the first rows. A controller counts only on the broker that it is on, so the broker of one cannot speak for another.
 
+**What a controller may do** is in its roles ([0035](decisions/0035-what-a-controller-may-do-is-in-its-roles.md)). `AssignedRole` points at rows of
+`Device.LocalAgent.ControllerTrust.Role.`, and each has entries that say what it may do where. Without a role it may do nothing. What it may not read is as if it was not there. This one
+reads everything about the radios, may restart nothing and changes nothing:
+
+```toml
+"LocalAgent.ControllerTrust.Role.2" = { Name = "Support", Enable = true }
+
+[start."LocalAgent.ControllerTrust.Role.2.Permission.1"]
+Enable = true
+Order = 1
+Targets = "Device.WiFi."
+Param = "r--n"
+Obj = "r--n"
+InstantiatedObj = "r--n"
+CommandEvent = "r--n"
+```
+
 With `TLS`, or an address that begins with `mqtts://`, it is TLS 1.2 or 1.3, and nothing is said before the broker
 has shown who it is. Without, whoever is on the way can read the link and change it, passwords included ([0032](decisions/0032-one-program-one-openssl-and-whose-word-counts.md), [the rules](standards.md#the-link-to-the-controller)). With TLS:
 
