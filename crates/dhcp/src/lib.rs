@@ -6,6 +6,7 @@ mod client;
 mod client6;
 mod clients;
 mod home6;
+mod leases6;
 mod packet;
 mod packet6;
 pub mod server;
@@ -119,7 +120,7 @@ pub fn fuzz(bytes: &[u8]) {
     if let Some(id) = part(1, 4) {
         let _ = packet6::read(bytes, u32::from_be_bytes([0, id[0], id[1], id[2]]), &mine, 1);
     }
-    let _ = packet6::read_question(bytes, &mine);
+    leases6::fuzz(bytes);
     home6::fuzz(bytes);
     if let Some(request) = packet::read_request(bytes) {
         assert_eq!(packet::read_request(&packet::write_request(&request)).map(|same| same.kind), Some(request.kind));
