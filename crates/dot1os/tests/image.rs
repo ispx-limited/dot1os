@@ -1289,8 +1289,10 @@ const PPPOE: &str = "
 #[ignore = "needs an emulator, see make image-test"]
 fn a_home_is_online_over_pppoe() {
     let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E6\nDOT1OS_SSH=yes\n";
-    let router = Router::start_from("linksys-whw03v2", settings, 22082, &cable("wan"), "quick", &[], PPPOE);
-    let provider = Computer::start_with(&router, "wan", &["--device", "/dev/ppp"]);
+    let router =
+        Router::start_from("linksys-whw03v2", settings, 22082, &cable("wan"), "quick", &[], &format!("{PPPOE}{SIX}"));
+    let provider =
+        Computer::start_with(&router, "wan", &["--device", "/dev/ppp", "--sysctl", "net.ipv6.conf.all.forwarding=1"]);
     let home = Computer::start(&router, "lan");
     let options = "auth\nrequire-chap\nlcp-echo-interval 5\nlcp-echo-failure 3\nms-dns 198.51.100.1\ndebug\nlogfile /tmp/pppd.log\n";
     std::fs::write(router.folder.join("options"), options).unwrap();
@@ -1300,7 +1302,11 @@ fn a_home_is_online_over_pppoe() {
     let wait = |computer: &Computer, what: &str| {
         let (ok, _) =
             computer.run(&format!("for i in $(seq 100); do {{ {what}; }} && exit 0; sleep 0.4; done; exit 1"));
-        assert!(ok, "never: {what}\n{}", provider.run("tail -80 /tmp/pppd.log; ip address").1);
+        assert!(
+            ok,
+            "never: {what}\n{}",
+            provider.run("tail -30 /tmp/pppd.log; ip address; tail -30 /tmp/dhcp6s.log").1
+        );
     };
     wait(&provider, "busybox ping -c 1 -W 1 198.51.100.9");
     let ssh =
@@ -1314,6 +1320,25 @@ fn a_home_is_online_over_pppoe() {
     let (ok, said) = home.dhcp();
     assert!(ok && said.contains("lease time 3600"), "{said}");
     assert!(home.run("busybox ping -c 2 -W 2 198.51.100.1").0);
+
+    // IPv6 is on the same link, and has a prefix for the home as it would over Ethernet. The provider says that it is
+    // a router, and gives out no addresses that way.
+    let radvd = "interface ppp0 { AdvSendAdvert on; AdvManagedFlag on; MinRtrAdvInterval 3; MaxRtrAdvInterval 4; };";
+    std::fs::write(router.folder.join("radvd.conf"), radvd).unwrap();
+    // Kea does not listen on PPP. This server is another one, of the KAME project, and knows us by our name.
+    let name = on_router("cat /sys/class/net/eth0/address").trim().to_string();
+    let given = format!(
+        "option domain-name-servers 2001:db8:53::1;\ninterface ppp0 {{ }};\n\
+         host home {{ duid 00:03:00:01:{name}; prefix 2001:db8:100::/56 200 300; }};\n"
+    );
+    std::fs::write(router.folder.join("dhcp6s.conf"), given).unwrap();
+    let setup = "ip link add net type dummy; ip link set net up; ip address add 2001:db8:53::1/64 dev net nodad; ip -6 route add 2001:db8:100::/48 dev ppp0";
+    assert_eq!(provider.run(setup), (true, String::new()));
+    provider.start_command("radvd -n -C /lab/radvd.conf >/tmp/radvd.log 2>&1");
+    provider.start_command("dhcp6s -f -D -c /lab/dhcp6s.conf -P /tmp/dhcp6s.pid ppp0 >/tmp/dhcp6s.log 2>&1");
+    wait(&home, "ip -6 address show eth0 | grep -q '2001:db8:100:2:.*global'");
+    wait(&home, "ping -c 1 -W 1 2001:db8:53::1");
+    provider.run("busybox killall radvd dhcp6s");
 
     // The power is cut, in a way: the gateway forgets the session. The provider does not, and lets nobody
     // in twice, so the old one has to end first. Nobody waits for this, because it cuts its own line.

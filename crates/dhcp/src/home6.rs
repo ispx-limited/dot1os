@@ -387,12 +387,14 @@ impl Home {
         let Heard { row, from, bytes } = heard;
         if let (Some(one), SocketAddr::V6(from)) = (self.announcing.get_mut(&row), from) {
             one.announcer.asks(*from.ip(), &bytes, Instant::now());
-        } else if let Some(ear) = self.serving.get(&row)
+        } else if let (Some(ear), SocketAddr::V6(mut to)) = (self.serving.get(&row), from)
             && !self.name.is_empty()
             && let Some((id, client, wants)) = packet6::read_question(&bytes, &self.name)
         {
             let dns = if wants { &self.dns[..] } else { &[] };
-            if let Err(error) = ear.socket.send_to(&packet6::write_reply(id, &client, &self.name, dns), from) {
+            // Always to this port, wherever the question came from (RFC 9915, 7.2).
+            to.set_port(546);
+            if let Err(error) = ear.socket.send_to(&packet6::write_reply(id, &client, &self.name, dns), to) {
                 eprintln!("dhcp-server: {}: cannot send: {error}", ear.port);
             }
         }

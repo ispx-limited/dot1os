@@ -206,9 +206,8 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
     }
 
     for port in &known.asked6 {
-        let answer =
-            [Match::From(port.clone()), Match::Ipv6, Match::Protocol(UDP), Match::Header(0, vec![2, 35, 2, 34])];
-        input.push(accept(&answer));
+        // From any port of theirs. Only ours is fixed (RFC 9915, 7.2).
+        input.push(accept(&[Match::From(port.clone()), Match::Ipv6, Match::Protocol(UDP), to_port(546)]));
     }
     for port in known.served6.keys() {
         let from = [Match::From(port.clone()), Match::Ipv6];
