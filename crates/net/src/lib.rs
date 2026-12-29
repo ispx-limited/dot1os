@@ -6,7 +6,7 @@ mod talk;
 
 use dot1os_sdk::{Mac, object};
 pub use generic::Generic;
-pub use netlink::{Changes, Member, Netlink, Way, number};
+pub use netlink::{Address6, Changes, Member, Netlink, Way, number};
 /// The part of the kernel that has the rules of the firewall.
 pub use rustix::net::netlink::NETFILTER;
 use std::fs;

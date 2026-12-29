@@ -1,0 +1,561 @@
+//! IPv6 for the networks at home. The gateway says that it is a router and which prefix each
+//! network has (RFC 4861), and the computers make their own addresses out of it (RFC 4862).
+//! It tells them DNS servers in the same message (RFC 8106), and over DHCPv6 those who ask there.
+//!
+//! What it says must never last longer than what the provider gave, and a prefix that is gone is
+//! said to be gone, or the home would go on with addresses that nobody answers (RFC 9096).
+
+use crate::clients::{Chance, Clock};
+use crate::{Ear, packet6, router_socket, socket6};
+use dot1os_sdk::common::{Enabled, Network, Networks};
+use dot1os_sdk::{Def, Link, Number, Object, Picture, Text, Values, object, random};
+use std::collections::BTreeMap;
+use std::io;
+use std::net::{Ipv6Addr, SocketAddr};
+use std::time::{Duration, Instant};
+
+/// No address is said to be good for longer than this, so that a mistake does not last (RFC 9096, 4).
+const PREFERRED: u64 = 2700;
+const VALID: u64 = 5400;
+/// The first ones come soon after each other, and none sooner than this (RFC 4861, 10).
+const FIRST: u32 = 3;
+const FIRST_EVERY: Duration = Duration::from_secs(16);
+const LEAST: Duration = Duration::from_secs(3);
+/// More than this many are answered together.
+const MOST_ASKING: usize = 16;
+
+const EVERYBODY: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 0, 1);
+const SERVERS: Ipv6Addr = Ipv6Addr::new(0xff02, 0, 0, 0, 0, 0, 1, 2);
+
+object! {
+    /// A network where the gateway says that it is a router for IPv6. It gets a part of the prefix that the
+    /// provider gave.
+    pub config struct Announced in "Device.RouterAdvertisement.InterfaceSetting.{i}." by Alias, Interface {
+        Enable: bool = "true",
+        Alias: Text<64> = "",
+        Interface: Link<Networks> = "",
+        /// The longest and the shortest time between two of them, in seconds.
+        MaxRtrAdvInterval: Number<4, 1800> = "600",
+        MinRtrAdvInterval: Number<3, 1350> = "200",
+    }
+}
+object! {
+    /// A network where the gateway answers those who ask for DNS servers over DHCPv6.
+    pub config struct Served in "Device.DHCPv6.Server.Pool.{i}." by Alias {
+        Enable: bool = "true",
+        Alias: Text<64> = "",
+        Interface: Link<Networks> = "",
+    }
+}
+object! {
+    pub status struct RowState in "Device.RouterAdvertisement.InterfaceSetting.{i}." | "Device.DHCPv6.Server.Pool.{i}." {
+        Status: Enabled,
+    }
+}
+object! {
+    pub view struct Prefix in "Device.IP.Interface.{i}.IPv6Prefix.{i}." {
+        Prefix: Text<43>,
+        Origin: Text<16>,
+        PreferredUntil as "X_ISPX-CO_PreferredUntil": Option<u64>,
+        ValidUntil as "X_ISPX-CO_ValidUntil": Option<u64>,
+    }
+}
+object! {
+    /// Whether there is a way to the rest of the world.
+    pub view struct Router in "Device.IP.Interface.{i}." {
+        Address as "X_ISPX-CO_IPv6Router": Option<Ipv6Addr>,
+    }
+}
+object! {
+    pub view struct Dns in "Device.DHCPv6.Client.{i}." {
+        Servers as "X_ISPX-CO_DNSServers": dot1os_sdk::List<Ipv6Addr, 4>,
+    }
+}
+
+/// The parameters for IPv6 at home.
+pub fn defs() -> Vec<Def> {
+    [Announced::defs(), Served::defs(), RowState::defs()].concat()
+}
+
+/// A prefix, and until when it is good, in seconds since the gateway started.
+#[derive(Debug, Clone, PartialEq)]
+struct Until {
+    address: Ipv6Addr,
+    length: u8,
+    preferred: u64,
+    valid: u64,
+}
+
+/// What a network is told.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct News {
+    mac: Option<[u8; 6]>,
+    prefix: Option<Until>,
+    /// All of what the provider gave, which is reached through the gateway.
+    given: Vec<Until>,
+    router: bool,
+    dns: Vec<Ipv6Addr>,
+    /// Whether there is more to ask for over DHCPv6.
+    more: bool,
+}
+
+/// Says to one network what there is.
+struct Announcer {
+    news: News,
+    every: (f64, f64),
+    /// Prefixes that the network had, and how long it has to be told that they are gone.
+    old: Vec<(Ipv6Addr, Instant)>,
+    next: Instant,
+    last: Option<Instant>,
+    /// How many of the first ones are still to come.
+    first: u32,
+    /// Who asked, and when to answer.
+    asked: Vec<(Ipv6Addr, Instant)>,
+    chance: Chance,
+}
+
+impl Announcer {
+    fn new(chance: u32, now: Instant) -> Announcer {
+        Announcer {
+            news: News::default(),
+            every: (200.0, 600.0),
+            old: Vec::new(),
+            next: now,
+            last: None,
+            first: FIRST,
+            asked: Vec::new(),
+            chance: Chance::new(chance),
+        }
+    }
+
+    /// Something may have changed. If so, everybody hears it at once, and more than once.
+    fn follow(&mut self, news: News, now: Instant) {
+        let is_new = |old: &Option<Until>, new: &Option<Until>| {
+            old.as_ref().map(|old| old.address) != new.as_ref().map(|new| new.address)
+        };
+        let changed = is_new(&self.news.prefix, &news.prefix)
+            || (self.news.router, self.news.more, &self.news.dns) != (news.router, news.more, &news.dns);
+        if let Some(gone) = self.news.prefix.take().filter(|_| is_new(&self.news.prefix, &news.prefix)) {
+            self.old.push((gone.address, now + Duration::from_secs(VALID)));
+        }
+        self.news = news;
+        let current = self.news.prefix.as_ref().map(|prefix| prefix.address);
+        self.old.retain(|(old, _)| Some(*old) != current);
+        if changed {
+            self.first = FIRST;
+            self.soon(now);
+        }
+    }
+
+    /// The next one for everybody comes as soon as it may.
+    fn soon(&mut self, now: Instant) {
+        self.next = self.next.min(self.last.map_or(now, |last| now.max(last + LEAST)));
+    }
+
+    fn due(&self) -> Instant {
+        self.asked.iter().map(|(_, when)| *when).fold(self.next, Instant::min)
+    }
+
+    /// Somebody who has just come does not wait for the next one.
+    fn asks(&mut self, from: Ipv6Addr, bytes: &[u8], now: Instant) {
+        // A question that is cut short, or whose options have no length, is none (RFC 4861, 6.1.1).
+        let mut rest = bytes.get(8..).unwrap_or(&[1]);
+        let mut says_address = false;
+        while let [kind, length, ..] = rest {
+            if *length == 0 || rest.len() < 8 * usize::from(*length) {
+                return;
+            }
+            says_address |= *kind == 1;
+            rest = &rest[8 * usize::from(*length)..];
+        }
+        if bytes.first() != Some(&133) || bytes.get(1) != Some(&0) || !rest.is_empty() {
+            return;
+        }
+        let after = Duration::from_secs_f64(0.5 * self.chance.part());
+        if from.is_unspecified() {
+            if !says_address {
+                self.soon(now + after);
+            }
+        } else if self.asked.iter().any(|(other, _)| *other == from) {
+        } else if self.asked.len() < MOST_ASKING {
+            self.asked.push((from, now + after));
+        } else {
+            self.asked.clear();
+            self.soon(now + after);
+        }
+    }
+
+    /// Whom to tell now.
+    fn time(&mut self, now: Instant) -> Vec<Ipv6Addr> {
+        self.old.retain(|(_, until)| *until > now);
+        let mut to = Vec::new();
+        if self.next <= now {
+            to.push(EVERYBODY);
+            // That is an answer to all who asked.
+            self.asked.clear();
+            self.last = Some(now);
+            let (least, most) = self.every;
+            let mut wait = Duration::from_secs_f64(least + (most - least) * self.chance.part());
+            if self.first > 1 {
+                self.first -= 1;
+                wait = wait.min(FIRST_EVERY);
+            }
+            self.next = now + wait;
+        }
+        self.asked.retain(|(who, when)| {
+            let waits = *when > now;
+            if !waits {
+                to.push(*who);
+            }
+            waits
+        });
+        to
+    }
+
+    /// The message (RFC 4861, 4.2). `seconds` is how long the gateway has been on.
+    fn write(&self, seconds: u64) -> Vec<u8> {
+        let left = |until: u64, most: u64| until.saturating_sub(seconds).min(most) as u32;
+        let news = &self.news;
+        let good = news.prefix.as_ref().filter(|prefix| prefix.valid > seconds);
+        // Without a prefix or a way out nobody should send to us (RFC 7084, G-4 and L-4).
+        let router = if news.router && good.is_some() { PREFERRED as u16 } else { 0 };
+        let more = if news.more { 0x40 } else { 0 };
+        let mut out = vec![134, 0, 0, 0, 64, more];
+        out.extend(router.to_be_bytes());
+        out.extend([0; 8]);
+        if let Some(mac) = news.mac {
+            out.extend([1, 1]);
+            out.extend(mac);
+        }
+        let mut prefix = |address: Ipv6Addr, preferred: u32, valid: u32| {
+            // It is on the link, and for making addresses of.
+            out.extend([3, 4, 64, 0xc0]);
+            out.extend(valid.to_be_bytes());
+            out.extend(preferred.to_be_bytes());
+            out.extend([0; 4]);
+            out.extend(address.octets());
+        };
+        if let Some(good) = good {
+            prefix(good.address, left(good.preferred, PREFERRED), left(good.valid, VALID));
+        }
+        for (old, _) in &self.old {
+            prefix(*old, 0, 0);
+        }
+        // Also for whoever has another router for the rest of the world (RFC 4191).
+        for given in news.given.iter().filter(|given| given.valid > seconds && given.length <= 64) {
+            out.extend([24, 2, given.length, 0]);
+            out.extend(left(given.valid, VALID).to_be_bytes());
+            out.extend(&given.address.octets()[..8]);
+        }
+        if let Some(good) = good.filter(|_| !news.dns.is_empty()) {
+            out.extend([25, 1 + 2 * news.dns.len() as u8, 0, 0]);
+            out.extend(left(good.valid, VALID).to_be_bytes());
+            out.extend(news.dns.iter().flat_map(Ipv6Addr::octets));
+        }
+        out
+    }
+}
+
+/// A message from home: on which row, from whom, and what.
+#[derive(PartialEq)]
+pub struct Heard {
+    row: String,
+    from: SocketAddr,
+    bytes: Vec<u8>,
+}
+
+struct Announcing {
+    ear: Ear,
+    announcer: Announcer,
+}
+
+pub struct Home {
+    clock: Clock,
+    announcing: BTreeMap<String, Announcing>,
+    serving: BTreeMap<String, Ear>,
+    state: BTreeMap<String, Enabled>,
+    name: Vec<u8>,
+    dns: Vec<Ipv6Addr>,
+}
+
+impl Home {
+    pub fn new() -> Home {
+        Home {
+            clock: Clock::read(),
+            announcing: BTreeMap::new(),
+            serving: BTreeMap::new(),
+            state: BTreeMap::new(),
+            name: Vec::new(),
+            dns: Vec::new(),
+        }
+    }
+
+    pub fn due(&self) -> Option<Instant> {
+        self.announcing.values().map(|one| one.announcer.due()).min()
+    }
+
+    /// Makes everything as the rows say.
+    pub fn follow(&mut self, values: &Values, tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static)) {
+        if self.name.is_empty()
+            && let Some(mac) = crate::clients::identity(values)
+        {
+            self.name = [&[0, 3, 0, 1][..], &mac].concat();
+        }
+        self.dns =
+            Dns::all(values).into_iter().map(|(_, dns)| dns.Servers.0).find(|dns| !dns.is_empty()).unwrap_or_default();
+        self.state.clear();
+        let hear = |row: &String| {
+            let (row, tell) = (row.clone(), tell.clone());
+            move |bytes, from| tell(Heard { row: row.clone(), from, bytes })
+        };
+        let port = |interface: &Link<Networks>| {
+            let network = interface.0.as_deref().map(|network| Network::read(values, network))?;
+            (&*network.Status == "Up" && !network.Name.is_empty()).then_some(network.Name.0)
+        };
+
+        let mut serving = BTreeMap::new();
+        for (row, served) in Served::all(values) {
+            let port = port(&served.Interface).filter(|_| served.Enable);
+            if let Some(port) = &port {
+                let kept = self.serving.remove(&row).filter(|ear| ear.port == *port);
+                let open = || Ear::on(port, socket6(port, 547, Some(SERVERS))?, hear(&row));
+                match kept.map_or_else(open, Ok) {
+                    Ok(ear) => drop(serving.insert(row.clone(), ear)),
+                    Err(error) => eprintln!("dhcp-server: {port}: {error}"),
+                }
+            }
+            self.state.insert(row.clone(), Enabled::of(served.Enable, serving.contains_key(&row)));
+        }
+        self.serving = serving;
+
+        let prefixes = Prefix::all(values).into_iter().filter_map(|(row, prefix)| {
+            let (address, length) = prefix.Prefix.split_once('/')?;
+            let (address, length) = (address.parse().ok()?, length.parse().ok()?);
+            let until = Until { address, length, preferred: prefix.PreferredUntil?, valid: prefix.ValidUntil? };
+            Some((row, prefix.Origin.0, until))
+        });
+        let prefixes = prefixes.collect::<Vec<_>>();
+        let router = Router::all(values).iter().any(|(_, network)| network.Address.is_some());
+        let now = Instant::now();
+        let mut announcing = BTreeMap::new();
+        for (row, asked) in Announced::all(values) {
+            let network = asked.Interface.0.clone().unwrap_or_default();
+            if let Some(port) = port(&asked.Interface).filter(|_| asked.Enable) {
+                let kept = self.announcing.remove(&row).filter(|one| one.ear.port == port);
+                let open = || {
+                    let ear = Ear::on(&port, router_socket(&port)?, hear(&row))?;
+                    Ok::<_, io::Error>(Announcing { ear, announcer: Announcer::new(random()?, now) })
+                };
+                match kept.map_or_else(open, Ok) {
+                    Ok(mut one) => {
+                        let most = asked.MaxRtrAdvInterval.0 as f64;
+                        // Not more than three quarters of the longest (RFC 4861, 6.2.1).
+                        one.announcer.every = ((asked.MinRtrAdvInterval.0 as f64).min(0.75 * most), most);
+                        let more = Served::all(values)
+                            .iter()
+                            .any(|(row, served)| served.Interface == asked.Interface && self.serving.contains_key(row));
+                        let of = |origin: &str, above: &str| {
+                            let found =
+                                prefixes.iter().filter(move |(row, from, _)| from == origin && row.starts_with(above));
+                            found.map(|(.., until)| until.clone()).collect::<Vec<_>>()
+                        };
+                        let address = std::fs::read_to_string(format!("/sys/class/net/{port}/address"));
+                        let news = News {
+                            mac: dot1os_sdk::Mac::parse(&address.unwrap_or_default()).map(|mac| mac.0),
+                            prefix: of("Child", &network).pop(),
+                            given: of("PrefixDelegation", ""),
+                            router,
+                            dns: self.dns.clone(),
+                            more,
+                        };
+                        one.announcer.follow(news, now);
+                        announcing.insert(row.clone(), one);
+                    }
+                    Err(error) => eprintln!("dhcp-server: {port}: {error}"),
+                }
+            }
+            self.state.insert(row.clone(), Enabled::of(asked.Enable, announcing.contains_key(&row)));
+        }
+        // The rest is over, and says so while it can (RFC 4861, 6.2.5).
+        for one in std::mem::replace(&mut self.announcing, announcing).values_mut() {
+            one.announcer.follow(News { mac: one.announcer.news.mac, ..News::default() }, now);
+            one.send(EVERYBODY, &self.clock, now);
+        }
+    }
+
+    pub fn heard(&mut self, heard: Heard) {
+        let Heard { row, from, bytes } = heard;
+        if let (Some(one), SocketAddr::V6(from)) = (self.announcing.get_mut(&row), from) {
+            one.announcer.asks(*from.ip(), &bytes, Instant::now());
+        } else if let (Some(ear), SocketAddr::V6(mut to)) = (self.serving.get(&row), from)
+            && !self.name.is_empty()
+            && let Some((id, client, wants)) = packet6::read_question(&bytes, &self.name)
+        {
+            let dns = if wants { &self.dns[..] } else { &[] };
+            // Always to this port, wherever the question came from (RFC 9915, 7.2).
+            to.set_port(546);
+            if let Err(error) = ear.socket.send_to(&packet6::write_reply(id, &client, &self.name, dns), to) {
+                eprintln!("dhcp-server: {}: cannot send: {error}", ear.port);
+            }
+        }
+    }
+
+    pub fn time(&mut self, now: Instant) {
+        for one in self.announcing.values_mut() {
+            for to in one.announcer.time(now) {
+                one.send(to, &self.clock, now);
+            }
+        }
+    }
+
+    pub fn say(&self, said: &mut Picture) {
+        self.state.iter().for_each(|(row, state)| said.say(row, &RowState { Status: *state }));
+    }
+}
+
+impl Announcing {
+    fn send(&self, to: Ipv6Addr, clock: &Clock, now: Instant) {
+        let message = self.announcer.write(clock.seconds(now));
+        if let Err(error) = self.ear.socket.send_to(&message, (to, 0))
+            // The port has no address for a second after it came up. The next one is not far.
+            && error.kind() != io::ErrorKind::AddrNotAvailable
+        {
+            eprintln!("dhcp-server: {}: cannot send: {error}", self.ear.port);
+        }
+    }
+}
+
+#[cfg(fuzzing)]
+pub fn fuzz(bytes: &[u8]) {
+    let mut announcer = Announcer::new(1, Instant::now());
+    announcer.asks("fe80::1".parse().unwrap(), bytes, Instant::now());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn until(text: &str, preferred: u64, valid: u64) -> Until {
+        let (address, length) = text.split_once('/').unwrap();
+        Until { address: address.parse().unwrap(), length: length.parse().unwrap(), preferred, valid }
+    }
+
+    fn news(prefix: &str) -> News {
+        News {
+            mac: Some([2, 0xd1, 5, 0, 0, 1]),
+            prefix: Some(until(prefix, 10_000, 20_000)),
+            given: vec![until("2001:db8:1::/56", 10_000, 20_000)],
+            router: true,
+            dns: vec!["2001:db8::53".parse().unwrap()],
+            more: true,
+        }
+    }
+
+    /// The options of a message: the kind, and what is in it.
+    fn options(message: &[u8]) -> Vec<(u8, Vec<u8>)> {
+        let mut rest = &message[16..];
+        let mut all = Vec::new();
+        while !rest.is_empty() {
+            let length = 8 * usize::from(rest[1]);
+            all.push((rest[0], rest[2..length].to_vec()));
+            rest = &rest[length..];
+        }
+        all
+    }
+
+    /// The prefixes in a message, with how long each is valid and preferred.
+    fn prefixes(message: &[u8]) -> Vec<(String, u32, u32)> {
+        let number = |bytes: &[u8]| u32::from_be_bytes(bytes.try_into().unwrap());
+        let one = |(_, data): (u8, Vec<u8>)| {
+            assert_eq!(data[..2], [64, 0xc0]);
+            let address = Ipv6Addr::from(<[u8; 16]>::try_from(&data[14..30]).unwrap());
+            (address.to_string(), number(&data[2..6]), number(&data[6..10]))
+        };
+        options(message).into_iter().filter(|(kind, _)| *kind == 3).map(one).collect()
+    }
+
+    const NEW: &str = "2001:db8:1:3::/64";
+
+    #[test]
+    fn it_never_promises_more_than_the_provider_did() {
+        let now = Instant::now();
+        let mut announcer = Announcer::new(5, now);
+        announcer.follow(news(NEW), now);
+        let message = announcer.write(100);
+        assert_eq!((message[0], message[5], &message[6..8]), (134, 0x40, &2700u16.to_be_bytes()[..]));
+        assert_eq!(options(&message).iter().map(|(kind, _)| *kind).collect::<Vec<_>>(), [1, 3, 24, 25]);
+        // RFC 9096, 3.4: not longer than 90 and 45 minutes, and less when less is left.
+        for (at, valid, preferred) in [(100, 5400, 2700), (9000, 5400, 1000), (10_500, 5400, 0), (19_000, 1000, 0)] {
+            assert_eq!(prefixes(&announcer.write(at)), [("2001:db8:1:3::".to_string(), valid, preferred)]);
+        }
+        let over = announcer.write(20_000);
+        assert_eq!((&over[6..8], options(&over).len()), (&[0, 0][..], 1), "nobody should send to us any more");
+        // RFC 7084, G-5: the way out is gone, and the addresses are not.
+        announcer.follow(News { router: false, ..news(NEW) }, now);
+        assert_eq!((&announcer.write(100)[6..8], prefixes(&announcer.write(100)).len()), (&[0, 0][..], 1));
+    }
+
+    /// RFC 9096, 3.5. A home that is not told goes on with addresses that nobody answers.
+    #[test]
+    fn a_prefix_that_is_gone_is_said_to_be_gone() {
+        let start = Instant::now();
+        let mut announcer = Announcer::new(5, start);
+        announcer.follow(news(NEW), start);
+        assert_eq!(announcer.time(start), [EVERYBODY]);
+        let now = start + Duration::from_secs(1000);
+        while announcer.due() < now {
+            announcer.time(announcer.due());
+        }
+        announcer.follow(news("2001:db8:2:3::/64"), now);
+        assert!(announcer.due() <= now + LEAST, "at once");
+        let both = [("2001:db8:2:3::".to_string(), 5400, 2700), ("2001:db8:1:3::".into(), 0, 0)];
+        assert_eq!(prefixes(&announcer.write(1000)), both);
+        // Three times soon, because one can get lost, and then for as long as anybody could still use it.
+        let first = [0, 1, 2].map(|_| {
+            let due = announcer.due();
+            announcer.time(due);
+            due
+        });
+        assert!(first[2] <= now + LEAST + 2 * FIRST_EVERY);
+        announcer.time(now + Duration::from_secs(VALID - 1));
+        assert_eq!(prefixes(&announcer.write(6000)).len(), 2);
+        announcer.time(now + Duration::from_secs(VALID));
+        assert_eq!(prefixes(&announcer.write(6000)).len(), 1);
+        // It can come back, and is not gone then.
+        announcer.follow(news(NEW), now);
+        announcer.follow(news("2001:db8:2:3::/64"), now);
+        assert_eq!(prefixes(&announcer.write(1000)), both);
+    }
+
+    #[test]
+    fn it_is_said_now_and_then_and_to_whoever_asks() {
+        let start = Instant::now();
+        let mut announcer = Announcer::new(5, start);
+        announcer.follow(news(NEW), start);
+        let mut waits = Vec::new();
+        for _ in 0..9 {
+            let due = announcer.due();
+            assert_eq!(announcer.time(due), [EVERYBODY]);
+            waits.push((announcer.due() - due).as_secs());
+        }
+        assert_eq!(waits[..2], [16, 16]);
+        assert!(waits[2..].iter().all(|wait| (200..=600).contains(wait)) && waits[3] != waits[4], "{waits:?}");
+
+        let now = announcer.last.unwrap() + Duration::from_secs(20);
+        let phone: Ipv6Addr = "fe80::7".parse().unwrap();
+        let question = [133, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 0, 0, 0, 0, 7];
+        for bad in [&question[..7], &question[..12], &[133, 1, 0, 0, 0, 0, 0, 0], &[133, 0, 0, 0, 0, 0, 0, 0, 1, 0]] {
+            announcer.asks(phone, bad, now);
+            assert!(announcer.asked.is_empty());
+        }
+        announcer.asks(phone, &question, now);
+        announcer.asks(phone, &question, now);
+        assert!(announcer.due() <= now + Duration::from_millis(500));
+        assert_eq!(announcer.time(announcer.due()), [phone], "once, and only it");
+        // A whole house comes back at once: they are told together.
+        for number in 0..=MOST_ASKING as u16 {
+            announcer.asks(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, number + 1), &question, now);
+        }
+        assert_eq!(announcer.time(announcer.due()), [EVERYBODY]);
+    }
+}

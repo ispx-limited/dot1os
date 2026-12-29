@@ -59,6 +59,36 @@ to the hardware address looks at the message itself, or sets option 61 in `SentO
 | 1332: compressed heads of TCP | Refused | They are for modems |
 | 1994: MS-CHAP and others in the place of MD5 | Not there | The provider is offered CHAP with MD5. It can be added if one needs it |
 
+## IPv6
+
+| RFC | What | How it is tested |
+|---|---|---|
+| [9915](https://www.rfc-editor.org/rfc/rfc9915) | DHCPv6 as a client, which took the place of 8415: solicit, request, renew, rebind, release, and only asking for DNS servers. An address and a prefix, the best of several servers, and waits up to an hour or what the server says | Step by step, against ISC Kea and the server of the KAME project, and fuzzed |
+| 9915 | As a server at home, for who asks for DNS servers only | Against the client of ISC |
+| [6603](https://www.rfc-editor.org/rfc/rfc6603) | A part of the prefix that the provider keeps for the line is given to nobody | The example of the RFC |
+| [5072](https://www.rfc-editor.org/rfc/rfc5072) | IPv6 over PPP. It and IPv4 know nothing of each other, and one goes on without the other | Step by step, and against pppd |
+| [4861](https://www.rfc-editor.org/rfc/rfc4861), [4862](https://www.rfc-editor.org/rfc/rfc4862) | Router advertisements and SLAAC. Towards the provider it is Linux that does it | Step by step, against radvd and Linux |
+| [8106](https://www.rfc-editor.org/rfc/rfc8106), [4191](https://www.rfc-editor.org/rfc/rfc4191) | DNS servers, and the provider's prefix as a route, in what the home is told | In a whole image |
+| [7084](https://www.rfc-editor.org/rfc/rfc7084) | What a home router has to do: a /64 for each network, no router without a way out, nothing sent round, and a word to who uses an old address | In a whole image |
+| [9096](https://www.rfc-editor.org/rfc/rfc9096) | A prefix that changes: short times, the old one taken back at once, the same names after a restart, and nothing released then | A provider that changes the prefix, in a whole image |
+
+**Where we do something else**
+
+| The RFC | What we do | Why |
+|---|---|---|
+| 9915, 18.2.10.1: MUST decline an address that somebody else has | Linux finds it and does not use it, and `IPAddressStatus` says `Duplicate`. The server is not told | On a provider's line there is nobody else. It is open, and will be done if it is ever seen |
+| 9915, 18.2.11: a server can ask for a renewal | Not taken, and not offered | It must be signed with a key that the server sends in the open first |
+| 9915, 18.2.7: a release SHOULD be sent more than once | Once | It is only when a row is deleted, and the server forgets by itself |
+| 9915, 18.2.12: nobody answers after a cable was pulled | We keep what we had, and look for a server at the same time | A provider that forgot us with the last PPPoE session never answers for it |
+| 7084, WPD-4: ask for a prefix when the router says so | Ask always | Some do not say so and have one |
+| 9096, 3.5: SHOULD remember prefixes over a restart | Do not yet | A computer that did not notice the restart may use an old address for 45 minutes. It would be written to flash only when a prefix changes |
+| [6092](https://www.rfc-editor.org/rfc/rfc6092): let IPsec in | Nothing gets in | A home does not expect it. A provider can open a policy |
+| 8106: DNS servers in the provider's own router advertisements | Not read | They come over DHCPv6 as well |
+| 7084, 4.4: 6rd and DS-Lite | Not there | Nobody has asked for them |
+
+[RFC 9818](https://www.rfc-editor.org/rfc/rfc9818), prefixes for other routers at home, and addresses over DHCPv6 for each network that wants them, are
+[next](plan.md#steps-1).
+
 ## DHCP for IPv4, as a server
 
 RFC 2131, 2132 and 6842, as far as a home needs them. It is tested against the client of BusyBox.

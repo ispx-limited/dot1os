@@ -7,6 +7,7 @@
 //! that computers soon hear when there is one.
 
 use crate::client::Got;
+use crate::home6::{self, Home};
 use crate::packet::{self, ACK, Answer, DECLINE, DISCOVER, NAK, OFFER, RELEASE, REQUEST, Request};
 use crate::{Ear, Heard};
 use dot1os_sdk::common::{Enabled, Networks};
@@ -69,22 +70,49 @@ object! {
 
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
-    [Range::defs(), RangeState::defs(), Holder::defs(), Held::defs()].concat()
+    [Range::defs(), RangeState::defs(), Holder::defs(), Held::defs(), home6::defs()].concat()
+}
+
+/// What came from home, for one of the two halves.
+#[derive(PartialEq)]
+enum From {
+    Four(Heard),
+    Six(home6::Heard),
 }
 
 pub fn run() -> io::Result<()> {
-    let watched = ["Device.DHCPv4.", "Device.IP.", "Device.PPP.", "Device.Firewall.Enable"];
-    let mut bus = Bus::<Heard>::open(defs(), &watched, || {})?;
+    let watched = [
+        "Device.DHCPv4.",
+        "Device.DHCPv6.",
+        "Device.RouterAdvertisement.",
+        "Device.IP.",
+        "Device.Ethernet.",
+        "Device.PPP.",
+        "Device.Firewall.Enable",
+    ];
+    let mut bus = Bus::<From>::open(defs(), &watched, || {})?;
     let tell = bus.teller();
+    let (four, six) = (tell.clone(), tell);
+    let (four, six) = (move |heard| four(From::Four(heard)), move |heard| six(From::Six(heard)));
     let mut servers = Servers::default();
+    let mut home = Home::new();
     loop {
         // Leases end without anybody saying so.
-        match bus.next(Duration::from_secs(30))? {
-            Next::Changed => servers.follow(&bus.values, &tell),
-            Next::Own((port, bytes)) => servers.heard(&port, &bytes),
+        let wait = home.due().map_or(Duration::MAX, |due| due.saturating_duration_since(Instant::now()));
+        match bus.next(wait.min(Duration::from_secs(30)))? {
+            Next::Changed => {
+                servers.follow(&bus.values, &four);
+                home.follow(&bus.values, &six);
+            }
+            Next::Own(From::Four((port, bytes))) => servers.heard(&port, &bytes),
+            Next::Own(From::Six(heard)) => home.heard(heard),
             _ => {}
         }
-        bus.show(servers.state(Instant::now()))?;
+        let now = Instant::now();
+        home.time(now);
+        let mut said = servers.state(now);
+        home.say(&mut said);
+        bus.show(said)?;
     }
 }
 
@@ -164,7 +192,7 @@ impl Servers {
         for port in ports {
             let (of, tell) = (port.clone(), tell.clone());
             let Entry::Vacant(place) = self.ears.entry(port) else { continue };
-            match Ear::open(&of.clone(), 67, move |bytes| tell((of.clone(), bytes))) {
+            match Ear::open(&of.clone(), 67, move |bytes, _| tell((of.clone(), bytes))) {
                 Ok(ear) => drop(place.insert(ear)),
                 Err(error) => eprintln!("dhcp-server: {}: {error}", place.key()),
             }

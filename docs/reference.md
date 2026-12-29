@@ -89,6 +89,28 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DHCPv4.Server.Pool.{i}.MinAddress` | IPv4 address | yes | - |
 | `Device.DHCPv4.Server.Pool.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.DHCPv4.Server.PoolNumberOfEntries` | unsigned number | no | - |
+| `Device.DHCPv6.Client.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.DHCPv6.Client.{i}.DHCPStatus` | one of `Init`, `Soliciting`, `Requesting`, `Confirming`, `Bound`, `Renewing`, `Rebinding` | no | - |
+| `Device.DHCPv6.Client.{i}.DUID` | bytes in hexadecimal, up to 130 | no | - |
+| `Device.DHCPv6.Client.{i}.Enable` | boolean | yes | `true` |
+| `Device.DHCPv6.Client.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.DHCPv6.Client.{i}.RapidCommit` | boolean | yes | `false` |
+| `Device.DHCPv6.Client.{i}.RequestAddresses` | boolean | yes | `true` |
+| `Device.DHCPv6.Client.{i}.RequestPrefixes` | boolean | yes | `true` |
+| `Device.DHCPv6.Client.{i}.SentOption.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.DHCPv6.Client.{i}.SentOption.{i}.Enable` | boolean | yes | `true` |
+| `Device.DHCPv6.Client.{i}.SentOption.{i}.Tag` | number, 0 to 65535 | yes | `16` |
+| `Device.DHCPv6.Client.{i}.SentOption.{i}.Value` | bytes in hexadecimal, up to 255 | yes | - |
+| `Device.DHCPv6.Client.{i}.SentOptionNumberOfEntries` | unsigned number | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_DNSServers` | list of 4 at most: IPv6 address | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_Leases` | list of 8 at most: text, up to 160 | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_PrefixLength` | number, 0 to 64 | yes | `56` |
+| `Device.DHCPv6.ClientNumberOfEntries` | unsigned number | no | - |
+| `Device.DHCPv6.Server.Pool.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.DHCPv6.Server.Pool.{i}.Enable` | boolean | yes | `true` |
+| `Device.DHCPv6.Server.Pool.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.DHCPv6.Server.Pool.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.DHCPv6.Server.PoolNumberOfEntries` | unsigned number | no | - |
 | `Device.DeviceInfo.FriendlyName` | text, up to 32 | yes | - |
 | `Device.DeviceInfo.HardwareVersion` | text, up to 64 | no | - |
 | `Device.DeviceInfo.Manufacturer` | text, up to 64 | no | - |
@@ -137,9 +159,19 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.IP.Interface.{i}.IPv4Address.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.SubnetMask` | IPv4 address | yes | - |
 | `Device.IP.Interface.{i}.IPv4AddressNumberOfEntries` | unsigned number | no | - |
+| `Device.IP.Interface.{i}.IPv6Address.{i}.IPAddress` | IPv6 address | no | - |
+| `Device.IP.Interface.{i}.IPv6Address.{i}.IPAddressStatus` | one of `Preferred`, `Deprecated`, `Tentative`, `Duplicate` | no | - |
+| `Device.IP.Interface.{i}.IPv6Address.{i}.Origin` | one of `AutoConfigured`, `DHCPv6`, `WellKnown`, `Static` | no | - |
+| `Device.IP.Interface.{i}.IPv6AddressNumberOfEntries` | unsigned number | no | - |
+| `Device.IP.Interface.{i}.IPv6Prefix.{i}.Origin` | one of `PrefixDelegation`, `Child` | no | - |
+| `Device.IP.Interface.{i}.IPv6Prefix.{i}.Prefix` | text, up to 43 | no | - |
+| `Device.IP.Interface.{i}.IPv6Prefix.{i}.X_ISPX-CO_PreferredUntil` | large unsigned number | no | - |
+| `Device.IP.Interface.{i}.IPv6Prefix.{i}.X_ISPX-CO_ValidUntil` | large unsigned number | no | - |
+| `Device.IP.Interface.{i}.IPv6PrefixNumberOfEntries` | unsigned number | no | - |
 | `Device.IP.Interface.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Ethernet.VLANTermination.` or `Device.Bridging.Bridge.{i}.Port.` or `Device.PPP.Interface.` | yes | - |
 | `Device.IP.Interface.{i}.Name` | text, up to 16 | no | - |
 | `Device.IP.Interface.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
+| `Device.IP.Interface.{i}.X_ISPX-CO_IPv6Router` | IPv6 address | no | - |
 | `Device.IP.InterfaceNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.Controller.{i}.Enable` | boolean | no | - |
 | `Device.LocalAgent.Controller.{i}.EndpointID` | text, up to 64 | no | - |
@@ -175,6 +207,10 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.PPP.Interface.{i}.IPCP.DNSServers` | list of 4 at most: IPv4 address | no | - |
 | `Device.PPP.Interface.{i}.IPCP.LocalIPAddress` | IPv4 address | no | - |
 | `Device.PPP.Interface.{i}.IPCP.RemoteIPAddress` | IPv4 address | no | - |
+| `Device.PPP.Interface.{i}.IPCPEnable` | boolean | yes | `true` |
+| `Device.PPP.Interface.{i}.IPv6CP.LocalInterfaceIdentifier` | IPv6 address | no | - |
+| `Device.PPP.Interface.{i}.IPv6CP.RemoteInterfaceIdentifier` | IPv6 address | no | - |
+| `Device.PPP.Interface.{i}.IPv6CPEnable` | boolean | yes | `true` |
 | `Device.PPP.Interface.{i}.LCPEcho` | number, 0 to 3600 | yes | `10` |
 | `Device.PPP.Interface.{i}.LCPEchoRetry` | number, 1 to 100 | yes | `3` |
 | `Device.PPP.Interface.{i}.LastConnectionError` | one of `ERROR_NONE`, `ERROR_NO_ANSWER`, `ERROR_ISP_TIME_OUT`, `ERROR_NOT_ENABLED_FOR_INTERNET`, `ERROR_AUTHENTICATION_FAILURE`, `ERROR_ISP_DISCONNECT`, `ERROR_IP_CONFIGURATION` | no | - |
@@ -197,6 +233,13 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.PPP.Interface.{i}.Username` | text, up to 255 | yes | - |
 | `Device.PPP.Interface.{i}.X_ISPX-CO_LargestSent` | unsigned number | no | - |
 | `Device.PPP.InterfaceNumberOfEntries` | unsigned number | no | - |
+| `Device.RouterAdvertisement.InterfaceSetting.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.RouterAdvertisement.InterfaceSetting.{i}.Enable` | boolean | yes | `true` |
+| `Device.RouterAdvertisement.InterfaceSetting.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.RouterAdvertisement.InterfaceSetting.{i}.MaxRtrAdvInterval` | number, 4 to 1800 | yes | `600` |
+| `Device.RouterAdvertisement.InterfaceSetting.{i}.MinRtrAdvInterval` | number, 3 to 1350 | yes | `200` |
+| `Device.RouterAdvertisement.InterfaceSetting.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.RouterAdvertisement.InterfaceSettingNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.AccessPoint.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.Active` | boolean | no | - |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.LastDataDownlinkRate` | unsigned number | no | - |
@@ -306,16 +349,22 @@ of each row.
 | `Device.DHCPv4.Server.Pool.{i}.` | `Alias` |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.` | `Chaddr` |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4Address.{i}.` | `IPAddress` |
+| `Device.DHCPv6.Client.{i}.` | `Alias`, `Interface` |
+| `Device.DHCPv6.Client.{i}.SentOption.{i}.` | `Alias`, `Tag` |
+| `Device.DHCPv6.Server.Pool.{i}.` | `Alias` |
 | `Device.Ethernet.Interface.{i}.` | `Alias`, `Name` |
 | `Device.Ethernet.VLANTermination.{i}.` | `Alias`, `Name` |
 | `Device.Firewall.Policy.{i}.` | `Alias` |
 | `Device.IP.Interface.{i}.` | `Alias`, `Name` |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.` | `Alias`, `IPAddress`, `SubnetMask` |
+| `Device.IP.Interface.{i}.IPv6Address.{i}.` | `IPAddress` |
+| `Device.IP.Interface.{i}.IPv6Prefix.{i}.` | `Prefix` |
 | `Device.LocalAgent.Controller.{i}.` | `EndpointID` |
 | `Device.LocalAgent.Request.{i}.` | `Alias` |
 | `Device.LocalAgent.Subscription.{i}.` | `Alias`, `ID`, `Recipient` |
 | `Device.NAT.InterfaceSetting.{i}.` | `Alias`, `Interface` |
 | `Device.PPP.Interface.{i}.` | `Alias`, `Name` |
+| `Device.RouterAdvertisement.InterfaceSetting.{i}.` | `Alias`, `Interface` |
 | `Device.WiFi.AccessPoint.{i}.` | `Alias`, `SSIDReference` |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.` | `MACAddress` |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.` | - |

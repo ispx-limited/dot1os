@@ -1289,8 +1289,10 @@ const PPPOE: &str = "
 #[ignore = "needs an emulator, see make image-test"]
 fn a_home_is_online_over_pppoe() {
     let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E6\nDOT1OS_SSH=yes\n";
-    let router = Router::start_from("linksys-whw03v2", settings, 22082, &cable("wan"), "quick", &[], PPPOE);
-    let provider = Computer::start_with(&router, "wan", &["--device", "/dev/ppp"]);
+    let router =
+        Router::start_from("linksys-whw03v2", settings, 22082, &cable("wan"), "quick", &[], &format!("{PPPOE}{SIX}"));
+    let provider =
+        Computer::start_with(&router, "wan", &["--device", "/dev/ppp", "--sysctl", "net.ipv6.conf.all.forwarding=1"]);
     let home = Computer::start(&router, "lan");
     let options = "auth\nrequire-chap\nlcp-echo-interval 5\nlcp-echo-failure 3\nms-dns 198.51.100.1\ndebug\nlogfile /tmp/pppd.log\n";
     std::fs::write(router.folder.join("options"), options).unwrap();
@@ -1300,7 +1302,11 @@ fn a_home_is_online_over_pppoe() {
     let wait = |computer: &Computer, what: &str| {
         let (ok, _) =
             computer.run(&format!("for i in $(seq 100); do {{ {what}; }} && exit 0; sleep 0.4; done; exit 1"));
-        assert!(ok, "never: {what}\n{}", provider.run("tail -80 /tmp/pppd.log; ip address").1);
+        assert!(
+            ok,
+            "never: {what}\n{}",
+            provider.run("tail -30 /tmp/pppd.log; ip address; tail -30 /tmp/dhcp6s.log").1
+        );
     };
     wait(&provider, "busybox ping -c 1 -W 1 198.51.100.9");
     let ssh =
@@ -1314,6 +1320,25 @@ fn a_home_is_online_over_pppoe() {
     let (ok, said) = home.dhcp();
     assert!(ok && said.contains("lease time 3600"), "{said}");
     assert!(home.run("busybox ping -c 2 -W 2 198.51.100.1").0);
+
+    // IPv6 is on the same link, and has a prefix for the home as it would over Ethernet. The provider says that it is
+    // a router, and gives out no addresses that way.
+    let radvd = "interface ppp0 { AdvSendAdvert on; AdvManagedFlag on; MinRtrAdvInterval 3; MaxRtrAdvInterval 4; };";
+    std::fs::write(router.folder.join("radvd.conf"), radvd).unwrap();
+    // Kea does not listen on PPP. This server is another one, of the KAME project, and knows us by our name.
+    let name = on_router("cat /sys/class/net/eth0/address").trim().to_string();
+    let given = format!(
+        "option domain-name-servers 2001:db8:53::1;\ninterface ppp0 {{ }};\n\
+         host home {{ duid 00:03:00:01:{name}; prefix 2001:db8:100::/56 200 300; }};\n"
+    );
+    std::fs::write(router.folder.join("dhcp6s.conf"), given).unwrap();
+    let setup = "ip link add net type dummy; ip link set net up; ip address add 2001:db8:53::1/64 dev net nodad; ip -6 route add 2001:db8:100::/48 dev ppp0";
+    assert_eq!(provider.run(setup), (true, String::new()));
+    provider.start_command("radvd -n -C /lab/radvd.conf >/tmp/radvd.log 2>&1");
+    provider.start_command("dhcp6s -f -D -c /lab/dhcp6s.conf -P /tmp/dhcp6s.pid ppp0 >/tmp/dhcp6s.log 2>&1");
+    wait(&home, "ip -6 address show eth0 | grep -q '2001:db8:100:2:.*global'");
+    wait(&home, "ping -c 1 -W 1 2001:db8:53::1");
+    provider.run("busybox killall radvd dhcp6s");
 
     // The power is cut, in a way: the gateway forgets the session. The provider does not, and lets nobody
     // in twice, so the old one has to end first. Nobody waits for this, because it cuts its own line.
@@ -1344,6 +1369,109 @@ fn a_home_is_online_over_pppoe() {
     let seen = provider.run("cat /tmp/tcp; ip address").1 + &tried.1;
     // Both ends of the home's connection hear of it.
     assert_eq!(seen.matches("mss 1452").count(), 2, "{seen}");
+}
+
+/// What a home with IPv6 has besides: a client towards the provider, and the network at home is told.
+const SIX: &str = "
+    DHCPv6.Client Interface=IP.Interface.1
+    RouterAdvertisement.InterfaceSetting Interface=IP.Interface.2
+    DHCPv6.Server.Pool Interface=IP.Interface.2
+";
+
+/// The provider's server for DHCPv6, on this port, with this prefix to give away. Its times are short, so
+/// that a change is heard of soon.
+fn kea6(port: &str, prefix: &str) -> String {
+    format!(
+        r#"{{"Dhcp6": {{
+        "interfaces-config": {{"interfaces": ["{port}"]}},
+        "lease-database": {{"type": "memfile", "persist": false}},
+        "server-id": {{"type": "LL", "htype": 1, "identifier": "02d105000099", "persist": false}},
+        "renew-timer": 5, "rebind-timer": 100, "preferred-lifetime": 200, "valid-lifetime": 300,
+        "option-data": [{{"name": "dns-servers", "data": "2001:db8:53::1"}}],
+        "subnet6": [{{"id": 1, "subnet": "2001:db8:f::/64", "interface": "{port}",
+            "pools": [{{"pool": "2001:db8:f::9 - 2001:db8:f::9"}}],
+            "pd-pools": [{{"prefix": "{prefix}", "prefix-len": 48, "delegated-len": 56}}]}}]
+    }}}}"#
+    )
+}
+
+/// RFC 7084 and 9096: a home has addresses out of the provider's prefix, nobody gets in from outside, and
+/// when the prefix changes it hears that the old one is gone.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_home_has_ipv6_and_hears_when_the_prefix_changes() {
+    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E7\nDOT1OS_SSH=yes\n";
+    let rows = format!("{HOME}{SIX}");
+    let router = Router::start_from("linksys-whw03v2", settings, 22084, &cable("wan"), "quick", &[], &rows);
+    let home = Computer::start(&router, "lan");
+    let provider = Computer::start_with(&router, "wan", &["--sysctl", "net.ipv6.conf.all.forwarding=1"]);
+    let write = |name: &str, text: &str| std::fs::write(router.folder.join(name), text).unwrap();
+    write("kea6.json", &kea6("eth0", "2001:db8:100::"));
+    write("new6.json", &kea6("eth0", "2001:db8:200::"));
+    write(
+        "radvd.conf",
+        "interface eth0 { AdvSendAdvert on; AdvManagedFlag on; AdvOtherConfigFlag on; MinRtrAdvInterval 3; MaxRtrAdvInterval 4;\n\
+         prefix 2001:db8:f::/64 { AdvOnLink on; AdvAutonomous on; }; };",
+    );
+    let kea = |file: &str| {
+        let run = "KEA_LOCKFILE_DIR=none KEA_PIDFILE_DIR=/tmp kea-dhcp6 -c";
+        provider.start_command(&format!("{run} /lab/{file} >>/tmp/kea.log 2>&1"));
+    };
+    let wait = |computer: &Computer, what: &str| {
+        let (ok, _) =
+            computer.run(&format!("for i in $(seq 100); do {{ {what}; }} && exit 0; sleep 0.4; done; exit 1"));
+        let seen = "ip -6 address; ip -6 route; tail -20 /tmp/kea.log 2>/dev/null";
+        assert!(ok, "never: {what}\n{}\n{}", home.run(seen).1, provider.run(seen).1);
+    };
+    // Kea listens only where a port has an address on the link, and Linux makes sure for a second that nobody else has it.
+    let setup = "ip address add 2001:db8:f::1/64 dev eth0 nodad;
+                 ip link add net type dummy; ip link set net up; ip address add 2001:db8:53::1/64 dev net nodad;
+                 while ip -6 address show tentative | grep -q inet6; do sleep 0.1; done";
+    assert_eq!(provider.run(setup), (true, String::new()));
+    provider.start_command("radvd -n -C /lab/radvd.conf >/tmp/radvd.log 2>&1");
+    kea("kea6.json");
+    // The way to the home is by the address that the gateway got.
+    let way = "ip -6 route replace 2001:db8:100::/48 via 2001:db8:f::9; ip -6 route replace 2001:db8:200::/48 via 2001:db8:f::9";
+    assert!(provider.run(way).0);
+
+    // The network at home is in the second row, and so it has the second part of the prefix.
+    wait(&home, "ip -6 address show eth0 | grep -q '2001:db8:100:2:.*global'");
+    wait(&home, "ip -6 route | grep -q '^default via fe80'");
+    wait(&home, "ping -c 1 -W 1 2001:db8:53::1");
+    // It never promises more time than the provider gave, which is 300 s here.
+    let (_, seen) = home.run("ip -6 -o address show eth0 scope global");
+    let valid = seen.split("valid_lft ").nth(1).and_then(|rest| rest.split("sec").next()?.parse::<u32>().ok());
+    assert!(valid.is_some_and(|valid| valid <= 300), "{seen}");
+    // Who asks for a DNS server over DHCPv6 gets one, and who listens has it in what the router says.
+    home.start_command("tcpdump --immediate-mode -lnvi eth0 icmp6 >/tmp/icmp 2>&1");
+    let (_, said) = home.run("timeout 20 dhclient -6 -S -d -v -sf /usr/bin/env eth0 2>&1");
+    assert!(said.contains("new_dhcp6_name_servers=2001:db8:53::1"), "{said}");
+
+    // In does not work, and what nobody at home has is refused by the gateway and does not go round.
+    let address = home.run("ip -6 -o address show eth0 scope global | grep -o '2001:[^/]*'").1.trim().to_string();
+    home.start_command("while true; do echo open | busybox nc -l -p 80; done");
+    assert_eq!(home.run(&format!("sleep 1; echo | busybox nc -w 2 {address} 80")).1, "open\n", "it does listen");
+    let (_, said) = provider.run(&format!("echo | busybox nc -w 2 {address} 80; ping -c 1 -W 1 {address}"));
+    assert!(!said.contains("open") && said.contains("100% packet loss"), "{said}");
+    let (_, said) = provider.run("ping -c 1 -W 2 2001:db8:100:77::1");
+    assert!(said.contains("unreachable") || said.contains("100% packet loss"), "{said}");
+    assert!(!said.contains("Time exceeded"), "it goes round: {said}");
+
+    // The provider moves everybody to another prefix. The home has it within seconds, and the old one is said to be gone.
+    provider.run("busybox killall kea-dhcp6; sleep 1");
+    kea("new6.json");
+    wait(&home, "ip -6 address show eth0 | grep '2001:db8:200:2:.*global' | grep -qv deprecated");
+    wait(&home, "ip -6 address show eth0 | grep -q '2001:db8:100:2:.*deprecated'");
+    wait(&home, "ping -c 1 -W 1 2001:db8:53::1");
+    // RFC 7084, L-14: whoever goes on with the old one is told, and does not wait for nothing.
+    let (_, said) = home.run(&format!("ping -c 2 -W 2 -I {address} 2001:db8:53::1; cat /tmp/icmp"));
+    assert!(said.contains("Source address failed ingress/egress policy"), "{said}");
+    assert!(said.contains("rdnss option (25)") && said.contains("route info option (24)"), "{said}");
+
+    // Without a router of the provider the gateway is none either, and the home keeps its addresses.
+    provider.run("busybox killall radvd");
+    wait(&home, "! ip -6 route | grep -q '^default'");
+    assert!(home.run("ip -6 address show eth0 | grep '2001:db8:200:2:'").0);
 }
 
 #[test]

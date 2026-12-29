@@ -5,12 +5,12 @@
 //! make no sense together. It touches nothing, so it can be tested with any gateway.
 
 use crate::objects::{
-    Address, BRIDGES, Bridge as BridgeRow, Device, Lease, Network, PORTS, PPP, Port, Ppp, PppAddress, Termination,
-    Vlan, VlanPort,
+    Address, Announced, BRIDGES, Bridge as BridgeRow, Device, Lease, Lease6, Network, PORTS, PPP, Port, Ppp,
+    PppAddress, PppAddress6, Source, Termination, Vlan, VlanPort,
 };
 use dot1os_sdk::{Gather, Object, Values};
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// Everything that should be there. A back end makes it so, in its own way.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -21,6 +21,9 @@ pub struct Picture {
     /// What has to be on, besides these: the sockets.
     pub sockets: BTreeSet<String>,
     pub addresses: BTreeMap<String, BTreeSet<(Ipv4Addr, u8)>>,
+    pub addresses6: BTreeMap<String, BTreeSet<(Ipv6Addr, u8)>>,
+    /// What the providers gave. What no network at home has of it goes nowhere.
+    pub given: BTreeSet<(Ipv6Addr, u8)>,
     /// Connections over PPP. Somebody else makes them, and here they are turned on.
     pub connections: BTreeSet<String>,
     /// The largest packet of a port, where it is not the usual one.
@@ -29,7 +32,18 @@ pub struct Picture {
     pub ways: BTreeSet<Way>,
     /// Those that face a provider. Only they may believe a router that announces itself.
     pub outside: BTreeSet<String>,
-    pub dns: Vec<Ipv4Addr>,
+    pub dns: Vec<IpAddr>,
+}
+
+/// A prefix of a network, or the one of a provider, and until when it is good.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Prefix {
+    pub network: String,
+    pub address: Ipv6Addr,
+    pub length: u8,
+    pub from: Source,
+    pub preferred: u64,
+    pub valid: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -74,6 +88,8 @@ pub struct Drawn {
     pub picture: Picture,
     pub names: BTreeMap<String, String>,
     pub wrong: BTreeMap<String, String>,
+    /// Not in the picture, because their times change and the network does not.
+    pub prefixes: Vec<Prefix>,
 }
 
 pub fn draw(values: &Values) -> Drawn {
@@ -83,6 +99,7 @@ pub fn draw(values: &Values) -> Drawn {
     drawing.connections();
     drawing.networks();
     drawing.ways_out();
+    drawing.six();
     drawing.drawn
 }
 
@@ -321,7 +338,7 @@ impl Drawing<'_> {
                 if let Some(address) = got.LocalIPAddress {
                     self.way(order, &device, Ipv4Addr::UNSPECIFIED, 0, None);
                     self.drawn.picture.addresses.entry(device).or_default().insert((address, 32));
-                    self.dns(got.DNSServers.0);
+                    self.dns(got.DNSServers.0.into_iter().map(IpAddr::V4));
                 }
                 continue;
             }
@@ -342,8 +359,95 @@ impl Drawing<'_> {
                     }
                 }
                 self.drawn.picture.addresses.entry(device.clone()).or_default().insert(address);
-                self.dns(lease.DNSServers.0.clone());
+                self.dns(lease.DNSServers.0.iter().copied().map(IpAddr::V4));
             }
+        }
+    }
+
+    /// IPv6. The provider's prefix is divided among the networks at home, and the gateway is the first
+    /// computer in each of them.
+    fn six(&mut self) {
+        let leases = self.on::<Lease6>(|lease| lease.Enable);
+        let networks = self.on::<Network>(|network| network.Enable);
+        let mut given = None;
+        for (network, asked) in &networks {
+            let Some(device) = self.drawn.names.get(network).cloned() else { continue };
+            if let Some(ppp) = asked.LowerLayers.0.as_ref().filter(|below| below.starts_with(PPP)) {
+                // Linux makes this one by itself where there is a hardware address.
+                let own = PppAddress6::read(self.values, &format!("{ppp}IPv6CP.")).LocalInterfaceIdentifier;
+                self.drawn.picture.addresses6.entry(device.clone()).or_default().extend(own.map(|own| (own, 64)));
+            }
+            for (_, lease) in leases.iter().filter(|(_, lease)| lease.Interface.0.as_ref() == Some(network)) {
+                self.drawn.picture.outside.insert(device.clone());
+                for (address, length, preferred, valid, kept) in lease.Leases.0.iter().filter_map(|one| read_lease(one))
+                {
+                    if length == 128 {
+                        self.drawn.picture.addresses6.entry(device.clone()).or_default().insert((address, 128));
+                    } else if length <= 64 {
+                        self.drawn.picture.given.insert((address, length));
+                        let network = network.clone();
+                        let from = Source::PrefixDelegation;
+                        let prefix = Prefix { network, address, length, from, preferred, valid };
+                        self.drawn.prefixes.push(prefix.clone());
+                        // The home has one provider for IPv6, which is the first one that gives a prefix. With
+                        // addresses of two, each packet would have to leave by the one that it is from. Of
+                        // several prefixes the one that is good for longest is taken.
+                        let longest =
+                            |other: &(Prefix, _)| other.0.network == prefix.network && other.0.preferred < preferred;
+                        if given.as_ref().is_none_or(longest) {
+                            given = Some((prefix, kept));
+                        }
+                    }
+                }
+                self.dns(lease.DNSServers.0.iter().copied().map(IpAddr::V6));
+            }
+        }
+        if let Some((prefix, kept)) = given {
+            self.divide(&prefix, kept, &networks);
+        }
+    }
+
+    /// Gives each network at home that wants one a /64. It is the one with the number of its row if
+    /// there are so many, so that nothing changes for the others when one comes or goes.
+    fn divide(&mut self, given: &Prefix, kept: Option<(Ipv6Addr, u8)>, networks: &[(String, Network)]) {
+        let announced = self.on::<Announced>(|announced| announced.Enable);
+        let is_home = |network: &&String| announced.iter().any(|(_, one)| one.Interface.0.as_ref() == Some(*network));
+        let homes = networks.iter().map(|(network, _)| network).filter(is_home).filter_map(|network| {
+            let device =
+                self.drawn.names.get(network).filter(|device| !self.drawn.picture.outside.contains(*device))?;
+            Some((network.clone(), device.clone(), Drawing::number(network).parse::<u64>().unwrap_or(0)))
+        });
+        let homes = homes.collect::<Vec<_>>();
+        // At most this many, which is more than there are networks.
+        let count = 1u64 << u32::from(64 - given.length).min(16);
+        let part = |number: u64| Ipv6Addr::from(u128::from(given.address) | u128::from(number) << 64);
+        let is_kept = |number: u64| {
+            kept.is_some_and(|(address, length)| {
+                let shorter = length.min(64);
+                network6(part(number), shorter) == network6(address, shorter)
+            })
+        };
+        let mut used =
+            homes.iter().map(|(.., number)| *number).filter(|number| *number < count).gather::<BTreeSet<_>>();
+        for (network, device, number) in homes {
+            let number = if number < count && !is_kept(number) {
+                number
+            } else {
+                let Some(free) = (0..count).find(|number| !used.contains(number) && !is_kept(*number)) else {
+                    self.wrong(
+                        &format!("{network}IPv6Prefix."),
+                        "the prefix of the provider has no room for this network",
+                    );
+                    continue;
+                };
+                used.insert(free);
+                free
+            };
+            let address = part(number);
+            let one = Ipv6Addr::from(u128::from(address) | 1);
+            self.drawn.picture.addresses6.entry(device).or_default().insert((one, 64));
+            let from = Source::Child;
+            self.drawn.prefixes.push(Prefix { network, address, length: 64, from, ..given.clone() });
         }
     }
 
@@ -351,13 +455,39 @@ impl Drawing<'_> {
         self.drawn.picture.ways.insert(Way { order, port: port.into(), to, prefix, router });
     }
 
-    fn dns(&mut self, servers: Vec<Ipv4Addr>) {
+    fn dns(&mut self, servers: impl Iterator<Item = IpAddr>) {
         for server in servers {
             if !self.drawn.picture.dns.contains(&server) {
                 self.drawn.picture.dns.push(server);
             }
         }
     }
+}
+
+/// The zeros after a prefix.
+pub fn network6(address: Ipv6Addr, length: u8) -> Ipv6Addr {
+    Ipv6Addr::from(u128::from(address) & u128::MAX.checked_shl(128 - u32::from(length)).unwrap_or(0))
+}
+
+/// A prefix and its length.
+type Block = (Ipv6Addr, u8);
+
+/// `2001:db8::/56 1000 2000`, and perhaps a part of it that is kept back.
+fn read_lease(text: &str) -> Option<(Ipv6Addr, u8, u64, u64, Option<Block>)> {
+    let prefix = |text: &str| {
+        let (address, length) = text.split_once('/')?;
+        let length = length.parse().ok().filter(|length| *length <= 128)?;
+        Some((network6(address.parse().ok()?, length), length))
+    };
+    let parts = text.split(' ').collect::<Vec<_>>();
+    let (address, length) = prefix(parts.first()?)?;
+    Some((
+        address,
+        length,
+        parts.get(1)?.parse().ok()?,
+        parts.get(2)?.parse().ok()?,
+        parts.get(3).and_then(|kept| prefix(kept)),
+    ))
 }
 
 /// `10.0.0.0/8 192.0.2.1`, or without a router.
@@ -440,7 +570,7 @@ pub mod tests {
 
     #[test]
     fn several_of_everything_become_one_picture() {
-        let Drawn { picture, names, wrong } = draw(&gateway(HOME));
+        let Drawn { picture, names, wrong, .. } = draw(&gateway(HOME));
         assert_eq!(wrong, BTreeMap::new());
         let bridge = &picture.bridges["br1"];
         let (plain, tagged) = (Untagged { out: true, into: true }, Untagged::default());
@@ -494,7 +624,7 @@ pub mod tests {
             IP.Interface.2 LowerLayers=PPP.Interface.1
             IP.Interface.3 LowerLayers=PPP.Interface.2
             DHCPv4.Client.1 Interface=IP.Interface.1 IPAddress=192.0.2.9 SubnetMask=255.255.255.0 IPRouters=192.0.2.1";
-        let Drawn { picture, names, wrong } = draw(&gateway(rows));
+        let Drawn { picture, names, wrong, .. } = draw(&gateway(rows));
         assert_eq!(wrong, BTreeMap::new(), "one that is not there yet is no fault");
         assert_eq!(names["Device.IP.Interface.2."], "ppp1");
         assert_eq!(picture.sockets, ["lte".to_string(), "sfp".into(), "wan".into()].into());
@@ -505,10 +635,54 @@ pub mod tests {
         assert_eq!(picture.addresses["ppp1"], [(Ipv4Addr::new(198, 51, 100, 9), 32)].into());
         let ways = picture.ways.iter().map(|way| (way.order, way.port.as_str(), way.router.is_some()));
         assert_eq!(ways.collect::<Vec<_>>(), [(0, "lte", true), (1, "ppp1", false)], "in the order of the networks");
-        assert_eq!(picture.dns, [Ipv4Addr::new(198, 51, 100, 1)]);
+        assert_eq!(picture.dns, [IpAddr::from([198, 51, 100, 1])]);
         assert!(picture.outside.contains("ppp1"));
         let twice = draw(&gateway(&format!("{rows}\nIP.Interface.4 LowerLayers=Ethernet.Interface.2")));
         assert!(twice.wrong["Device.IP.Interface.4."].contains("sfp is used by Device.PPP.Interface.2"));
+    }
+
+    /// The provider's prefix is divided, by the numbers of the networks where there is room.
+    #[test]
+    fn each_network_at_home_has_a_part_of_the_prefix() {
+        let rows = "
+            RouterAdvertisement.InterfaceSetting.1 Interface=IP.Interface.3
+            RouterAdvertisement.InterfaceSetting.2 Interface=IP.Interface.4
+            RouterAdvertisement.InterfaceSetting.3 Interface=IP.Interface.5
+            RouterAdvertisement.InterfaceSetting.4 Interface=IP.Interface.1
+            DHCPv6.Client.1 Interface=IP.Interface.1 X_ISPX-CO_DNSServers=2001:db8::53";
+        let drawn = |leases: &str| {
+            let mut values = gateway(&format!("{HOME}{rows}"));
+            values.insert("Device.DHCPv6.Client.1.X_ISPX-CO_Leases".into(), leases.into());
+            draw(&values)
+        };
+        let shown = |drawn: &Drawn| {
+            let home = drawn.prefixes.iter().filter(|prefix| prefix.from == Source::Child);
+            let shown = |prefix: &Prefix| {
+                let number = Drawing::number(&prefix.network).to_string();
+                format!("{number} {}/{} {} {}", prefix.address, prefix.length, prefix.preferred, prefix.valid)
+            };
+            home.map(shown).collect::<Vec<_>>()
+        };
+        let good = drawn("2001:db8:f::9/128 1000 2000,2001:db8:1::/56 1000 2000");
+        assert_eq!(good.wrong, BTreeMap::new());
+        let parts = ["3 2001:db8:1:3::/64 1000 2000", "4 2001:db8:1:4::/64 1000 2000", "5 2001:db8:1:5::/64 1000 2000"];
+        assert_eq!(shown(&good), parts, "and none for the network of the provider");
+        let address = |text: &str| text.parse::<Ipv6Addr>().unwrap();
+        assert_eq!(good.picture.addresses6["wan.911"], [(address("2001:db8:f::9"), 128)].into());
+        assert_eq!(good.picture.addresses6["br1.20"], [(address("2001:db8:1:4::1"), 64)].into());
+        assert_eq!(good.picture.given, [(address("2001:db8:1::"), 56)].into());
+        assert_eq!(good.picture.dns.last(), Some(&IpAddr::V6(address("2001:db8::53"))));
+        // Four parts, one of which the provider keeps (RFC 6603). The third has its own number.
+        let small = drawn("2001:db8:1::/62 1000 2000 2001:db8:1:1::/64");
+        let parts = ["3 2001:db8:1:3::/64 1000 2000", "4 2001:db8:1::/64 1000 2000", "5 2001:db8:1:2::/64 1000 2000"];
+        assert_eq!(shown(&small), parts);
+        // Many providers give one network and no more.
+        let one = drawn("2001:db8:1::/64 1000 2000");
+        assert_eq!((shown(&one), one.wrong.len()), (vec!["3 2001:db8:1::/64 1000 2000".to_string()], 2));
+        // While the old prefix ends and there is a new one, the new one counts.
+        let both = drawn("2001:db8:1::/56 0 500,2001:db8:2::/56 1000 2000");
+        assert_eq!(shown(&both)[0], "3 2001:db8:2:3::/64 1000 2000");
+        assert_eq!(shown(&drawn("")), Vec::<String>::new());
     }
 
     /// What is wrong with one row does not take the others with it.

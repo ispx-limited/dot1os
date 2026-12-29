@@ -6,7 +6,7 @@ use rustix::io::Errno;
 use rustix::net::{AddressFamily, RecvFlags, SocketType, bind, netlink, recv, socket};
 use std::fs::File;
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::fd::OwnedFd;
 
 const NEW_LINK: u16 = 16;
@@ -21,9 +21,13 @@ const CREATE_OR_REPLACE: u16 = 0x400 | 0x100;
 const CREATE_NEW: u16 = 0x400 | 0x200;
 const ON_LINK: u32 = 4;
 const IPV4: u8 = 2;
+const IPV6: u8 = 10;
 const BRIDGE: u8 = 7;
 /// The group that hears of every change to a port.
 const LINKS: u32 = 1;
+/// And of every address and route of IPv6, because Linux takes some from routers by itself.
+const ADDRESSES6: u32 = 0x100;
+const ROUTES6: u32 = 0x400;
 
 /// The way to some addresses, or with a prefix of 0 to all.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,6 +38,21 @@ pub struct Way {
     pub router: Option<Ipv4Addr>,
     /// The smallest is taken first.
     pub order: u32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Address6 {
+    pub port: u32,
+    pub address: Ipv6Addr,
+    pub prefix: u8,
+    /// Somebody put it there, and it is not one that Linux took from a router.
+    pub is_ours: bool,
+    /// Somebody else on the network has it.
+    pub is_taken: bool,
+    /// Nobody knows yet whether somebody has it.
+    pub is_new: bool,
+    /// It is only for what is going on already.
+    pub is_old: bool,
 }
 
 pub struct Netlink {
@@ -125,11 +144,11 @@ impl Netlink {
         self.change(DELETE_LINK, 0, &membership(port, own, &range))
     }
 
-    pub fn add_address(&self, port: u32, address: Ipv4Addr, prefix: u8) -> io::Result<()> {
+    pub fn add_address(&self, port: u32, address: IpAddr, prefix: u8) -> io::Result<()> {
         self.change(NEW_ADDRESS, CREATE_OR_REPLACE, &address_body(port, address, prefix))
     }
 
-    pub fn remove_address(&self, port: u32, address: Ipv4Addr, prefix: u8) -> io::Result<()> {
+    pub fn remove_address(&self, port: u32, address: IpAddr, prefix: u8) -> io::Result<()> {
         self.change(DELETE_ADDRESS, 0, &address_body(port, address, prefix))
     }
 
@@ -142,6 +161,46 @@ impl Netlink {
             Some((port, <[u8; 4]>::try_from(local).ok()?.into(), body[1]))
         };
         Ok(answers.iter().filter_map(one).collect())
+    }
+
+    /// Every IPv6 address that there is.
+    pub fn addresses6(&self) -> io::Result<Vec<Address6>> {
+        let answers = self.talk.ask(GET_ADDRESS, ALL, &[IPV6, 0, 0, 0, 0, 0, 0, 0])?;
+        let one = |body: &Vec<u8>| {
+            let port = u32::from_ne_bytes(body.get(4..8)?.try_into().ok()?);
+            let (_, address) = attributes(&body[8..]).find(|(kind, _)| *kind == 1)?;
+            let flags = attributes(&body[8..]).find(|(kind, _)| *kind == 8).map(|(_, flags)| flags);
+            let flags = u32::from_ne_bytes(flags?.try_into().ok()?);
+            Some(Address6 {
+                port,
+                address: <[u8; 16]>::try_from(address).ok()?.into(),
+                prefix: body[1],
+                is_ours: flags & 0x80 != 0,
+                is_taken: flags & 8 != 0,
+                is_new: flags & 0x40 != 0,
+                is_old: flags & 0x20 != 0,
+            })
+        };
+        Ok(answers.iter().filter_map(one).collect())
+    }
+
+    /// Says no to whatever goes to these addresses and to no network of ours. Otherwise it would go back to
+    /// the provider, who sends it here again.
+    pub fn refuse(&self, to: Ipv6Addr, prefix: u8, order: u32) -> io::Result<()> {
+        self.change(NEW_ROUTE, CREATE_OR_REPLACE, &refusal(to, prefix, order))
+    }
+
+    /// These addresses are on the network of this port, though the gateway has none among them.
+    pub fn add_near6(&self, port: u32, to: Ipv6Addr, prefix: u8, order: u32) -> io::Result<()> {
+        self.change(NEW_ROUTE, CREATE_OR_REPLACE, &near6(port, to, prefix, order))
+    }
+
+    pub fn remove_near6(&self, port: u32, to: Ipv6Addr, prefix: u8, order: u32) -> io::Result<()> {
+        self.change(DELETE_ROUTE, 0, &near6(port, to, prefix, order))
+    }
+
+    pub fn no_longer_refuse(&self, to: Ipv6Addr, prefix: u8, order: u32) -> io::Result<()> {
+        self.change(DELETE_ROUTE, 0, &refusal(to, prefix, order))
     }
 
     pub fn add_way(&self, port: u32, way: &Way) -> io::Result<()> {
@@ -165,7 +224,7 @@ pub struct Changes {
 impl Changes {
     pub fn open() -> io::Result<Changes> {
         let socket = socket(AddressFamily::NETLINK, SocketType::RAW, None)?;
-        bind(&socket, &netlink::SocketAddrNetlink::new(0, LINKS))?;
+        bind(&socket, &netlink::SocketAddrNetlink::new(0, LINKS | ADDRESSES6 | ROUTES6))?;
         Ok(Changes { socket })
     }
 
@@ -206,13 +265,35 @@ fn membership(port: u32, own: bool, vlans: &[(u16, u16)]) -> Vec<u8> {
     body
 }
 
-fn address_body(port: u32, address: Ipv4Addr, prefix: u8) -> Vec<u8> {
-    let mut body = vec![IPV4, prefix, 0, 0];
+fn address_body(port: u32, address: IpAddr, prefix: u8) -> Vec<u8> {
+    let (family, bytes) = match address {
+        IpAddr::V4(address) => (IPV4, address.octets().to_vec()),
+        IpAddr::V6(address) => (IPV6, address.octets().to_vec()),
+    };
+    let mut body = vec![family, prefix, 0, 0];
     body.extend(port.to_ne_bytes());
-    attribute(&mut body, 2, &address.octets());
-    attribute(&mut body, 1, &address.octets());
-    let host = u32::MAX.checked_shr(prefix.into()).unwrap_or(0);
-    attribute(&mut body, 4, &(u32::from(address) | host).to_be_bytes());
+    attribute(&mut body, 2, &bytes);
+    attribute(&mut body, 1, &bytes);
+    if let IpAddr::V4(address) = address {
+        let host = u32::MAX.checked_shr(prefix.into()).unwrap_or(0);
+        attribute(&mut body, 4, &(u32::from(address) | host).to_be_bytes());
+    }
+    body
+}
+
+fn refusal(to: Ipv6Addr, prefix: u8, order: u32) -> Vec<u8> {
+    // The main table, made at boot, unreachable.
+    let mut body = vec![IPV6, prefix, 0, 0, 254, 3, 0, 7, 0, 0, 0, 0];
+    attribute(&mut body, 1, &to.octets());
+    attribute(&mut body, 6, &order.to_ne_bytes());
+    body
+}
+
+fn near6(port: u32, to: Ipv6Addr, prefix: u8, order: u32) -> Vec<u8> {
+    let mut body = refusal(to, prefix, order);
+    // An ordinary route, by this port.
+    body[7] = 1;
+    attribute(&mut body, 4, &port.to_ne_bytes());
     body
 }
 

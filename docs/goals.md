@@ -27,16 +27,16 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 1.87 s | 3.5 s | 2 s and 4 s |
+| From the start of the kernel to managed and open to SSH | 1.81 s | 3.4 s | 2 s and 4 s |
 | Memory in use, kernel included | 11 MB | 10 MB | 12 MB |
 
-The first took 1.86 to 1.89 s in seven runs, 0.1 s of it for the PPP manager, which also runs where nobody uses it. hostapd is in these
+The first took 1.79 to 1.82 s in three runs. Each manager costs about 0.1 s of it. hostapd is in these
 images, and no radio. With three pretend radios that are given names, all are on the air 1 to 1.5 s after the start is good. One of them
 looks for a quiet channel first. The bootloader, and the unpacking of the kernel, are not in the time.
 
-**Size.** The whole system, with SSH and a shell, is 4.2 MB for the emulated router. It is 5.7 MB for a
+**Size.** The whole system, with SSH and a shell, is 4.3 MB for the emulated router. It is 5.75 MB for a
 WHW03 V2, whose kernel still has OpenWrt's own configuration, with the firmware of two radios. hostapd with its cryptography
-is 1.1 MB of each. The control plane is 1.6 MB of each before
+is 1.1 MB of each. The control plane is 1.7 MB of each before
 it is packed. In a container it is all there is, and 1.8 MB.
 
 **On real routers.** On a Ubiquiti USG, two old 500 MHz MIPS cores, as the whole system: 8.6 s from the start of the

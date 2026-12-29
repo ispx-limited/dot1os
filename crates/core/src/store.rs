@@ -405,7 +405,8 @@ impl Store {
     /// The tables that are directly in this row, or in none if it is empty.
     pub fn tables_in(&self, row: &str) -> Vec<String> {
         let start = template(row);
-        let tables = self.defs.keys().filter_map(|path| {
+        let below = self.defs.range(start.clone()..).map(|(path, _)| path).take_while(|path| path.starts_with(&start));
+        let tables = below.filter_map(|path| {
             let (table, _) = path.strip_prefix(&start)?.split_once("{i}.")?;
             Some(format!("{row}{table}"))
         });
@@ -694,7 +695,8 @@ impl Store {
     }
 
     pub fn known(&self, prefixes: &[String]) -> Vec<Def> {
-        self.defs.values().filter(|def| prefixes.iter().any(|p| under(&def.path, &template(p)))).cloned().collect()
+        let prefixes = prefixes.iter().map(|prefix| template(prefix)).collect::<Vec<_>>();
+        self.defs.values().filter(|def| prefixes.iter().any(|prefix| under(&def.path, prefix))).cloned().collect()
     }
 
     pub fn values(&self, prefixes: &[String]) -> Changes {
