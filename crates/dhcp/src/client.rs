@@ -8,15 +8,15 @@ use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-/// How long to wait for an answer. It doubles with each try up to the last of these, and is a
-/// second more or less by chance, so that a street that lost its power does not ask at once
-/// (RFC 2131, 4.1).
-const FIRST_WAIT: u64 = 4;
-const LAST_WAIT: u64 = 64;
+/// How long to wait for an answer, in seconds. After the last of these it doubles with each try, up to `LAST_WAIT`. All are
+/// more or less by chance, so that a street that lost its power does not ask at once (RFC 2131, 4.1). A switch often lets
+/// nothing through for some seconds after the cable is in, so the first ones are short.
+const FIRST_WAITS: [f64; 8] = [0.25, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+const LAST_WAIT: f64 = 64.0;
 /// How often an offer is asked for, which is a minute, before it is given up.
-const TRIES: u32 = 4;
-/// The same for an address from before the cable was pulled.
-const TRIES_AGAIN: u32 = 2;
+const TRIES: u32 = 13;
+/// The same for an address from before the cable was pulled, a quarter of a minute.
+const TRIES_AGAIN: u32 = 11;
 /// The least time between two tries to get more time for a lease (RFC 2131, 4.4.5).
 const LEAST: Duration = Duration::from_secs(60);
 const FOR_EVER: u32 = u32::MAX;
@@ -159,7 +159,8 @@ impl Client {
                 // A server that offers and refuses again and again is left alone for a while.
                 self.state = State::Asking;
                 self.tries = 0;
-                let wait = self.wait(self.refused - 2);
+                // Four seconds at first.
+                let wait = self.wait(self.refused + FIRST_WAITS.len() as u32 - 1);
                 self.due = Some(now + wait);
                 None
             }
@@ -199,8 +200,11 @@ impl Client {
     }
 
     fn wait(&mut self, tries: u32) -> Duration {
-        let wait = FIRST_WAIT.checked_shl(tries).unwrap_or(LAST_WAIT).min(LAST_WAIT);
-        Duration::from_secs_f64(wait as f64 - 1.0 + 2.0 * self.chance.part())
+        let first = FIRST_WAITS.get(tries as usize).copied();
+        let wait = first.unwrap_or_else(|| 2f64.powi(tries as i32 + 1 - FIRST_WAITS.len() as i32).min(LAST_WAIT));
+        // By chance up to a second sooner or later (RFC 2131, 4.1), and less for the short ones.
+        let spread = (wait / 4.0).min(1.0);
+        Duration::from_secs_f64(wait - spread + 2.0 * spread * self.chance.part())
     }
 
     /// Says what this state has to say, for the first time or again.
@@ -509,7 +513,9 @@ mod tests {
         // Nobody knows it there, or it was away for too long.
         gone.port(None, now);
         gone.port(Some(MAC), now);
-        gone.time(gone.due.unwrap());
+        for _ in 1..TRIES_AGAIN {
+            assert_eq!(said(&gone.time(gone.due.unwrap())), Some((REQUEST, NONE, ALL)));
+        }
         assert_eq!(said(&gone.time(gone.due.unwrap())), Some((DISCOVER, NONE, ALL)));
         let mut late = bound(now, 100);
         late.port(None, now);
@@ -522,16 +528,18 @@ mod tests {
         let mut now = Instant::now();
         let mut client = Client::new(6);
         client.port(Some(MAC), now);
-        let waits = [4.0, 8.0, 16.0, 32.0, 64.0, 64.0, 64.0].map(|wait| {
-            client.wait_is(now, wait - 1.0, wait + 1.0);
+        // The first few are soon, because a switch lets nothing through for some seconds after the cable is in.
+        let waits = [0.25, 0.5, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 64.0].map(|wait| {
+            let spread = f64::min(wait / 4.0, 1.0);
+            client.wait_is(now, wait - spread, wait + spread);
             let took = client.due.unwrap() - now;
             now += took;
             let (packet, _) = client.time(now).unwrap();
             assert_eq!(packet[242], DISCOVER);
-            assert!(u16::from_be_bytes([packet[8], packet[9]]) > 0, "how long it has been asking");
+            assert!(wait < 2.0 || u16::from_be_bytes([packet[8], packet[9]]) > 0, "how long it has been asking");
             took
         });
-        assert_ne!(waits[5], waits[6], "by chance");
+        assert_ne!(waits[13], waits[14], "by chance");
     }
 
     #[test]
@@ -549,7 +557,7 @@ mod tests {
         while said(&client.time(now)).unwrap().0 == REQUEST {
             now = client.due.unwrap();
         }
-        assert!((56.0..=64.0).contains(&(now - start).as_secs_f64()));
+        assert!((60.0..=76.0).contains(&(now - start).as_secs_f64()));
     }
 
     #[test]

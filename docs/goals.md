@@ -43,6 +43,18 @@ WHW03 V2, whose kernel still has OpenWrt's own configuration, with the firmware 
 and TLS are in the program, which is 4.3 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most
 of it OpenSSL.
 
+**The start of a real router.** A WHW03 V2 with its cables in, in a lab with a DHCP server and a controller of its own network, from the start of the kernel, on 29 December
+2026. Four starts in a row with this version. Of the one before there were five, two of which were watched in every step:
+
+| | Before | Now |
+|---|---|---|
+| The cable to the provider is up | 7.3 to 7.5 s | 6.2 to 6.6 s |
+| Managed, over TLS | 10.8 to 13.7 s | 8.5 to 9.1 s |
+| Wi-Fi on the air in 2.4 and 5 GHz | 12.7 to 13.9 s | 8.3 to 9.2 s |
+
+The bootloader is not in it, which takes about as long again and is not ours. The network that it was on let nothing through until two or three seconds after the cable was up. The
+emulated router above has no cable that needs time and no radio whose firmware has to start, so it is much faster, and says only whether our own part got slower.
+
 **On real routers.** On a Ubiquiti USG, two old 500 MHz MIPS cores, as the whole system: 8.6 s from the start of the
 kernel to managed, most of it waiting for the network port, and 18 MB in use. On a WHW03 V2, as the
 whole system: under 9.6 s and 14 MB. A restart took under 22 s from the command to managed, with the bootloader in

@@ -77,9 +77,17 @@ impl Netlink {
     }
 
     pub fn up(&self, port: u32) -> io::Result<()> {
+        self.be_up(port, true)
+    }
+
+    pub fn down(&self, port: u32) -> io::Result<()> {
+        self.be_up(port, false)
+    }
+
+    fn be_up(&self, port: u32, yes: bool) -> io::Result<()> {
         let mut body = link(0, port);
         // The flag IFF_UP, and the mask that says only it changes.
-        body[8..12].copy_from_slice(&1u32.to_ne_bytes());
+        body[8..12].copy_from_slice(&u32::from(yes).to_ne_bytes());
         body[12..16].copy_from_slice(&1u32.to_ne_bytes());
         self.change(NEW_LINK, 0, &body)
     }

@@ -35,6 +35,8 @@ pub struct Linux {
     /// The VLANs of each port, as they were set last. Nothing is known at first.
     members: BTreeMap<String, Vec<Member>>,
     dns: Option<Vec<IpAddr>>,
+    /// Sockets that were turned on before it was known what they are for.
+    awake: BTreeSet<String>,
     /// The ports whose size was changed here.
     sizes: BTreeSet<String>,
     /// The ports that something was on the last time.
@@ -53,10 +55,33 @@ impl Linux {
             kernel,
             members: BTreeMap::new(),
             dns: None,
+            awake: BTreeSet::new(),
             sizes: BTreeSet::new(),
             used: BTreeSet::new(),
             gone: Vec::new(),
         })
+    }
+
+    /// Turns sockets on, before it is known what they are for. Nobody is answered on them yet, because they have no
+    /// address. Linux would give them one for IPv6, and ask for a router before it may believe one, so that waits.
+    pub fn wake<'a>(&mut self, sockets: impl Iterator<Item = &'a str>) {
+        // Only one with a cable has something to agree on with the other end: it has a chip for that, or is a port of a
+        // switch. One that is on already is in use, and this process was started again.
+        let has_cable = |socket: &&str| {
+            let has_chip = fs::exists(format!("/sys/class/net/{socket}/phydev")).unwrap_or(false);
+            has_chip || !dot1os_net::read(socket, "phys_switch_id").is_empty()
+        };
+        let is_off = |socket: &&str| {
+            let flags = dot1os_net::read(socket, "flags");
+            u32::from_str_radix(flags.trim_start_matches("0x"), 16).is_ok_and(|flags| flags & 1 == 0)
+        };
+        for socket in sockets.filter(has_cable).filter(is_off) {
+            let on = speak_six(socket, false).and_then(|()| self.kernel.up(number(socket)?));
+            match on {
+                Ok(()) => drop(self.awake.insert(socket.into())),
+                Err(error) => eprintln!("network: {socket} cannot be turned on: {error}"),
+            }
+        }
     }
 
     fn bridge(&mut self, name: &str, picture: &Picture) -> io::Result<()> {
@@ -230,6 +255,10 @@ impl Hardware for Linux {
         for name in picture.bridges.keys() {
             note(name, self.bridge(name, picture));
         }
+        // One that nobody has a use for is off.
+        for socket in std::mem::take(&mut self.awake).into_iter().filter(|socket| !picture.sockets.contains(socket)) {
+            note(&socket, number(&socket).and_then(|port| self.kernel.down(port)));
+        }
         for socket in &picture.sockets {
             let bridge =
                 picture.bridges.iter().find(|(_, bridge)| bridge.ports.contains_key(socket)).map(|(name, _)| name);
@@ -271,6 +300,7 @@ impl Hardware for Linux {
         }
         for device in picture.sockets.iter().chain(picture.vlans.keys()).chain(&picture.connections) {
             note(device, believe_routers(device, picture.outside.contains(device)));
+            note(device, speak_six(device, true));
         }
         let routes = fs::read_to_string("/proc/net/ipv6_route").unwrap_or_default();
         let there = routes6(&routes).filter(|(.., order, _)| *order == DELEGATED);
@@ -324,6 +354,13 @@ impl Hardware for Linux {
 fn believe_routers(device: &str, yes: bool) -> io::Result<()> {
     let file = format!("/proc/sys/net/ipv6/conf/{device}/accept_ra");
     let wanted = if yes { "2" } else { "0" };
+    if fs::read_to_string(&file).is_ok_and(|now| now.trim() != wanted) { fs::write(file, wanted) } else { Ok(()) }
+}
+
+/// Whether a port has IPv6 at all.
+fn speak_six(device: &str, yes: bool) -> io::Result<()> {
+    let file = format!("/proc/sys/net/ipv6/conf/{device}/disable_ipv6");
+    let wanted = if yes { "0" } else { "1" };
     if fs::read_to_string(&file).is_ok_and(|now| now.trim() != wanted) { fs::write(file, wanted) } else { Ok(()) }
 }
 

@@ -8,7 +8,7 @@ TR-181, and [the reference](reference.md) has all of it.
 
 | RFC | What | How it is tested |
 |---|---|---|
-| [2131](https://www.rfc-editor.org/rfc/rfc2131) | Discover, request, renew with its own server, rebind with any, give back, and ask again for the same address after the cable was pulled. Waits that double up to 64 s, with chance in them | Step by step, and against ISC Kea |
+| [2131](https://www.rfc-editor.org/rfc/rfc2131) | Discover, request, renew with its own server, rebind with any, give back, and ask again for the same address after the cable was pulled. Waits that grow up to 64 s, with chance in them | Step by step, and against ISC Kea |
 | [2132](https://www.rfc-editor.org/rfc/rfc2132) | Mask, routers, DNS servers, the times to renew and rebind. A provider sets any other option to send in `SentOption` | Against ISC Kea, which refuses who does not send it |
 | 2132, 8.3 | The servers of the time | Against ISC Kea |
 | [3396](https://www.rfc-editor.org/rfc/rfc3396) | An option in several pieces is one, also when it goes on in the fields for the server and file names | Step by step |
@@ -20,6 +20,7 @@ TR-181, and [the reference](reference.md) has all of it.
 
 | The RFC | What we do | Why |
 |---|---|---|
+| 2131, 4.1: SHOULD wait 4 s for the first answer, and twice as long each time | Ask again after 0.25 and 0.5 s, then six times after a second, and then twice as long each time, up to 64 s | A switch often lets nothing through for some seconds after the cable is in. With 4 s a start took up to 4 s longer |
 | 2131, 4.4.1: SHOULD wait 1 to 10 s before the first question | Ask at once | Somebody waits for the internet. The later tries are spread by chance, which keeps a street apart after a power cut |
 | 2131, 4.4.1: SHOULD check with ARP that nobody has the address | Do not | Many provider networks answer ARP for every address on behalf of others, so each address would look taken. It would also add seconds to every start |
 | 2131, 4.4.2: MAY keep the address over a restart | Ask from the start | It would wear the flash. A server gives a client that it knows the same address |

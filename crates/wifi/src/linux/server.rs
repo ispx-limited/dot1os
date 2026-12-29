@@ -33,6 +33,9 @@ pub struct Server {
     /// Which of the servers of this radio it is. What an earlier one says is old.
     pub life: u64,
     radio: Found,
+    channel: Option<u32>,
+    /// Whether it refused to go to another channel while it is on.
+    is_stuck: bool,
     settings: String,
     pub first_port: String,
     /// The first network, which holds the radio, and the others by their port.
@@ -79,13 +82,32 @@ impl Server {
             heard(None);
         });
         let (state, radio) = (State::Starting, radio.clone());
-        Ok(Server { child, state, life, radio, settings, first_port, first, others, last_words: Vec::new() })
+        let (channel, last_words) = (air.channel, Vec::new());
+        Ok(Server {
+            child,
+            state,
+            life,
+            radio,
+            channel,
+            is_stuck: false,
+            settings,
+            first_port,
+            first,
+            others,
+            last_words,
+        })
     }
 
     /// Whether it can go from what it does to this without a new start of the radio.
     pub fn can_become(&self, radio: &Found, air: &OnAir) -> bool {
-        let (settings, first, _) = texts(air, radio);
-        self.radio.device == radio.device && self.settings == settings && self.first == first
+        if self.radio.device != radio.device {
+            return false;
+        }
+        // It can go to another channel, if nothing else is different.
+        let can_move = air.channel != self.channel && !self.is_stuck && conf::change(air, radio).is_some();
+        let here = OnAir { channel: if can_move { self.channel } else { air.channel }, ..air.clone() };
+        let (settings, first, _) = texts(&here, radio);
+        self.settings == settings && self.first == first && (!can_move || matches!(self.state, State::Up(_)))
     }
 
     /// Adds, changes and takes away networks while the others go on.
@@ -101,6 +123,18 @@ impl Server {
     }
 
     fn change(&mut self, air: &OnAir) -> io::Result<()> {
+        if air.channel != self.channel
+            && let Some(change) = conf::change(air, &self.radio)
+        {
+            if let Err(error) = self.tell(&format!("IFNAME={} {change}", self.first_port)) {
+                // Then it is started there, the next time that it is looked at.
+                eprintln!("wifi: {}: {error}, so it has to start again", self.radio.place);
+                self.is_stuck = true;
+                return Ok(());
+            }
+            self.channel = air.channel;
+            self.settings = texts(air, &self.radio).0;
+        }
         let (settings, _, wanted) = texts(air, &self.radio);
         if wanted == self.others || !matches!(self.state, State::Up(_)) {
             return Ok(());

@@ -41,11 +41,14 @@ enum Said {
 struct Choice {
     asked: (String, Band, u32),
     among: Vec<u32>,
-    /// Nothing while it listens.
-    done: bool,
-    /// Nothing if it could not listen. Then hostapd chooses.
-    channel: Option<u32>,
+    channel: u32,
+    /// When to listen who else is there. Nothing once it did.
+    listen: Option<Instant>,
 }
+
+/// How long a radio is on before it listens for its neighbours: this, and up to as much again, which is another time for
+/// each router, because a street gets its power back at once.
+const SETTLED: Duration = Duration::from_secs(10);
 
 pub struct Linux {
     kernel: Kernel,
@@ -111,61 +114,69 @@ impl Linux {
         }
     }
 
-    /// Chooses the channel, now that it is known who else is there.
+    /// Chooses the channel again, now that it is known who else is there.
     fn chose(&mut self, place: &str, heard: io::Result<Heard>) {
         let Some(choice) = self.choices.get_mut(place) else { return };
         let (_, band, width) = &choice.asked;
         match heard {
             Ok(heard) => {
-                choice.channel = choose(band, &choice.among, *width, &heard);
-                let (count, channel) = (heard.neighbours.len(), choice.channel.unwrap_or(0));
-                println!("wifi: {place}: heard {count} neighbours, and takes channel {channel}");
+                let best = choose(band, &choice.among, *width, &heard, choice.channel).unwrap_or(choice.channel);
+                let (count, does) = (heard.neighbours.len(), if best == choice.channel { "stays on" } else { "takes" });
+                println!("wifi: {place}: heard {count} neighbours, and {does} channel {best}");
+                self.radios_changed |= best != choice.channel;
+                choice.channel = best;
             }
             Err(error) => eprintln!("wifi: {place}: cannot listen for neighbours: {error}"),
         }
-        choice.done = true;
-        self.radios_changed = true;
     }
 
-    /// What a radio should do, with a channel. Nothing while it still listens for one.
-    fn with_channel(&mut self, place: &str, air: &OnAir) -> Option<OnAir> {
+    /// What a radio should do, with a channel. It starts on one at once, because the home waits for it, and looks for a
+    /// better one when it is on. Where it starts is another one for each router, and always the same for this one.
+    fn with_channel(&mut self, place: &str, air: &OnAir) -> OnAir {
         if air.channel.is_some() {
-            return Some(air.clone());
+            return air.clone();
         }
         let asked = (air.country.clone(), air.band.clone(), air.width);
-        match self.choices.get(place) {
-            Some(choice) if !choice.done => return None,
-            Some(choice) if choice.asked == asked => return Some(OnAir { channel: choice.channel, ..air.clone() }),
-            _ => {}
+        if self.choices.get(place).is_none_or(|choice| choice.asked != asked) {
+            self.choices.remove(place);
+            let Some(found) = self.found.iter().find(|found| found.place == place) else { return air.clone() };
+            let fits = |channel: &u32| block(&air.band, *channel, air.width, true).is_some();
+            let among = conf::choices(air, found).into_iter().filter(fits).collect::<Vec<_>>();
+            let own =
+                air.networks.first().map_or(0, |network| u32::from(network.mac[4]) * 256 + u32::from(network.mac[5]));
+            // Without any, hostapd chooses.
+            let Some(channel) = among.get(own as usize % among.len().max(1)).copied() else { return air.clone() };
+            let later = SETTLED + SETTLED * (own % 16) / 16;
+            let listen = (among.len() > 1).then(|| Instant::now() + later);
+            self.choices.insert(place.into(), Choice { asked, among, channel, listen });
         }
-        // Somebody asked it to listen a moment ago, and it is done soon.
-        if self.listening.contains(place) {
-            return None;
+        OnAir { channel: self.choices.get(place).map(|choice| choice.channel), ..air.clone() }
+    }
+
+    /// Has those radios listen for whom it is time.
+    fn listen_when_due(&mut self) {
+        let is_on = |place: &String| self.servers.get(place).is_some_and(|server| matches!(server.state, State::Up(_)));
+        let is_due = |choice: &Choice| choice.listen.is_some_and(|at| at <= Instant::now());
+        let due = self
+            .choices
+            .iter()
+            .filter(|(place, choice)| is_due(choice) && is_on(place) && !self.listening.contains(*place));
+        for place in due.map(|(place, _)| place.clone()).collect::<Vec<_>>() {
+            let Some(found) = self.found.iter().find(|found| found.place == place).cloned() else { continue };
+            let Some(choice) = self.choices.get_mut(&place) else { continue };
+            choice.listen = None;
+            let (_, band, width) = &choice.asked;
+            let raw = found.bands.iter().filter(|raw| raw.name() == band.name).flat_map(|raw| &raw.channels);
+            // Every channel on which somebody can be heard who is in the way of one of these.
+            let near = |number: u32| {
+                let mut covered = choice.among.iter().filter_map(|one| block(band, *one, *width, true)).flatten();
+                band.overlapping || covered.any(|one| one == number)
+            };
+            let frequencies =
+                raw.filter(|(_, channel)| channel.allowed && near(channel.number)).map(|(frequency, _)| *frequency);
+            let frequencies = frequencies.collect::<Vec<_>>();
+            self.start_listening(found, frequencies, false);
         }
-        let found = self.found.iter().find(|found| found.place == place)?.clone();
-        let among = conf::choices(air, &found);
-        if among.len() < 2 {
-            return Some(OnAir { channel: among.first().copied(), ..air.clone() });
-        }
-        // What it did before is in the way of listening.
-        if let Some(server) = self.servers.remove(place) {
-            server.stop();
-        }
-        if let Err(error) = self.clear(&found) {
-            eprintln!("wifi: {place}: cannot listen for neighbours: {error}");
-        }
-        let raw = found.bands.iter().filter(|raw| raw.name() == air.band.name).flat_map(|raw| &raw.channels);
-        // Every channel on which somebody can be heard who is in the way of one of these.
-        let near = |number: u32| {
-            let mut covered = among.iter().filter_map(|one| block(&air.band, *one, air.width, true)).flatten();
-            air.band.overlapping || covered.any(|one| one == number)
-        };
-        let frequencies =
-            raw.filter(|(_, channel)| channel.allowed && near(channel.number)).map(|(frequency, _)| *frequency);
-        let frequencies = frequencies.collect::<Vec<_>>();
-        self.start_listening(found, frequencies, false);
-        self.choices.insert(place.into(), Choice { asked, among, done: false, channel: None });
-        None
     }
 
     fn start_listening(&mut self, found: Found, frequencies: Vec<u32>, asked: bool) {
@@ -248,11 +259,11 @@ impl Hardware for Linux {
 
     fn make(&mut self, wanted: &BTreeMap<String, OnAir>) {
         self.take_in();
-        // A choice is for as long as the radio is meant to be on. One that listens is waited for.
-        self.choices.retain(|place, choice| !choice.done || wanted.contains_key(place));
+        // A choice is for as long as the radio is meant to be on.
+        self.choices.retain(|place, _| wanted.contains_key(place));
         let with = wanted.iter().filter(|(_, air)| !air.networks.is_empty());
         let with = with.map(|(place, air)| (place.clone(), air.clone())).collect::<Vec<_>>();
-        let ready = with.into_iter().filter_map(|(place, air)| Some((place.clone(), self.with_channel(&place, &air)?)));
+        let ready = with.into_iter().map(|(place, air)| (place.clone(), self.with_channel(&place, &air)));
         let ready = ready.collect::<Vec<_>>().into_iter().gather::<BTreeMap<_, _>>();
         let wanted = &ready;
         let found = |place: &str| self.found.iter().find(|found| found.place == place);
@@ -280,6 +291,7 @@ impl Hardware for Linux {
                 Err(error) => drop(self.broken.insert(place.clone(), format!("hostapd does not start: {error}"))),
             }
         }
+        self.listen_when_due();
     }
 
     fn states(&mut self) -> BTreeMap<String, State> {
@@ -293,10 +305,8 @@ impl Hardware for Linux {
             other => other.clone(),
         };
         let broken = self.broken.iter().map(|(place, why)| (place.clone(), State::Failed(why.clone())));
-        let listens = self.choices.iter().filter(|(_, choice)| !choice.done);
-        let listens = listens.map(|(place, _)| (place.clone(), State::Starting));
         let servers = self.servers.iter().map(|(place, server)| (place.clone(), state(server)));
-        servers.chain(listens).chain(broken).gather()
+        servers.chain(broken).gather()
     }
 
     fn devices(&mut self, network: &str) -> Vec<Device> {
