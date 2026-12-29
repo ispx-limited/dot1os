@@ -176,7 +176,7 @@ def numbers():
     """What the README says about speed and size is what the goals page measured."""
     readme, goals = (ROOT / "README.md").read_text(), (ROOT / "docs" / "goals.md").read_text()
     for about, there, here in [
-        ("start time", r"Managed, over TLS \|.*\| [\d.]+ to (\d+)", r"\*\*Online in (\d+) seconds"),
+        ("start time", r"this version, all under (\d+) seconds", r"\*\*Online in under (\d+) seconds"),
         ("memory", r"kernel included \| (\d+) MB", r"runs in (\d+) MB"),
         ("size", r"is ([\d.]+) MB for the emulated", r"one file of ([\d.]+) MB"),
         ("speed", r"Eight connections, down \|.*\| (\d+) Mbps", r"\[(\d+) Mbps\]"),
