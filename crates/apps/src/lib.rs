@@ -1,29 +1,35 @@
 //! The apps manager: owns `Device.SoftwareModules.` (decision 0039).
 //!
 //! Covers install, update and uninstall of deployment units and execution units
-//! from local files or HTTPS OCI registries (pinned by SHA-256 digest), with
-//! role and `X_ISPX-CO_Allowed` validation, non-blocking registry fetches,
+//! from local files or HTTPS OCI registries (pinned by SHA-256 digest), running
+//! OCI images inside isolated containers (`dot1os-jail`), `SetRequestedState()`,
+//! `AutoRestart`, role and `X_ISPX-CO_Allowed` validation, non-blocking fetches,
 //! startup reconciliation and garbage collection, and `DUStateChange!` events.
 
 mod objects;
 mod registry;
+mod runner;
 mod store;
+mod unpack;
 
 pub use objects::defs;
 use objects::{
     ALLOWED_NAMES, DEPLOYMENT_UNITS, DU_STATE_CHANGE, DeploymentUnitConfig, DeploymentUnitState, DuStatus, EXEC_ENVS,
-    EXECUTION_UNITS, EuStatus, ExecEnvConfig, ExecEnvRunStatus, ExecEnvState, ExecutionUnitConfig, ExecutionUnitState,
-    FaultCode, HostObjectInput, InstallOnly, InstallOutput, NetworkInput, ROOT, ResourcesInput, StateChange, TextList,
-    TrustRole, UninstallInput, UnitInput, UpdateOnly,
+    EXECUTION_UNITS, EuStatus, ExecEnvConfig, ExecEnvRunStatus, ExecEnvState, ExecutionUnitAutoRestart,
+    ExecutionUnitConfig, ExecutionUnitHostObject, ExecutionUnitNetworkConfig, ExecutionUnitState, FaultCode,
+    HostObjectInput, InstallOnly, InstallOutput, NetworkInput, ROOT, RequestedState, RequestedStateInput,
+    ResourcesInput, StateChange, TextList, TrustRole, UninstallInput, UnitInput, UpdateOnly,
 };
 use registry::{DEFAULT_TIMEOUT, Platform};
+pub use runner::run_container;
+use runner::{ContainerSpec, ExitInfo, HostMountSpec, RunningApp};
 pub use store::sha256_hex;
 use store::{BlobStore, FolderStore, ImageRef, Source};
 
 use dot1os_bus::{Gather, Op, rows};
 use dot1os_sdk::{Bus, List, Next, Object, Picture, Time, Values, Wrong, random};
 use dot1os_tls::Authorities;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -33,6 +39,7 @@ use std::time::{Duration, Instant};
 const WAIT: Duration = Duration::from_secs(1);
 const COMMIT_TIMEOUT: Duration = Duration::from_secs(10);
 const FAULT_INVALID: u32 = 7004;
+const DEFAULT_PIDS_MAX: u32 = 64;
 
 #[derive(Debug, Clone, PartialEq)]
 struct PendingUnitCfg {
@@ -46,10 +53,24 @@ struct PendingUnitCfg {
     trust_paths: TextList,
     share_parent_net: bool,
     access_ifaces: TextList,
+    host_mounts: Vec<HostMountSpec>,
 }
 
 impl PendingUnitCfg {
-    fn from_inputs(unit: &UnitInput, res: &ResourcesInput, net: &NetworkInput) -> PendingUnitCfg {
+    fn from_inputs(
+        unit: &UnitInput,
+        res: &ResourcesInput,
+        net: &NetworkInput,
+        host_objects: &[(String, HostObjectInput)],
+    ) -> PendingUnitCfg {
+        let host_mounts = host_objects
+            .iter()
+            .map(|(_, h)| HostMountSpec {
+                source: h.Source.0.clone(),
+                destination: h.Destination.0.clone(),
+                read_only: h.Options.0.split(',').any(|o| o.trim() == "ro"),
+            })
+            .collect();
         PendingUnitCfg {
             auto_start: !unit.DisableAutoStart,
             privileged: unit.Privileged,
@@ -61,6 +82,7 @@ impl PendingUnitCfg {
             trust_paths: unit.RegisterTrustPaths.clone(),
             share_parent_net: net.ShareParentNetwork,
             access_ifaces: net.AccessInterfaces.clone(),
+            host_mounts,
         }
     }
 }
@@ -98,6 +120,10 @@ enum Event {
         version: String,
         result: Result<Vec<String>, String>,
     },
+    AppExited {
+        eu_row: String,
+        info: ExitInfo,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -115,6 +141,18 @@ struct Pending {
     action: Action,
 }
 
+#[derive(Debug, Clone)]
+struct EuFault {
+    code: FaultCode,
+    message: String,
+}
+
+#[derive(Debug, Clone)]
+struct RestartPlan {
+    retries: u32,
+    at: Instant,
+}
+
 #[derive(Default)]
 struct State {
     next_commit: u64,
@@ -124,6 +162,11 @@ struct State {
     reconciling: BTreeSet<String>,
     fetching_du: BTreeSet<String>,
     pending: Vec<Pending>,
+    running: BTreeMap<String, RunningApp>,
+    eu_faults: BTreeMap<String, EuFault>,
+    restarts: BTreeMap<String, RestartPlan>,
+    auto_started: BTreeSet<String>,
+    restart_after_update: BTreeSet<String>,
 }
 
 /// Validates `ExecEnv.{i}.X_ISPX-CO_Allowed` changes.
@@ -159,18 +202,27 @@ pub fn run() -> io::Result<()> {
             Next::Changed => {
                 ensure_exec_env(&mut bus, &mut state)?;
                 reconcile_startup(&mut bus, &mut state, &store, &authorities)?;
-                let uninstalled = resolve_pending(&mut bus, &mut state)?;
+                let uninstalled = resolve_pending(&mut bus, &mut state, store.as_ref())?;
                 if uninstalled {
                     maybe_gc(&state, store.as_ref(), &bus.values);
                 }
+                maybe_autostart(&mut bus, &mut state, store.as_ref());
                 publish_steady(&mut bus, &state)?;
             }
             Next::Check(id, wanted) => bus.answer(id, check(&wanted))?,
             Next::Run(id, path, given) => {
                 handle_command(&mut bus, &mut state, &store, &authorities, id, &path, &given)?
             }
-            Next::Quiet => expire_pending(&mut bus, &mut state)?,
-            Next::Own(event) => handle_event(&mut bus, &mut state, store.as_ref(), event)?,
+            Next::Quiet => {
+                expire_pending(&mut bus, &mut state)?;
+                tick_restarts(&mut bus, &mut state, store.as_ref())?;
+                publish_steady(&mut bus, &state)?;
+            }
+            Next::Own(event) => {
+                handle_event(&mut bus, &mut state, store.as_ref(), event)?;
+                maybe_autostart(&mut bus, &mut state, store.as_ref());
+                publish_steady(&mut bus, &state)?;
+            }
         }
     }
 }
@@ -256,6 +308,107 @@ fn maybe_gc(state: &State, store: &dyn BlobStore, values: &Values) {
     }
 }
 
+fn build_spec(
+    values: &Values,
+    store: &FolderStore,
+    du: &DeploymentUnitConfig,
+    eu_row: &str,
+    eu: &ExecutionUnitConfig,
+) -> ContainerSpec {
+    let net = ExecutionUnitNetworkConfig::read(values, &format!("{eu_row}NetworkConfig."));
+    let host_mounts = ExecutionUnitHostObject::inside(values, eu_row)
+        .into_iter()
+        .map(|(_, h)| HostMountSpec {
+            source: h.Source.0,
+            destination: h.Destination.0,
+            read_only: h.Options.0.split(',').any(|o| o.trim() == "ro"),
+        })
+        .collect();
+    ContainerSpec {
+        store_root: store.root().to_string_lossy().to_string(),
+        eu_id: eu.EUID.0.clone(),
+        hostname: if eu.Alias.0.is_empty() { "app".into() } else { eu.Alias.0.clone() },
+        image_url: du.URL.0.clone(),
+        privileged: eu.Privileged,
+        share_parent_network: net.ShareParentNetwork,
+        mem_kib: eu.AllocatedMemory.0,
+        cpu_pct: eu.AllocatedCPUPercent.0,
+        pids_max: DEFAULT_PIDS_MAX,
+        host_mounts,
+        uid_outside: 65534,
+    }
+}
+
+fn start_eu(bus: &Bus<Event>, state: &mut State, store: &FolderStore, eu_row: &str) -> Result<(), String> {
+    if state.running.contains_key(eu_row) {
+        return Ok(());
+    }
+    let eus = live_eus(&bus.values);
+    let Some((_, eu)) = eus.into_iter().find(|(r, _)| r == eu_row) else {
+        return Err(format!("{eu_row} does not exist"));
+    };
+    let dus = live_dus(&bus.values);
+    let Some((du_row, du)) = dus.into_iter().find(|(_, du)| du.UUID.0 == eu.EUID.0) else {
+        return Err(format!("deployment unit for {eu_row} does not exist"));
+    };
+    if state.reconciling.contains(&du_row) || state.fetching_du.contains(&du_row) {
+        return Err(format!("deployment unit {du_row} is still being fetched"));
+    }
+    let image = ImageRef::parse(&du.URL.0)?;
+    if !matches!(image.source, Source::Registry { .. }) {
+        return Err("local non-OCI images cannot be executed".into());
+    }
+    let spec = build_spec(&bus.values, store, &du, eu_row, &eu);
+    let alias = if eu.Alias.0.is_empty() { eu.EUID.0.clone() } else { eu.Alias.0.clone() };
+    let eu_row_owned = eu_row.to_string();
+    let tell = bus.teller();
+    let running = runner::spawn_app(alias, spec, move |info| {
+        let _ = tell(Event::AppExited { eu_row: eu_row_owned, info });
+    })?;
+    state.eu_faults.remove(eu_row);
+    state.restarts.remove(eu_row);
+    state.running.insert(eu_row.to_string(), running);
+    Ok(())
+}
+
+fn maybe_autostart(bus: &mut Bus<Event>, state: &mut State, store: &FolderStore) {
+    let dus = live_dus(&bus.values);
+    for (eu_row, eu) in live_eus(&bus.values) {
+        if !eu.AutoStart || state.auto_started.contains(&eu_row) || state.running.contains_key(&eu_row) {
+            continue;
+        }
+        let Some((du_row, du)) = dus.iter().find(|(_, du)| du.UUID.0 == eu.EUID.0) else { continue };
+        if state.reconciling.contains(du_row) || state.fetching_du.contains(du_row) {
+            continue;
+        }
+        let Ok(image) = ImageRef::parse(&du.URL.0) else { continue };
+        if !matches!(image.source, Source::Registry { .. }) {
+            state.auto_started.insert(eu_row);
+            continue;
+        }
+        if registry::inspect_stored(store, &image, Platform::current()).is_err() {
+            continue;
+        }
+        state.auto_started.insert(eu_row.clone());
+        if let Err(why) = start_eu(bus, state, store, &eu_row) {
+            state.eu_faults.insert(eu_row, EuFault { code: FaultCode::FailureOnAutoStart, message: why });
+        }
+    }
+}
+
+fn tick_restarts(bus: &mut Bus<Event>, state: &mut State, store: &FolderStore) -> io::Result<()> {
+    let now = Instant::now();
+    let due: Vec<String> =
+        state.restarts.iter().filter(|(_, plan)| now >= plan.at).map(|(row, _)| row.clone()).collect();
+    for eu_row in due {
+        if let Err(why) = start_eu(bus, state, store, &eu_row) {
+            state.restarts.remove(&eu_row);
+            state.eu_faults.insert(eu_row, EuFault { code: FaultCode::FailureOnAutoStart, message: why });
+        }
+    }
+    Ok(())
+}
+
 fn join_list(list: &TextList) -> String {
     list.0.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join(",")
 }
@@ -304,14 +457,26 @@ fn say_du(
     )
 }
 
-fn say_eu(bus: &mut Bus<Event>, row: &str, version: &str) -> io::Result<()> {
+fn say_eu(
+    bus: &mut Bus<Event>,
+    row: &str,
+    status: EuStatus,
+    fault: Option<&EuFault>,
+    version: &str,
+    mem_kib: i64,
+) -> io::Result<()> {
+    let (code, msg) = match fault {
+        Some(f) => (f.code, f.message.as_str()),
+        None => (FaultCode::NoFault, ""),
+    };
     bus.say(
         row,
         &ExecutionUnitState {
-            Status: EuStatus::Idle,
-            ExecutionFaultCode: FaultCode::NoFault,
-            ExecutionFaultMessage: "".into(),
+            Status: status,
+            ExecutionFaultCode: code,
+            ExecutionFaultMessage: msg.into(),
             Version: version.into(),
+            MemoryInUse: dot1os_sdk::Number(mem_kib),
             References: List::default(),
         },
     )
@@ -387,7 +552,14 @@ fn publish_steady(bus: &mut Bus<Event>, state: &State) -> io::Result<()> {
     }
     for (eu_row, eu) in eus {
         let version = dus.iter().find(|(_, du)| du.UUID.0 == eu.EUID.0).map_or("", |(_, du)| du.Version.0.as_str());
-        say_eu(bus, &eu_row, version)?;
+        let (status, mem_kib) = if let Some(app) = state.running.get(&eu_row) {
+            (EuStatus::Active, app.memory_in_use_kib())
+        } else if state.restarts.contains_key(&eu_row) {
+            (EuStatus::Restarting, -1)
+        } else {
+            (EuStatus::Idle, -1)
+        };
+        say_eu(bus, &eu_row, status, state.eu_faults.get(&eu_row), version, mem_kib)?;
     }
     Ok(())
 }
@@ -411,7 +583,45 @@ fn handle_command(
     if let Some(du_row) = path.strip_suffix("Uninstall()") {
         return handle_uninstall(bus, state, id, du_row, given, started);
     }
+    if let Some(eu_row) = path.strip_suffix("SetRequestedState()") {
+        return handle_set_requested_state(bus, state, store.as_ref(), id, eu_row, given);
+    }
     bus.ran(id, Err(format!("unknown command {path}")))
+}
+
+fn handle_set_requested_state(
+    bus: &mut Bus<Event>,
+    state: &mut State,
+    store: &FolderStore,
+    id: u64,
+    eu_row: &str,
+    given: &Values,
+) -> io::Result<()> {
+    let input = RequestedStateInput::read(given, "");
+    if !live_eus(&bus.values).iter().any(|(r, _)| r == eu_row) {
+        return bus.ran(id, Err(format!("{eu_row} does not exist")));
+    }
+    match input.RequestedState {
+        RequestedState::Active => {
+            state.restarts.remove(eu_row);
+            match start_eu(bus, state, store, eu_row) {
+                Ok(()) => bus.ran(id, Ok(Picture::default())),
+                Err(why) => {
+                    state
+                        .eu_faults
+                        .insert(eu_row.to_string(), EuFault { code: FaultCode::FailureOnStart, message: why.clone() });
+                    bus.ran(id, Err(why))
+                }
+            }
+        }
+        RequestedState::Idle => {
+            state.restarts.remove(eu_row);
+            if let Some(app) = state.running.get(eu_row) {
+                app.request_stop();
+            }
+            bus.ran(id, Ok(Picture::default()))
+        }
+    }
 }
 
 fn next_free_number(values: &Values, table: &str) -> u32 {
@@ -573,6 +783,15 @@ fn commit_install(
         values.insert("NetworkConfig.ShareParentNetwork".into(), cfg.share_parent_net.to_string());
         values.insert("NetworkConfig.AccessInterfaces".into(), join_list(&cfg.access_ifaces));
     }
+    let mut ops = vec![du_op, eu_op];
+    for (idx, hm) in cfg.host_mounts.iter().enumerate() {
+        let mut values = BTreeMap::new();
+        values.insert("Alias".into(), format!("mount-{}", idx + 1));
+        values.insert("Source".into(), hm.source.clone());
+        values.insert("Destination".into(), hm.destination.clone());
+        values.insert("Options".into(), if hm.read_only { "ro".into() } else { "rw".into() });
+        ops.push(Op::Add { table: format!("{EXECUTION_UNITS}[EUID=={uuid}].HostObject."), number: None, values });
+    }
 
     state.next_commit += 1;
     state.pending.push(Pending {
@@ -581,7 +800,7 @@ fn commit_install(
         deadline: Instant::now() + COMMIT_TIMEOUT,
         action: Action::Install { installing_row, uuid, version, env_row },
     });
-    bus.commit(state.next_commit, vec![du_op, eu_op])
+    bus.commit(state.next_commit, ops)
 }
 
 fn commit_update(
@@ -594,6 +813,10 @@ fn commit_update(
 ) -> io::Result<()> {
     let (id, started) = op;
     let UnitCommit { uuid, name, url, version, cfg } = unit;
+    if let Some(app) = state.running.get(&eu_row) {
+        state.restart_after_update.insert(eu_row.clone());
+        app.request_stop();
+    }
     let mut ops = to_ops_set(&du_row, vec![("Name", name.clone()), ("URL", url.clone()), ("Version", version.clone())]);
     if !eu_row.is_empty() {
         ops.extend(to_ops_set(
@@ -649,7 +872,7 @@ fn handle_install(
         Ok(ok) => ok,
         Err(why) => return fail_op(bus, id, (&uuid, "", &unit.ModuleVersion.0, "Install"), started, why),
     };
-    let cfg = PendingUnitCfg::from_inputs(&unit, &resources, &network);
+    let cfg = PendingUnitCfg::from_inputs(&unit, &resources, &network, &host_objects);
     let name = image.short_name();
     let creds = creds_of(&unit);
     let commit = UnitCommit { uuid, name, url: unit.URL.0, version, cfg };
@@ -718,7 +941,7 @@ fn handle_update(
         .find(|(_, eu)| eu.EUID.0 == current.UUID.0)
         .map(|(r, _)| r)
         .unwrap_or_default();
-    let cfg = PendingUnitCfg::from_inputs(&unit, &resources, &network);
+    let cfg = PendingUnitCfg::from_inputs(&unit, &resources, &network, &host_objects);
     let name = image.short_name();
     let creds = creds_of(&unit);
     let commit = UnitCommit { uuid: current.UUID.0, name, url: unit.URL.0, version, cfg };
@@ -775,6 +998,13 @@ fn handle_uninstall(
         .map(|(r, _)| r)
         .unwrap_or_default();
 
+    state.restarts.remove(&eu_row);
+    state.auto_started.remove(&eu_row);
+    state.eu_faults.remove(&eu_row);
+    if let Some(app) = state.running.remove(&eu_row) {
+        app.request_stop();
+    }
+
     say_du(bus, du_row, &current.UUID.0, DuStatus::Uninstalling, true, &eu_row, Time(None), Time(None))?;
 
     let mut ops = Vec::new();
@@ -830,9 +1060,6 @@ fn handle_event(bus: &mut Bus<Event>, state: &mut State, store: &dyn BlobStore, 
             match result {
                 Ok(_) => {
                     say_du(bus, &du_row, &uuid, DuStatus::Installed, true, &eu_row, Time(None), now)?;
-                    if !eu_row.is_empty() {
-                        say_eu(bus, &eu_row, &version)?;
-                    }
                     emit_change(
                         bus,
                         (&uuid, &du_row, &version, "Installed", "Install"),
@@ -857,10 +1084,52 @@ fn handle_event(bus: &mut Bus<Event>, state: &mut State, store: &dyn BlobStore, 
             maybe_gc(state, store, &bus.values);
             Ok(())
         }
+        Event::AppExited { eu_row, info } => {
+            state.running.remove(&eu_row);
+            if info.oom_killed {
+                state.eu_faults.insert(
+                    eu_row.clone(),
+                    EuFault { code: FaultCode::FailureWhileActive, message: "stopped: out of memory".into() },
+                );
+            } else if info.pids_hit {
+                state.eu_faults.insert(
+                    eu_row.clone(),
+                    EuFault { code: FaultCode::FailureWhileActive, message: "stopped: process limit reached".into() },
+                );
+            } else if !info.stopped_by_request && info.code != 0 {
+                state.eu_faults.insert(
+                    eu_row.clone(),
+                    EuFault {
+                        code: FaultCode::FailureWhileActive,
+                        message: format!("exited with status {}", info.code),
+                    },
+                );
+            } else if info.stopped_by_request {
+                state.eu_faults.remove(&eu_row);
+            }
+
+            if !info.stopped_by_request && live_eus(&bus.values).iter().any(|(r, _)| r == &eu_row) {
+                let ar = ExecutionUnitAutoRestart::read(&bus.values, &format!("{eu_row}AutoRestart."));
+                if ar.Enable {
+                    let prev = state.restarts.get(&eu_row).map(|p| p.retries).unwrap_or(0);
+                    if prev < ar.MaximumRetryCount {
+                        let mult = (ar.RetryIntervalMultiplier.max(1000) as f64) / 1000.0;
+                        let secs = ((ar.RetryMinimumWaitInterval as f64) * mult.powi(prev as i32))
+                            .min(ar.RetryMaximumWaitInterval as f64)
+                            .max(1.0);
+                        state.restarts.insert(
+                            eu_row,
+                            RestartPlan { retries: prev + 1, at: Instant::now() + Duration::from_secs_f64(secs) },
+                        );
+                    }
+                }
+            }
+            Ok(())
+        }
     }
 }
 
-fn resolve_pending(bus: &mut Bus<Event>, state: &mut State) -> io::Result<bool> {
+fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &FolderStore) -> io::Result<bool> {
     let mut done = Vec::new();
     let mut keep = Vec::new();
     for pending in std::mem::take(&mut state.pending) {
@@ -903,7 +1172,7 @@ fn resolve_pending(bus: &mut Bus<Event>, state: &mut State) -> io::Result<bool> 
                 }
                 say_du(bus, &du_row, &uuid, DuStatus::Installed, true, &eu_row, now, now)?;
                 if !eu_row.is_empty() {
-                    say_eu(bus, &eu_row, &version)?;
+                    say_eu(bus, &eu_row, EuStatus::Idle, None, &version, -1)?;
                 }
                 emit_change(
                     bus,
@@ -927,7 +1196,12 @@ fn resolve_pending(bus: &mut Bus<Event>, state: &mut State) -> io::Result<bool> 
             Action::Update { du_row, eu_row, uuid, version, .. } => {
                 say_du(bus, &du_row, &uuid, DuStatus::Installed, true, &eu_row, Time(None), now)?;
                 if !eu_row.is_empty() {
-                    say_eu(bus, &eu_row, &version)?;
+                    say_eu(bus, &eu_row, EuStatus::Idle, None, &version, -1)?;
+                }
+                if state.restart_after_update.remove(&eu_row)
+                    && let Err(why) = start_eu(bus, state, store, &eu_row)
+                {
+                    state.eu_faults.insert(eu_row.clone(), EuFault { code: FaultCode::FailureOnStart, message: why });
                 }
                 emit_change(
                     bus,
@@ -1059,6 +1333,7 @@ mod tests {
         assert!(all.iter().any(|d| d.path == format!("{ROOT}InstallDU()")));
         assert!(all.iter().any(|d| d.path == format!("{DEPLOYMENT_UNITS}{{i}}.Update()")));
         assert!(all.iter().any(|d| d.path == format!("{DEPLOYMENT_UNITS}{{i}}.Uninstall()")));
+        assert!(all.iter().any(|d| d.path == format!("{EXECUTION_UNITS}{{i}}.SetRequestedState()")));
         assert!(all.iter().any(|d| d.path == DU_STATE_CHANGE));
     }
 }

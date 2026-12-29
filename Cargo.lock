@@ -52,9 +52,11 @@ name = "dot1os-apps"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
+ "dot1os-jail",
  "dot1os-sdk",
  "dot1os-tls",
  "openssl",
+ "rustix",
  "serde",
  "serde_json",
 ]
@@ -131,6 +133,14 @@ dependencies = [
  "dot1os-sdk",
  "dot1os-tls",
  "openssl",
+ "rustix",
+]
+
+[[package]]
+name = "dot1os-jail"
+version = "0.0.0"
+dependencies = [
+ "libc",
  "rustix",
 ]
 

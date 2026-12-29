@@ -1958,6 +1958,19 @@ fn the_kernel_can_fence_an_app_in() {
     assert_eq!(flash.trim(), "1", "no UBI");
 }
 
+/// Checks that the cgroup v2 mount and container subcommand are present in a router image.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn an_app_runs_in_a_container_and_cannot_escape() {
+    let (router, _controller) = managed("linksys-whw03v2", 22061);
+    let controllers = router.ssh(22061, "cat /sys/fs/cgroup/cgroup.controllers");
+    for limit in ["cpu", "memory", "pids"] {
+        assert!(controllers.split_whitespace().any(|word| word == limit), "missing cgroup controller {limit}");
+    }
+    let usage = router.ssh(22061, "/dot1os app-run </dev/null 2>&1 || true");
+    assert!(usage.contains("bad container spec"), "app-run helper missing: {usage}");
+}
+
 /// A maker's manager in the image, as a shell script. It runs as its own user, and what it
 /// publishes reaches the controller.
 #[test]

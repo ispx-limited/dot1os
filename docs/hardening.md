@@ -25,6 +25,9 @@ For providers and makers. dot1os does not lock you out of your own gateways
 | A controller that may do everything | `DOT1OS_USP_CONTROLLER`, or a role with every right | The whole gateway | Give a partner a role that leaves out `Device.LocalAgent.Controller.`, `Device.LocalAgent.ControllerTrust.` and `Device.MQTT.`. With one of them it can give itself the rest |
 | A controller that may add a key for images | A role that may write `Device.DeviceInfo.X_ISPX-CO_ImageKey.` | It can bring any system to the gateway ([0038](decisions/0038-whoever-makes-an-image-signs-it.md)) | Give that right to one controller, and to no partner |
 | A manager of yours with more than it needs | `root`, `rights` or `commits` in [its file](managers.md#the-file) | What the file says, for as long as that program has no flaw | A user of its own, and only the rights and paths that it uses |
+| An app sharing the gateway's network | `ShareParentNetwork` in `ExecEnv.{i}.X_ISPX-CO_Allowed` | Lets an app join the gateway's network namespace and see all packets ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) | Leave it out of `X_ISPX-CO_Allowed` |
+| An app mounting gateway files | `HostObject` in `ExecEnv.{i}.X_ISPX-CO_Allowed` | Lets an app bind-mount files or directories from the gateway ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) | Leave it out of `X_ISPX-CO_Allowed` |
+| An app without container isolation | `Privileged` in `ExecEnv.{i}.X_ISPX-CO_Allowed` | Removes user namespace, capability drops, read-only root and seccomp for that app ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) | Leave it out of `X_ISPX-CO_Allowed` |
 
 A provider's [profile](profile.md) is where most of these are set, so it is the file to read before an image goes to homes.
 
@@ -44,5 +47,4 @@ vulnerability reporting and response targets.
 
 ## What is missing
 
-There is no command yet that lists what an image has open. It comes with apps
-([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), which add three names of their own.
+There is no command yet that lists what an image has open.

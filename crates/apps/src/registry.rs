@@ -505,6 +505,30 @@ fn manifest_blobs(manifest: &ManifestDoc) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Returns `(config_digest, ordered_layer_digests)` for a verified stored image.
+pub fn stored_image_parts(
+    store: &dyn BlobStore,
+    image: &ImageRef,
+    platform: Platform,
+) -> Result<(String, Vec<String>), String> {
+    let root_bytes = store.read_blob(&image.digest, MAX_MANIFEST_BYTES)?;
+    let root: ManifestDoc =
+        serde_json::from_slice(&root_bytes).map_err(|err| format!("invalid manifest JSON: {err}"))?;
+    let manifest = if let Some(entries) = &root.manifests {
+        let child = select_manifest_digest(entries, platform)?;
+        let child_bytes = store.read_blob(&child, MAX_MANIFEST_BYTES)?;
+        serde_json::from_slice(&child_bytes).map_err(|err| format!("invalid child manifest JSON: {err}"))?
+    } else {
+        root
+    };
+    let blobs = manifest_blobs(&manifest)?;
+    let (cfg, layers) = blobs.split_first().ok_or_else(|| "manifest missing config".to_string())?;
+    for d in &blobs {
+        store.verify_blob(d)?;
+    }
+    Ok((cfg.clone(), layers.to_vec()))
+}
+
 /// Checks that an image's root manifest (or index + child manifest), config, and all layers
 /// exist in `store` and match their SHA-256 digests. Returns all live hex digests.
 pub fn inspect_stored(store: &dyn BlobStore, image: &ImageRef, platform: Platform) -> Result<Vec<String>, String> {
@@ -901,7 +925,11 @@ mod tests {
         for d in &live {
             assert!(store.verify_blob(d).is_ok(), "blob failed verification: {d}");
         }
-        eprintln!("fetched live cpecontainers/app-sample-portal:0.4.1 blobs: {live:?}");
+        let unpack_dir = dir.join("rootfs");
+        crate::unpack::unpack_layer_file(&store.blob_path(&live[3]).unwrap(), &unpack_dir, 16 * 1024 * 1024).unwrap();
+        let entries: Vec<_> = fs::read_dir(&unpack_dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert!(!entries.is_empty(), "unpacked rootfs is empty");
+        eprintln!("fetched and unpacked live cpecontainers/app-sample-portal:0.4.1 blobs={live:?} root={entries:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 }
