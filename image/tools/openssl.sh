@@ -10,6 +10,8 @@ set -eu
 OPENSSL=3.5.10
 OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 to=$1
+# It is built to be small. By itself it is built to be fast, which is 285 KB more in the program, and no faster in anything that
+# we could measure: what takes time in it is written in assembler.
 try() { "$@" >log 2>&1 || { grep -m 12 -A4 -iE 'error|undefined' log; tail -15 log; exit 1; }; }
 
 curl -fsSLO "https://github.com/openssl/openssl/releases/download/openssl-$OPENSSL/openssl-$OPENSSL.tar.gz"
@@ -23,7 +25,7 @@ for part in apps argon2 aria async autoload-config bf blake2 camellia cast chach
     ui-console whirlpool; do without="$without no-$part"; done
 # shellcheck disable=SC2086
 CC="$PRE-gcc" AR="$PRE-ar" RANLIB="$PRE-ranlib" try ./Configure "$OPENSSL_FOR" $without --prefix="$to" --libdir=lib \
-    -ffunction-sections -fdata-sections
+    -Os -ffunction-sections -fdata-sections
 try make -s -j"$(nproc)" build_libs
 try make -s install_dev
 cd ..

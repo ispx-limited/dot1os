@@ -22,8 +22,9 @@ MIPS = mips64-unknown-linux-gnuabi64
 
 # The largest the program may be on a router, in bytes. See decision 0013. It was 1000000 until the
 # firewall came, 1500000 until Wi-Fi did, 1600000 until PPPoE and IPv6, and 1800000 until TLS. Since then hostapd is in
-# it, which was 2170000 of its own. 4375000 was enough until signed upgrades. The smallest room for an image is 6 MB.
-LIMIT = 4425000
+# it, which was 2170000 of its own. 4425000 was needed for
+# signed upgrades, until OpenSSL was built to be small. The smallest room for an image is 6 MB.
+LIMIT = 4200000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)
 ARM = target/armv7-unknown-linux-musleabihf/release/dot1os
