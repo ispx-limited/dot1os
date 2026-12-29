@@ -30,6 +30,9 @@ describe a feature as working unless a test shows it.
 - Put nothing in that nothing needs. Each outside part has its reason beside it in `Cargo.toml`, with
   its cost in the pull request ([0013](docs/decisions/0013-an-image-holds-only-what-its-router-needs.md)).
 - Name no chipset vendor outside a `chipset-*` crate.
+- **Do not lock the provider or the maker out** ([0010](docs/decisions/0010-root-is-not-locked-behind-a-vendor.md),
+  [0012](docs/decisions/0012-security-is-built-in-by-rule.md)). What is risky is off, has a name, and is theirs to turn on. Never refuse
+  it for good. An error says which name is missing. Add each such name to [the page that lists them](docs/hardening.md).
 - Change the documents in the same pull request as the code, and run `make docs`
   ([0014](docs/decisions/0014-documents-change-with-the-code.md)). When a feature starts to work, read `README.md`,
   this page and everything in `docs/` but the decisions, from top to bottom, for what it made untrue. Changing the
