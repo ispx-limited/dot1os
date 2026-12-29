@@ -93,6 +93,8 @@ have, a value that does not fit, or a row that stands on one that is not there. 
 
     python3 image/model.py <model> --check
 
+**What is the same for all your gateways**, whatever their model, is in a profile. [How a provider ships its own defaults](profile.md)
+
 **About the numbers**
 
 - They are the same on every unit and after every restart, and may have gaps.

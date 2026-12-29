@@ -42,6 +42,7 @@ topology:
 - **What it starts with** is made as for a [real router](routers.md#describe-a-model), from a folder with a `router.toml`:
   `python3 image/model.py container <folder> <output folder>`, which writes `first.json`. Without one it asks for an address on `eth1`, and has one
   home network, 192.168.1.0/24.
+- **With the profile of a provider**, see [there](profile.md).
 - **A controller can change all of it** while it runs. The settings are in [the reference](reference.md#settings). Its serial number is the
   name of the container, if none is given. `mqtts://` is for a broker with TLS, and `mqtt://` for one without. If its authority is your own, mount its certificate and name the file in
   `DOT1OS_USP_AUTHORITY`.
