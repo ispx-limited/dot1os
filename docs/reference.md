@@ -10,7 +10,7 @@ that reads it.
 | Name | Read by | Meaning |
 |---|---|---|
 | `DOT1OS_STATE` | core | Where the configuration is kept: a folder, or `flash:` and a part of the flash. `/var/lib/dot1os` if not set. |
-| `DOT1OS_FIRST` | core | A file with the rows that a new gateway starts with. `/etc/dot1os/first.json` if not set. |
+| `DOT1OS_FIRST` | core | A file with the rows and values that a gateway starts with. Those that nobody changed follow it. `/etc/dot1os/first.json` if not set. |
 | `DOT1OS_MANAGERS` | core | A folder with files of more managers. `/etc/dot1os/managers` if not set. |
 | `DOT1OS_UNDO_SECONDS` | core | How long the controller has to answer after a change that may cut the gateway off, before it is undone. 90 if not set. |
 | `DOT1OS_CLOCK` | core | `no` if something else sets the clock of this machine, as in a container. Then dot1os only says whether it is right. |
