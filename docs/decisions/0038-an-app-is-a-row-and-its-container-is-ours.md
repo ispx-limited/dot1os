@@ -62,8 +62,14 @@ A runtime of somebody else, as OpenWrt 24.10.4 packs it for this kind of chip: c
 - **Its layers are kept as they came**, each a whole file with its digest as the name. There is no file system on flash, and no format of ours.
 - **At each start they are read, checked against the digest, and unpacked into memory.** What was changed on flash since the install does not run.
 - **The memory that this takes counts against the limit of the app.** A provider sees it in `AllocatedMemory` before it agrees.
-- **An app never writes to flash.** What it asked to keep, in `ApplicationData`, is in memory too, as large as its `Capacity`. `apps` saves it as one whole file when the app stops,
-  and when it changed, once in a minute at most. After a power cut an app has what was saved last.
+- **An app writes files as any program does, and never to flash itself.** The folder that it asked for in `ApplicationData` is in memory, as large as its `Capacity`. What is in
+  it is there again when the app is started again.
+- **`apps` saves that folder to flash**, as one whole file: a few seconds after it changed, and when the app stops. After a power cut an app has what was saved last, and dot1os
+  answers for no more than that.
+- **Flash has a budget.** A router's file says how often its flash may be erased. From that and the size of the part, the gateway knows how much may be written in a day for the
+  flash to last ten years, and the apps that are installed share it evenly. A save counts, and so does a commit of an app, which writes the configuration. An app that has used its
+  share is saved when it stops and its commits are refused, until the next day. Ten years is our choice.
+- **The gateway knows how worn the part is**, as UBI counts it, and a controller can read it.
 - **A router says where they are kept**, in `[flash]` of [its file](0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md), and how: as UBI volumes on NAND, as files where
   the flash has a block layer and a file system already, and in a folder for a container. For a WHW03 V2 it is in `alt_rootfs`, before the configuration, where no image reaches.
 - A signature is checked as [an image of the system](https://github.com/ispx-limited/dot1os/pull/138) is.
@@ -76,7 +82,8 @@ capabilities, no new privileges, and a seccomp list of what is allowed.
 - **Nobody gets into one that runs**: no exec, no console, no hooks.
 - **It never shares the network of the gateway.** `ShareParentNetwork` and `Privileged` are refused.
 - **It is stopped with SIGTERM and five seconds**, and then the cgroup is killed.
-- **Its output goes to the log.**
+- **Its output goes to the log, which is in memory** ([#99](https://github.com/ispx-limited/dot1os/issues/99)). Each app has a part of it, so one that writes without end pushes out
+  its own lines and nobody else's.
 
 **What an app may do is asked for at the install, in the fields of TR-181, and the provider sees it.**
 
@@ -96,7 +103,7 @@ dot1os has a few roles with names for what apps often need, such as to read the 
 - **Each app has sockets of its own**, in its container only. Who is there is known by the socket, and not by what it says its name is.
 - **An app is a controller row**, with the roles that it was given, and [0035](0035-what-a-controller-may-do-is-in-its-roles.md) holds for it as for any other.
 - **It registers only below its `RegisterTrustPaths`**, and becomes an owner on the bus like a manager.
-- **Each app has a budget**: messages and commits in a second, rows and bytes that the core holds for it, and events passed on to a controller. An answer has a largest size, and
+- **Each app has a budget**: messages in a second, commits in a day as above, rows and bytes that the core holds for it, and events passed on to a controller. An answer has a largest size, and
   past it an error.
 - **Between an app and a controller, whoever set a value last has it**, as between two controllers. There are no layers yet
   ([0007](0007-provider-and-subscriber-settings-are-separate-layers.md)), and when there are, an app writes where a controller does.
@@ -117,7 +124,7 @@ dot1os has a few roles with names for what apps often need, such as to read the 
 | Old cgroups | [CVE-2022-0492](https://nvd.nist.gov/vuln/detail/CVE-2022-0492) | cgroup v2 only, and it is not in the container |
 | The socket of the runtime, mounted in the app | Whoever has it has the system | There is none. The sockets of USP are the app's own, with its roles |
 | The network of the gateway | A shared namespace | Never shared |
-| Using all of something | Processes, memory, CPU, flash | Limits in the cgroup, a budget at the Broker, and no writes to flash |
+| Using all of something | Processes, memory, CPU, the log, flash | Limits in the cgroup, a part of the log for each, a budget at the Broker and one for flash |
 | A flaw in the kernel | [CVE-2022-0847](https://nvd.nist.gov/vuln/detail/CVE-2022-0847) | Not closed by any container. The list of calls makes it harder, and an upgrade ends it |
 
 **This changes what 0024 says.** An app may change the firewall, Wi-Fi and the rest, as far as a role allows it. 0024 had: never the firewall. It also changes rule 2 of
@@ -133,7 +140,9 @@ what was measured. The rest is proposed here.
 - An app that is offline when the copy is lost stays stopped until the registry is reached.
 - **An app of 30 MB holds 30 MB of memory.** The samples hold under 0.5 MB each. If large apps come, an image that is mounted from flash is the next record, and it costs the
   0.2 MB of kernel more that the table shows.
-- An app that keeps a database loses up to a minute of it in a power cut, and cannot keep more than fits in memory.
+- An app loses in a power cut what it wrote since the last save: seconds as a rule, and more for one that used its share of the flash. It cannot keep more than fits in memory.
+- Nothing limits today how often a controller commits, and each commit writes the whole configuration to 8 MB of flash that is used in turn. The budget is made for apps. A
+  controller is the provider, and stays without one.
 - An app that needs the network of the gateway does not run here. What it wanted from there has to come from the data model.
 - An app made for another system runs here, and is refused more often: it has to ask for each thing.
 - The code that fences an app in is ours, and so are its flaws. The table above is its test.
@@ -151,6 +160,6 @@ what was measured. The rest is proposed here.
 - **A template for each kind of app.** What the context describes.
 - **An image mounted from flash, with each block checked as it is read.** A large app costs only the memory that it uses. 0.2 MB more of kernel, a format of ours to write, and
   nothing that the samples need.
-- **A file system on flash that apps write to.** As others have it. 76 KB more of kernel, an app can wear the flash out, and nothing says afterwards whether an image is still
+- **A file system on flash that apps write to.** As others have it. 76 KB more of kernel, an app can wear the flash out unless every write is counted there too, and nothing says afterwards whether an image is still
   what was installed.
 - **To put back what an app changed to what the image says.** Simpler to keep. A value that a controller had set before the app would be lost.
