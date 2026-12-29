@@ -535,7 +535,7 @@ impl Agent {
                                     }
                                     continue;
                                 }
-                                if let Kind::Command { input, output } = &def.kind {
+                                if let Kind::Command { input, output, .. } = &def.kind {
                                     if commands {
                                         w.msg(4, |w| {
                                             w.str(1, name);
@@ -1230,7 +1230,7 @@ mod tests {
     #[test]
     fn a_command_needs_the_right_to_run_it() {
         let mut agent = agent();
-        let kind = || Kind::Command { input: vec![], output: vec![] };
+        let kind = || Kind::Command { input: vec![], output: vec![], longest: 0 };
         let defs = ["Device.Lamp.Blink()", "Device.Lamp.Burn()"].map(|path| dot1os_sdk::Def::status(path, kind()));
         agent.model.learn(defs.to_vec());
         agent.permit = crate::usp::roles::tests::permit(
@@ -1285,7 +1285,7 @@ mod tests {
     #[test]
     fn a_command_is_answered_twice() {
         let mut agent = agent();
-        let kind = Kind::Command { input: vec!["Times".into()], output: vec!["Seen".into()] };
+        let kind = Kind::Command { input: vec!["Times".into()], output: vec!["Seen".into()], longest: 0 };
         agent.model.learn(vec![dot1os_sdk::Def::status("Device.Lamp.Blink()", kind)]);
         let row = format!("{SUBSCRIPTIONS}20.");
         for (name, value) in [

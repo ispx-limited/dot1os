@@ -213,8 +213,14 @@ pub fn read_field<T: Value + Default>(values: &Values, row: &str, name: &str, fi
 /// Something that can be done, by what it takes and what it gives. Both are the definitions of
 /// objects. One that it gives a number of has a path of its own, such as `"Result.{i}."`.
 pub fn command(path: &str, input: &[Def], output: &[Def]) -> Def {
+    slow_command(path, input, output, 0)
+}
+
+/// A command that may take longer than the five minutes that the core gives one: this many
+/// seconds, and an hour at most. For one that fetches something over a line that may be slow.
+pub fn slow_command(path: &str, input: &[Def], output: &[Def], longest: u32) -> Def {
     let names = |defs: &[Def]| defs.iter().map(|def| def.path.clone()).collect();
-    Def::status(path, Kind::Command { input: names(input), output: names(output) })
+    Def::status(path, Kind::Command { input: names(input), output: names(output), longest })
 }
 
 /// Something that can happen, with the fields of these objects. Its path ends with `!`.

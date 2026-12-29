@@ -140,7 +140,7 @@ commit applies, and the controller hears why. One that does not answer within tw
 
 A manager can offer commands, such as `Device.X.Blink()`. The core passes one on to whoever answers for it, and the result back,
 however long it takes, and waits for neither. A controller is told at once where its request is, in `Device.LocalAgent.Request.`, and
-what came of it when it is done. If the manager dies or needs more than five minutes, that is told as a failure.
+what came of it when it is done. If the manager dies or needs more than five minutes, that is told as a failure. A command that fetches something can say that it needs longer, up to an hour.
 
 ## Networks
 
