@@ -6,5 +6,5 @@
   "reads": ["Device.SoftwareModules.", "Device.LocalAgent.ControllerTrust.Role."],
   "commits": true,
   "checks": true,
-  "settings": ["DOT1OS_APPS"]
+  "settings": ["DOT1OS_APPS", "DOT1OS_USP_AUTHORITY"]
 }

@@ -109,7 +109,7 @@ pub const SETTINGS: &[Setting] = &[
     ),
     setting(
         "DOT1OS_USP_AUTHORITY",
-        "usp, proof",
+        "usp, proof, apps",
         "For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may.",
     ),
     setting(
