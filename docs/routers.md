@@ -66,6 +66,15 @@ gateway, and are laid over those of the model:
 "IP.Interface.1" = { Alias = "internet", LowerLayers = "PPP.Interface.1" }
 ```
 
+**IPv6** takes three rows: a client towards the provider, and for each network at home that it is a router there and answers over DHCPv6. The
+models here have them.
+
+```toml
+"DHCPv6.Client.1" = { Interface = "IP.Interface.1" }
+"RouterAdvertisement.InterfaceSetting.1" = { Interface = "IP.Interface.2" }
+"DHCPv6.Server.Pool.1" = { Interface = "IP.Interface.2" }
+```
+
 **To begin one**, start any image on the router and run `/init parts`. It writes `[ports]` and `[radios]` for you, and you
 put in the labels. The models in `image/routers` show the other sections: `[flash]` for a router that has
 two systems, and `[emulator]`.

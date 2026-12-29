@@ -133,6 +133,26 @@ provider and logs in. The traffic goes through the kernel, which has a port `ppp
 - **What a session does is worked out apart from sockets and clocks**, in `session.rs`, from what is heard and what time it is.
 - **The order of the networks is the order of preference**, whether a provider is on DHCP or PPPoE.
 
+**IPv6** has four parts, and each is where the same is for IPv4:
+
+```mermaid
+flowchart LR
+    provider([provider]) -->|router, address| linux[Linux]
+    provider -->|address, prefix| dhcp
+    dhcp --> network -->|a /64 for each| server[dhcp-server]
+    server -->|SLAAC, DNS| home([home])
+```
+
+- **Linux itself listens to the provider's router**, as any computer does: its address on the link, SLAAC, and the way out.
+- **`dhcp` asks for an address and a prefix**, whatever that router says, because some providers forget to say that there is one.
+- **`network` divides the prefix.** A network at home gets the part with the number of its row, if there are so many, so that nothing changes for the
+  others when one comes or goes. What no network has goes nowhere, and not back to the provider.
+- **`dhcp-server` tells the home**, in router advertisements and over DHCPv6. It never promises more time than the provider gave. A prefix
+  that is gone is said to be gone for 90 minutes, which is as long as a computer could still believe in it.
+- **The firewall lets the home out only with addresses of its prefix.** Whoever sends from an old one is told so.
+- **The home has one provider for IPv6 at a time**, the first network with a prefix. With addresses of two, each packet would have to leave by
+  the one that it is from.
+
 Each DHCP client and server hears and speaks on the port of its own network only. The gateway does not tell one network
 where its address in another one is, and believes a computer that says it is an IPv6 router only on a network with a DHCP
 client. Who has which address is in `Device.DHCPv4.Server.Pool.{i}.Client.`.
@@ -140,7 +160,7 @@ client. Who has which address is in `Device.DHCPv4.Server.Pool.{i}.Client.`.
 The firewall is closed before it is opened. Its first rules let in answers, pings and what DHCP and IPv6 need. The
 rest follows as the networks appear, and each new set replaces the old one in one step. Only then does the gateway start
 to forward, and only with a way to a provider does a DHCP server call it a router. The rules are in the
-kernel, so they stay if the process dies. Only IPv4 is forwarded so far.
+kernel, so they stay if the process dies.
 
 A DHCP client that has no address yet sends from 0.0.0.0, as RFC 2131 asks. Linux would lend it the address of another
 port, such as the one of the home, so a rule sets it. Without it, two clients look like one connection to NAT, and the
@@ -234,7 +254,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 The settings and the data model are in [the reference](reference.md).
 
 **Not there yet, and wanted before a home:** encryption to the broker,
-signed upgrades, and IPv6 through the gateway.
+and signed upgrades.
 
 ## How a router starts
 

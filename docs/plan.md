@@ -5,7 +5,7 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Next: IPv6**, which is step 7 of [milestone 2](#steps-1). The steps of [milestone 3](#milestone-3-wi-fi) are built, and all of
+**Next: the second half of IPv6**, which is step 8 of [milestone 2](#steps-1). The steps of [milestone 3](#milestone-3-wi-fi) are built, and all of
 them have run on a WHW03 V2. What is left of it is a phone that stays connected all day. How fast it is, is [measured](goals.md#measured).
 Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. Nothing else waits for them.
 
@@ -83,7 +83,7 @@ An internet provider can put dot1os on one supported router, in a real home, and
 |---|---|---|
 | 0 | Control plane in a container | Done |
 | 1 | It runs on a real router | We can SSH in, a controller manages it, and it always finds its way back. **All but the 20 restarts** |
-| 2 | It carries traffic | A laptop on the LAN port has working internet, and a bad WAN change undoes itself. **Done**, but for IPv6, and PPPoE on a real router |
+| 2 | It carries traffic | A laptop on the LAN port has working internet, and a bad WAN change undoes itself. **Done**, but for IPv6 and PPPoE on a real router |
 | 3 | Wi-Fi | A phone stays connected all day, with settings from the provider and the subscriber. **All steps are built**. The day has not been tried, and the subscriber has no settings of their own yet |
 | 4 | Safe to leave alone | Encrypted management, [one image for every unit](decisions/0020-one-image-for-every-unit-and-each-proves-who-it-is.md), signed upgrades, a way to report flaws. **Done already:** fuzzing, and a user for each manager but `ssh` and `proof` |
 | 5 | Ready for a provider | Apps in containers, that say what they need and are installed over USP, and a second router model |
@@ -151,7 +151,7 @@ Passed means that it came back with nobody touching it.
 
 ### Known about this router
 
-- The device definition in OpenWrt allows a kernel of 6 MB. Our image is 5.7 MB with Wi-Fi and the firmware of two of its three radios. The
+- The device definition in OpenWrt allows a kernel of 6 MB. Our image is 5.75 MB with Wi-Fi and the firmware of two of its three radios. The
   bootloader's own settings say that it loads 13 MB, and dot1os does not use the rest of its slot. Whether a larger
   image starts has not been tried.
 - The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart. OpenWrt's
@@ -183,8 +183,9 @@ First what it takes for somebody to use it for a day, and then the rest.
 | 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test. **Done**, and on a WHW03 V2 |
 | 5 | The DHCP client follows [the standards](standards.md) ([0029](decisions/0029-the-way-to-the-provider-is-ours-and-follows-the-rfcs.md)) | In a test, ISC Kea gives it an address, renews it, and loses it. **Done**. On a WHW03 V2 it got an address from another server, and a home is online through it. A renewal has not been watched there yet |
 | 6 | PPPoE | In a test, a server of others lets it in, and a home uses the internet through it. **Done**, on a VLAN, with a provider that dies, refuses the login and allows one session. Not yet on a router |
-| 7 | IPv6: DHCPv6 with a prefix for the home, over DHCP and PPPoE alike | In a test, each network at home has addresses out of the prefix, and drops them when it changes. Then on a router. **Next** |
-| 8 | A DNS server | In a test, and then on a router |
+| 7 | IPv6: DHCPv6 with a prefix for the home, over DHCP and PPPoE alike | In a test, each network at home has addresses out of the prefix, and drops them when it changes. **Done**, against three servers of others. Not yet on a router |
+| 8 | DHCPv6 at home with addresses, for each network that wants it, and prefixes for other routers there (RFC 9818) | In a test, a computer gets an address, and a router a prefix that is reached. **Next** |
+| 9 | A DNS server | In a test, and then on a router |
 
 Wi-Fi, in milestone 3, came between steps 3 and 4.
 
@@ -193,7 +194,7 @@ a day or more belongs before a release, such as 1.0.0 or 1.2.0, and holds up not
 
 ### How it works
 
-- Towards a provider by DHCP or PPPoE, also on a VLAN. At home DHCP and a firewall, and later a DNS server. IPv4, and later IPv6.
+- Towards a provider by DHCP or PPPoE, also on a VLAN. At home DHCP and a firewall, and later a DNS server. IPv4 and IPv6.
 - The gateway never forwards before the firewall is in place.
 - **A change that cuts the gateway off undoes itself**, as [the architecture](architecture.md#configuration-and-commits) says.
 - Tested in an emulated router first, then on a real one.
@@ -231,7 +232,7 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 | | A smaller program | The same image, told that it is an extender |
 |---|---|---|
 | Runs only what it needs | Yes | Yes |
-| Program | 1.20 MB, measured without the firewall, DHCP, SSH and USP | 1.58 MB |
+| Program | 1.20 MB, measured without the firewall, DHCP, SSH and USP | 1.71 MB |
 | Image | Hardly smaller, because the kernel and hostapd are most of it | 5.7 MB |
 | To build and test | Two of each | One |
 | A gateway can become an extender | With another image | With a setting |
