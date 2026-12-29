@@ -12,7 +12,8 @@
 # <output file>.contents lists what is in it, with versions.
 #
 # The settings folder holds what belongs to one gateway or one lab, and never
-# goes into the repository: dot1os.conf, and if they are used, password, authorized_keys,
+# goes into the repository: dot1os.conf, and if they are used, password, authority.pem, with who may vouch for the broker,
+# certificate.pem, with the gateway's own certificate and key, authorized_keys,
 # router.toml, with what is different from the model, first.json, all the rows to start with, for tests, and managers, a folder with the files of a maker's managers and their programs (see
 # docs/managers.md). With authorized_keys the image gets SSH and a shell.
 set -eu
@@ -60,6 +61,13 @@ printf '/bin/sh\n' > "$work/shells"
         # Only the USP manager may read it.
         echo "file /etc/usp.password /work/password 400 $(user usp)"
     fi
+    # Whom it believes that somebody is the broker, and what it shows of itself. Neither is needed.
+    for file in authority certificate; do
+        [ -e "$settings/$file.pem" ] || continue
+        cp "$settings/$file.pem" "$work/"
+        echo "file /etc/usp.$file /work/$file.pem 400 $(user usp)"
+        printf 'DOT1OS_USP_%s=/etc/usp.%s\n' "$(echo $file | tr a-z A-Z)" "$file" >> "$work/dot1os.conf"
+    done
     echo "dir /etc/dot1os 755 0 0"
     # What a new gateway starts with: of this one, or else of its model.
     [ ! -e "$settings/first.json" ] || cp "$settings/first.json" "$work/first.json"
@@ -74,9 +82,8 @@ printf '/bin/sh\n' > "$work/shells"
         done
     fi
     if [ -n "${WIFI:-}" ]; then
-        # The access point, the rules of each country, and what the radios of this router run.
-        for file in hostapd regulatory.db regulatory.db.p7s; do docker cp -q "$tools:/$file" "$work/$file"; done
-        echo "file /bin/hostapd /work/hostapd 755 0 0"
+        # The rules of each country, and what the radios of this router run. The access point is in the program.
+        for file in regulatory.db regulatory.db.p7s; do docker cp -q "$tools:/$file" "$work/$file"; done
         echo "dir /lib 755 0 0"
         echo "dir /lib/firmware 755 0 0"
         for file in regulatory.db regulatory.db.p7s; do echo "file /lib/firmware/$file /work/$file 644 0 0"; done
@@ -127,7 +134,10 @@ cp "$work/kernel" "$output"
 # What is in it, so that an advisory can be matched to an image.
 {
     docker run --rm "dot1os-kernel:$CHIP" sh -c 'echo "linux $LINUX"; echo "openwrt-patches $OPENWRT"'
-    [ ! -e "$work/hostapd" ] || for part in HOSTAPD OPENSSL LIBNL REGDB; do
+    sed -n 's/^OPENSSL=/openssl /p' "$here/image/tools/openssl.sh"
+    # Whom it believes. Those of a provider take the place of the public ones.
+    [ -e "$work/authority.pem" ] || sed -n '/^# SHA-256/!s/^# \(.*\)/\1/p' "$here/crates/tls/src/public.pem" | sed '1,3d; s/^/authority /'
+    [ -z "${WIFI:-}" ] || for part in HOSTAPD LIBNL REGDB; do
         sed -n "s/.*[ ]$part=\\([0-9.]*\\) .*/$(echo $part | tr A-Z a-z) \\1/p" "$here/image/tools/Dockerfile"; done
     [ ! -d "$work/firmware" ] || python3 -c 'import json, sys
 for one in json.load(open(sys.argv[1])): print("firmware", one["file"], one["from"], one["sha256"])' "$work/firmware.json"

@@ -24,14 +24,23 @@ fn start(broker: &TcpListener, state: &Path) -> Gateway {
 
 /// `managers` is a folder with files of more managers.
 fn start_with(broker: &TcpListener, state: &Path, managers: &Path) -> Gateway {
+    start_as("mqtts://", broker, state, managers)
+}
+
+/// `kind` is what the address of the broker begins with.
+fn start_as(kind: &str, broker: &TcpListener, state: &Path, managers: &Path) -> Gateway {
+    std::fs::create_dir_all(state).unwrap();
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
     let child = Command::new(env!("CARGO_BIN_EXE_dot1os"))
         .arg("core")
         .env("DOT1OS_STATE", state)
         .env("DOT1OS_MANAGERS", managers)
         .env("DOT1OS_OUI", "02D105")
         .env("DOT1OS_SERIAL", "T1")
-        .env("DOT1OS_USP_BROKER", broker.local_addr().unwrap().to_string())
+        .env("DOT1OS_USP_BROKER", format!("{kind}{}", broker.local_addr().unwrap()))
         .env("DOT1OS_USP_CONTROLLER", "self::test")
+        .env("DOT1OS_USP_AUTHORITY", authority)
         .spawn();
     Gateway(child.unwrap())
 }
@@ -67,6 +76,18 @@ fn a_controller_sees_a_new_gateway_within_two_seconds() {
     assert_eq!(text(&controller.message(), &[1, 8, 8, 3]), "T1", "it says who it is");
     assert_eq!(text(&controller.message(), &[1, 8, 3, 2]), "Boot!", "and that it started");
     assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
+}
+
+/// The first byte is that of MQTT in the one, and that of TLS in the other.
+#[test]
+fn the_address_of_the_broker_says_whether_it_is_tls() {
+    for (number, (kind, first)) in [("mqtts://", 0x16), ("mqtt://", 0x10), ("", 0x10)].into_iter().enumerate() {
+        let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+        let _gateway = start_as(kind, &broker, &state(&format!("kind-{number}")), Path::new("/nowhere"));
+        let mut byte = [0];
+        std::io::Read::read_exact(&mut broker.accept().unwrap().0, &mut byte).unwrap();
+        assert_eq!(byte[0], first, "{kind:?}");
+    }
 }
 
 #[test]

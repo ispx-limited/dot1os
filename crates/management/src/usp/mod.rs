@@ -10,9 +10,11 @@ pub mod pb;
 
 use agent::{Agent, Output, Running};
 use dot1os_sdk::{Bus, Def, Hear, Object, Text, Word, choice, event, object};
+use dot1os_tls::{Authorities, Papers};
 use model::{BOOT_SAID, CONTROLLER_HEARD, SUBSCRIPTIONS};
 use std::collections::BTreeMap;
 use std::io;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, channel};
@@ -34,6 +36,15 @@ pub fn run() -> io::Result<()> {
         file if file.is_empty() => String::new(),
         file => std::fs::read_to_string(file)?.trim().to_string(),
     };
+    let file = |name: &str| Some(setting(name)).filter(|file| !file.is_empty()).map(PathBuf::from);
+    // The broker's name is from the provider's own settings, so the public ones may vouch for it.
+    let authorities = file("DOT1OS_USP_AUTHORITY").map_or(Authorities::Public, Authorities::File);
+    let papers = Papers { authorities, own: file("DOT1OS_USP_CERTIFICATE") };
+    // Whether it is TLS is in the address, as the provider wrote it.
+    let address = mqtt::address(&broker);
+    if address.is_none() && !broker.is_empty() {
+        eprintln!("usp: {broker} is no address of a broker. It is mqtt://name:port, or mqtts://name:port for TLS");
+    }
 
     let first = vec![boot_subscription().row(SUBSCRIPTIONS)];
     let mut bus = Bus::<mqtt::Event>::relay(defs(), first, &["Device.", BOOT_SAID, CONTROLLER_HEARD])?;
@@ -63,10 +74,10 @@ pub fn run() -> io::Result<()> {
                         }
                     });
                 }
-                // An address that came is worth another try now, and not at the next one.
+                // It is tried now, and not at the next time.
                 if link.is_none()
                     && let Hear::Changed { values } = &hear
-                    && values.iter().any(|(path, value)| path.ends_with(".IPAddress") && value.as_deref() > Some(""))
+                    && values.iter().any(|(path, value)| is_worth_a_try(path, value.as_deref()))
                 {
                     let _ = network.send(());
                 }
@@ -132,9 +143,10 @@ pub fn run() -> io::Result<()> {
         {
             agent.endpoint.clone_from(&endpoint);
             bus.say("Device.LocalAgent.", &LocalAgent { EndpointID: endpoint.as_str().into() })?;
-            if let Some(wake) = wake.take().filter(|_| !broker.is_empty()) {
+            if let Some((wake, (is_tls, broker))) = wake.take().zip(address.clone()) {
                 let settings = mqtt::Settings {
-                    broker: broker.clone(),
+                    broker,
+                    papers: is_tls.then(|| papers.clone()),
                     client: endpoint.clone(),
                     username: endpoint.clone(),
                     password: password.clone(),
@@ -146,6 +158,11 @@ pub fn run() -> io::Result<()> {
             }
         }
     }
+}
+
+/// An address that came, or the time, without which a certificate may look as if it began later.
+fn is_worth_a_try(path: &str, value: Option<&str>) -> bool {
+    path.ends_with(".IPAddress") && value > Some("") || path == "Device.Time.Status" && value == Some("Synchronized")
 }
 
 fn endpoint(values: &BTreeMap<String, String>) -> Option<String> {

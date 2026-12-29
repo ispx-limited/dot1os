@@ -1,0 +1,22 @@
+[package]
+name = "dot1os-tls"
+description = "An encrypted connection to somebody whom the provider's authority vouches for. Everything that calls out uses this one, by the same rules"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The other end, and an authority to vouch for it. For tests, and never in an image.
+testing = []
+
+[dependencies]
+dot1os-clock.workspace = true
+openssl.workspace = true
+rustix.workspace = true
+
+[dev-dependencies]
+dot1os-tls = { path = ".", features = ["testing"] }
+
+[lints]
+workspace = true

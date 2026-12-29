@@ -1,0 +1,16 @@
+---
+cpe:
+    username: 
+    password: 
+    platform: linux
+    hostname: 172.31.231.4
+home:
+    username: 
+    password: 
+    platform: linux
+    hostname: 172.31.231.2
+isp:
+    username: 
+    password: 
+    platform: linux
+    hostname: 172.31.231.3

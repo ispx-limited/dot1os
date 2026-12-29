@@ -1,6 +1,6 @@
 # dot1os in a container
 
-A whole router in a container of 3.8 MB: PPPoE, DHCP, IPv6, VLANs, NAT and the firewall, managed over USP. It is the same program as on a real
+A whole router in a container of 8 MB: PPPoE, DHCP, IPv6, VLANs, NAT and the firewall, managed over USP. It is the same program as on a real
 router, and does not know the difference ([0030](decisions/0030-a-container-is-a-router-like-any-other.md)). It is for labs and tests.
 
     make router
@@ -34,7 +34,7 @@ topology:
       kind: linux
       image: dot1os-router
       binds: ["first.json:/etc/dot1os/first.json:ro"]
-      env: { DOT1OS_USP_BROKER: "172.20.20.5:1883", DOT1OS_USP_CONTROLLER: "self::controller", DOT1OS_OUI: "02D105" }
+      env: { DOT1OS_USP_BROKER: "mqtts://broker.example:8883", DOT1OS_USP_CONTROLLER: "self::controller", DOT1OS_OUI: "02D105" }
 ```
 
 - **`eth1` faces the provider, and `eth2` to `eth5` are the home**, at first. `eth0` belongs to containerlab. Nothing uses it, so dot1os leaves it
@@ -43,7 +43,8 @@ topology:
   `python3 image/model.py container <folder> <output folder>`, which writes `first.json`. Without one it asks for an address on `eth1`, and has one
   home network, 192.168.1.0/24.
 - **A controller can change all of it** while it runs. The settings are in [the reference](reference.md#settings). Its serial number is the
-  name of the container, if none is given.
+  name of the container, if none is given. `mqtts://` is for a broker with TLS, and `mqtt://` for one without. If its authority is your own, mount its certificate and name the file in
+  `DOT1OS_USP_AUTHORITY`.
 - **It does not set the clock**, which is that of the machine below. It asks for the time all the same, and says whether the clock is right.
 - **Without containerlab**, `docker run --privileged` starts it. It has to be allowed to change its own network. Ports can come later.
 - **What it is told is in `/var/lib/dot1os`.** Mount something there to keep it for the next container.

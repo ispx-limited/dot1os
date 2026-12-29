@@ -68,7 +68,21 @@ pub const SETTINGS: &[Setting] = &[
         "The product class, in which no two serial numbers are the same. The model name if not set.",
     ),
     setting("DOT1OS_HARDWARE", "device", "The hardware version."),
-    setting("DOT1OS_USP_BROKER", "usp", "Host and port of the MQTT broker. No connection is made without it."),
+    setting(
+        "DOT1OS_USP_BROKER",
+        "usp",
+        "Address of the MQTT broker: `mqtts://name:port` for TLS, or `mqtt://name:port`, which is also what `name:port` means. No connection is made without it.",
+    ),
     setting("DOT1OS_USP_CONTROLLER", "usp", "The endpoint ID of the one controller that is answered."),
     setting("DOT1OS_USP_PASSWORD_FILE", "usp", "A file with the broker password. The user name is the gateway's name."),
+    setting(
+        "DOT1OS_USP_AUTHORITY",
+        "usp",
+        "For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may.",
+    ),
+    setting(
+        "DOT1OS_USP_CERTIFICATE",
+        "usp",
+        "For TLS: a file with the gateway's own certificate and its key, to show to the broker. None is shown if not set.",
+    ),
 ];

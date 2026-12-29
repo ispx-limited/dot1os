@@ -1,9 +1,12 @@
 //! A controller for tests, with the broker built in.
 
 use dot1os_management::usp::pb::{Value, Writer, fields, get};
+use dot1os_tls::Link;
+use dot1os_tls::testing::Authority;
 use std::collections::VecDeque;
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
+use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
@@ -13,11 +16,11 @@ const SOON: Duration = Duration::from_secs(30);
 /// The broker and the controller in one: it accepts the gateway's connection
 /// and speaks USP down it. A thread reads what comes, and answers pings as a broker does: a
 /// gateway that hears nothing for 30 s calls again, and a test may be busy for longer.
-pub struct Controller(TcpStream, String, Receiver<(u8, Vec<u8>)>, VecDeque<Vec<u8>>);
+pub struct Controller(Link, String, Receiver<(u8, Vec<u8>)>, VecDeque<Vec<u8>>);
 
 impl Drop for Controller {
     fn drop(&mut self) {
-        let _ = self.0.shutdown(Shutdown::Both);
+        self.0.hang_up();
     }
 }
 
@@ -35,7 +38,7 @@ fn packet_for(gateway: &str, message: &Writer) -> Vec<u8> {
 }
 
 /// One packet: its kind, and what is in it.
-fn read(stream: &mut TcpStream) -> std::io::Result<(u8, Vec<u8>)> {
+fn read(stream: &mut Link) -> std::io::Result<(u8, Vec<u8>)> {
     let mut byte = [0];
     stream.read_exact(&mut byte)?;
     let kind = byte[0];
@@ -53,6 +56,12 @@ fn read(stream: &mut TcpStream) -> std::io::Result<(u8, Vec<u8>)> {
     Ok((kind, body))
 }
 
+/// Whom the gateways of these tests believe.
+pub fn authority() -> &'static Authority {
+    static AUTHORITY: OnceLock<Authority> = OnceLock::new();
+    AUTHORITY.get_or_init(|| Authority::new("the provider of the tests"))
+}
+
 impl Controller {
     pub fn accept(broker: &TcpListener, gateway: &str) -> Controller {
         Controller::accept_within(broker, gateway, SOON)
@@ -61,15 +70,27 @@ impl Controller {
     pub fn accept_within(broker: &TcpListener, gateway: &str, limit: Duration) -> Controller {
         broker.set_nonblocking(true).unwrap();
         let started = Instant::now();
-        let stream = loop {
+        loop {
             match broker.accept() {
-                Ok((stream, _)) => break stream,
-                Err(_) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(2)),
-                Err(error) => panic!("the gateway did not connect: {error}"),
+                Ok((socket, _)) => {
+                    // It hangs up if it does not believe us, such as while it does not know the time, and calls again.
+                    if let Some(controller) = Controller::on(socket, gateway) {
+                        return controller;
+                    }
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(2)),
             }
-        };
-        stream.set_nonblocking(false).unwrap();
-        let (mut reader, mut writer) = (stream.try_clone().unwrap(), stream.try_clone().unwrap());
+            assert!(started.elapsed() < limit, "the gateway did not connect");
+        }
+    }
+
+    fn on(socket: TcpStream, gateway: &str) -> Option<Controller> {
+        // This machine, and the same as an emulated router sees it.
+        let mut stream = authority().paper(&["127.0.0.1", "10.0.2.2"]).accept(socket).ok()?;
+        let (kind, _) = read(&mut stream).ok()?;
+        assert_eq!(kind, 0x10, "it connects");
+        stream.read_within = Duration::from_secs(3600);
+        let (mut reader, mut writer) = (stream.clone(), stream.clone());
         let (heard, packets) = channel();
         let gateway_name = gateway.to_string();
         std::thread::spawn(move || {
@@ -100,11 +121,10 @@ impl Controller {
             }
         });
         let mut controller = Controller(stream, gateway.into(), packets, VecDeque::new());
-        assert_eq!(controller.packet().0, 0x10);
         controller.0.write_all(&[0x20, 2, 0, 0]).unwrap();
         assert_eq!(controller.packet().0, 0x82);
         controller.0.write_all(&[0x90, 3, 0, 1, 0]).unwrap();
-        controller
+        Some(controller)
     }
 
     fn packet(&mut self) -> (u8, Vec<u8>) {

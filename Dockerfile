@@ -2,7 +2,19 @@
 #
 #   docker build -t dot1os .                          the control plane alone, with nothing beside it
 #   docker build -t dot1os-router --target router .   a whole router, see docs/containers.md
+# OpenSSL, for the link to the controller. It has the headers of the kernel, which musl does not bring.
+FROM rust:1-slim-trixie AS openssl
+RUN apt-get update -qq && apt-get install -qqy --no-install-recommends ca-certificates curl make musl-tools perl >/dev/null \
+    && for tool in ar ranlib; do ln -s "$(command -v $tool)" /usr/local/bin/musl-$tool; done \
+    && ln -s /usr/include/linux /usr/include/asm-generic "/usr/include/$(gcc -dumpmachine)/asm" "/usr/include/$(uname -m)-linux-musl/"
+WORKDIR /build
+COPY image/tools/openssl.sh .
+RUN PRE=musl OPENSSL_FOR="linux-$(uname -m)" sh openssl.sh /parts
+
 FROM rust:1-slim-trixie AS build
+COPY --from=openssl /parts /parts
+# Only the part of the C compiler that reads headers is used, so it need not know musl.
+ENV OPENSSL_DIR=/parts OPENSSL_STATIC=1 TARGET_CC=cc CRATE_CC_NO_DEFAULTS=1
 WORKDIR /src
 # The compiler is the one rust-toolchain.toml names, whatever the image holds.
 COPY rust-toolchain.toml .

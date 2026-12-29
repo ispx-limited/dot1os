@@ -18,7 +18,8 @@ How fast each one is, is on [the goals page](goals.md#measured).
     image/pack.sh <model> <settings folder> <output file>
 
 The model is a [folder](#describe-a-model), by its path, or by its name if it is in `image/routers`. The settings folder is for one gateway or
-one lab. It holds `dot1os.conf`, with lines of `NAME=value` from [the reference](reference.md#settings). It may hold a `router.toml` with
+one lab. It holds `dot1os.conf`, with lines of `NAME=value` from [the reference](reference.md#settings). It may hold `authority.pem`, with the certificates of those who
+may vouch for your broker, if it is not one of the public ones. It may hold a `router.toml` with
 what is different from the model, such as the country, `password`, for the broker, and `authorized_keys`, which adds
 SSH and a shell. The bench router takes `make mips` instead of `make arm`.
 

@@ -27,17 +27,18 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 1.91 s | 3.45 s | 2 s and 4 s |
-| Memory in use, kernel included | 12 MB | 10 MB | 12 MB |
+| From the start of the kernel to managed and open to SSH | 1.99 s | 3.68 s | 2 s and 4 s |
+| Memory in use, kernel included | 12 MB | 11 MB | 12 MB |
 
-The first took 1.81 to 1.91 s in three runs, so there is little room for one more manager. Each costs up to 0.1 s of it. hostapd is in these
+The first took 1.92 to 1.99 s in five runs, and the table has the slowest, so there is no room for one more manager. Each costs up to 0.1 s of it, and TLS 0.1 s: 0.06 to get ready and
+0.04 to agree with the broker. Until then these times were rounded up by as much as 0.1 s, because `init` looked only that often. hostapd is in these
 images, and no radio. With three pretend radios that are given names, all are on the air 1 to 1.5 s after the start is good. One of them
 looks for a quiet channel first. The bootloader, and the unpacking of the kernel, are not in the time.
 
-**Size.** The whole system, with SSH and a shell, is 4.3 MB for the emulated router. It is 5.78 MB for a
+**Size.** The whole system, with SSH and a shell, is 4.6 MB for the emulated router. It is 6.07 MB for a
 WHW03 V2, whose kernel still has OpenWrt's own configuration, with the firmware of two radios. hostapd with its cryptography
-is 1.1 MB of each. The control plane is 1.8 MB of each before
-it is packed. In a container it is all there is, and 1.8 MB.
+and TLS are in the program, which is 4.3 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most
+of it OpenSSL.
 
 **On real routers.** On a Ubiquiti USG, two old 500 MHz MIPS cores, as the whole system: 8.6 s from the start of the
 kernel to managed, most of it waiting for the network port, and 18 MB in use. On a WHW03 V2, as the
@@ -82,7 +83,7 @@ neighbour uses the same channel in 2.4 GHz and the signal is weak, up to one joi
 | Fresh clone, to every test passed | 9 s | `make test`, with Rust and its packages already downloaded |
 | Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-wifi` |
 | The same for the ways in, whose tests take longest | 0.9 s | `cargo test -p dot1os-management` |
-| Start whole images in 25 tests, with computers on their ports and phones on their radios | 51 s | `make image-test`, with the kernels and the program already built |
+| Start whole images in 27 tests, with computers on their ports and phones on their radios | 86 s, of which one waits a minute for the time | `make image-test`, with the kernels and the program already built |
 | Tools and source, with Rust and a full build | 3.1 GB, a little over the target | `du`, without the three kernels, which are containers of up to 3 GB each |
 
 ## Restart time

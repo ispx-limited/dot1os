@@ -19,6 +19,9 @@ serde_json = "1"
 rustix = { version = "1", features = ["event", "fs", "mount", "net", "process", "system", "thread", "time"] }
 # The call that steers the clock, which rustix does not have. socket2 brings it in any case.
 libc = "0.2"
+# The one cryptography library, OpenSSL (decision 0025), for TLS. Safe to use from here. It is linked to the copy that the image has for
+# hostapd in any case (decision 0032).
+openssl = "0.10"
 # Ties a socket to one port, which neither the standard library nor rustix can do safely.
 socket2 = { version = "0.6", features = ["all"] }
 
@@ -29,6 +32,7 @@ dot1os-device = { path = "crates/device" }
 dot1os-dhcp = { path = "crates/dhcp" }
 dot1os-firewall = { path = "crates/firewall" }
 dot1os-flash = { path = "crates/flash" }
+dot1os-hostapd = { path = "crates/hostapd" }
 dot1os-init = { path = "crates/init" }
 dot1os-management = { path = "crates/management" }
 dot1os-net = { path = "crates/net" }
@@ -37,6 +41,7 @@ dot1os-ppp = { path = "crates/ppp" }
 dot1os-pppox = { path = "crates/pppox" }
 dot1os-sdk = { path = "crates/sdk" }
 dot1os-time = { path = "crates/time" }
+dot1os-tls = { path = "crates/tls" }
 dot1os-wifi = { path = "crates/wifi" }
 
 [workspace.lints.rust]

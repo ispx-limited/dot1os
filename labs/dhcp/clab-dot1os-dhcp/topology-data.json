@@ -1,0 +1,146 @@
+{
+  "name": "dot1os-dhcp",
+  "type": "clab",
+  "clab": {
+    "config": {
+      "prefix": "clab",
+      "mgmt": {
+        "network": "dot1os-dhcp",
+        "bridge": "br-1eb6bff651a1",
+        "ipv4-subnet": "172.31.231.0/24",
+        "ipv4-gw": "172.31.231.1",
+        "external-access": true
+      }
+    }
+  },
+  "ssh-pub-keys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK7yWtepbrw1WnwPaMMlLapOUzFW+uZayNpqs4BgiKfm","ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO9iFi7v9yf9wdjb8AElqp13FQyebxNzw7nkdPbOE2PM","ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICh2YJzk1wfqg3rdG0Ywg78t1VurGI80V632GhYFqJtD","ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIGb4D0sP9fAf7U8f6b+Z28cueaimza6aJvHmrF55qj1","ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDcNeNgadTq29wmmi/i2umxdAvdlgEsQY6askl7ax2e/GrjqPx5AITHNuunMTq9kHlbppxJEBdTMYZuajbPAY6WLt/h6OTkNOlKldJvR5SGpmCBo6/Ccy3rfvalWijRoW9c1mGnUdonzNr5ymrHKblnEfpzw1kaNsX+azpWaWl0K14GurQBQhi8WBvSq9FwxHpIFBtx95nMa6nk7qk7UNbYuN9/43EIkdOtsW8n0PvZWfMBDx1hwmVzPeDnbNgsl/6bt0goPPNw1h/K2M4htvs2f7/uLuq+lzaGfaAZoo7hrcMT9KQve87mfueU6iBkYZBc/J4WbihepqctSNHGffK7"],
+  "nodes": {
+    "cpe": {
+      "index": "0",
+      "shortname": "cpe",
+      "longname": "clab-dot1os-dhcp-cpe",
+      "fqdn": "cpe.dot1os-dhcp.io",
+      "group": "",
+      "labdir": "/home/brandon/ispx/dot1os/.worktrees/tls/labs/dhcp/clab-dot1os-dhcp/cpe",
+      "kind": "linux",
+      "image": "dot1os-router",
+      "mgmt-net": "",
+      "mgmt-intf": "",
+      "mgmt-ipv4-address": "172.31.231.4",
+      "mgmt-ipv4-prefix-length": 24,
+      "mgmt-ipv6-address": "",
+      "mgmt-ipv6-prefix-length": 0,
+      "mac-address": "",
+      "labels": {
+        "clab-mgmt-net-bridge": "br-1eb6bff651a1",
+        "clab-node-group": "",
+        "clab-node-kind": "linux",
+        "clab-node-lab-dir": "/home/brandon/ispx/dot1os/.worktrees/tls/labs/dhcp/clab-dot1os-dhcp/cpe",
+        "clab-node-longname": "clab-dot1os-dhcp-cpe",
+        "clab-node-name": "cpe",
+        "clab-node-type": "",
+        "clab-owner": "brandon",
+        "clab-topo-file": "/home/brandon/ispx/dot1os/.worktrees/tls/labs/dhcp/lab.clab.yml",
+        "containerlab": "dot1os-dhcp"
+      },
+      "port-bindings": [
+      ]
+    },
+    "home": {
+      "index": "1",
+      "shortname": "home",
+      "longname": "clab-dot1os-dhcp-home",
+      "fqdn": "home.dot1os-dhcp.io",
+      "group": "",
+      "labdir": "/home/brandon/ispx/dot1os/.worktrees/tls/labs/dhcp/clab-dot1os-dhcp/home",
+      "kind": "linux",
+      "image": "dot1os-emulator",
+      "mgmt-net": "",
+      "mgmt-intf": "",
+      "mgmt-ipv4-address": "172.31.231.2",
+      "mgmt-ipv4-prefix-length": 24,
+      "mgmt-ipv6-address": "",
+      "mgmt-ipv6-prefix-length": 0,
+      "mac-address": "",
+      "labels": {
+        "clab-mgmt-net-bridge": "br-1eb6bff651a1",
+        "clab-node-group": "",
+        "clab-node-kind": "linux",
+        "clab-node-lab-dir": "/home/brandon/ispx/dot1os/.worktrees/tls/labs/dhcp/clab-dot1os-dhcp/home",
+        "clab-node-longname": "clab-dot1os-dhcp-home",
+        "clab-node-name": "home",
+        "clab-node-type": "",
+        "clab-owner": "brandon",
+        "clab-topo-file": "/home/brandon/ispx/dot1os/.worktrees/tls/labs/dhcp/lab.clab.yml",
+        "containerlab": "dot1os-dhcp"
+      },
+      "port-bindings": [
+      ]
+    },
+    "isp": {
+      "index": "2",
+      "shortname": "isp",
+      "longname": "clab-dot1os-dhcp-isp",
+      "fqdn": "isp.dot1os-dhcp.io",
+      "group": "",
+      "labdir": "/home/brandon/ispx/dot1os/.worktrees/tls/labs/dhcp/clab-dot1os-dhcp/isp",
+      "kind": "linux",
+      "image": "dot1os-emulator",
+      "mgmt-net": "",
+      "mgmt-intf": "",
+      "mgmt-ipv4-address": "172.31.231.3",
+      "mgmt-ipv4-prefix-length": 24,
+      "mgmt-ipv6-address": "",
+      "mgmt-ipv6-prefix-length": 0,
+      "mac-address": "",
+      "labels": {
+        "clab-mgmt-net-bridge": "br-1eb6bff651a1",
+        "clab-node-group": "",
+        "clab-node-kind": "linux",
+        "clab-node-lab-dir": "/home/brandon/ispx/dot1os/.worktrees/tls/labs/dhcp/clab-dot1os-dhcp/isp",
+        "clab-node-longname": "clab-dot1os-dhcp-isp",
+        "clab-node-name": "isp",
+        "clab-node-type": "",
+        "clab-owner": "brandon",
+        "clab-topo-file": "/home/brandon/ispx/dot1os/.worktrees/tls/labs/dhcp/lab.clab.yml",
+        "containerlab": "dot1os-dhcp"
+      },
+      "port-bindings": [
+      ]
+    }
+  },
+  "links": [
+    {
+      "endpoints": {
+        "a": {
+          "node": "isp",
+          "interface": "eth1",
+          "mac": "aa:c1:ab:af:cc:e3",
+          "peer": "z"
+        },
+        "z": {
+          "node": "cpe",
+          "interface": "eth1",
+          "mac": "aa:c1:ab:0e:4e:6d",
+          "peer": "a"
+        }
+      }
+    },
+    {
+      "endpoints": {
+        "a": {
+          "node": "cpe",
+          "interface": "eth2",
+          "mac": "aa:c1:ab:5e:d1:eb",
+          "peer": "z"
+        },
+        "z": {
+          "node": "home",
+          "interface": "eth1",
+          "mac": "aa:c1:ab:f5:0b:57",
+          "peer": "a"
+        }
+      }
+    }
+  ]
+}
