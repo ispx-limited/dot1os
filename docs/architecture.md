@@ -211,6 +211,9 @@ Each DHCP client and server hears and speaks on the port of its own network only
 where its address in another one is, and believes a computer that says it is an IPv6 router only on a network
 that faces a provider. Who has which address is in `Device.DHCPv4.Server.Pool.{i}.Client.`.
 
+**SSH is only for the home** in an image that has it. Each row of `Device.SSH.Server.` is a network, a port, and who may come from where, and the firewall lets in nothing else
+([how to open more](routers.md#describe-a-model)). A row whose network is not there lets nobody in.
+
 The firewall is closed before it is opened. Its first rules let in answers, pings and what DHCP and IPv6 need. The
 rest follows as the networks appear, and each new set replaces the old one in one step. Only then does the gateway start
 to forward, and only with a way to a provider does a DHCP server call it a router. The rules are in the

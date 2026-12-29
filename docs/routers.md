@@ -84,6 +84,21 @@ models here have them.
 "Time.Client.1" = { Servers = "ntp1.example,ntp2.example,ntp3.example", "X_ISPX-CO_AfterDHCP" = true }
 ```
 
+**Who can log in over SSH** is in rows of `SSH.Server`, in an image that has SSH. It takes keys only. Without a row of your own it is the network called `home`, and nobody else: not the provider's side, not
+guests, and not the internet over IPv6. This opens it for the office of a lab as well, in the `router.toml` of its settings folder:
+
+```toml
+[start."SSH.Server.2"]
+Alias = "office"
+Enable = true
+AllowRootLogin = true                       # There is no other login
+Interface = "IP.Interface.1"                # Nothing is every network
+IPv4AllowedSourcePrefix = ["192.0.2.0/24"]  # Or AllowAllIPv4 = true
+```
+
+A controller can change it while the gateway runs, and `Device.SSH.Enable` turns all of it off. A row that lets nobody in, or that makes no sense, has the status `Error_Misconfigured`. `SSH.Server.1` is the one for
+the home, and a model or a settings folder can say something else there.
+
 **To begin one**, start any image on the router and run `/init parts`. It writes `[ports]` and `[radios]` for you, and you
 put in the labels. The models in `image/routers` show the other sections: `[flash]` for a router that has
 two systems, and `[emulator]`.

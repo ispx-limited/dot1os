@@ -100,9 +100,19 @@ impl Router {
         let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
         std::fs::write(path("dot1os.conf"), settings).unwrap();
         std::fs::write(path("authority.pem"), controller::authority().pem()).unwrap();
-        // Without any, it starts with those of its model.
+        // Without any, it starts with those of its model. These tests log in from the side of the provider, unless they
+        // say who may.
+        let opened =
+            format!("{rows}\n    SSH.Server Enable=true AllowRootLogin=true AllowAllIPv4=true AllowAllIPv6=true");
+        let is_open = settings.contains("DOT1OS_SSH=yes") && !rows.contains("SSH.Server");
+        let rows = if is_open && !rows.is_empty() { &opened } else { rows };
         if !rows.is_empty() {
             std::fs::write(path("first.json"), first(rows)).unwrap();
+        }
+        // The same for one that starts with the rows of its model. That of a provider has to do without.
+        if is_open && rows.is_empty() && managers.iter().all(|(file, _)| *file != "isp.toml") {
+            let row = "[start]\n\"SSH.Server.2\" = { Enable = true, AllowRootLogin = true, AllowAllIPv4 = true }\n";
+            std::fs::write(path("router.toml"), row).unwrap();
         }
         for (file, text) in managers {
             // These two are beside them.
@@ -1254,7 +1264,16 @@ fn a_provider_has_its_own_defaults_on_any_model() {
     assert_eq!(read("PPP.Interface.1.LowerLayers"), "Device.Ethernet.Interface.5", "it is the WAN of this model");
     assert_eq!((read("PPP.Interface.1.Username"), read("PPP.Interface.1.Password")), ("me@isp".into(), String::new()));
     assert_eq!(read("MQTT.Client.3.Status"), "Connected");
+    // It has no network that is called home, so nobody can log in at first, and that is no fault. A controller lets us in.
     router.good_after();
+    let row = ["Enable", "AllowRootLogin", "AllowAllIPv4"].map(|name| (name, "true".to_string())).to_vec();
+    let answer = controller.add(&[("SSH.Server.".into(), row)]);
+    assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
+    let started = Instant::now();
+    while controller.read("Device.SSH.Server.1.Status") != "Enabled" {
+        assert!(started.elapsed() < Duration::from_secs(15), "{}", router.console());
+        std::thread::sleep(Duration::from_millis(200));
+    }
     // The password is in there, so only root may read it.
     let first = router.ssh(22098, "ls -l /etc/dot1os/first.json; grep -c secret /etc/dot1os/first.json");
     assert!(first.starts_with("-rw-------") && first.trim().ends_with('1'), "{first}");
@@ -1300,8 +1319,11 @@ fn a_connection_that_was_let_through_takes_the_short_way() {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn nothing_gets_in_from_the_provider() {
-    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E4\n";
-    let router = Router::start("linksys-whw03v2", settings, 22036, &cable("wan"));
+    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E4\nDOT1OS_SSH=yes\n";
+    let at_home =
+        "SSH.Server Enable=true Interface=IP.Interface.2 AllowRootLogin=true AllowAllIPv4=true AllowAllIPv6=true";
+    let rows = format!("{HOME}    {at_home}");
+    let router = Router::start_from("linksys-whw03v2", settings, 22036, &cable("wan"), "quick", &[], &rows);
     let (home, provider) = (Computer::start(&router, "lan"), Computer::start(&router, "wan"));
     // Before there is a way out, the lease is short and names no router.
     let (ok, said) = home.dhcp();
@@ -1340,6 +1362,19 @@ fn nothing_gets_in_from_the_provider() {
     }
     let (ok, said) = provider.run(&format!("busybox ping -c 2 -W 1 {address}"));
     assert!(!ok, "a ping got in: {said}");
+
+    // The gateway can be logged in to from home, and not from the provider, over IPv6 as well. Both see it as a neighbour.
+    let neighbour =
+        "busybox ping -6 -c 2 -w 3 ff02::1%eth0 >/dev/null; ip -6 neigh show dev eth0 | grep -o '^fe80[^ ]*' | head -1";
+    for (computer, may) in [(&home, true), (&provider, false)] {
+        let six = computer.run(neighbour).1.trim().to_string();
+        assert!(six.starts_with("fe80"), "it does not see the gateway: {}", computer.run("ip -6 neigh").1);
+        let four = if may { "192.168.1.1" } else { "198.51.100.9" };
+        for target in [four.to_string(), format!("{six}%eth0")] {
+            let (_, said) = computer.run(&format!("busybox nc -w 3 {target} 22 </dev/null | head -c 7"));
+            assert_eq!(said.contains("SSH-2.0"), may, "{target}: {said}");
+        }
+    }
 }
 
 /// A server that others wrote, and set up as providers do: a mask with room for one address, so

@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 dot1os-sdk.workspace = true
+# What addresses that begin alike look like.
+dot1os-net.workspace = true
 dot1os-bus.workspace = true
 dot1os-tls.workspace = true
 rustix.workspace = true

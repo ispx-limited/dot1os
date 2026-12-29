@@ -69,6 +69,31 @@ assert rows["Device.IP.Interface.10.IPv4Address.1"]["values"] == {"IPAddress": "
 assert not run(GOOD + '[flash]\nfactory = "devinfo"\nfactory_serial = "serial"\n')[0]
 assert "factory needs factory_serial beside it" in run(GOOD + '[flash]\nfactory = "devinfo"\n')[0]
 
+# Whoever is at home can log in, in an image with SSH, and nobody else without a row for it.
+HOUSE = GOOD.replace('"IP.Interface.10" = { LowerLayers', '"IP.Interface.10" = { Alias = "home", LowerLayers')
+with tempfile.TemporaryDirectory() as folder:
+    here = Path(folder)
+    for name in ("model", "own", "out"):
+        (here / name).mkdir()
+
+    def logins(model, settings=""):
+        (here / "model" / "router.toml").write_text(model)
+        (here / "own" / "router.toml").write_text(settings)
+        done = subprocess.run([sys.executable, HERE / "model.py", here / "model", here / "own", here / "out"], capture_output=True, text=True)
+        assert not done.returncode, done.stderr
+        rows = json.loads((here / "out" / "first.json").read_text())
+        return done.stderr, {row["number"]: row["values"] for row in rows if row["table"] == "Device.SSH.Server."}
+
+    assert logins(HOUSE)[1] == {}, "there is no SSH in it"
+    (here / "own" / "authorized_keys").write_text("key")
+    mine = logins(HOUSE)[1]
+    assert mine[1]["Interface"] == "Device.IP.Interface.10" and mine[1]["AllowAllIPv6"] == "true" and len(mine) == 1, mine
+    office = '[start]\n"SSH.Server.2" = { Enable = true, AllowRootLogin = true, IPv4AllowedSourcePrefix = ["192.0.2.0/24"] }\n'
+    assert sorted(logins(HOUSE, office)[1]) == [1, 2]
+    assert logins(HOUSE, office.replace("Server.2", "Server.1"))[1][1].get("Interface") is None, "it takes the place of ours"
+    said, mine = logins(GOOD)
+    assert "nobody can log in" in said and not mine
+
 # Firmware is named by where Linux looks for it, and comes from anywhere.
 FIRMWARE = f"""[[wifi.firmware]]
 file = "maker/radio.bin"

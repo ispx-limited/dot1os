@@ -486,6 +486,14 @@ def read(name, settings=None, profile=None):
         merge(model.data, file.data)
         model.above.insert(0, file)
     model.names = names(model.data)
+    if settings and (Path(settings) / "authorized_keys").exists() and "SSH.Server.1" not in model.data.get("start", {}):
+        # Whoever is in the main network at home, and nobody else. Another row can open more.
+        home = model.names.get("Device.IP.Interface.", {}).get("home")
+        if home:
+            who = {"Interface": home, "AllowAllIPv4": True, "AllowAllIPv6": True, "AllowRootLogin": True}
+            model.data.setdefault("start", {})["SSH.Server.1"] = {"Alias": "home", "Enable": True, **who}
+        else:
+            print("warning: no network is called home, so nobody can log in over SSH without a row of SSH.Server", file=sys.stderr)
     out |= sections(model, known)
     files = firmware(model)
     for section, key in NEEDED:

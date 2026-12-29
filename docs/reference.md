@@ -306,6 +306,19 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.MinRtrAdvInterval` | number, 3 to 1350 | yes | `200` |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.RouterAdvertisement.InterfaceSettingNumberOfEntries` | unsigned number | no | - |
+| `Device.SSH.Enable` | boolean | yes | `true` |
+| `Device.SSH.Server.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.SSH.Server.{i}.AllowAllIPv4` | boolean | yes | `false` |
+| `Device.SSH.Server.{i}.AllowAllIPv6` | boolean | yes | `false` |
+| `Device.SSH.Server.{i}.AllowRootLogin` | boolean | yes | `false` |
+| `Device.SSH.Server.{i}.Enable` | boolean | yes | `false` |
+| `Device.SSH.Server.{i}.IPv4AllowedSourcePrefix` | list of 16 at most: text, up to 18 | yes | - |
+| `Device.SSH.Server.{i}.IPv6AllowedSourcePrefix` | list of 16 at most: text, up to 43 | yes | - |
+| `Device.SSH.Server.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.SSH.Server.{i}.Port` | number, 1 to 65535 | yes | `22` |
+| `Device.SSH.Server.{i}.Status` | one of `Disabled`, `Enabled`, `Error`, `Error_Misconfigured` | no | - |
+| `Device.SSH.ServerNumberOfEntries` | unsigned number | no | - |
+| `Device.SSH.Status` | one of `Disabled`, `Enabled`, `Error`, `Error_Misconfigured` | no | - |
 | `Device.Time.Client.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Time.Client.{i}.Enable` | boolean | yes | `true` |
 | `Device.Time.Client.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
@@ -455,6 +468,7 @@ of each row.
 | `Device.NAT.InterfaceSetting.{i}.` | `Alias`, `Interface` |
 | `Device.PPP.Interface.{i}.` | `Alias`, `Name` |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.` | `Alias`, `Interface` |
+| `Device.SSH.Server.{i}.` | `Alias` |
 | `Device.Time.Client.{i}.` | `Alias` |
 | `Device.WiFi.AccessPoint.{i}.` | `Alias`, `SSIDReference` |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.` | `MACAddress` |

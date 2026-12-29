@@ -40,7 +40,7 @@ system, from the kernel up, written in Rust and open source.
 - **PPPoE that comes back.** It works on a VLAN and with full packets of 1500 bytes. When the provider goes away without a word it
   notices, and after a power cut it ends the session from before, so that a provider that allows one lets it in again.
 - **Closed from the first moment.** The firewall drops what no rule lets in, and the gateway forwards nothing until
-  the rules are in place. A test plays a neighbour on the provider's side who tries to get in.
+  the rules are in place. A test plays a neighbour on the provider's side who tries to get in, over SSH as well.
 - **More than one controller.** Several manage a gateway at the same time, each over its own brokers. If one broker is gone, the next is used, and nobody else notices. Roles
   say what each may see and change, down to a single value, and what one may not see does not exist for it.
 - **It knows who it talks to.** With an `mqtts://` address the link to the controller is encrypted. The broker then has to show a certificate that your own authority vouches
