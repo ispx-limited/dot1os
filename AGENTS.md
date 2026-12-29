@@ -39,6 +39,9 @@ describe a feature as working unless a test shows it.
   lines you remember is not enough. `make lint` fails when a `feat` leaves the README as it was, unless a commit says why in
   a line that starts with `Readme-unchanged:`.
 - Merge a finished pull request before starting the next.
+- Work in a git worktree of your own, `.worktrees/<name>`, made from `origin/main`, one for each branch, and take it away after the merge.
+  Others work in this repository at the same time. The images of a worktree and the ports of its tests are its own
+  ([CONTRIBUTING.md](CONTRIBUTING.md)).
 - Run `make lint test` before you finish, and `make image-test` when anything that goes in an image changed. A fix
   comes with a test that fails without it.
 - **Everything is made with the SDK** ([0026](docs/decisions/0026-everything-is-built-with-the-sdk.md)). Describe an object
