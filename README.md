@@ -35,7 +35,7 @@ system, from the kernel up, written in Rust and open source.
   says which ones they follow, and the few points where they do something else, with the reason. They are tested against
   servers that others wrote.
 - **IPv6 for the home.** The gateway asks the provider for a prefix, over PPPoE and DHCP alike, and gives each network a part of
-  it. When the provider changes the prefix, every computer hears within seconds that the old one is gone. Nobody gets in from
+  it, and each router that somebody has at home. When the provider changes the prefix, every computer hears within seconds that the old one is gone. Nobody gets in from
   outside, as with IPv4.
 - **PPPoE that comes back.** It works on a VLAN and with full packets of 1500 bytes. When the provider goes away without a word it
   notices, and after a power cut it ends the session from before, so that a provider that allows one lets it in again.
@@ -208,7 +208,7 @@ controller speaks to. The home's traffic goes through Linux alone, and none of o
 | A quiet channel, and devices on the better radio | Works now | On a router too, with a phone carried through a house |
 | A bad change undoes itself | Works now | On a router too, with nobody sent out |
 | IPv6 | Works now | For the home in emulated routers. A real one has an address, and no prefix yet. SLAAC, and DHCPv6 with a prefix from the provider |
-| DHCPv6 with addresses, and prefixes for routers at home | Next | |
+| DHCPv6 with addresses, and prefixes for routers at home | Works now | In a lab, with one dot1os behind another |
 | Encryption, signed upgrades | Then | Upgrades without a restart |
 | Your own managers | Works now | In any language, as part of an image |
 | Apps in containers | Then | Installed by the provider, with rights that it can see |

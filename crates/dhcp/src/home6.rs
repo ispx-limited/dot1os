@@ -6,17 +6,19 @@
 //! said to be gone, or the home would go on with addresses that nobody answers (RFC 9096).
 
 use crate::clients::{Chance, Clock, Identity};
-use crate::{Ear, packet6, router_socket, socket6};
+use crate::leases6::{Leases, Offer};
+use crate::packet6::{self, network};
+use crate::{Ear, router_socket, socket6};
 use dot1os_sdk::common::{Enabled, Network, Networks};
-use dot1os_sdk::{Def, Link, Number, Object, Picture, Text, Values, object, random};
-use std::collections::BTreeMap;
+use dot1os_sdk::{Def, Gather, Link, Number, Object, Picture, Text, Values, object, random};
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{Ipv6Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
 /// No address is said to be good for longer than this, so that a mistake does not last (RFC 9096, 4).
-const PREFERRED: u64 = 2700;
-const VALID: u64 = 5400;
+pub const PREFERRED: u64 = 2700;
+pub const VALID: u64 = 5400;
 /// The first ones come soon after each other, and none sooner than this (RFC 4861, 10).
 const FIRST: u32 = 3;
 const FIRST_EVERY: Duration = Duration::from_secs(16);
@@ -40,11 +42,33 @@ object! {
     }
 }
 object! {
-    /// A network where the gateway answers those who ask for DNS servers over DHCPv6.
+    /// A network where the gateway answers over DHCPv6: who asks for DNS servers, and if it should, who asks
+    /// for an address or a prefix.
     pub config struct Served in "Device.DHCPv6.Server.Pool.{i}." by Alias {
         Enable: bool = "true",
         Alias: Text<64> = "",
         Interface: Link<Networks> = "",
+        /// Addresses, besides those that computers make for themselves. Some computers ask for none.
+        IANAEnable: bool = "false",
+        /// A /64 for each router at home that has networks of its own (RFC 9818).
+        IAPDEnable: bool = "true",
+    }
+}
+object! {
+    /// Somebody at home who has something of a pool.
+    pub status struct Client in "Device.DHCPv6.Server.Pool.{i}.Client.{i}." by SourceAddress {
+        SourceAddress: Option<Ipv6Addr>,
+        Active: bool,
+    }
+}
+object! {
+    pub status struct ClientAddress in "Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Address.{i}." by IPAddress {
+        IPAddress: Option<Ipv6Addr>,
+    }
+}
+object! {
+    pub status struct ClientPrefix in "Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Prefix.{i}." by Prefix {
+        Prefix: Text<43>,
     }
 }
 object! {
@@ -56,6 +80,7 @@ object! {
     pub view struct Prefix in "Device.IP.Interface.{i}.IPv6Prefix.{i}." {
         Prefix: Text<43>,
         Origin: Text<16>,
+        Excluded as "X_ISPX-CO_Excluded": Text<43>,
         PreferredUntil as "X_ISPX-CO_PreferredUntil": Option<u64>,
         ValidUntil as "X_ISPX-CO_ValidUntil": Option<u64>,
     }
@@ -74,16 +99,17 @@ object! {
 
 /// The parameters for IPv6 at home.
 pub fn defs() -> Vec<Def> {
-    [Announced::defs(), Served::defs(), RowState::defs()].concat()
+    let rows = [Announced::defs(), Served::defs(), RowState::defs()].concat();
+    [rows, Client::defs(), ClientAddress::defs(), ClientPrefix::defs()].concat()
 }
 
 /// A prefix, and until when it is good, in seconds since the gateway started.
 #[derive(Debug, Clone, PartialEq)]
-struct Until {
-    address: Ipv6Addr,
-    length: u8,
-    preferred: u64,
-    valid: u64,
+pub struct Until {
+    pub address: Ipv6Addr,
+    pub length: u8,
+    pub preferred: u64,
+    pub valid: u64,
 }
 
 /// What a network is told.
@@ -95,7 +121,8 @@ struct News {
     given: Vec<Until>,
     router: bool,
     dns: Vec<Ipv6Addr>,
-    /// Whether there is more to ask for over DHCPv6.
+    /// Whether there are addresses over DHCPv6, and whether there is more to ask for.
+    addresses: bool,
     more: bool,
 }
 
@@ -134,7 +161,8 @@ impl Announcer {
             old.as_ref().map(|old| old.address) != new.as_ref().map(|new| new.address)
         };
         let changed = is_new(&self.news.prefix, &news.prefix)
-            || (self.news.router, self.news.more, &self.news.dns) != (news.router, news.more, &news.dns);
+            || (self.news.router, self.news.addresses, self.news.more, &self.news.dns)
+                != (news.router, news.addresses, news.more, &news.dns);
         if let Some(gone) = self.news.prefix.take().filter(|_| is_new(&self.news.prefix, &news.prefix)) {
             self.old.push((gone.address, now + Duration::from_secs(VALID)));
         }
@@ -219,7 +247,7 @@ impl Announcer {
         let good = news.prefix.as_ref().filter(|prefix| prefix.valid > seconds);
         // Without a prefix or a way out nobody should send to us (RFC 7084, G-4 and L-4).
         let router = if news.router && good.is_some() { PREFERRED as u16 } else { 0 };
-        let more = if news.more { 0x40 } else { 0 };
+        let more = if news.more { 0x40 } else { 0 } | if news.addresses { 0x80 } else { 0 };
         let mut out = vec![134, 0, 0, 0, 64, more];
         out.extend(router.to_be_bytes());
         out.extend([0; 8]);
@@ -271,22 +299,32 @@ struct Announcing {
 
 pub struct Home {
     clock: Clock,
+    since: Instant,
     announcing: BTreeMap<String, Announcing>,
     serving: BTreeMap<String, Ear>,
     state: BTreeMap<String, Enabled>,
     identity: Identity,
-    dns: Vec<Ipv6Addr>,
+    offers: BTreeMap<String, Offer>,
+    leases: Leases,
+    /// The leases as they are in the file.
+    written: String,
 }
+
+/// In memory. It is there as long as the gateway is on.
+const LEASES: &str = "/run/managers/dhcp-server/leases6";
 
 impl Home {
     pub fn new() -> Home {
         Home {
             clock: Clock::read(),
+            since: Instant::now(),
             announcing: BTreeMap::new(),
             serving: BTreeMap::new(),
             state: BTreeMap::new(),
             identity: Identity::new(Instant::now()),
-            dns: Vec::new(),
+            offers: BTreeMap::new(),
+            leases: Leases::read(&std::fs::read_to_string(LEASES).unwrap_or_default()),
+            written: String::new(),
         }
     }
 
@@ -296,7 +334,7 @@ impl Home {
 
     /// Makes everything as the rows say.
     pub fn follow(&mut self, values: &Values, tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static)) {
-        self.dns =
+        let dns =
             Dns::all(values).into_iter().map(|(_, dns)| dns.Servers.0).find(|dns| !dns.is_empty()).unwrap_or_default();
         self.state.clear();
         let hear = |row: &String| {
@@ -308,8 +346,38 @@ impl Home {
             (&*network.Status == "Up" && !network.Name.is_empty()).then_some(network.Name.0)
         };
 
+        let prefixes = Prefix::all(values).into_iter().filter_map(|(row, prefix)| {
+            let (address, length) = prefix.Prefix.split_once('/')?;
+            let (address, length) = (address.parse().ok()?, length.parse().ok()?);
+            let until = Until { address, length, preferred: prefix.PreferredUntil?, valid: prefix.ValidUntil? };
+            Some((row, prefix.Origin.0, until, prefix.Excluded.0))
+        });
+        let prefixes = prefixes.collect::<Vec<_>>();
+        let of = |origin: &str, above: &str| {
+            let found = prefixes.iter().filter(move |(row, from, ..)| from == origin && row.starts_with(above));
+            found.map(|(_, _, until, _)| until.clone()).collect::<Vec<_>>()
+        };
+
+        self.offers.clear();
         let mut serving = BTreeMap::new();
         for (row, served) in Served::all(values) {
+            let own = of("Child", served.Interface.0.as_deref().unwrap_or("-")).pop();
+            // The prefix that this network has its part of.
+            let given = own.as_ref().and_then(|own| {
+                let around = |given: &Until| network(own.address, given.length) == given.address;
+                of("PrefixDelegation", "").into_iter().find(around)
+            });
+            let kept = prefixes.iter().filter_map(|(.., kept)| kept.split_once('/')?.0.parse().ok());
+            let taken = of("Child", "").into_iter().map(|child| child.address);
+            let taken = taken.chain(kept.map(|kept| network(kept, 64))).gather::<BTreeSet<_>>();
+            let offer = Offer {
+                own,
+                addresses: served.IANAEnable,
+                given: given.filter(|_| served.IAPDEnable),
+                taken,
+                dns: dns.clone(),
+            };
+            self.offers.insert(row.clone(), offer);
             let port = port(&served.Interface).filter(|_| served.Enable);
             if let Some(port) = &port {
                 let kept = self.serving.remove(&row).filter(|ear| ear.port == *port);
@@ -323,13 +391,6 @@ impl Home {
         }
         self.serving = serving;
 
-        let prefixes = Prefix::all(values).into_iter().filter_map(|(row, prefix)| {
-            let (address, length) = prefix.Prefix.split_once('/')?;
-            let (address, length) = (address.parse().ok()?, length.parse().ok()?);
-            let until = Until { address, length, preferred: prefix.PreferredUntil?, valid: prefix.ValidUntil? };
-            Some((row, prefix.Origin.0, until))
-        });
-        let prefixes = prefixes.collect::<Vec<_>>();
         let router = Router::all(values).iter().any(|(_, network)| network.Address.is_some());
         let now = Instant::now();
         let mut announcing = BTreeMap::new();
@@ -349,18 +410,16 @@ impl Home {
                         let more = Served::all(values)
                             .iter()
                             .any(|(row, served)| served.Interface == asked.Interface && self.serving.contains_key(row));
-                        let of = |origin: &str, above: &str| {
-                            let found =
-                                prefixes.iter().filter(move |(row, from, _)| from == origin && row.starts_with(above));
-                            found.map(|(.., until)| until.clone()).collect::<Vec<_>>()
-                        };
                         let address = std::fs::read_to_string(format!("/sys/class/net/{port}/address"));
                         let news = News {
                             mac: dot1os_sdk::Mac::parse(&address.unwrap_or_default()).map(|mac| mac.0),
                             prefix: of("Child", &network).pop(),
                             given: of("PrefixDelegation", ""),
                             router,
-                            dns: self.dns.clone(),
+                            dns: dns.clone(),
+                            addresses: Served::all(values).iter().any(|(_, served)| {
+                                served.Enable && served.IANAEnable && served.Interface == asked.Interface
+                            }),
                             more,
                         };
                         one.announcer.follow(news, now);
@@ -385,18 +444,34 @@ impl Home {
         } else if let (Some(ear), SocketAddr::V6(mut to)) = (self.serving.get(&row), from)
             && let Some(mac) = self.identity.get(values, Instant::now())
             && let name = [&[0, 3, 0, 1][..], &mac].concat()
-            && let Some((id, client, wants)) = packet6::read_question(&bytes, &name)
+            && let Some(question) = packet6::read_question(&bytes)
+            && let Some(offer) = self.offers.get(&row)
+            && let now = self.clock.seconds(Instant::now())
+            && let Some(answer) = self.leases.answer(&row, offer, &name, &question, *to.ip(), now)
         {
-            let dns = if wants { &self.dns[..] } else { &[] };
             // Always to this port, wherever the question came from (RFC 9915, 7.2).
             to.set_port(546);
-            if let Err(error) = ear.socket.send_to(&packet6::write_reply(id, &client, &name, dns), to) {
+            if let Err(error) = ear.socket.send_to(&answer, to) {
                 eprintln!("dhcp-server: {}: cannot send: {error}", ear.port);
             }
         }
     }
 
     pub fn time(&mut self, now: Instant) {
+        // At first it is not known yet what there is to give.
+        if self.offers.values().any(|offer| offer.own.is_some())
+            || self.clock.seconds(now) > self.clock.seconds(self.since) + 60
+        {
+            self.leases.tidy(&self.offers, self.clock.seconds(now));
+        }
+        let text = self.leases.write();
+        if text != self.written {
+            let new = format!("{LEASES}.new");
+            if let Err(error) = std::fs::write(&new, &text).and_then(|()| std::fs::rename(&new, LEASES)) {
+                eprintln!("dhcp-server: {LEASES}: {error}");
+            }
+            self.written = text;
+        }
         for one in self.announcing.values_mut() {
             for to in one.announcer.time(now) {
                 one.send(to, &self.clock, now);
@@ -406,6 +481,16 @@ impl Home {
 
     pub fn say(&self, said: &mut Picture) {
         self.state.iter().for_each(|(row, state)| said.say(row, &RowState { Status: *state }));
+        for one in &self.leases.all {
+            let row = format!("{}Client.{}.", one.pool, one.client_row);
+            said.say(&row, &Client { SourceAddress: Some(one.from), Active: true });
+            if one.is_prefix {
+                let prefix = format!("{}/64", one.address).into();
+                said.say(&format!("{row}IPv6Prefix.{}.", one.row), &ClientPrefix { Prefix: prefix });
+            } else {
+                said.say(&format!("{row}IPv6Address.{}.", one.row), &ClientAddress { IPAddress: Some(one.address) });
+            }
+        }
     }
 }
 
@@ -442,6 +527,7 @@ mod tests {
             prefix: Some(until(prefix, 10_000, 20_000)),
             given: vec![until("2001:db8:1::/56", 10_000, 20_000)],
             router: true,
+            addresses: false,
             dns: vec!["2001:db8::53".parse().unwrap()],
             more: true,
         }

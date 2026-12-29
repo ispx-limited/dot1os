@@ -187,8 +187,24 @@ object! {
     pub status struct Prefix6 in "Device.IP.Interface.{i}.IPv6Prefix.{i}." by Prefix {
         Prefix: Text<43>,
         Origin: Source,
+        /// A part of it that the provider keeps for the line.
+        Excluded as "X_ISPX-CO_Excluded": Text<43>,
         PreferredUntil as "X_ISPX-CO_PreferredUntil": Option<u64>,
         ValidUntil as "X_ISPX-CO_ValidUntil": Option<u64>,
+    }
+}
+object! {
+    /// Where a router at home asked for its prefix. The row above says on which network.
+    pub view struct Holder in "Device.DHCPv6.Server.Pool.{i}.Client.{i}." { SourceAddress: Option<Ipv6Addr> }
+}
+object! {
+    /// A prefix that a router at home got.
+    pub view struct Delegated in "Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Prefix.{i}." { Prefix: Text<43> }
+}
+object! {
+    pub view struct Pool6 in "Device.DHCPv6.Server.Pool.{i}." {
+        Enable: bool,
+        Interface: Link<dot1os_sdk::common::Networks>,
     }
 }
 object! {

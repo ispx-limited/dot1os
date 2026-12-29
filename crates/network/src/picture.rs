@@ -5,8 +5,8 @@
 //! make no sense together. It touches nothing, so it can be tested with any gateway.
 
 use crate::objects::{
-    Address, Announced, BRIDGES, Bridge as BridgeRow, Device, Lease, Lease6, Network, PORTS, PPP, Port, Ppp,
-    PppAddress, PppAddress6, Source, Termination, Vlan, VlanPort,
+    Address, Announced, BRIDGES, Bridge as BridgeRow, Delegated, Device, Holder, Lease, Lease6, Network, PORTS, PPP,
+    Pool6, Port, Ppp, PppAddress, PppAddress6, Source, Termination, Vlan, VlanPort,
 };
 use dot1os_sdk::{Gather, Object, Values};
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +24,8 @@ pub struct Picture {
     pub addresses6: BTreeMap<String, BTreeSet<(Ipv6Addr, u8)>>,
     /// What the providers gave. What no network at home has of it goes nowhere.
     pub given: BTreeSet<(Ipv6Addr, u8)>,
+    /// The networks of routers at home, with the port and the address on the link of each.
+    pub delegated: BTreeSet<(Block, String, Ipv6Addr)>,
     /// Connections over PPP. Somebody else makes them, and here they are turned on.
     pub connections: BTreeSet<String>,
     /// The largest packet of a port, where it is not the usual one.
@@ -42,6 +44,7 @@ pub struct Prefix {
     pub address: Ipv6Addr,
     pub length: u8,
     pub from: Source,
+    pub kept: Option<Block>,
     pub preferred: u64,
     pub valid: u64,
 }
@@ -387,7 +390,7 @@ impl Drawing<'_> {
                         self.drawn.picture.given.insert((address, length));
                         let network = network.clone();
                         let from = Source::PrefixDelegation;
-                        let prefix = Prefix { network, address, length, from, preferred, valid };
+                        let prefix = Prefix { network, address, length, from, kept, preferred, valid };
                         self.drawn.prefixes.push(prefix.clone());
                         // The home has one provider for IPv6, which is the first one that gives a prefix. With
                         // addresses of two, each packet would have to leave by the one that it is from. Of
@@ -404,6 +407,30 @@ impl Drawing<'_> {
         }
         if let Some((prefix, kept)) = given {
             self.divide(&prefix, kept, &networks);
+        }
+        self.delegated();
+    }
+
+    /// The ways to the networks behind routers at home.
+    fn delegated(&mut self) {
+        for (pool, asked) in self.on::<Pool6>(|pool| pool.Enable) {
+            let device = asked.Interface.0.and_then(|network| self.drawn.names.get(&network).cloned());
+            let Some(device) = device.filter(|device| !self.drawn.picture.outside.contains(device)) else { continue };
+            for (row, one) in Delegated::all(self.values).into_iter().filter(|(row, _)| row.starts_with(&pool)) {
+                let holder = row.split_once("IPv6Prefix.").map_or("", |(holder, _)| holder);
+                let from = Holder::read(self.values, holder).SourceAddress;
+                let block = read_block(&one.Prefix).filter(|(_, length)| *length == 64);
+                // Only out of what the provider gave. It is the server that says it, which hears strangers.
+                let is_given = |block: &Block| {
+                    self.drawn.picture.given.iter().any(|(given, length)| network6(block.0, *length) == *given)
+                        && !self.drawn.prefixes.iter().any(|child| child.length == 64 && child.address == block.0)
+                };
+                if let (Some(block), Some(from)) =
+                    (block.filter(is_given), from.filter(Ipv6Addr::is_unicast_link_local))
+                {
+                    self.drawn.picture.delegated.insert((block, device.clone(), from));
+                }
+            }
         }
     }
 
@@ -447,7 +474,7 @@ impl Drawing<'_> {
             let one = Ipv6Addr::from(u128::from(address) | 1);
             self.drawn.picture.addresses6.entry(device).or_default().insert((one, 64));
             let from = Source::Child;
-            self.drawn.prefixes.push(Prefix { network, address, length: 64, from, ..given.clone() });
+            self.drawn.prefixes.push(Prefix { network, address, length: 64, from, kept: None, ..given.clone() });
         }
     }
 
@@ -470,23 +497,24 @@ pub fn network6(address: Ipv6Addr, length: u8) -> Ipv6Addr {
 }
 
 /// A prefix and its length.
-type Block = (Ipv6Addr, u8);
+pub type Block = (Ipv6Addr, u8);
+
+fn read_block(text: &str) -> Option<Block> {
+    let (address, length) = text.split_once('/')?;
+    let length = length.parse().ok().filter(|length| *length <= 128)?;
+    Some((network6(address.parse().ok()?, length), length))
+}
 
 /// `2001:db8::/56 1000 2000`, and perhaps a part of it that is kept back.
 fn read_lease(text: &str) -> Option<(Ipv6Addr, u8, u64, u64, Option<Block>)> {
-    let prefix = |text: &str| {
-        let (address, length) = text.split_once('/')?;
-        let length = length.parse().ok().filter(|length| *length <= 128)?;
-        Some((network6(address.parse().ok()?, length), length))
-    };
     let parts = text.split(' ').collect::<Vec<_>>();
-    let (address, length) = prefix(parts.first()?)?;
+    let (address, length) = read_block(parts.first()?)?;
     Some((
         address,
         length,
         parts.get(1)?.parse().ok()?,
         parts.get(2)?.parse().ok()?,
-        parts.get(3).and_then(|kept| prefix(kept)),
+        parts.get(3).and_then(|kept| read_block(kept)),
     ))
 }
 
@@ -676,6 +704,19 @@ pub mod tests {
         let small = drawn("2001:db8:1::/62 1000 2000 2001:db8:1:1::/64");
         let parts = ["3 2001:db8:1:3::/64 1000 2000", "4 2001:db8:1::/64 1000 2000", "5 2001:db8:1:2::/64 1000 2000"];
         assert_eq!(shown(&small), parts);
+        // A router at home has a network of its own, and somebody says to have what is not theirs.
+        let mut values = gateway(&format!(
+            "{HOME}{rows}
+            DHCPv6.Server.Pool.1 Interface=IP.Interface.3
+            DHCPv6.Server.Pool.1.Client.1 SourceAddress=fe80::9
+            DHCPv6.Server.Pool.1.Client.1.IPv6Prefix.1 Prefix=2001:db8:1:ff::/64
+            DHCPv6.Server.Pool.1.Client.2 SourceAddress=fe80::8
+            DHCPv6.Server.Pool.1.Client.2.IPv6Prefix.1 Prefix=2001:db8:1:4::/64
+            DHCPv6.Server.Pool.1.Client.2.IPv6Prefix.2 Prefix=2001:db8:9:9::/64"
+        ));
+        values.insert("Device.DHCPv6.Client.1.X_ISPX-CO_Leases".into(), "2001:db8:1::/56 1000 2000".into());
+        let one = ((address("2001:db8:1:ff::"), 64), "br1".to_string(), address("fe80::9"));
+        assert_eq!(draw(&values).picture.delegated, [one].into());
         // Many providers give one network and no more.
         let one = drawn("2001:db8:1::/64 1000 2000");
         assert_eq!((shown(&one), one.wrong.len()), (vec!["3 2001:db8:1::/64 1000 2000".to_string()], 2));

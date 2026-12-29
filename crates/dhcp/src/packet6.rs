@@ -5,10 +5,12 @@ use std::net::Ipv6Addr;
 pub const SOLICIT: u8 = 1;
 pub const ADVERTISE: u8 = 2;
 pub const REQUEST: u8 = 3;
+pub const CONFIRM: u8 = 4;
 pub const RENEW: u8 = 5;
 pub const REBIND: u8 = 6;
 pub const REPLY: u8 = 7;
 pub const RELEASE: u8 = 8;
+pub const DECLINE: u8 = 9;
 pub const INFORMATION: u8 = 11;
 
 const CLIENT: u16 = 1;
@@ -37,8 +39,23 @@ pub enum Status {
     NoBinding,
     /// It is not good on this network.
     NotOnLink,
+    /// There is none left, which only a server says here. A client reads it as the next one.
+    NoneLeft,
     /// There is none, or something else went wrong.
     Failed,
+}
+
+impl Status {
+    fn code(self, prefixes: bool) -> u16 {
+        match self {
+            Status::Success => 0,
+            Status::Failed => 1,
+            Status::NoneLeft if prefixes => 6,
+            Status::NoneLeft => 2,
+            Status::NoBinding => 3,
+            Status::NotOnLink => 4,
+        }
+    }
 }
 
 /// An address or a prefix, for a time.
@@ -202,10 +219,9 @@ fn excluded(value: &[u8], prefix: Ipv6Addr, length: u8) -> Option<(Ipv6Addr, u8)
     Some((network(Ipv6Addr::from(u128::from(prefix) | subnet), *longer), *longer))
 }
 
-fn group(prefixes: bool, wanted: u32, value: &[u8]) -> Option<Group> {
-    if number(value.get(..4)?)? != wanted {
-        return None;
-    }
+/// The number of a group, and what is in it.
+fn group(prefixes: bool, value: &[u8]) -> Option<(u32, Group)> {
+    let name = number(value.get(..4)?)?;
     let (renew, rebind) = (number(value.get(4..8)?)?, number(value.get(8..12)?)?);
     // Such a group makes no sense, and is as if it were not there (RFC 9915, 21.4 and 21.22).
     if renew > 0 && rebind > 0 && renew > rebind {
@@ -235,7 +251,7 @@ fn group(prefixes: bool, wanted: u32, value: &[u8]) -> Option<Group> {
         };
         group.leases.extend(lease.filter(|lease| lease.preferred <= lease.valid && is_public(lease.address)));
     }
-    Some(group)
+    Some((name, group))
 }
 
 /// Reads an answer to message `id` of this client. Anything else is `None`.
@@ -268,7 +284,10 @@ pub fn read(bytes: &[u8], id: u32, client: &[u8], number_of_groups: u32) -> Opti
     };
     for (code, value) in &options {
         match *code {
-            FOR_ADDRESSES | FOR_PREFIXES => answer.groups.extend(group(*code == FOR_PREFIXES, number_of_groups, value)),
+            FOR_ADDRESSES | FOR_PREFIXES => {
+                let ours = group(*code == FOR_PREFIXES, value).filter(|(name, _)| *name == number_of_groups);
+                answer.groups.extend(ours.map(|(_, group)| group));
+            }
             DNS => answer.dns.extend(value.chunks(16).filter_map(address).filter(|dns| !dns.is_multicast())),
             _ => {}
         }
@@ -277,26 +296,66 @@ pub fn read(bytes: &[u8], id: u32, client: &[u8], number_of_groups: u32) -> Opti
     Some(answer)
 }
 
-/// Somebody at home who asks for DNS servers and no address. Returns the number of the question, who asks,
-/// and whether it wants DNS servers. With an address in it, or for another server, it is not for us
-/// (RFC 9915, 16.12).
-pub fn read_question(bytes: &[u8], server: &[u8]) -> Option<([u8; 3], Vec<u8>, bool)> {
-    let [INFORMATION, a, b, c, rest @ ..] = bytes else { return None };
-    let options = options(rest)?;
-    let one = |wanted| options.iter().find(|(code, _)| *code == wanted).map(|(_, value)| *value);
-    if one(FOR_ADDRESSES).or(one(FOR_PREFIXES)).is_some() || one(SERVER).is_some_and(|other| other != server) {
-        return None;
-    }
-    let wishes = one(WISHES).unwrap_or_default();
-    let dns = wishes.chunks(2).any(|wish| wish == DNS.to_be_bytes());
-    Some(([*a, *b, *c], one(CLIENT).unwrap_or_default().to_vec(), dns))
+/// What somebody at home asks. Whether it is in order is for whoever answers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Question {
+    pub kind: u8,
+    pub id: [u8; 3],
+    pub client: Vec<u8>,
+    /// The server that is meant, if it is one.
+    pub server: Option<Vec<u8>>,
+    /// What it asks for, each with a number of its own.
+    pub groups: Vec<(u32, Group)>,
+    pub rapid: bool,
+    pub dns: bool,
 }
 
-pub fn write_reply(id: [u8; 3], client: &[u8], server: &[u8], dns: &[Ipv6Addr]) -> Vec<u8> {
-    let mut out = [&[REPLY][..], &id].concat();
+pub fn read_question(bytes: &[u8]) -> Option<Question> {
+    let [kind @ (SOLICIT | REQUEST..=REBIND | RELEASE..=DECLINE | INFORMATION), a, b, c, rest @ ..] = bytes else {
+        return None;
+    };
+    let options = options(rest)?;
+    let one = |wanted| options.iter().find(|(code, _)| *code == wanted).map(|(_, value)| *value);
+    let groups = options.iter().filter(|(code, _)| [FOR_ADDRESSES, FOR_PREFIXES].contains(code)).take(8);
+    Some(Question {
+        kind: *kind,
+        id: [*a, *b, *c],
+        client: one(CLIENT).filter(|client| (3..=130).contains(&client.len())).unwrap_or_default().to_vec(),
+        server: one(SERVER).map(<[u8]>::to_vec),
+        groups: groups.filter_map(|(code, value)| group(*code == FOR_PREFIXES, value)).collect(),
+        rapid: one(RAPID).is_some(),
+        dns: one(WISHES).unwrap_or_default().chunks(2).any(|wish| wish == DNS.to_be_bytes()),
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn write_answer(
+    kind: u8,
+    id: [u8; 3],
+    client: &[u8],
+    server: &[u8],
+    groups: &[(u32, Group)],
+    dns: &[Ipv6Addr],
+    status: Option<Status>,
+    rapid: bool,
+) -> Vec<u8> {
+    let mut out = [&[kind][..], &id].concat();
     option(&mut out, SERVER, server);
     if !client.is_empty() {
         option(&mut out, CLIENT, client);
+    }
+    if rapid {
+        option(&mut out, RAPID, &[]);
+    }
+    if let Some(status) = status {
+        option(&mut out, STATUS, &status.code(false).to_be_bytes());
+    }
+    for (number, group) in groups {
+        let mut value = group.write(*number);
+        if group.status != Status::Success {
+            option(&mut value, STATUS, &group.status.code(group.prefixes).to_be_bytes());
+        }
+        option(&mut out, if group.prefixes { FOR_PREFIXES } else { FOR_ADDRESSES }, &value);
     }
     if !dns.is_empty() {
         option(&mut out, DNS, &dns.iter().flat_map(Ipv6Addr::octets).collect::<Vec<_>>());
@@ -320,8 +379,7 @@ pub mod tests {
         for group in groups {
             let mut value = group.write(1);
             if group.status != Status::Success {
-                let code = if group.status == Status::NoBinding { 3 } else { 6 };
-                option(&mut value, STATUS, &[0, code]);
+                option(&mut value, STATUS, &group.status.code(group.prefixes).to_be_bytes());
             }
             option(&mut out, if group.prefixes { FOR_PREFIXES } else { FOR_ADDRESSES }, &value);
         }

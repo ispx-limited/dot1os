@@ -5,7 +5,7 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**Next: the second half of IPv6**, which is step 8 of [milestone 2](#steps-1). The steps of [milestone 3](#milestone-3-wi-fi) are built, and all of
+**Next: a DNS server, and PPPoE and IPv6 for a home on a real router**, which are what is left of [milestone 2](#steps-1). The steps of [milestone 3](#milestone-3-wi-fi) are built, and all of
 them have run on a WHW03 V2. What is left of it is a phone that stays connected all day. How fast it is, is [measured](goals.md#measured).
 Milestone 1 has one thing left, 20 restarts of the WHW03 V2 in a row. Nothing else waits for them.
 
@@ -184,7 +184,7 @@ First what it takes for somebody to use it for a day, and then the rest.
 | 5 | The DHCP client follows [the standards](standards.md) ([0029](decisions/0029-the-way-to-the-provider-is-ours-and-follows-the-rfcs.md)) | In a test, ISC Kea gives it an address, renews it, and loses it. **Done**. On a WHW03 V2 it got an address from another server, and a home is online through it. A renewal has not been watched there yet |
 | 6 | PPPoE | In a test, a server of others lets it in, and a home uses the internet through it. **Done**, on a VLAN, with a provider that dies, refuses the login and allows one session. Not yet on a router |
 | 7 | IPv6: DHCPv6 with a prefix for the home, over DHCP and PPPoE alike | In a test, each network at home has addresses out of the prefix, and drops them when it changes. **Done**, against three servers of others. A WHW03 V2 got an address and DNS servers from another router, which had no prefix to give, so the home has not been tried on one |
-| 8 | DHCPv6 at home with addresses, for each network that wants it, and prefixes for other routers there (RFC 9818) | In a test, a computer gets an address, and a router a prefix that is reached. **Next** |
+| 8 | DHCPv6 at home with addresses, for each network that wants it, and prefixes for other routers there (RFC 9818) | In a test, a computer gets an address, and a router a prefix that is reached. **Done**, in a lab with one dot1os behind another |
 | 9 | A whole router in a container ([0030](decisions/0030-a-container-is-a-router-like-any-other.md)) | In containerlab, a home is online through it over DHCP and PPPoE. **Done** |
 | 10 | A DNS server | In a test, and then on a router |
 
@@ -233,7 +233,7 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 | | A smaller program | The same image, told that it is an extender |
 |---|---|---|
 | Runs only what it needs | Yes | Yes |
-| Program | 1.20 MB, measured without the firewall, DHCP, SSH and USP | 1.71 MB |
+| Program | 1.20 MB, measured without the firewall, DHCP, SSH and USP | 1.74 MB |
 | Image | Hardly smaller, because the kernel and hostapd are most of it | 5.7 MB |
 | To build and test | Two of each | One |
 | A gateway can become an extender | With another image | With a setting |

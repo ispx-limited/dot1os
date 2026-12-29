@@ -190,6 +190,15 @@ impl Netlink {
         self.change(NEW_ROUTE, CREATE_OR_REPLACE, &refusal(to, prefix, order))
     }
 
+    /// The way to the networks of a router at home, by its address on the link.
+    pub fn add_way6(&self, port: u32, to: Ipv6Addr, prefix: u8, router: Ipv6Addr, order: u32) -> io::Result<()> {
+        self.change(NEW_ROUTE, CREATE_OR_REPLACE, &way6(port, to, prefix, router, order))
+    }
+
+    pub fn remove_way6(&self, port: u32, to: Ipv6Addr, prefix: u8, router: Ipv6Addr, order: u32) -> io::Result<()> {
+        self.change(DELETE_ROUTE, 0, &way6(port, to, prefix, router, order))
+    }
+
     /// These addresses are on the network of this port, though the gateway has none among them.
     pub fn add_near6(&self, port: u32, to: Ipv6Addr, prefix: u8, order: u32) -> io::Result<()> {
         self.change(NEW_ROUTE, CREATE_OR_REPLACE, &near6(port, to, prefix, order))
@@ -286,6 +295,12 @@ fn refusal(to: Ipv6Addr, prefix: u8, order: u32) -> Vec<u8> {
     let mut body = vec![IPV6, prefix, 0, 0, 254, 3, 0, 7, 0, 0, 0, 0];
     attribute(&mut body, 1, &to.octets());
     attribute(&mut body, 6, &order.to_ne_bytes());
+    body
+}
+
+fn way6(port: u32, to: Ipv6Addr, prefix: u8, router: Ipv6Addr, order: u32) -> Vec<u8> {
+    let mut body = near6(port, to, prefix, order);
+    attribute(&mut body, 5, &router.octets());
     body
 }
 

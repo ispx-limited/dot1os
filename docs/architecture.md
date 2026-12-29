@@ -149,6 +149,9 @@ flowchart LR
   others when one comes or goes. What no network has goes nowhere, and not back to the provider.
 - **`dhcp-server` tells the home**, in router advertisements and over DHCPv6. It never promises more time than the provider gave. A prefix
   that is gone is said to be gone for 90 minutes, which is as long as a computer could still believe in it.
+- **A router at home gets a /64 of its own** ([RFC 9818](https://www.rfc-editor.org/rfc/rfc9818)), from the end of the prefix, because the networks of the
+  gateway have the beginning. `dhcp-server` says who has it, and `network` makes the way there, if it is out of what the provider gave.
+- **An address over DHCPv6 is for networks that want it**, with `IANAEnable`. Computers make their own in any case, because some ask for none.
 - **The firewall lets the home out only with addresses of its prefix.** Whoever sends from an old one is told so.
 - **The home has one provider for IPv6 at a time**, the first network with a prefix. With addresses of two, each packet would have to leave by
   the one that it is from.

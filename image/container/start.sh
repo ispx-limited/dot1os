@@ -9,6 +9,9 @@ echo 0 2>/dev/null >/proc/sys/net/ipv4/ip_unprivileged_port_start || {
     no "the network of this container cannot be changed. Start it with --privileged"
     exit 1
 }
+# A machine with Docker sends what goes from one port of a switch to another through the firewall. The ports
+# of the home are such a switch, and no router does that.
+for which in iptables ip6tables arptables; do echo 0 2>/dev/null >/proc/sys/net/bridge/bridge-nf-call-$which; done
 # Docker turns IPv6 off where it gives no address itself.
 for which in all default; do echo 0 >/proc/sys/net/ipv6/conf/$which/disable_ipv6; done
 # The way out that the container came with is not the way of the home. Its own network is still reached.
