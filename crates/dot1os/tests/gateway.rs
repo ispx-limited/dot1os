@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
+/// How long a controller has to answer after a change of how it is reached, in seconds.
+const UNDO: u64 = 5;
+
 struct Gateway(Child);
 
 impl Drop for Gateway {
@@ -41,6 +44,7 @@ fn start_as(kind: &str, broker: &TcpListener, state: &Path, managers: &Path) -> 
         .env("DOT1OS_SERIAL", "T1")
         .env("DOT1OS_USP_BROKER", format!("{kind}{}", broker.local_addr().unwrap()))
         .env("DOT1OS_USP_CONTROLLER", "self::test")
+        .env("DOT1OS_UNDO_SECONDS", UNDO.to_string())
         .env("DOT1OS_USP_AUTHORITY", authority)
         .spawn();
     Gateway(child.unwrap())
@@ -206,11 +210,88 @@ fn two_controllers_manage_one_gateway() {
     drop(one);
     let [main, second, _partner] = brokers;
     drop(main);
+    let gone = Instant::now();
     let mut one = Controller::accept(&second, "os::02D105-T1");
+    assert!(gone.elapsed() < Duration::from_secs(5), "it took {:?} to go to the second one", gone.elapsed());
     assert_eq!(text(&one.message(), &[1, 8, 8, 3]), "T1");
     assert_eq!(one.read(NAME), "Lounge");
     assert_eq!(status(&mut two), ["Disabled", "Connected", "Connected"]);
     assert!(unused.set_nonblocking(true).is_ok() && unused.accept().is_err(), "nobody calls there");
+}
+
+/// One controller, which is reached over these brokers with this password.
+fn with_a_login(state: &Path, brokers: &[&TcpListener], shared: &str) -> Gateway {
+    let client = |(index, broker): (usize, &&TcpListener)| {
+        let (number, port) = (index + 1, broker.local_addr().unwrap().port());
+        format!(
+            r#"{{"table": "Device.MQTT.Client.", "number": {number}, "values": {{"BrokerAddress": "127.0.0.1",
+            "BrokerPort": "{port}", "TransportProtocol": "TLS", "Password": "{shared}"}}}},
+            {{"table": "Device.LocalAgent.Controller.1.MTP.", "number": {number}, "values":
+            {{"MQTT.Reference": "Device.MQTT.Client.{number}"}}}}"#
+        )
+    };
+    let clients: Vec<String> = brokers.iter().enumerate().map(client).collect();
+    let rows = format!(
+        r#"[{{"table": "Device.LocalAgent.ControllerTrust.Role.", "number": 1, "values": {{"Name": "All", "Enable": "true"}}}},
+        {{"table": "Device.LocalAgent.ControllerTrust.Role.1.Permission.", "number": 1, "values": {{"Enable": "true",
+        "Order": "1", "Targets": "Device.", "Param": "rwxn", "Obj": "rwxn", "InstantiatedObj": "rwxn", "CommandEvent": "rwxn"}}}},
+        {{"table": "Device.LocalAgent.Controller.", "number": 1, "values": {{"EndpointID": "self::test",
+        "AssignedRole": "Device.LocalAgent.ControllerTrust.Role.1"}}}}, {}]"#,
+        clients.join(",")
+    );
+    std::fs::create_dir_all(state).unwrap();
+    std::fs::write(state.join("first.json"), rows).unwrap();
+    start(brokers[0], state)
+}
+
+/// All come with one login, and the controller gives each its own (decision 0037).
+#[test]
+fn a_password_that_does_not_work_is_undone() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let _gateway = with_a_login(&state("password"), &[&broker], "shared");
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    assert_eq!(controller.5, "shared");
+
+    // It hears that it was done, and the gateway comes back with it. The controller answers there, so it stays.
+    let done = controller.set_in("Device.MQTT.Client.1.", "Password", "its own");
+    assert!(!dig(&done, &[2, 4, 1, 2, 2]).is_empty(), "it is done: {done:?}");
+    assert!(!String::from_utf8_lossy(&done).contains("its own"), "the password is told to nobody");
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    assert_eq!(controller.5, "its own");
+    assert_eq!(controller.read("Device.MQTT.Client.1.Password"), "");
+
+    // A change counts as good after three seconds. One that comes before that is undone together with it.
+    std::thread::sleep(Duration::from_secs(4));
+
+    // The broker does not take the next one, and the gateway goes back to the one that worked.
+    controller.set_in("Device.MQTT.Client.1.", "Password", "a mistake");
+    drop(controller);
+    let (mut controller, others) = Controller::accept_with(&broker, "os::02D105-T1", "its own");
+    assert!(!others.is_empty() && others.iter().all(|other| other == "a mistake"), "{others:?}");
+    assert_eq!(controller.read(NAME), "");
+}
+
+/// The shared login of the next image is for a broker where nobody changed it.
+#[test]
+fn each_broker_has_a_password_of_its_own_and_a_new_image_keeps_it() {
+    let brokers = [(); 2].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+    let [main, second] = &brokers;
+    let state = state("passwords");
+    let gateway = with_a_login(&state, &[main, second], "shared");
+    let mut controller = Controller::accept(main, "os::02D105-T1");
+    controller.set_in("Device.MQTT.Client.1.", "Password", "its own");
+    let controller = Controller::accept(main, "os::02D105-T1");
+    assert_eq!(controller.5, "its own");
+    // It stays when the time to answer is over. Until it counts as good, it is not kept over a restart.
+    std::thread::sleep(Duration::from_secs(UNDO + 1));
+    drop(gateway);
+    drop(controller);
+    let _gateway = with_a_login(&state, &[main, second], "shared later");
+    let controller = Controller::accept(main, "os::02D105-T1");
+    assert_eq!(controller.5, "its own");
+    let [main, second] = brokers;
+    drop((controller, main));
+    assert_eq!(Controller::accept(&second, "os::02D105-T1").5, "shared later");
 }
 
 /// The same gateway with the next image, which has other defaults.

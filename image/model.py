@@ -48,6 +48,8 @@ KEYS = {
         "start_count": (str, "START_COUNT"),
         "bootloader_settings": (str, None),
         "bootloader_slot": (str, None),
+        "factory": (str, None),
+        "factory_serial": (str, None),
     },
     "emulator": {"speed": (int, "SPEED")},
 }
@@ -179,6 +181,11 @@ def sections(model, known, allowed=KEYS, rows=("ports", "radios", "start")):
     flash = model.data.get("flash", {})
     if "bootloader_settings" in flash and "bootloader_slot" in flash:
         out["SLOT_SETTING"] = f"{flash['bootloader_settings']} {flash['bootloader_slot']}"
+    if "factory" in flash and "factory_serial" in flash:
+        out["DOT1OS_FACTORY_SERIAL"] = f"{flash['factory']} {flash['factory_serial']}"
+    for one, other in [("factory", "factory_serial"), ("factory_serial", "factory")]:
+        if one in flash and other not in flash:
+            model.say(f"{one} needs {other} beside it", "flash", one)
     return out
 
 

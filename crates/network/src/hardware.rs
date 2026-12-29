@@ -62,8 +62,10 @@ impl Linux {
     fn bridge(&mut self, name: &str, picture: &Picture) -> io::Result<()> {
         let wanted = &picture.bridges[name];
         if number(name).is_err() {
-            // The address of its first port, so that it is the same one after a restart.
-            let own = wanted.ports.keys().find_map(|port| mac(port)).unwrap_or([2, 0xd1, 5, 0, 0, 1]);
+            // The address of its first port, so that it is the same one after a restart. One without any has that of a
+            // socket, because no other router may have it.
+            let own = wanted.ports.keys().chain(&picture.sockets).find_map(|port| mac(port));
+            let own = own.unwrap_or([2, 0xd1, 5, 0, 0, 1]);
             self.kernel.add_bridge(name, own)?;
             self.members.remove(name);
         }

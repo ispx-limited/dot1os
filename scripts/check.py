@@ -180,7 +180,6 @@ def numbers():
         ("memory", r"kernel included \| (\d+) MB", r"runs in (\d+) MB"),
         ("size", r"is ([\d.]+) MB for the emulated", r"one file of ([\d.]+) MB"),
         ("speed", r"Eight connections, down \|.*\| (\d+) Mbps", r"\[(\d+) Mbps\]"),
-        ("test time", r"every test passed \| (\d+) s", r"passes its tests in (\d+) seconds"),
     ]:
         measured, said = re.search(there, goals), re.search(here, readme)
         if not measured or not said or measured[1] != said[1]:

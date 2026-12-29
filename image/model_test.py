@@ -64,6 +64,10 @@ assert not said, said
 assert rows["Device.WiFi.Radio.6"]["values"]["RegulatoryDomain"] == "DE"
 assert rows["Device.IP.Interface.10.IPv4Address.1"]["values"] == {"IPAddress": "198.51.100.1", "SubnetMask": "255.255.255.0"}
 
+# Where the factory wrote the serial number takes two lines.
+assert not run(GOOD + '[flash]\nfactory = "devinfo"\nfactory_serial = "serial"\n')[0]
+assert "factory needs factory_serial beside it" in run(GOOD + '[flash]\nfactory = "devinfo"\n')[0]
+
 # Firmware is named by where Linux looks for it, and comes from anywhere.
 FIRMWARE = f"""[[wifi.firmware]]
 file = "maker/radio.bin"

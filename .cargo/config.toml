@@ -1,3 +1,5 @@
 # The linker that comes with Rust is enough, so no cross-compiler is needed.
 [target.armv7-unknown-linux-musleabihf]
 linker = "rust-lld"
+# The program ends when something panics, so nobody reads the tables for unwinding. They were 8 KB.
+rustflags = ["-C", "force-unwind-tables=no"]

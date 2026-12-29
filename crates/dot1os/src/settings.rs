@@ -59,7 +59,16 @@ pub const SETTINGS: &[Setting] = &[
         "How long a start has to be proven good before the router restarts. 300 if not set.",
     ),
     setting("DOT1OS_OUI", "device", "The maker's six hexadecimal digits, the first part of the gateway's name."),
-    setting("DOT1OS_SERIAL", "device", "The serial number, the second part of the gateway's name."),
+    setting(
+        "DOT1OS_SERIAL",
+        "device",
+        "The serial number, the second part of the gateway's name. What the factory wrote if not set.",
+    ),
+    setting(
+        "DOT1OS_FACTORY_SERIAL",
+        "init",
+        "The part of the flash where the factory wrote about this unit, and what it calls the serial number there.",
+    ),
     setting("DOT1OS_MANUFACTURER", "device", "The name of the maker."),
     setting("DOT1OS_MODEL", "device", "The model name. `container` if not set."),
     setting(

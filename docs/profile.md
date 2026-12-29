@@ -71,5 +71,5 @@ be managed with the new image, it goes back to the one before, with the defaults
 
 Why it is like this is in [0036](decisions/0036-a-provider-has-one-profile-for-every-model.md).
 
-**What is not in it.** The serial number, because it is another one for each gateway. It is in the settings folder until dot1os reads it from the router
-([#90](https://github.com/ispx-limited/dot1os/issues/90)). Until then an image is for one gateway, though the profile is for all.
+**What is not in it.** The serial number, because it is another one for each gateway. The gateway reads it from the router, if [the model](routers.md#describe-a-model) says where the factory
+wrote it. Then one image is for every gateway of the model. For a model that does not say, it is `DOT1OS_SERIAL` in the settings folder, and the image is for one gateway.

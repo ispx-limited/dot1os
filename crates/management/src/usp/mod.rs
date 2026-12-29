@@ -76,10 +76,13 @@ pub fn run() -> io::Result<()> {
     bus.gone(REQUESTS)?;
     let (group, lines, latest) = (Group::default(), BTreeMap::new(), Arc::new(AtomicU64::new(0)));
     let mut usp = Usp { bus, group, lines, last_line: 0, papers, latest };
+    // Whether controllers or brokers are others than those that we are connected to.
+    let mut is_late = false;
     loop {
         // The bus says a lot at the start, and hardly any of it is about the links.
         let word = usp.bus.hear()?;
         let is_link = matches!(word, Word::Own(_));
+        let is_answer = matches!(word, Word::Bus(Hear::Committed { .. }));
         let (work, mut is_other) = match word {
             Word::Bus(hear) => usp.heard(hear),
             Word::Own((number, event)) => usp.told(number, event),
@@ -94,10 +97,19 @@ pub fn run() -> io::Result<()> {
         }
         usp.work(work)?;
         if is_other {
+            // What somebody may do counts at once.
+            usp.group.permit();
+            is_late = true;
+        }
+        // A change is heard before it is known whose it was. Whoever made it is told over the connection that it was
+        // made over, which may be gone after that.
+        let is_moving = is_late && (is_answer || !usp.group.is_asking());
+        if is_moving {
+            is_late = false;
             usp.group.configure();
             usp.connect();
         }
-        if is_other || is_link {
+        if is_moving || is_link {
             usp.say()?;
         }
     }

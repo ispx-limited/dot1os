@@ -52,9 +52,11 @@ system, from the kernel up, written in Rust and open source.
   itself in three starts, the router is back on the last good one, with nobody touching it.
 - **Hard to knock over.** Every feature is a process of its own. Kill one and it comes
   back by itself, with its state, while the rest carry on.
-- **Tested in seconds, at a router's speed.** A fresh clone builds and passes its tests in 9 seconds on a fast
-  machine. Whole images then start in emulated routers as slow as real ones, with computers on their ports.
+- **Tested at a router's speed.** Whole images start in emulated routers as slow as real ones, with computers on their
+  ports. What makes the start slower than its limit fails the tests.
 - **Yours to ship.** One [profile](docs/profile.md) has your controllers, your brokers, your login and any other default, for every model of router. A new image brings its new defaults to gateways in use, but never over something that was changed on one of them.
+- **One image for all of a model.** Each router reads its own serial number and addresses from where the factory wrote them. Your controller can then give each one a password of
+  its own, and if that does not work, the router goes back to the one that did.
 - **Every change is a commit.** It applies as a whole or not at all, and it is saved before anyone is told. It survives
   restarts and upgrades, and a power cut in the middle of a save leaves the settings from before.
 - **USP, and nothing older.** One live connection to the controller carries every change, event and command, both ways at

@@ -221,6 +221,16 @@ impl Group {
             };
             self.each.push(each);
         }
+        self.permit();
+    }
+
+    /// Whether somebody waits to hear that a change was made.
+    pub fn is_asking(&self) -> bool {
+        self.each.iter().any(|each| each.agent.is_asking())
+    }
+
+    /// Reads from the model what each controller may do.
+    pub fn permit(&mut self) {
         for each in &mut self.each {
             let permit = Permit::read(&self.model.values, &each.agent.row);
             if permit != each.agent.permit && permit.is_nothing() {
