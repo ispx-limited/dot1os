@@ -190,6 +190,15 @@ impl Netlink {
         self.change(NEW_ROUTE, CREATE_OR_REPLACE, &refusal(to, prefix, order))
     }
 
+    /// These addresses are on the network of this port, though the gateway has none among them.
+    pub fn add_near6(&self, port: u32, to: Ipv6Addr, prefix: u8, order: u32) -> io::Result<()> {
+        self.change(NEW_ROUTE, CREATE_OR_REPLACE, &near6(port, to, prefix, order))
+    }
+
+    pub fn remove_near6(&self, port: u32, to: Ipv6Addr, prefix: u8, order: u32) -> io::Result<()> {
+        self.change(DELETE_ROUTE, 0, &near6(port, to, prefix, order))
+    }
+
     pub fn no_longer_refuse(&self, to: Ipv6Addr, prefix: u8, order: u32) -> io::Result<()> {
         self.change(DELETE_ROUTE, 0, &refusal(to, prefix, order))
     }
@@ -277,6 +286,14 @@ fn refusal(to: Ipv6Addr, prefix: u8, order: u32) -> Vec<u8> {
     let mut body = vec![IPV6, prefix, 0, 0, 254, 3, 0, 7, 0, 0, 0, 0];
     attribute(&mut body, 1, &to.octets());
     attribute(&mut body, 6, &order.to_ne_bytes());
+    body
+}
+
+fn near6(port: u32, to: Ipv6Addr, prefix: u8, order: u32) -> Vec<u8> {
+    let mut body = refusal(to, prefix, order);
+    // An ordinary route, by this port.
+    body[7] = 1;
+    attribute(&mut body, 4, &port.to_ne_bytes());
     body
 }
 

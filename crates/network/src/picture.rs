@@ -465,7 +465,7 @@ impl Drawing<'_> {
 }
 
 /// The zeros after a prefix.
-fn network6(address: Ipv6Addr, length: u8) -> Ipv6Addr {
+pub fn network6(address: Ipv6Addr, length: u8) -> Ipv6Addr {
     Ipv6Addr::from(u128::from(address) & u128::MAX.checked_shl(128 - u32::from(length)).unwrap_or(0))
 }
 

@@ -70,6 +70,7 @@ pub fn run() -> io::Result<()> {
         let count = counted.elapsed() >= COUNT_EVERY;
         if count {
             counted = Instant::now();
+            hardware.tidy();
         }
         let mut all_known = true;
         for (name, place) in sockets.values() {

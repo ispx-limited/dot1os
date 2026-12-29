@@ -1413,8 +1413,40 @@ fn a_home_has_ipv6_and_hears_when_the_prefix_changes() {
     wait(&home, "ip -6 address show eth0 | grep -q '2001:db8:100:2:.*global'");
     wait(&home, "ip -6 route | grep -q '^default via fe80'");
     wait(&home, "ping -c 1 -W 1 2001:db8:53::1");
-    println!("{}", home.run("ip -6 address show eth0; ip -6 route").1);
-    println!("{}", home.run("timeout 20 dhclient -6 -S -v -sf /bin/true eth0 2>&1").1);
+    // It never promises more time than the provider gave, which is 300 s here.
+    let (_, seen) = home.run("ip -6 -o address show eth0 scope global");
+    let valid = seen.split("valid_lft ").nth(1).and_then(|rest| rest.split("sec").next()?.parse::<u32>().ok());
+    assert!(valid.is_some_and(|valid| valid <= 300), "{seen}");
+    // Who asks for a DNS server over DHCPv6 gets one, and who listens has it in what the router says.
+    home.start_command("tcpdump --immediate-mode -lnvi eth0 icmp6 >/tmp/icmp 2>&1");
+    let (_, said) = home.run("timeout 20 dhclient -6 -S -d -v -sf /usr/bin/env eth0 2>&1");
+    assert!(said.contains("new_dhcp6_name_servers=2001:db8:53::1"), "{said}");
+
+    // In does not work, and what nobody at home has is refused by the gateway and does not go round.
+    let address = home.run("ip -6 -o address show eth0 scope global | grep -o '2001:[^/]*'").1.trim().to_string();
+    home.start_command("while true; do echo open | busybox nc -l -p 80; done");
+    assert_eq!(home.run(&format!("sleep 1; echo | busybox nc -w 2 {address} 80")).1, "open\n", "it does listen");
+    let (_, said) = provider.run(&format!("echo | busybox nc -w 2 {address} 80; ping -c 1 -W 1 {address}"));
+    assert!(!said.contains("open") && said.contains("100% packet loss"), "{said}");
+    let (_, said) = provider.run("ping -c 1 -W 2 2001:db8:100:77::1");
+    assert!(said.contains("unreachable") || said.contains("100% packet loss"), "{said}");
+    assert!(!said.contains("Time exceeded"), "it goes round: {said}");
+
+    // The provider moves everybody to another prefix. The home has it within seconds, and the old one is said to be gone.
+    provider.run("busybox killall kea-dhcp6; sleep 1");
+    kea("new6.json");
+    wait(&home, "ip -6 address show eth0 | grep '2001:db8:200:2:.*global' | grep -qv deprecated");
+    wait(&home, "ip -6 address show eth0 | grep -q '2001:db8:100:2:.*deprecated'");
+    wait(&home, "ping -c 1 -W 1 2001:db8:53::1");
+    // RFC 7084, L-14: whoever goes on with the old one is told, and does not wait for nothing.
+    let (_, said) = home.run(&format!("ping -c 2 -W 2 -I {address} 2001:db8:53::1; cat /tmp/icmp"));
+    assert!(said.contains("Source address failed ingress/egress policy"), "{said}");
+    assert!(said.contains("rdnss option (25)") && said.contains("route info option (24)"), "{said}");
+
+    // Without a router of the provider the gateway is none either, and the home keeps its addresses.
+    provider.run("busybox killall radvd");
+    wait(&home, "! ip -6 route | grep -q '^default'");
+    assert!(home.run("ip -6 address show eth0 | grep '2001:db8:200:2:'").0);
 }
 
 #[test]
