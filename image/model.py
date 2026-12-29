@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """Reads the description of a model of router, and checks it.
 
-model.py <model> <settings folder> <output folder>   for pack.sh: model.sh, model.conf,
-                                                     firmware.json and first.json
-model.py <model> --shell                             the same model.sh, on standard output
-model.py <model> --check                             only says what is wrong
+model.py <model> <settings folder> <output folder> [profile]   for pack.sh: model.sh, model.conf,
+                                                               firmware.json and first.json
+model.py <model> --shell                                       the same model.sh, on standard output
+model.py <model> --check [profile]                             only says what is wrong
 
 A model is a folder with a file router.toml, by its path, or by its name if it is in
-image/routers. A settings folder may have a router.toml too, for one gateway or one lab. What
-it says is added, and takes the place of what the model says about the same thing.
+image/routers. A profile is the file isp.toml of a provider, or its folder: what all of its gateways
+start with, whatever their model. A settings folder may have a router.toml too, for one gateway or
+one lab. Each is laid over the one before, and takes the place of what that says about the same thing.
 
 Python's standard library only.
 """
 
 import ipaddress
 import json
+import os
 import re
 import shlex
 import sys
@@ -57,13 +59,24 @@ SAYS = {
     "hardware": "HardwareVersion",
     "oui": "ManufacturerOUI",
 }
+# What a provider says, for every model.
+PROFILE = {
+    "trust": {"authority": (str, "AUTHORITY")},
+    "router": {"country": (str, None)},
+}
 NEEDED = [("router", "maker"), ("router", "model"), ("router", "chip"), ("router", "memory_mb"), ("image", "most_bytes")]
 
 
 class Model:
-    def __init__(self, folder):
-        self.file = Path(folder) / "router.toml"
-        self.wrong = []
+    """One file. The model has those that are laid over it in `above`, the last one first."""
+
+    def __init__(self, path, name="router.toml", rows="start"):
+        self.file = Path(path) / name if Path(path).is_dir() or name == "router.toml" else Path(path)
+        # What the section with the rows is called.
+        self.rows = rows
+        self.wrong, self.above = [], []
+        # What was written, by what it means: a name has become a number.
+        self.lines = {}
         try:
             self.text = self.file.read_text()
         except OSError as error:
@@ -72,18 +85,34 @@ class Model:
             self.data = tomllib.loads(self.text)
         except tomllib.TOMLDecodeError as error:
             sys.exit(f"{self.file}: {error}")
+        # As it is written, because `data` gets what is laid over it.
+        self.said = tomllib.loads(self.text)
+
+    def has(self, section, keys):
+        at = self.said.get(self.rows if section == "start" else section)
+        for key in keys:
+            if not isinstance(at, dict) or key not in at:
+                return False
+            at = at[key]
+        return at is not None
 
     def line(self, section, *keys):
         """Where this is written, as well as text can tell."""
         lines = self.text.splitlines()
+        keys = [self.lines.get(key, key) for key in keys]
         at = next((n for n, line in enumerate(lines) if re.match(rf"\s*\[{{1,2}}{re.escape(section)}[\].]", line)), 0)
         for key in keys:
             same = re.compile(rf"(?<![\w.]){re.escape(str(key))}(?![\w.])")
             at = next((n for n in range(at, len(lines)) if same.search(lines[n].split("#")[0])), at)
         return at + 1
 
+    def where(self, section, *keys):
+        """The file and line of the one that said it last."""
+        file = next((file for file in self.above if file.has(section, keys)), self)
+        return f"{file.file}:{file.line(file.rows if section == 'start' else section, *keys)}"
+
     def say(self, why, section, *keys):
-        self.wrong.append(f"{self.file}:{self.line(section, *keys)}: {why}")
+        self.wrong.append(f"{self.where(section, *keys)}: {why}")
 
 
 def parameters():
@@ -126,19 +155,19 @@ def fits(kind, value):
     return True
 
 
-def sections(model, known):
+def sections(model, known, allowed=KEYS, rows=("ports", "radios", "start")):
     """Checks everything but the rows, and returns the settings for pack.sh."""
     out = {}
     for section, keys in model.data.items():
-        if section in ("ports", "radios", "start"):
+        if section in rows:
             continue
-        if section not in KEYS or not isinstance(keys, dict):
-            model.say(f"there is no section [{section}]. There are {', '.join([*KEYS, 'ports', 'radios', 'start'])}", section)
+        if section not in allowed or not isinstance(keys, dict):
+            model.say(f"there is no section [{section}]. There are {', '.join([*allowed, *rows])}", section)
             continue
         for key, value in keys.items():
-            kind, name = KEYS[section].get(key, (None, None))
+            kind, name = allowed[section].get(key, (None, None))
             if kind is None:
-                model.say(f"[{section}] has no {key}. It has {', '.join(KEYS[section])}", section, key)
+                model.say(f"[{section}] has no {key}. It has {', '.join(allowed[section])}", section, key)
             elif type(value) is not kind:
                 words = {str: "text in quotes", int: "a number", list: "a list in [ ]"}
                 model.say(f"{key} is {words[kind]}", section, key)
@@ -222,6 +251,9 @@ def check(model, known, path, fields, section, key):
     """The fields of a row as text. Says which are not in the data model or do not fit."""
     values = {}
     for name, value in fields.items():
+        if isinstance(value, dict):
+            model.say(f"{name} is a value, or where it is: {{ env = \"NAME\" }} or {{ file = \"name\" }}", section, key, name)
+            continue
         value = text(value)
         kind, change = known.get(f"{shape(path)}.{name}", (None, False))
         ours = not any(part.startswith("X_") for part in f"{path}.{name}".split("."))
@@ -231,7 +263,7 @@ def check(model, known, path, fields, section, key):
             model.say(f"{name} cannot be set. The gateway says it", section, key, name)
         elif kind and "row of" in kind:
             # A list has several, with commas between them.
-            whole = [one if one.startswith("Device.") or not one else f"Device.{one}" for one in map(str.strip, value.split(","))]
+            whole = [named(model, kind, one) for one in map(str.strip, value.split(","))]
             for one in whole:
                 table, _, last = re.sub(r"\[[^]]*\]", "1", one).rstrip(".").rpartition(".")
                 tables = re.findall(r"`([^`]+)`", kind)
@@ -245,10 +277,111 @@ def check(model, known, path, fields, section, key):
     return values
 
 
+def named(model, kind, value):
+    """The row that a value points at. A word without a dot is the name of one, such as `internet` or the label of a socket."""
+    if not value or "." in value:
+        return value if not value or value.startswith("Device.") else f"Device.{value}"
+    rows = [names[value] for table, names in model.names.items() if f"`{table}`" in kind and value in names]
+    return rows[0] if len(rows) == 1 else value
+
+
+def names(data):
+    """The rows of each table by their name: what they are called in `Alias`, or what is printed beside a socket."""
+    found = {}
+    for section, table in (("ports", PORTS), ("radios", RADIOS)):
+        for key, about in data.get(section, {}).items():
+            if isinstance(about, dict) and isinstance(about.get("label"), str):
+                found.setdefault(table, {})[about["label"]] = f"{table}{key}"
+    for key, fields in data.get("start", {}).items():
+        table, _, last = f"Device.{key.removeprefix('Device.')}".rpartition(".")
+        if last.isdecimal() and isinstance(fields, dict) and isinstance(fields.get("Alias"), str):
+            found.setdefault(f"{table}.", {})[fields["Alias"]] = f"{table}.{last}"
+    return found
+
+
+def numbered(file, below, known):
+    """The rows of a file that is laid over `below`, each with its number in the place of its name. A single value is
+    a field of the object that it is in."""
+    # A name may be of a row in this file as well.
+    own = {key.removeprefix("Device."): fields for key, fields in file.data.get(file.rows, {}).items() if isinstance(fields, dict)}
+    there, out = names({**below, "start": {**own, **below.get("start", {})}}), {}
+    for key, fields in file.data.pop(file.rows, {}).items():
+        path = f"Device.{key.removeprefix('Device.')}"
+        if any(name == path for name in known) and not is_table(path, known):
+            path, _, field = path.rpartition(".")
+            fields = {field: fields}
+        parts = path.split(".")
+        for at in range(1, len(parts)):
+            table = ".".join(parts[:at]) + "."
+            if is_table(table.rstrip("."), known) and not parts[at].isdecimal():
+                row = there.get(table, {}).get(parts[at])
+                if row is None:
+                    could = ", ".join(sorted(there.get(table, {}))) or "none with a name"
+                    file.say(f"there is no {table.removeprefix('Device.')}{parts[at]} here. There is {could}", "start", key)
+                    break
+                parts[at] = row.rpartition(".")[2]
+        path = ".".join(parts).removeprefix("Device.")
+        if isinstance(fields, dict):
+            fields = flat(fields)
+        # Where it was written, for what is wrong with it.
+        said = file.said.setdefault(file.rows, {})
+        said[path] = {**said.get(path, {}), **fields} if isinstance(fields, dict) else fields
+        if path != key:
+            file.lines[path] = key
+        if isinstance(fields, dict) and isinstance(out.get(path), dict):
+            out[path] = {**out[path], **fields}
+        else:
+            out[path] = fields
+    file.data["start"] = out
+
+
+def is_table(path, known):
+    return any(name.startswith(f"{shape(path)}.{{i}}.") for name in known)
+
+
+def flat(fields):
+    """The fields of a row, where `MQTT.Reference = "x"` is a table in a table for TOML, and one name for us."""
+    out = {}
+    for name, value in fields.items():
+        if isinstance(value, dict) and set(value) not in ({"env"}, {"file"}):
+            out |= {f"{name}.{inner}": one for inner, one in flat(value).items()}
+        else:
+            out[name] = value
+    return out
+
+
+def fetch(file, known, warn):
+    """Gets each value that is not in the file itself: `{ env = "NAME" }` is a variable of whoever makes the image, and
+    `{ file = "name" }` a file beside this one."""
+    for key, fields in file.data.get("start", {}).items():
+        for name, value in fields.items() if isinstance(fields, dict) else []:
+            kind, _ = known.get(f"{shape(f'Device.{key}')}.{name}", ("", False))
+            if isinstance(value, dict) and set(value) == {"env"}:
+                if (found := os.environ.get(str(value["env"]))) is None:
+                    file.say(f"{name} is in the variable {value['env']}, which is not set", "start", key, name)
+                fields[name] = found or ""
+            elif isinstance(value, dict) and set(value) == {"file"}:
+                try:
+                    fields[name] = (file.file.parent / str(value["file"])).read_text().rstrip("\r\n")
+                except (OSError, UnicodeDecodeError) as error:
+                    file.say(f"{name} is in the file {value['file']}, which cannot be read: {error}", "start", key, name)
+                    fields[name] = ""
+            elif warn and kind.startswith("secret") and value:
+                print(
+                    f"{file.where('start', key, name)}: warning: {name} is written here, and every gateway with this image has it. "
+                    f'It can be in a variable or a file of whoever makes the image: {{ env = "NAME" }} or {{ file = "name" }}',
+                    file=sys.stderr,
+                )
+
+
 def start(model, known, there):
-    """The rows of [start]. Each has its number in its name, and stands on rows that are there."""
-    rows = []
+    """The rows of [start]. Each has its number in its name, and stands on rows that are there. What is in no table
+    comes without a number."""
+    rows, single = [], []
     for key, fields in model.data.get("start", {}).items():
+        if isinstance(fields, dict) and "{i}" not in shape(key) and any(re.fullmatch(rf"Device\.{re.escape(key)}\.\w[\w-]*", name) for name in known):
+            single.append({"table": f"Device.{key}.", "values": check(model, known, f"Device.{key}", fields, "start", key)})
+            continue
         path = f"Device.{key}" if not key.startswith("Device.") else key
         table, _, last = path.rpartition(".")
         if not last.isdecimal() or int(last) == 0 or not isinstance(fields, dict):
@@ -273,7 +406,14 @@ def start(model, known, there):
                 if one and "[" not in one and one.rstrip(".") not in there:
                     model.say(f"{name} is {one.removeprefix('Device.')}, which is not there", "start", key, name)
     # What is inside another row comes after it.
-    return [row for _, row in sorted(rows, key=lambda one: one[1]["table"].count("."))]
+    return [row for _, row in sorted(rows, key=lambda one: one[1]["table"].count("."))] + single
+
+
+def readable(path):
+    try:
+        return Path(path).read_text()
+    except (OSError, UnicodeDecodeError):
+        return ""
 
 
 def merge(below, above):
@@ -284,16 +424,34 @@ def merge(below, above):
             below[key] = value
 
 
-def read(name, settings=None):
+def read(name, settings=None, profile=None):
     """The settings for pack.sh, those of the gateway, the firmware and the first rows. Ends the program if something is wrong."""
     folder = Path(name) if "/" in name else HERE / "routers" / name
-    model, known = Model(folder), parameters()
+    model, known, out = Model(folder), parameters(), {}
+    numbered(model, model.data, known)
+    fetch(model, known, False)
+    over = []
+    if profile:
+        isp = Model(profile, "isp.toml", "defaults")
+        out = sections(isp, known, PROFILE, ("defaults",))
+        isp.data = {section: isp.data[section] for section in ("router", "defaults") if section in isp.data}
+        if "AUTHORITY" in out:
+            out["AUTHORITY"] = str((isp.file.parent / out["AUTHORITY"]).resolve())
+            if "-----BEGIN CERTIFICATE-----" not in readable(out["AUTHORITY"]):
+                isp.say("authority is a file beside this one, with the certificates of those who may vouch for the brokers", "trust", "authority")
+        over.append(isp)
     if settings and (Path(settings) / "router.toml").exists():
         own = Model(settings)
         sections(own, known)
-        model.wrong += own.wrong
-        merge(model.data, own.data)
-    out = sections(model, known)
+        over.append(own)
+    for file in over:
+        numbered(file, model.data, known)
+        fetch(file, known, file.rows == "defaults")
+        model.wrong += file.wrong
+        merge(model.data, file.data)
+        model.above.insert(0, file)
+    model.names = names(model.data)
+    out |= sections(model, known)
     files = firmware(model)
     for section, key in NEEDED:
         if key not in model.data.get(section, {}):
@@ -313,13 +471,13 @@ def read(name, settings=None):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 4):
+    if len(sys.argv) not in (3, 4, 5):
         sys.exit(__doc__)
     if sys.argv[2] in ("--shell", "--check"):
-        shell, *_ = read(sys.argv[1])
+        shell, *_ = read(sys.argv[1], profile=sys.argv[3] if len(sys.argv) > 3 else None)
         print(shell if sys.argv[2] == "--shell" else "ok", end="\n" if sys.argv[2] == "--check" else "")
     else:
-        shell, conf, files, first = read(sys.argv[1], sys.argv[2])
+        shell, conf, files, first = read(sys.argv[1], sys.argv[2], sys.argv[4] if len(sys.argv) > 4 else None)
         (Path(sys.argv[3]) / "model.sh").write_text(shell)
         (Path(sys.argv[3]) / "model.conf").write_text(conf)
         (Path(sys.argv[3]) / "firmware.json").write_text(files)

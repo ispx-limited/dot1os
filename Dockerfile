@@ -23,20 +23,26 @@ COPY . .
 RUN cargo build --locked --release --target "$(uname -m)-unknown-linux-musl" \
     && mkdir -p /out/state && cp "target/$(uname -m)-unknown-linux-musl/release/dot1os" /out/
 
-# What a new router starts with, checked. Settings of your own go in the folder MINE, as for a real one.
+# What a new router starts with, checked. Settings of your own go in the folder MINE, as for a real one, and the profile
+# of a provider is PROFILE. The variables that a profile names are in a file with NAME=value: --secret id=profile,src=<file>
 FROM python:3-alpine AS rows
 ARG MINE=image/routers/container
+ARG PROFILE=
 WORKDIR /src
 COPY . .
-RUN mkdir -p /out /empty && if [ "$MINE" = image/routers/container ]; then MINE=/empty; fi \
-    && python3 image/model.py container "$MINE" /out \
-    && python3 image/users.py crates/dot1os/managers "$MINE/managers" > /out/passwd
+RUN --mount=type=secret,id=profile mkdir -p /out/etc/dot1os /work /empty \
+    && if [ "$MINE" = image/routers/container ]; then MINE=/empty; fi \
+    && if [ -f /run/secrets/profile ]; then set -a && . /run/secrets/profile && set +a; fi \
+    && python3 image/model.py container "$MINE" /work ${PROFILE:+"$PROFILE"} \
+    && install -m 600 /work/first.json /out/etc/dot1os/ && grep DOT1OS_USP_ /work/model.conf > /out/etc/dot1os.conf || [ $? = 1 ] \
+    && . /work/model.sh && if [ -n "${AUTHORITY:-}" ]; then cp "$AUTHORITY" /out/etc/usp.authority \
+    && echo DOT1OS_USP_AUTHORITY=/etc/usp.authority >> /out/etc/dot1os.conf; fi \
+    && python3 image/users.py crates/dot1os/managers "$MINE/managers" > /out/etc/passwd
 
 # With a shell, because a lab wants to look inside.
 FROM busybox:1-musl AS router
 COPY --from=build /out/dot1os /dot1os
-COPY --from=rows /out/first.json /etc/dot1os/first.json
-COPY --from=rows /out/passwd /etc/passwd
+COPY --from=rows /out/etc /etc
 COPY image/container/start.sh /start
 ENV DOT1OS_MANUFACTURER=dot1os DOT1OS_MODEL=Container
 # What it has to keep is on disk before anybody is told, so nothing waits for a slow goodbye.

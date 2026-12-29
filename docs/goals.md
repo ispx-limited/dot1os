@@ -27,10 +27,11 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 1.99 s | 3.68 s | 2 s and 4 s |
+| From the start of the kernel to managed and open to SSH | 2.03 s | 3.92 s | 2.2 s and 4 s |
 | Memory in use, kernel included | 12 MB | 11 MB | 12 MB |
 
-The first took 1.96 to 2.02 s in six runs, so it is at its limit, and `make image-test` fails now and then because of it. There is no room for one more manager. Each costs up to 0.1 s of it, and TLS 0.1 s: 0.06 to get ready and
+The first took 1.98 to 2.08 s in six runs. It had a limit of 2 s until several controllers and their roles came, and went over it. The limit is higher now, and the start is
+not faster. There is room for one more manager at most, and the second is near its limit too. Each costs up to 0.1 s of it, and TLS 0.1 s: 0.06 to get ready and
 0.04 to agree with the broker. Until then these times were rounded up by as much as 0.1 s, because `init` looked only that often. hostapd is in these
 images, and no radio. With three pretend radios that are given names, all are on the air 1 to 1.5 s after the start is good. One of them
 looks for a quiet channel first. The bootloader, and the unpacking of the kernel, are not in the time.

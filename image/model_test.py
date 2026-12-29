@@ -3,6 +3,7 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -113,6 +114,79 @@ for old, new, line, why in [
 page = (HERE.parent / "docs" / "routers.md").read_text()
 said, rows, _ = run(page.split("```toml\n")[1].split("```")[0])
 assert not said and rows["Device.WiFi.Radio.5"]["values"]["Channel"] == "36", said
+
+# A profile is for every model. It names what differs from one to the other, and its mistakes are said with its own lines.
+ISP = """[trust]
+authority = "ca.pem"
+[defaults]
+"MQTT.Client.4" = { Alias = "main", BrokerAddress = "usp.isp.example", TransportProtocol = "TLS" }
+"LocalAgent.Controller.acs.MTP.1" = { MQTT.Reference = "main" }
+"LocalAgent.Controller.7" = { Alias = "acs", EndpointID = "self::isp" }
+"DeviceInfo.ProvisioningCode" = "isp"
+"DeviceInfo" = { FriendlyName = "Router" }
+"PPP.Interface.1" = { Alias = "login", LowerLayers = "WAN", Password = { env = "TEST_PASSWORD" } }
+"IP.Interface.out" = { LowerLayers = "login" }
+"IP.Interface.home.IPv4Address.1" = { IPAddress = { file = "address" } }
+"""
+NAMED = GOOD.replace('"IP.Interface.10" = {', '"IP.Interface.3" = { Alias = "out" }\n"IP.Interface.10" = { Alias = "home",')
+
+
+def profile(text, model=NAMED, settings="", **variables):
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        for name, content in [("router.toml", model), ("isp.toml", text), ("ca.pem", "-----BEGIN CERTIFICATE-----"), ("address", "10.0.0.1\n")]:
+            (folder / name).write_text(content)
+        (folder / "own").mkdir()
+        (folder / "own" / "router.toml").write_text(settings)
+        (folder / "out").mkdir()
+        call = [sys.executable, HERE / "model.py", folder, folder / "own", folder / "out", folder / "isp.toml"]
+        done = subprocess.run(call, capture_output=True, text=True, env={**os.environ, **variables})
+        if done.returncode:
+            return done.stderr, {}, ""
+        rows = {f"{row['table']}{row.get('number', '')}": row["values"] for row in json.loads((folder / "out" / "first.json").read_text())}
+        return done.stderr, rows, (folder / "out" / "model.conf").read_text() + (folder / "out" / "model.sh").read_text()
+
+
+said, rows, conf = profile(ISP, TEST_PASSWORD="s3cret")
+assert not said, said
+assert rows["Device.DeviceInfo."] == {"ProvisioningCode": "isp", "FriendlyName": "Router"}
+assert rows["Device.PPP.Interface.1"] == {"Alias": "login", "LowerLayers": "Device.Ethernet.Interface.5", "Password": "s3cret"}
+assert rows["Device.IP.Interface.3"] == {"Alias": "out", "LowerLayers": "Device.PPP.Interface.1"}
+assert rows["Device.IP.Interface.10.IPv4Address.1"] == {"IPAddress": "10.0.0.1", "SubnetMask": "255.255.255.0"}
+assert "/ca.pem" in conf, conf
+assert rows["Device.LocalAgent.Controller.7.MTP.1"] == {"MQTT.Reference": "Device.MQTT.Client.4"}
+said, rows, _ = profile(ISP, settings='[start]\n"DeviceInfo.ProvisioningCode" = "one"', TEST_PASSWORD="x")
+assert rows["Device.DeviceInfo."]["ProvisioningCode"] == "one", "one gateway says something else"
+said, rows, _ = profile(ISP.replace('{ env = "TEST_PASSWORD" }', '"open"'))
+assert "isp.toml:9: warning: Password is written here" in said and rows, said
+for old, new, line, why in [
+    ("", "", 9, "in the variable TEST_PASSWORD, which is not set"),
+    ('file = "address"', 'file = "nothing"', 11, "which cannot be read"),
+    ('"WAN"', '"FIBRE"', 9, "It is a row"),
+    ("IP.Interface.out", "IP.Interface.in", 10, "there is no IP.Interface.in here. There is home, out"),
+    ("ProvisioningCode", "Provisioning", 7, "is not a row"),
+    ("FriendlyName", "UpTime", 8, "cannot be set"),
+    ('"TLS"', '"SSL"', 4, "It is one of TCP/IP, TLS"),
+    ('"main" }', '"spare" }', 5, "It is a row"),
+    ("ca.pem", "address", 2, "the certificates of those"),
+    ("[defaults]", "[ports]", 3, "there is no section [ports]"),
+]:
+    variables = {"TEST_PASSWORD": "x"} if new else {}
+    said, _, _ = profile(ISP.replace(old, new, 1) if new else ISP, **variables)
+    assert why in said and f"isp.toml:{line}: " in said, f"{new}: {said}"
+
+# The example that providers begin with is right for every model that has names.
+page = (HERE.parent / "docs" / "profile.md").read_text().split("```toml\n")[1].split("```")[0]
+for model, wan in (("linksys-whw03v2", 2), ("container", 1)):
+    with tempfile.TemporaryDirectory() as folder:
+        (Path(folder) / "isp.toml").write_text(page)
+        call = [sys.executable, HERE / "model.py", HERE / "routers" / model, folder, folder, folder]
+        done = subprocess.run(call, capture_output=True, text=True, env={**os.environ, "PPPOE_PASSWORD": "x"})
+        assert not done.returncode and not done.stderr, done.stderr
+        rows = json.loads((Path(folder) / "first.json").read_text())
+        login = next(row["values"] for row in rows if row["table"] == "Device.PPP.Interface.")
+        assert login["LowerLayers"] == f"Device.Ethernet.Interface.{wan}", login
+        assert sum(row["table"] == "Device.MQTT.Client." for row in rows) == 2
 
 # Each manager has a user of its own, and a maker's takes the place of ours.
 with tempfile.TemporaryDirectory() as folder:

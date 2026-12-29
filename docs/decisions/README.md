@@ -44,4 +44,5 @@ a new record replaces it.
 | 0033 | [A setting that nobody changed follows the image](0033-a-setting-that-nobody-changed-follows-the-image.md) | Accepted |
 | 0034 | [Controllers and brokers are rows](0034-controllers-and-brokers-are-rows.md) | Accepted |
 | 0035 | [What a controller may do is in its roles](0035-what-a-controller-may-do-is-in-its-roles.md) | Accepted |
+| 0036 | [A provider has one profile for every model](0036-a-provider-has-one-profile-for-every-model.md) | Accepted |
 <!-- index end -->

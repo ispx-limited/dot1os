@@ -1,8 +1,9 @@
 #!/bin/sh
 # Puts dot1os and its settings inside a kernel, and leaves one file that starts.
 #
-#   pack.sh <model> <settings folder> <output file> [emulated|quick]
+#   pack.sh [--profile <isp.toml>] <model> <settings folder> <output file> [emulated|quick]
 #
+# The profile is what a provider's gateways start with, whatever their model (see docs/profile.md).
 # The model is a folder with a router.toml, anywhere, by its path, or the name of one in
 # image/routers. It is checked first (see docs/routers.md). With `emulated` the image is for the
 # emulated router that is as fast as that one. `quick` is the same in two files, the
@@ -17,11 +18,13 @@
 # router.toml, with what is different from the model, first.json, all the rows to start with, for tests, and managers, a folder with the files of a maker's managers and their programs (see
 # docs/managers.md). With authorized_keys the image gets SSH and a shell.
 set -eu
+profile=
+if [ "$1" = --profile ]; then profile=$2; shift 2; fi
 settings=$(cd "$2" && pwd) output=$3
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-python3 "$here/image/model.py" "$1" "$settings" "$work"
+python3 "$here/image/model.py" "$1" "$settings" "$work" ${profile:+"$profile"}
 . "$work/model.sh"
 if [ -n "${4:-}" ]; then
     # The emulated router takes a bare kernel, and has a pretend flash chip.
@@ -63,15 +66,18 @@ printf '/bin/sh\n' > "$work/shells"
     fi
     # Whom it believes that somebody is the broker, and what it shows of itself. Neither is needed.
     for file in authority certificate; do
-        [ -e "$settings/$file.pem" ] || continue
-        cp "$settings/$file.pem" "$work/"
+        # The authority may be in the profile, and that of this one gateway takes its place.
+        [ $file != authority ] || [ -z "${AUTHORITY:-}" ] || cp "$AUTHORITY" "$work/authority.pem"
+        [ ! -e "$settings/$file.pem" ] || cp "$settings/$file.pem" "$work/"
+        [ -e "$work/$file.pem" ] || continue
         echo "file /etc/usp.$file /work/$file.pem 400 $(user usp)"
         printf 'DOT1OS_USP_%s=/etc/usp.%s\n' "$(echo $file | tr a-z A-Z)" "$file" >> "$work/dot1os.conf"
     done
     echo "dir /etc/dot1os 755 0 0"
     # What a new gateway starts with: of this one, or else of its model.
     [ ! -e "$settings/first.json" ] || cp "$settings/first.json" "$work/first.json"
-    echo "file /etc/dot1os/first.json /work/first.json 644 0 0"
+    # There may be passwords in it. The core is root, and nobody else needs it.
+    echo "file /etc/dot1os/first.json /work/first.json 600 0 0"
     if [ -d "$settings/managers" ]; then
         cp -R "$settings/managers" "$work/managers"
         echo "dir /etc/dot1os/managers 755 0 0"

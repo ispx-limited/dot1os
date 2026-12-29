@@ -27,6 +27,10 @@ chown "$(sed -n 's/^network:x:\([0-9]*\):.*/\1/p' /etc/passwd)" /etc/resolv.conf
 export DOT1OS_CLOCK=no
 # Several of them are not the same one.
 export DOT1OS_SERIAL="${DOT1OS_SERIAL:-$(hostname)}" DOT1OS_MACHINE=yes
+# What the provider's profile says. A variable of this container takes its place.
+while IFS='=' read -r name value; do
+    printenv "$name" >/dev/null || export "$name=$value"
+done </etc/dot1os.conf
 while :; do
     /dot1os core </dev/null
     no "it stopped, and is started again"

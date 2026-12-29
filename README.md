@@ -27,7 +27,7 @@ system, from the kernel up, written in Rust and open source.
   to a weak signal is moved to the radio that suits it better, and every move is logged with its reason and what came of it.
 - **A bad change undoes itself.** If a change cuts the gateway off from its controller, it goes back to the settings that
   worked, by itself, in about a minute and a half. Then it reports what it undid. Nobody has to visit.
-- **Up in a blink.** 1.99 seconds after the kernel starts, the router has an address, its controller manages it and you
+- **Up in a blink.** 2.03 seconds after the kernel starts, the router has an address, its controller manages it and you
   can log in. That is at the speed of a home router, and not of a desktop.
 - **Tiny.** The whole system is one file of 4.6 MB, with Linux, the control plane, Wi-Fi, SSH and a shell in it.
   It runs in 12 MB of memory, kernel included.
@@ -54,7 +54,7 @@ system, from the kernel up, written in Rust and open source.
   back by itself, with its state, while the rest carry on.
 - **Tested in seconds, at a router's speed.** A fresh clone builds and passes its tests in 9 seconds on a fast
   machine. Whole images then start in emulated routers as slow as real ones, with computers on their ports.
-- **Defaults that move with you.** A new image brings its new defaults to gateways in use, but never over something that was changed on one of them.
+- **Yours to ship.** One [profile](docs/profile.md) has your controllers, your brokers, your login and any other default, for every model of router. A new image brings its new defaults to gateways in use, but never over something that was changed on one of them.
 - **Every change is a commit.** It applies as a whole or not at all, and it is saved before anyone is told. It survives
   restarts and upgrades, and a power cut in the middle of a save leaves the settings from before.
 - **USP, and nothing older.** One live connection to the controller carries every change, event and command, both ways at
@@ -123,6 +123,10 @@ first line takes a few minutes, once. The second takes a minute or two.
 make image-parts
 make image-test
 ```
+
+### Ship it with your own defaults
+
+For an internet provider: [one file](docs/profile.md) for all your gateways, whatever their model.
 
 ### Put it on a router
 

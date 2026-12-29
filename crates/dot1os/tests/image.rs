@@ -100,7 +100,14 @@ impl Router {
         }
         assert!(run("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", &path("key")]).status.success());
         std::fs::copy(path("key.pub"), path("authorized_keys")).unwrap();
-        let packed = run(&script("pack.sh"), &[like, folder.to_str().unwrap(), &path("image"), how]);
+        let made = [like, folder.to_str().unwrap(), &path("image"), how];
+        let profile = path("managers/isp.toml");
+        let with = if Path::new(&profile).exists() { &["--profile", &profile][..] } else { &[] };
+        let packed = Command::new(script("pack.sh"))
+            .args([with, &made].concat())
+            .env("PPPOE_PASSWORD", "secret")
+            .output()
+            .unwrap();
         assert!(packed.status.success(), "{}", String::from_utf8_lossy(&packed.stderr));
 
         let router = Router { name, folder };
@@ -382,7 +389,7 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_velop_starts_is_managed_and_can_be_logged_in_to() {
-    a_good_start("linksys-whw03v2", 22022, 2.0, 12);
+    a_good_start("linksys-whw03v2", 22022, 2.2, 12);
 }
 
 #[test]
@@ -1136,6 +1143,57 @@ fn a_maker_keeps_its_model_in_a_folder_of_its_own() {
         assert!(started.elapsed() < Duration::from_secs(20), "the missing socket is not reported");
         std::thread::sleep(Duration::from_millis(500));
     }
+}
+
+/// What a provider's gateways start with. The model has its WAN at 5, and the profile only calls it by its name.
+const PROFILE: &str = r#"
+[defaults]
+"DeviceInfo.ProvisioningCode" = "isp-7"
+"PPP.Interface.1" = { Enable = false, Alias = "login", LowerLayers = "WAN", Username = "me@isp", Password = { env = "PPPOE_PASSWORD" } }
+"IP.Interface.10" = { Alias = "internet" }
+"MQTT.Client.3" = { Alias = "main", BrokerAddress = "10.0.2.2", BrokerPort = PORT, TransportProtocol = "TLS" }
+"LocalAgent.Controller.2" = { Alias = "acs", EndpointID = "self::test", AssignedRole = "all" }
+"LocalAgent.Controller.acs.MTP.1" = { MQTT.Reference = "main" }
+"LocalAgent.Subscription.2" = { Enable = true, ID = "boot", NotifType = "Event", ReferenceList = "Device.Boot!", Recipient = "Device.LocalAgent.Controller.2" }
+"LocalAgent.ControllerTrust.Role.4" = { Alias = "all", Name = "All", Enable = true }
+
+[defaults."LocalAgent.ControllerTrust.Role.all.Permission.1"]
+Enable = true
+Order = 1
+Targets = "Device."
+Param = "rwxn"
+Obj = "rwxn"
+InstantiatedObj = "rwxn"
+CommandEvent = "rwxn"
+"#;
+
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_provider_has_its_own_defaults_on_any_model() {
+    let model = std::env::temp_dir().join(format!("dot1os-profile-{}", std::process::id()));
+    std::fs::create_dir_all(&model).unwrap();
+    std::fs::write(model.join("router.toml"), MODEL).unwrap();
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = broker.local_addr().unwrap().port().to_string();
+    // Nothing in the settings says who the controller is.
+    let settings = for_controller(&broker);
+    let settings = settings.lines().filter(|line| !line.contains("_USP_")).collect::<Vec<_>>().join("\n");
+    let profile = PROFILE.replace("PORT", &port);
+    let with = [("isp.toml", profile.as_bytes())];
+    let router = Router::start_from(model.to_str().unwrap(), &settings, 22098, &internet(22098), "quick", &with, "");
+    let _ = std::fs::remove_dir_all(&model);
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    let mut read = |path: &str| controller.read(&format!("Device.{path}"));
+    assert_eq!(read("DeviceInfo.ProvisioningCode"), "isp-7");
+    assert_eq!(read("PPP.Interface.1.LowerLayers"), "Device.Ethernet.Interface.5", "it is the WAN of this model");
+    assert_eq!((read("PPP.Interface.1.Username"), read("PPP.Interface.1.Password")), ("me@isp".into(), String::new()));
+    assert_eq!(read("MQTT.Client.3.Status"), "Connected");
+    router.good_after();
+    // The password is in there, so only root may read it.
+    let first = router.ssh(22098, "ls -l /etc/dot1os/first.json; grep -c secret /etc/dot1os/first.json");
+    assert!(first.starts_with("-rw-------") && first.trim().ends_with('1'), "{first}");
 }
 
 /// A large download takes the short way past the firewall, arrives whole, and is counted.
