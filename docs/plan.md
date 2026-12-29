@@ -59,7 +59,19 @@ operations outside the gateway.
 - Local DNS server (#96).
 - Port forwarding / opening a port to a device at home (#98).
 - Subscriber configuration layer and local API (#97, [0007](decisions/0007-provider-and-subscriber-settings-are-separate-layers.md)).
-- Sandboxed OCI apps manager `apps` (#116, [0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)).
+- Sandboxed OCI apps manager `apps` (#116, [0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), in this order.
+  Each step is shown in a lab with the `cpecontainers` samples before the next begins:
+  1. Groundwork: a command may take up to an hour, and the kernels have namespaces, cgroups, veth and UBI. **Done.**
+  2. `Device.SoftwareModules.`: install, update and remove, with states, events and faults (#160).
+  3. Fetch an OCI image from a registry, by digest (#161).
+  4. Run it in a container that our program makes, with a test app that tries every way out (#162).
+  5. A network for each app (#163). It needs the DNS server (#96) and opened ports (#98).
+  6. The USP Broker socket for clients, with roles for apps. The portal sample serves its page (#164).
+  7. The socket for services, so that an app has objects of its own (#165).
+  8. What an app keeps, the budget for flash, and a real router (#166).
+
+  The image of a WHW03 V2 has 197 KB left of its 6 MB for all of this. If that is not enough, its kernel becomes the small
+  one first, which takes out a block layer of 150 KB that nothing of ours uses.
 - Provider interoperability: `osvbng` lab (#100), real-router PPPoE and IPv6 PD (#101), prefix
   persistence across restarts (#102), and a day with a phone (#103).
 - Remote diagnostics and bounded structured fault records (#99).
