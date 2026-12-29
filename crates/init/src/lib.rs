@@ -6,6 +6,7 @@
 //! time is ended, so that the bootloader can try the other system.
 
 mod count;
+mod factory;
 mod image;
 pub mod slot;
 
@@ -53,12 +54,13 @@ const PET_EVERY: Duration = Duration::from_secs(5);
 /// Runs as the first program. It never returns.
 pub fn run() -> ! {
     mounts();
-    let settings = settings(&fs::read_to_string(SETTINGS).unwrap_or_default());
+    let mut settings = settings(&fs::read_to_string(SETTINGS).unwrap_or_default());
     let limit =
         settings.iter().find(|(name, _)| name == "DOT1OS_PROOF_SECONDS").and_then(|(_, value)| value.parse().ok());
     thread::spawn(move || watch(Duration::from_secs(limit.unwrap_or(300))));
 
     slot::remember(&settings);
+    factory::add(&mut settings);
     // For the connections over PPPoE. The kernel itself lets only those open it who may change the network.
     let everybody = std::fs::Permissions::from_mode(0o666);
     if let Err(error) = std::fs::set_permissions("/dev/ppp", everybody)

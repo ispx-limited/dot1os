@@ -258,6 +258,10 @@ impl Agent {
         self.linked = false;
     }
 
+    pub fn is_asking(&self) -> bool {
+        !self.asked.is_empty()
+    }
+
     /// Whether this one asked for the commit with this number.
     pub fn asked_for(&self, commit: u64) -> bool {
         self.asked.contains_key(&commit)

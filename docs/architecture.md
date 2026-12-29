@@ -82,6 +82,11 @@ InstantiatedObj = "r--n"
 CommandEvent = "r--n"
 ```
 
+**The login** in an image is the same for all that have it. A controller gives each gateway a password of its own by setting `Device.MQTT.Client.{i}.Password`
+([0037](decisions/0037-each-gateway-gets-a-password-of-its-own.md)). It is answered over the connection from before, and then the gateway connects with the new one. If the broker does not take it, the
+change is undone. Nobody can read a password. **A controller should take the login from before for another minute**: the new one counts only once the gateway has asked `AreYouThere!` over it
+and was answered, and if the power goes before that, the gateway comes back with the old one.
+
 With `TLS`, or an address that begins with `mqtts://`, it is TLS 1.2 or 1.3, and nothing is said before the broker
 has shown who it is. Without, whoever is on the way can read the link and change it, passwords included ([0032](decisions/0032-one-program-one-openssl-and-whose-word-counts.md), [the rules](standards.md#the-link-to-the-controller)). With TLS:
 

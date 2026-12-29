@@ -95,8 +95,10 @@ impl Router {
             std::fs::write(path("first.json"), first(rows)).unwrap();
         }
         for (file, text) in managers {
-            std::fs::create_dir_all(folder.join("managers")).unwrap();
-            std::fs::write(folder.join("managers").join(file), text).unwrap();
+            // These two are beside them.
+            let place = if ["password", "factory"].contains(file) { folder.clone() } else { folder.join("managers") };
+            std::fs::create_dir_all(&place).unwrap();
+            std::fs::write(place.join(file), text).unwrap();
         }
         assert!(run("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", &path("key")]).status.success());
         std::fs::copy(path("key.pub"), path("authorized_keys")).unwrap();
@@ -110,8 +112,26 @@ impl Router {
             .unwrap();
         assert!(packed.status.success(), "{}", String::from_utf8_lossy(&packed.stderr));
 
-        let router = Router { name, folder };
+        Router { name, folder }.turn_on(like, wan, rows)
+    }
+
+    /// Another router with the image of this one, and with what its factory wrote about it.
+    fn like_this(&self, like: &str, ssh: u16, wan: &str, factory: &[u8]) -> Router {
+        let name = format!("dot1os-image-{}-{ssh}", std::process::id());
+        let folder = std::env::temp_dir().join(&name);
+        std::fs::create_dir(&folder).expect("two tests have the same port");
+        for file in ["image", "image.files", "key"] {
+            std::fs::copy(self.folder.join(file), folder.join(file)).unwrap();
+        }
+        std::fs::write(folder.join("factory"), factory).unwrap();
+        Router { name, folder }.turn_on(like, wan, HOME)
+    }
+
+    fn turn_on(self, like: &str, wan: &str, rows: &str) -> Router {
+        let router = self;
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image/emulator/start.sh");
         let image = router.folder.join("image");
+        let factory = if router.folder.join("factory").exists() { "factory" } else { "" };
         // The kernel finds the last one first.
         let (lan, lan2) = (cable("lan"), cable("lan2"));
         let device = [
@@ -134,9 +154,10 @@ impl Router {
             rows if rows.contains("WiFi.") => "5",
             _ => "0",
         };
-        let started = Command::new(script("emulator/start.sh"))
+        let started = Command::new(script)
             .args([&[like, image.to_str().unwrap(), &router.name], &device[..]].concat())
             .env("RADIOS", radios)
+            .env("FACTORY", factory)
             .output()
             .unwrap();
         assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
@@ -377,7 +398,12 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
     assert!(listening.iter().all(|line| line.contains(":22 ")), "something else listens: {listening:?}");
     assert!(open.contains("drwxr-xr-x") && !open.contains("drwxrwxrwt"), "{open}");
     let memory = open.lines().find(|line| line.starts_with("Mem:")).unwrap();
-    let used = memory.split_whitespace().nth(2).unwrap().parse::<u32>().unwrap() / 1024;
+    // The kernel keeps some free pages at hand for each processor, and `free` takes them for used. How many differs from
+    // start to start by as much as a new manager needs.
+    let at_hand = router.ssh(ssh, "grep count: /proc/zoneinfo");
+    let at_hand =
+        at_hand.lines().filter_map(|line| line.split_whitespace().nth(1)?.parse::<u32>().ok()).sum::<u32>() * 4;
+    let used = (memory.split_whitespace().nth(2).unwrap().parse::<u32>().unwrap() - at_hand).div_ceil(1024);
     println!("{like}: {used} MB of {megabytes} in use");
     assert!(took <= seconds && used <= megabytes);
     let contents = std::fs::read_to_string(router.folder.join("image.contents")).unwrap();
@@ -1883,6 +1909,43 @@ fn a_new_image_goes_in_the_other_slot() {
     let written = ssh(&format!("dd if=/dev/mtd3 bs={} count=1 2>/dev/null | hexdump -C", good.len()));
     assert!(written == ssh("hexdump -C /tmp/good"), "what is there is not what was sent");
     assert_eq!(ssh("hexdump -C /dev/mtd2 | head -n 1000"), running, "the way back was touched");
+}
+
+/// The image has nothing in it about one of them, and in the end each has a name and a password of its own.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn two_routers_have_one_image() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings =
+        for_controller(&broker).replace("DOT1OS_SERIAL=E1\n", "DOT1OS_USP_PASSWORD_FILE=/etc/usp.password\n");
+    let factory =
+        |serial: &str| format!("default_passphrase=on the label\0serial_number={serial}\0wps_pin=1\0").into_bytes();
+    let files = [("password", &b"shared"[..]), ("factory", &factory("20J1"))];
+    let like = "linksys-whw03v2";
+    let one = Router::start_from(like, &settings, 22100, &internet(22100), "quick", &files, HOME);
+    let mut first = Controller::accept(&broker, "os::02D105-20J1");
+    let two = one.like_this(like, 22102, &internet(22102), &factory("20J2"));
+    let mut second = Controller::accept(&broker, "os::02D105-20J2");
+    for (controller, serial) in [(&mut first, "20J1"), (&mut second, "20J2")] {
+        assert_eq!(controller.5, "shared");
+        // Each answers only to its own name.
+        assert_eq!(controller.read("Device.DeviceInfo.SerialNumber"), serial);
+        controller.set_in("Device.MQTT.Client.1.", "Password", &format!("of {serial}"));
+    }
+    for _ in 0..2 {
+        let controller = Controller::accept(&broker, "");
+        assert!(["of 20J1", "of 20J2"].contains(&controller.5.as_str()), "{}", controller.5);
+        // It stays there, and is not needed any more.
+        std::mem::forget(controller);
+    }
+    for (router, port) in [(&one, 22100), (&two, 22102)] {
+        // Nothing else that the factory wrote is anywhere, and the home has the address of a socket.
+        let known = router.ssh(port, "cat /proc/[0-9]*/environ 2>/dev/null; true");
+        assert!(known.contains("DOT1OS_SERIAL=20J") && !known.contains("on the label"));
+        let address = |name: &str| router.ssh(port, &format!("cat /sys/class/net/{name}/address"));
+        let sockets = router.ssh(port, "cat /sys/class/net/eth*/address");
+        assert!(sockets.contains(&address("br1")), "{} is not one of {sockets}", address("br1"));
+    }
 }
 
 #[test]

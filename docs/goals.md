@@ -30,7 +30,9 @@ these, and fails when one goes over its limit.
 | From the start of the kernel to managed and open to SSH | 2.03 s | 3.92 s | 2.2 s and 4 s |
 | Memory in use, kernel included | 12 MB | 11 MB | 12 MB |
 
-The first took 1.98 to 2.08 s in six runs. It had a limit of 2 s until several controllers and their roles came, and went over it. The limit is higher now, and the start is
+Free pages that the kernel keeps at hand for each processor do not count as in use. `free` counts them, 1.3 to 1.7 MB of them.
+
+The first took 1.98 to 2.08 s in twelve runs. It had a limit of 2 s until several controllers and their roles came, and went over it. The limit is higher now, and the start is
 not faster. There is room for one more manager at most, and the second is near its limit too. Each costs up to 0.1 s of it, and TLS 0.1 s: 0.06 to get ready and
 0.04 to agree with the broker. Until then these times were rounded up by as much as 0.1 s, because `init` looked only that often. hostapd is in these
 images, and no radio. With three pretend radios that are given names, all are on the air 1 to 1.5 s after the start is good. One of them
@@ -81,10 +83,10 @@ neighbour uses the same channel in 2.4 GHz and the signal is weak, up to one joi
 
 | | Measured | How |
 |---|---|---|
-| Fresh clone, to every test passed | 9 s | `make test`, with Rust and its packages already downloaded |
+| Fresh clone, to every test passed | 22 s | `make test`, with Rust and its packages already downloaded |
 | Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-wifi` |
 | The same for the ways in, whose tests take longest | 0.9 s | `cargo test -p dot1os-management` |
-| Start whole images in 27 tests, with computers on their ports and phones on their radios | 86 s, of which one waits a minute for the time | `make image-test`, with the kernels and the program already built |
+| Start whole images in 29 tests, with computers on their ports and phones on their radios | 83 s, of which one waits a minute for the time | `make image-test`, with the kernels and the program already built |
 | Tools and source, with Rust and a full build | 3.1 GB, a little over the target | `du`, without the three kernels, which are containers of up to 3 GB each |
 
 ## Restart time

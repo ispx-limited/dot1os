@@ -15,8 +15,9 @@ const SOON: Duration = Duration::from_secs(30);
 
 /// The broker and the controller in one: it accepts the gateway's connection
 /// and speaks USP down it. A thread reads what comes, and answers pings as a broker does: a
-/// gateway that hears nothing for 30 s calls again, and a test may be busy for longer.
-pub struct Controller(Box<dyn Wire>, String, Receiver<(u8, Vec<u8>)>, VecDeque<Vec<u8>>, String);
+/// gateway that hears nothing for 30 s calls again, and a test may be busy for longer. The last one is the password that
+/// the gateway showed.
+pub struct Controller(Box<dyn Wire>, String, Receiver<(u8, Vec<u8>)>, VecDeque<Vec<u8>>, String, pub String);
 
 /// A connection, with TLS or without.
 pub trait Wire: Read + Write + Send {
@@ -82,6 +83,18 @@ fn read(stream: &mut dyn Wire) -> std::io::Result<(u8, Vec<u8>)> {
     Ok((kind, body))
 }
 
+/// What a gateway shows when it connects: the last text of three, after ten bytes about the connection.
+fn password(connect: &[u8]) -> String {
+    let mut rest = &connect[10..];
+    let mut texts = Vec::new();
+    while rest.len() >= 2 {
+        let length = usize::from(u16::from_be_bytes([rest[0], rest[1]]));
+        texts.push(String::from_utf8(rest[2..2 + length].to_vec()).unwrap());
+        rest = &rest[2 + length..];
+    }
+    texts.into_iter().nth(2).unwrap_or_default()
+}
+
 /// Whom the gateways of these tests believe.
 pub fn authority() -> &'static Authority {
     static AUTHORITY: OnceLock<Authority> = OnceLock::new();
@@ -110,6 +123,31 @@ impl Controller {
         }
     }
 
+    /// A broker that takes this password and no other. Says which others it was shown before.
+    #[allow(dead_code)]
+    pub fn accept_with(broker: &TcpListener, gateway: &str, right: &str) -> (Controller, Vec<String>) {
+        broker.set_nonblocking(true).unwrap();
+        let (started, mut others) = (Instant::now(), Vec::new());
+        loop {
+            assert!(started.elapsed() < SOON, "it shows only {others:?}");
+            let Ok((socket, _)) = broker.accept() else {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            };
+            let Ok(mut stream) = authority().paper(&["127.0.0.1", "10.0.2.2"]).accept(socket) else { continue };
+            stream.read_within = Duration::from_secs(3600);
+            let Ok((_, connect)) = read(&mut stream) else { continue };
+            let shown = password(&connect);
+            if shown == right {
+                return (Controller::known(Box::new(stream), gateway, "self::test", shown), others);
+            }
+            others.push(shown);
+            stream.write_all(&[0x20, 2, 0, 5]).unwrap();
+            // It reads that before it hangs up.
+            let _ = read(&mut stream);
+        }
+    }
+
     /// Another controller, whose broker has no TLS.
     #[allow(dead_code)]
     pub fn accept_open(broker: &TcpListener, gateway: &str, name: &str) -> Controller {
@@ -126,8 +164,13 @@ impl Controller {
     }
 
     fn over(mut stream: Box<dyn Wire>, gateway: &str, name: &str) -> Option<Controller> {
-        let (kind, _) = read(&mut *stream).ok()?;
+        let (kind, connect) = read(&mut *stream).ok()?;
         assert_eq!(kind, 0x10, "it connects");
+        Some(Controller::known(stream, gateway, name, password(&connect)))
+    }
+
+    /// After its first packet.
+    fn known(stream: Box<dyn Wire>, gateway: &str, name: &str, password: String) -> Controller {
         let (mut reader, mut writer) = (stream.again(), stream.again());
         let (heard, packets) = channel();
         let (gateway_name, own_name) = (gateway.to_string(), name.to_string());
@@ -158,11 +201,11 @@ impl Controller {
                 }
             }
         });
-        let mut controller = Controller(stream, gateway.into(), packets, VecDeque::new(), name.into());
+        let mut controller = Controller(stream, gateway.into(), packets, VecDeque::new(), name.into(), password);
         controller.0.write_all(&[0x20, 2, 0, 0]).unwrap();
         assert_eq!(controller.packet().0, 0x82);
         controller.0.write_all(&[0x90, 3, 0, 1, 0]).unwrap();
-        Some(controller)
+        controller
     }
 
     fn packet(&mut self) -> (u8, Vec<u8>) {
@@ -216,9 +259,13 @@ impl Controller {
     }
 
     pub fn set(&mut self, name: &str, value: &str) -> Vec<u8> {
+        self.set_in("Device.DeviceInfo.", name, value)
+    }
+
+    pub fn set_in(&mut self, object: &str, name: &str, value: &str) -> Vec<u8> {
         self.ask(4, |w| {
             w.msg(2, |w| {
-                w.str(1, "Device.DeviceInfo.").msg(2, |w| {
+                w.str(1, object).msg(2, |w| {
                     w.str(1, name).str(2, value);
                 });
             });

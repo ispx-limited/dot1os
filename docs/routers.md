@@ -119,6 +119,16 @@ that of one.
 **Who made it** is in `[router]`. `maker` and `model` have to be there. `class`, `hardware` and `oui` can be, for the product
 class, the hardware version and the maker's six hexadecimal digits. Without a class it is the model. A line in `dot1os.conf` takes the place of any of them.
 
+**What the factory wrote about each unit** is read when the router starts, if it is lines of `NAME=value`. Two lines in `[flash]` say where the serial number is:
+
+```toml
+factory = "devinfo"               # The part of the flash
+factory_serial = "serial_number"  # What it is called there
+```
+
+Nothing else in there is kept, because there are often passwords beside it. The addresses of the sockets and radios come from the kernel, whose device tree says where they are. A
+`DOT1OS_SERIAL` in the settings folder takes the place of the serial number. If there is none to be read, the router starts, says so on its console, and is number 0.
+
 **What a radio can do is not in the file**, because the radio says it. Any setting of a socket or a radio can be beside `at`, in the
 names of TR-181.
 

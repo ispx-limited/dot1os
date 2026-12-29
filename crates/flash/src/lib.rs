@@ -19,6 +19,15 @@ pub struct Part {
 impl Part {
     /// Opens the part with this name. It is an error if there are two.
     pub fn open(name: &str) -> io::Result<Part> {
+        Part::open_for(name, true)
+    }
+
+    /// The same for a part that is never written, such as one that the kernel does not let anybody write.
+    pub fn open_to_read(name: &str) -> io::Result<Part> {
+        Part::open_for(name, false)
+    }
+
+    fn open_for(name: &str, write: bool) -> io::Result<Part> {
         let mut found = None;
         for entry in fs::read_dir("/sys/class/mtd")? {
             let folder = entry?.path();
@@ -35,7 +44,7 @@ impl Part {
             found.ok_or_else(|| io::Error::other(format!("no part of the flash is called {name}")))?;
         let number = |file| read(&folder, file)?.parse().map_err(|_| io::Error::from(io::ErrorKind::InvalidData));
         Ok(Part {
-            device: OpenOptions::new().read(true).write(true).open(Path::new("/dev").join(device))?,
+            device: OpenOptions::new().read(true).write(write).open(Path::new("/dev").join(device))?,
             size: number("size")?,
             page: number("writesize")?,
             block: number("erasesize")?,

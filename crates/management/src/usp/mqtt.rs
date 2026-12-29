@@ -160,7 +160,7 @@ fn session(settings: &Settings, caller: Option<&Caller>, tell: &impl Fn(Event) -
 
     let (queue, outbox) = sync_channel::<Letter>(QUEUE);
     let mut writer = stream.try_clone()?;
-    let writing = thread::spawn(move || {
+    thread::spawn(move || {
         let mut id = 0u16;
         loop {
             let packet = match outbox.recv_timeout(KEEP_ALIVE) {
@@ -189,7 +189,8 @@ fn session(settings: &Settings, caller: Option<&Caller>, tell: &impl Fn(Event) -
         }
     }
     stream.hang_up();
-    let _ = writing.join();
+    // The thread that writes may sleep for as long as nothing is sent. It ends once it is known that the link is down,
+    // and nobody waits for it, because there may be another broker.
     Ok(())
 }
 

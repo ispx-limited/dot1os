@@ -99,7 +99,10 @@ pub fn run() -> io::Result<()> {
         // The same picture is made again when a port comes back, and now and then after a fault.
         // Not on every event, because making it causes events.
         let now = (drawn.picture.clone(), there(&drawn.picture));
-        if made.as_ref() != Some(&now) || count && !faults.is_empty() {
+        // Nothing is made before it is known which row each socket is. A bridge would get its address without its ports,
+        // and it cannot be another one later, because others are on it by then.
+        let is_ready = made.is_some() || all_known && !sockets.is_empty();
+        if is_ready && (made.as_ref() != Some(&now) || count && !faults.is_empty()) {
             faults = hardware.make(&drawn.picture);
             made = Some(now);
         }
