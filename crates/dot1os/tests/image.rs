@@ -19,6 +19,34 @@ fn image(name: &str) -> String {
     format!("{first}-{name}")
 }
 
+/// The port of this machine that a number in these tests stands for: a free one, found once. The numbers tell the
+/// routers of the tests apart. As ports they were the same for everybody, so two trees that ran these tests at the same
+/// time took each other's, and a router that did not get its port said nothing at all.
+fn own(number: u16) -> u16 {
+    static FOUND: std::sync::Mutex<std::collections::BTreeMap<u16, u16>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut found = FOUND.lock().unwrap();
+    if let Some(port) = found.get(&number) {
+        return *port;
+    }
+    loop {
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        if found.values().all(|taken| *taken != port) {
+            found.insert(number, port);
+            return port;
+        }
+    }
+}
+
+#[test]
+fn each_number_has_a_port_of_its_own_that_is_free() {
+    let ports = [22022, 22023, 22022].map(own);
+    assert!(ports[0] == ports[2] && ports[0] != ports[1], "{ports:?}");
+    // Somebody holds the port that the number says, as another tree would. It does not matter.
+    let _held = TcpListener::bind("127.0.0.1:22022");
+    TcpListener::bind(("127.0.0.1", ports[0])).expect("its own port is free");
+}
+
 fn run(program: &str, args: &[&str]) -> Output {
     Command::new(program).args(args).output().unwrap_or_else(|error| panic!("{program}: {error}"))
 }
@@ -213,7 +241,10 @@ impl Router {
         let key = self.folder.join("key");
         let options = ["StrictHostKeyChecking=no", "UserKnownHostsFile=/dev/null", "LogLevel=ERROR"];
         let mut ssh = Command::new("ssh");
-        ssh.args(options.iter().flat_map(|option| ["-o", option])).arg("-i").arg(key).args(["-p", &port.to_string()]);
+        ssh.args(options.iter().flat_map(|option| ["-o", option]))
+            .arg("-i")
+            .arg(key)
+            .args(["-p", &own(port).to_string()]);
         ssh.args(["root@127.0.0.1", &format!("cat >/tmp/{name}")]).stdin(std::process::Stdio::piped());
         let mut sending = ssh.spawn().unwrap();
         sending.stdin.take().unwrap().write_all(bytes).unwrap();
@@ -228,7 +259,7 @@ impl Router {
                 "-i",
                 key.to_str().unwrap(),
                 "-p",
-                &port.to_string(),
+                &own(port).to_string(),
                 "-o",
                 "StrictHostKeyChecking=no",
                 "-o",
@@ -250,7 +281,7 @@ impl Router {
 
 /// The internet as QEMU has it, with a way in to the router's SSH.
 fn internet(ssh: u16) -> String {
-    format!("user,id=wan,hostfwd=tcp:127.0.0.1:{ssh}-:22")
+    format!("user,id=wan,hostfwd=tcp:127.0.0.1:{}-:22", own(ssh))
 }
 
 /// A cable from a port of the router to a `Computer`.
