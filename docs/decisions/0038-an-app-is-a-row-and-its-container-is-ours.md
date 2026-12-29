@@ -81,7 +81,7 @@ capabilities, no new privileges, and a seccomp list of what is allowed.
 - **The image decides the program and its arguments, and nothing else.** There is no `config.json` of the author's.
 - **Nobody gets into one that runs**: no exec, no console, no hooks.
 - **Its `/proc` has its own processes, and the figures of the whole gateway**, such as memory and load, which apps report. Nothing in it can be written.
-- **The seccomp list begins as [the one that Docker ships](https://github.com/moby/moby/blob/master/profiles/seccomp/default.json)**, which years of apps run under, less what a
+- **The seccomp list begins as [the one that Docker ships](https://github.com/moby/profiles/blob/main/seccomp/default.json)**, which years of apps run under, less what a
   role would have to give. The calls that two samples make were traced on 29 December 2026, and all are in it.
 - **`Privileged` and `HostObject` are refused.** There are no files of the gateway to give: it is one program in memory, and what it knows is in the data model.
 - **All apps together have one limit of memory**, which the router's file sets, so that they cannot take what the system needs. When one has no memory left, it is stopped, and
