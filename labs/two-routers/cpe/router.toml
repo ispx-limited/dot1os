@@ -1,0 +1,3 @@
+# What is different from image/routers/container: computers can have an address over DHCPv6 as well.
+[start]
+"DHCPv6.Server.Pool.1" = { IANAEnable = true }

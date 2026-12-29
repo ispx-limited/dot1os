@@ -65,6 +65,10 @@ object! {
     }
 }
 object! {
+    /// A prefix that a router at home got.
+    pub view struct Delegated in "Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Prefix.{i}." { Prefix: Text<43> }
+}
+object! {
     /// A client of a provider's DHCPv6, whose answers come from somebody we did not write to.
     pub view struct Client6 in "Device.DHCPv6.Client.{i}." {
         Enable: bool,
@@ -95,9 +99,9 @@ struct Known {
     nat: BTreeSet<String>,
     /// Where the gateway gives out addresses.
     served: BTreeSet<String>,
-    /// Networks with IPv6 at home, and the /64 that each has. Without one nobody there has an address to send
-    /// from.
-    served6: BTreeMap<String, Option<Ipv6Addr>>,
+    /// Networks with IPv6 at home, and each /64 that somebody there may send from: that of the network, and
+    /// those of routers on it.
+    served6: BTreeMap<String, BTreeSet<Ipv6Addr>>,
     /// Where a provider's server for DHCPv6 may answer.
     asked6: BTreeSet<String>,
     ssh: bool,
@@ -123,11 +127,13 @@ fn read(values: &Values) -> (Known, Picture) {
     }
     let served = Pool::all(values).into_iter().filter(|(_, pool)| pool.Enable);
     known.served = served.filter_map(|(_, pool)| pool.Interface.port(values)).gather();
-    for (_, one) in Served6::all(values).into_iter().filter(|(_, one)| one.Enable) {
+    for (row, one) in Served6::all(values).into_iter().filter(|(_, one)| one.Enable) {
         let (Some(port), Some(network)) = (one.Interface.port(values), &one.Interface.0) else { continue };
         let child = Prefix::inside(values, network).into_iter().find(|(_, prefix)| &*prefix.Origin == "Child");
-        let prefix = child.and_then(|(_, prefix)| prefix.Prefix.split_once('/')?.0.parse().ok());
-        known.served6.insert(port, prefix);
+        let prefix: Option<Ipv6Addr> = child.and_then(|(_, prefix)| prefix.Prefix.split_once('/')?.0.parse().ok());
+        let behind = Delegated::all(values).into_iter().filter(|(prefix, _)| prefix.starts_with(&row));
+        let behind = behind.filter_map(|(_, one)| one.Prefix.split_once('/')?.0.parse().ok());
+        known.served6.entry(port).or_default().extend(behind.chain(prefix));
     }
     let asked = Client6::all(values).into_iter().filter(|(_, client)| client.Enable);
     known.asked6 = asked.filter_map(|(_, client)| client.Interface.port(values)).gather();
@@ -219,8 +225,8 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
     let mut forward = Vec::new();
     // Before anything else, because a connection from an address that the provider took back is one that was
     // let through.
-    for (port, prefix) in &known.served6 {
-        let wrong = prefix.map(Match::NotFrom);
+    for (port, prefixes) in &known.served6 {
+        let wrong = prefixes.iter().copied().map(Match::NotFrom);
         forward
             .push(Rule([Match::From(port.clone()), Match::Ipv6].into_iter().chain(wrong).collect(), Then::WrongSender));
     }
@@ -231,6 +237,12 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
     // Both ways, because what comes back has to fit too.
     forward.push(Rule(vec![Match::Protocol(TCP), Match::TcpBegins], Then::Fit));
     forward.push(answers);
+    // A computer reaches the network of a router beside it through the gateway, which is its way out (RFC 9818,
+    // LPD-5). They are on one network already.
+    for port in known.served6.keys() {
+        let same = [Match::From(port.clone()), Match::To(port.clone()), Match::Ipv6, Match::State(NEW)];
+        forward.push(accept(&same));
+    }
     for (from, to, may) in &known.policies {
         let new = [Match::From(from.clone()), Match::To(to.clone()), Match::State(NEW)];
         forward.push(Rule(new.into(), if *may { Then::Accept } else { Then::Drop }));
@@ -340,13 +352,21 @@ mod tests {
         put("DHCPv6.Client.1.Interface", "Device.IP.Interface.1");
         put("IP.Interface.3.IPv6Prefix.1.Prefix", "2001:db8:1:3::/64");
         put("IP.Interface.3.IPv6Prefix.1.Origin", "Child");
+        put("DHCPv6.Server.Pool.1.Enable", "true");
+        put("DHCPv6.Server.Pool.1.Interface", "Device.IP.Interface.3");
+        put("DHCPv6.Server.Pool.1.Client.1.IPv6Prefix.1.Prefix", "2001:db8:1:ff::/64");
         let known = read(&values).0;
         let prefix: Ipv6Addr = "2001:db8:1:3::".parse().unwrap();
-        assert_eq!(known.served6, [("br1".to_string(), Some(prefix)), ("vlan2".into(), None)].into());
+        let router: Ipv6Addr = "2001:db8:1:ff::".parse().unwrap();
+        let both = [("br1".to_string(), [prefix, router].into()), ("vlan2".into(), BTreeSet::new())];
+        assert_eq!(known.served6, both.into());
         assert_eq!(known.asked6, ["wan".to_string()].into());
         let forward = rules(&known, true).pop().unwrap().rules;
         let from = |port: &str| vec![Match::From(port.into()), Match::Ipv6];
-        assert_eq!(forward[0], Rule([from("br1"), vec![Match::NotFrom(prefix)]].concat(), Then::WrongSender));
+        assert_eq!(
+            forward[0],
+            Rule([from("br1"), vec![Match::NotFrom(prefix), Match::NotFrom(router)]].concat(), Then::WrongSender)
+        );
         assert_eq!(forward[1], Rule(from("vlan2"), Then::WrongSender), "it has no addresses now");
         assert_eq!(forward[2].1, Then::Shorten);
     }

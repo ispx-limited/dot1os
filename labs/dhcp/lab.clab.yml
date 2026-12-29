@@ -16,7 +16,7 @@ topology:
       image: dot1os-router
       cmd: ""
       # What a new router starts with, made from cpe/router.toml.
-      binds: ["../../target/labs/dhcp/first.json:/etc/dot1os/first.json:ro"]
+      binds: ["../../target/labs/dhcp/cpe/first.json:/etc/dot1os/first.json:ro"]
     home:
       kind: linux
       # Its internet is through the router, and not through the network of the lab.

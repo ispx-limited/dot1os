@@ -10,7 +10,7 @@ use crate::leases6::{Leases, Offer};
 use crate::packet6::{self, network};
 use crate::{Ear, router_socket, socket6};
 use dot1os_sdk::common::{Enabled, Network, Networks};
-use dot1os_sdk::{Def, Link, Number, Object, Picture, Text, Values, object, random};
+use dot1os_sdk::{Def, Gather, Link, Number, Object, Picture, Text, Values, object, random};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{Ipv6Addr, SocketAddr};
@@ -361,7 +361,7 @@ impl Home {
             });
             let kept = prefixes.iter().filter_map(|(.., kept)| kept.split_once('/')?.0.parse().ok());
             let taken = of("Child", "").into_iter().map(|child| child.address);
-            let taken = taken.chain(kept.map(|kept| network(kept, 64))).collect::<BTreeSet<_>>();
+            let taken = taken.chain(kept.map(|kept| network(kept, 64))).gather::<BTreeSet<_>>();
             let offer = Offer {
                 own,
                 addresses: served.IANAEnable,

@@ -107,7 +107,16 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DHCPv6.Client.{i}.X_ISPX-CO_PrefixLength` | number, 0 to 64 | yes | `56` |
 | `Device.DHCPv6.ClientNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv6.Server.Pool.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.DHCPv6.Server.Pool.{i}.Client.{i}.Active` | boolean | no | - |
+| `Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Address.{i}.IPAddress` | IPv6 address | no | - |
+| `Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6AddressNumberOfEntries` | unsigned number | no | - |
+| `Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Prefix.{i}.Prefix` | text, up to 43 | no | - |
+| `Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6PrefixNumberOfEntries` | unsigned number | no | - |
+| `Device.DHCPv6.Server.Pool.{i}.Client.{i}.SourceAddress` | IPv6 address | no | - |
+| `Device.DHCPv6.Server.Pool.{i}.ClientNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv6.Server.Pool.{i}.Enable` | boolean | yes | `true` |
+| `Device.DHCPv6.Server.Pool.{i}.IANAEnable` | boolean | yes | `false` |
+| `Device.DHCPv6.Server.Pool.{i}.IAPDEnable` | boolean | yes | `true` |
 | `Device.DHCPv6.Server.Pool.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
 | `Device.DHCPv6.Server.Pool.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.DHCPv6.Server.PoolNumberOfEntries` | unsigned number | no | - |
@@ -165,6 +174,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.IP.Interface.{i}.IPv6AddressNumberOfEntries` | unsigned number | no | - |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.Origin` | one of `PrefixDelegation`, `Child` | no | - |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.Prefix` | text, up to 43 | no | - |
+| `Device.IP.Interface.{i}.IPv6Prefix.{i}.X_ISPX-CO_Excluded` | text, up to 43 | no | - |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.X_ISPX-CO_PreferredUntil` | large unsigned number | no | - |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.X_ISPX-CO_ValidUntil` | large unsigned number | no | - |
 | `Device.IP.Interface.{i}.IPv6PrefixNumberOfEntries` | unsigned number | no | - |
@@ -352,6 +362,9 @@ of each row.
 | `Device.DHCPv6.Client.{i}.` | `Alias`, `Interface` |
 | `Device.DHCPv6.Client.{i}.SentOption.{i}.` | `Alias`, `Tag` |
 | `Device.DHCPv6.Server.Pool.{i}.` | `Alias` |
+| `Device.DHCPv6.Server.Pool.{i}.Client.{i}.` | `SourceAddress` |
+| `Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Address.{i}.` | `IPAddress` |
+| `Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Prefix.{i}.` | `Prefix` |
 | `Device.Ethernet.Interface.{i}.` | `Alias`, `Name` |
 | `Device.Ethernet.VLANTermination.{i}.` | `Alias`, `Name` |
 | `Device.Firewall.Policy.{i}.` | `Alias` |

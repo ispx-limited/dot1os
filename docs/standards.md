@@ -67,7 +67,8 @@ to the hardware address looks at the message itself, or sets option 61 in `SentO
 | RFC | What | How it is tested |
 |---|---|---|
 | [9915](https://www.rfc-editor.org/rfc/rfc9915) | DHCPv6 as a client, which took the place of 8415: solicit, request, renew, rebind, release, and only asking for DNS servers. An address and a prefix, the best of several servers, and waits up to an hour or what the server says | Step by step, against ISC Kea and the server of the KAME project, and fuzzed |
-| 9915 | As a server at home, for who asks for DNS servers only | Against the client of ISC |
+| 9915 | As a server at home: DNS servers, addresses for each network that wants them, and prefixes. Who renews after the prefix changed hears of the old and the new one together | Step by step, against the client of ISC and our own, and fuzzed |
+| [9818](https://www.rfc-editor.org/rfc/rfc9818) | A /64 for each router at home, the way to it, and no more than the provider gave | One dot1os behind another, in a lab |
 | [6603](https://www.rfc-editor.org/rfc/rfc6603) | A part of the prefix that the provider keeps for the line is given to nobody | The example of the RFC |
 | [5072](https://www.rfc-editor.org/rfc/rfc5072) | IPv6 over PPP. It and IPv4 know nothing of each other, and one goes on without the other | Step by step, and against pppd |
 | [4861](https://www.rfc-editor.org/rfc/rfc4861), [4862](https://www.rfc-editor.org/rfc/rfc4862) | Router advertisements and SLAAC. Towards the provider it is Linux that does it | Step by step, against radvd and Linux |
@@ -88,9 +89,10 @@ to the hardware address looks at the message itself, or sets option 61 in `SentO
 | [6092](https://www.rfc-editor.org/rfc/rfc6092): let IPsec in | Nothing gets in | A home does not expect it. A provider can open a policy |
 | 8106: DNS servers in the provider's own router advertisements | Not read | They come over DHCPv6 as well |
 | 7084, 4.4: 6rd and DS-Lite | Not there | Nobody has asked for them |
+| 9096, 3.5: SHOULD remember who has what over a restart | Do not | A router at home asks again when its cable comes back, and gets the same. One behind a switch may not notice, and is not reached for up to 22 minutes |
+| 9915, 18.3.11: a server MAY ask its clients to renew | Do not | A router at home hears of a new prefix when it asks for more time, within 22 minutes |
 
-[RFC 9818](https://www.rfc-editor.org/rfc/rfc9818), prefixes for other routers at home, and addresses over DHCPv6 for each network that wants them, are
-[next](plan.md#steps-1).
+**Nobody at home can take everything.** One computer gets four addresses and four prefixes at most, and there are 512 in all.
 
 ## DHCP for IPv4, as a server
 

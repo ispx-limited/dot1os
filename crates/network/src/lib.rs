@@ -45,7 +45,7 @@ pub fn run() -> io::Result<()> {
         "Device.WiFi.SSID.",
         "Device.DHCPv4.Client.",
         "Device.PPP.",
-        "Device.DHCPv6.Client.",
+        "Device.DHCPv6.",
         "Device.RouterAdvertisement.",
     ];
     // If the core goes, so do we. The network stays as it is.
@@ -179,6 +179,7 @@ fn six(values: &Values, drawn: &Drawn, kernel: &Netlink, said: &mut Said) -> io:
         let shown = Prefix6 {
             Prefix: format!("{}/{}", prefix.address, prefix.length).into(),
             Origin: prefix.from,
+            Excluded: prefix.kept.map(|(address, length)| format!("{address}/{length}")).unwrap_or_default().into(),
             PreferredUntil: Some(prefix.preferred),
             ValidUntil: Some(prefix.valid),
         };

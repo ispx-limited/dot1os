@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 const ORDER: u32 = 100;
 /// And this one is of what the providers gave and nobody has.
 const REFUSED: u32 = 4242;
+/// And this one is of the networks of routers at home.
+const DELEGATED: u32 = 4243;
 /// As long as a computer at home can think that an address is good (RFC 9096, 4).
 const GONE: Duration = Duration::from_secs(5400);
 const RESOLVER: &str = "/etc/resolv.conf";
@@ -267,6 +269,18 @@ impl Hardware for Linux {
         }
         for device in picture.sockets.iter().chain(picture.vlans.keys()).chain(&picture.connections) {
             note(device, believe_routers(device, picture.outside.contains(device)));
+        }
+        let routes = fs::read_to_string("/proc/net/ipv6_route").unwrap_or_default();
+        let there = routes6(&routes).filter(|(.., order, _)| *order == DELEGATED);
+        let there = there.map(|(to, length, router, _, port)| ((to, length), port.to_string(), router));
+        let there = there.gather::<BTreeSet<_>>();
+        for ((to, length), port, router) in there.difference(&picture.delegated) {
+            let gone = number(port).and_then(|port| self.kernel.remove_way6(port, *to, *length, *router, DELEGATED));
+            note(port, gone);
+        }
+        for ((to, length), port, router) in picture.delegated.difference(&there) {
+            let new = number(port).and_then(|port| self.kernel.add_way6(port, *to, *length, *router, DELEGATED));
+            note(port, new);
         }
         let refused = refused(&fs::read_to_string("/proc/net/ipv6_route").unwrap_or_default());
         for (address, length) in refused.difference(&picture.given) {

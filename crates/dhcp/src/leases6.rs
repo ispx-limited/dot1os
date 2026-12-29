@@ -8,6 +8,7 @@ use crate::packet6::{
     ADVERTISE, CONFIRM, DECLINE, Group, INFORMATION, Lease, Question, REBIND, RELEASE, RENEW, REPLY, REQUEST, SOLICIT,
     Status, network, write_answer,
 };
+use dot1os_sdk::Gather;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv6Addr;
 
@@ -89,7 +90,7 @@ impl Offer {
 
 /// The lowest number from 1 that nobody has.
 fn free(taken: impl Iterator<Item = u32>) -> u32 {
-    let taken = taken.collect::<BTreeSet<_>>();
+    let taken = taken.gather::<BTreeSet<_>>();
     (1..).find(|number| !taken.contains(number)).unwrap_or(u32::MAX)
 }
 

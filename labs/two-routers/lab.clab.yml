@@ -1,0 +1,35 @@
+# A home with a second router in it, behind the one of the provider. Both are dot1os. The second one gets a
+# prefix from the first, and its own computers are reached by it (RFC 9818).
+# Start it with `make lab LAB=two-routers`, and read docs/containers.md.
+name: dot1os-two-routers
+mgmt: { network: dot1os-two-routers, ipv4-subnet: 172.31.233.0/24 }
+topology:
+  kinds:
+    linux: { image: dot1os-emulator, cmd: sleep infinity }
+  nodes:
+    isp:
+      kind: linux
+      sysctls: { net.ipv6.conf.all.forwarding: 1 }
+      binds: ["../dhcp/isp:/isp"]
+      exec: ["sh /isp/start.sh"]
+    cpe:
+      kind: linux
+      image: dot1os-router
+      cmd: ""
+      binds: ["../../target/labs/two-routers/cpe/first.json:/etc/dot1os/first.json:ro"]
+    second:
+      kind: linux
+      image: dot1os-router
+      cmd: ""
+      binds: ["../../target/labs/two-routers/second/first.json:/etc/dot1os/first.json:ro"]
+    home:
+      kind: linux
+      exec: ["ip route del default"]
+    behind:
+      kind: linux
+      exec: ["ip route del default"]
+  links:
+    - endpoints: ["isp:eth1", "cpe:eth1"]
+    - endpoints: ["cpe:eth2", "home:eth1"]
+    - endpoints: ["cpe:eth3", "second:eth1"]
+    - endpoints: ["second:eth2", "behind:eth1"]

@@ -15,12 +15,17 @@ on() { node=$1; shift; docker exec "clab-dot1os-$lab-$node" sh -c "$*" 2>&1; }
 
 mkdir -p "target/labs/$lab"
 [ "$what" != down ] || { clab destroy --cleanup; exit; }
-python3 image/model.py container "labs/$lab/cpe" "target/labs/$lab"
+# What each router starts with.
+for router in labs/"$lab"/*/router.toml; do
+    router=$(basename "$(dirname "$router")")
+    mkdir -p "target/labs/$lab/$router"
+    python3 image/model.py container "labs/$lab/$router" "target/labs/$lab/$router"
+done
 clab deploy --reconfigure
 [ "$what" != up ] || { echo "docker exec -it clab-dot1os-$lab-cpe sh"; exit; }
 
 ended() {
-    [ $? = 0 ] || for node in isp cpe home; do echo "--- $node"; on $node 'ip address; ip route; ip -6 route'; docker logs "clab-dot1os-$lab-$node" 2>&1 | tail -20; done
+    [ $? = 0 ] || for node in $(sed -n 's/^    \([a-z0-9]*\):$/\1/p' "labs/$lab/lab.clab.yml"); do echo "--- $node"; on $node 'ip address; ip route; ip -6 route'; docker logs "clab-dot1os-$lab-$node" 2>&1 | tail -20; done
     clab destroy --cleanup
 }
 trap ended EXIT
