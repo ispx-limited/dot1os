@@ -1867,6 +1867,31 @@ fn a_change_is_kept_on_flash() {
     }
 }
 
+/// What an app will be fenced in with is in the kernel (decision 0039): a view of its own of the users, the processes, the
+/// network, the mounts and the name of the machine, limits for memory, processors and processes, a link to the gateway,
+/// and a place for whole files on the flash.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn the_kernel_can_fence_an_app_in() {
+    let (router, _controller) = managed("linksys-whw03v2", 22060);
+    let views = router.ssh(22060, "ls /proc/self/ns");
+    for view in ["user", "pid", "net", "mnt", "uts"] {
+        assert!(views.lines().any(|line| line == view), "no view of its own of {view}: {views}");
+    }
+    let limits = router
+        .ssh(22060, "mkdir /tmp/limits && mount -t cgroup2 none /tmp/limits && cat /tmp/limits/cgroup.controllers");
+    for limit in ["cpu", "memory", "pids"] {
+        assert!(limits.split_whitespace().any(|word| word == limit), "no limit for {limit}: {limits}");
+    }
+    // The two ends of a link know each other by their numbers.
+    let link =
+        router.ssh(22060, "ip link add app0 type veth && cat /sys/class/net/app0/ifindex /sys/class/net/app0/iflink");
+    let ends = link.lines().filter_map(|line| line.parse::<u32>().ok()).collect::<Vec<_>>();
+    assert!(ends.len() == 2 && ends[0] != ends[1], "no link: {link}");
+    let flash = router.ssh(22060, "cat /sys/class/ubi/version");
+    assert_eq!(flash.trim(), "1", "no UBI");
+}
+
 /// A maker's manager in the image, as a shell script. It runs as its own user, and what it
 /// publishes reaches the controller.
 #[test]
