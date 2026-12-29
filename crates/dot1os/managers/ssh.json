@@ -2,5 +2,6 @@
   "name": "ssh",
   "when": "DOT1OS_SSH=yes",
   "root": true,
-  "owns": ["ssh."]
+  "owns": ["ssh.", "Device.SSH."],
+  "reads": ["Device.SSH.", "Device.IP."]
 }
