@@ -1,0 +1,46 @@
+name: Something to show
+description: "It is built, and nobody has seen it work where it matters."
+labels: ["kind: test"]
+body:
+  - type: textarea
+    attributes:
+      label: Problem
+      description: "What is not known, and what could go wrong if it is not as we think."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What is there
+      description: "Where the work begins: files, and the names of functions and tests, because the numbers of lines change. What you looked up already, so that nobody has to do it again."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What is settled
+      description: "Decisions that hold here, with links to docs/decisions, and limits that must not be passed, such as size or the time of the start."
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Done when
+      description: "What can be seen from outside when it is done, one line for each. Not the steps to get there."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How it is shown
+      description: "How it is measured, on what, and where the numbers go."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Not in this
+      description: "What somebody might add on the way, and should not."
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Read first, and what it needs
+      description: "RFCs with their sections, objects of TR-181, pages of ours, and issues that have to be done before."
+    validations:
+      required: false

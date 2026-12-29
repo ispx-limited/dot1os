@@ -1,0 +1,46 @@
+name: Something to find out
+description: "A question that has to be answered before anything is built."
+labels: ["kind: research"]
+body:
+  - type: textarea
+    attributes:
+      label: Question
+      description: "What has to be known, and which work waits for it."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What is there
+      description: "Where the work begins: files, and the names of functions and tests, because the numbers of lines change. What you looked up already, so that nobody has to do it again."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What is settled
+      description: "Decisions that hold here, with links to docs/decisions, and limits that must not be passed, such as size or the time of the start."
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: To decide
+      description: "Each point that the answer has to settle."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Sources to read
+      description: "Standards with their sections, and code of others with links. Memory does not count."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Done when
+      description: "Where the answer is written, and whether it needs a decision record."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Not in this
+      description: "What somebody might add on the way, and should not."
+    validations:
+      required: false

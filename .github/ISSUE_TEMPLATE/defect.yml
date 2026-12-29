@@ -1,0 +1,40 @@
+name: Something is wrong
+description: "It does something else than it should."
+labels: ["kind: defect"]
+body:
+  - type: textarea
+    attributes:
+      label: Problem
+      description: "What happens, what should happen, and what that does to a home."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How to see it
+      description: "The steps, from a lab, a container or a router. The version, and what it said on its console. No passwords, addresses or serial numbers."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What is there
+      description: "Where the cause is, if you know it. Say what you saw and what you guess."
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Done when
+      description: "What can be seen from outside when it is done, one line for each. Not the steps to get there."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How it is shown
+      description: "The test that fails today and passes then."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Read first, and what it needs
+      description: "RFCs with their sections, objects of TR-181, pages of ours, and issues that have to be done before."
+    validations:
+      required: false

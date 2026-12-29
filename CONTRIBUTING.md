@@ -8,6 +8,9 @@ survive real gateways and why, and results from controllers we have not tried.
 - **[The milestones](https://github.com/ispx-limited/dot1os/milestones) say what comes in each version.** `later` is wanted and not scheduled.
 - **[The board](https://github.com/orgs/ispx-limited/projects/3) says what is next, and in what order**: Inbox is not agreed yet, Ready can be taken, and then In progress, Blocked
   and Done.
+- **An issue is enough to begin with.** Somebody who has never seen the code, or an AI tool, reads it and knows where the work starts, what is
+  settled, what has to be decided, and how to show that it is done. The forms ask for that. If you have to look something up to take an
+  issue, write what you found on it.
 - **Work starts from an issue**, and the pull request closes it. Say on the issue when you start, when you are blocked and on what, and when you
   stop.
 
@@ -17,7 +20,7 @@ survive real gateways and why, and results from controllers we have not tried.
   issue if you only have the problem.
 - A choice that is hard to reverse needs a decision record before its code. Copy the shape
   of an existing one and add it to the index.
-- Anything larger than a fix: open an issue first.
+- Anything larger than a fix: open an issue first, with the form that fits.
 
 ## Check your change
 
