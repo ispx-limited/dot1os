@@ -1,0 +1,9 @@
+{"Dhcp6": {
+    "interfaces-config": {"interfaces": ["eth1"]},
+    "lease-database": {"type": "memfile", "persist": false},
+    "preferred-lifetime": 1800, "valid-lifetime": 3600,
+    "option-data": [{"name": "dns-servers", "data": "2001:db8:80::80"}],
+    "subnet6": [{"id": 1, "subnet": "2001:db8:f::/64", "interface": "eth1",
+        "pools": [{"pool": "2001:db8:f::9 - 2001:db8:f::9"}],
+        "pd-pools": [{"prefix": "2001:db8:100::", "prefix-len": 48, "delegated-len": 56}]}]
+}}

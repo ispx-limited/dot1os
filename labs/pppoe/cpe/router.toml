@@ -1,0 +1,5 @@
+# What is different from image/routers/container.
+[start]
+"Ethernet.VLANTermination.1" = { LowerLayers = "Ethernet.Interface.1", VLANID = 101 }
+"PPP.Interface.1" = { LowerLayers = "Ethernet.VLANTermination.1", Username = "me@isp", Password = "secret" }
+"IP.Interface.1" = { Alias = "internet", LowerLayers = "PPP.Interface.1" }

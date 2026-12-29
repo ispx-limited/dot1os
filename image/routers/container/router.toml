@@ -1,0 +1,47 @@
+# dot1os in a container, as a router. Its kernel is that of the machine it runs on. See
+# docs/containers.md.
+[router]
+maker = "dot1os"
+model = "Container"
+chip = "virt"               # Not used. There is no image of it for a real router
+memory_mb = 64
+
+[ports]
+1 = { label = "WAN", at = "eth1" }
+2 = { label = "LAN1", at = "eth2" }
+3 = { label = "LAN2", at = "eth3" }
+4 = { label = "LAN3", at = "eth4" }
+5 = { label = "LAN4", at = "eth5" }
+
+[start]
+"IP.Interface.1" = { Alias = "internet", LowerLayers = "Ethernet.Interface.1" }
+"DHCPv4.Client.1" = { Interface = "IP.Interface.1" }
+"DHCPv6.Client.1" = { Interface = "IP.Interface.1" }
+"NAT.InterfaceSetting.1" = { Alias = "internet", Interface = "IP.Interface.1" }
+
+"Bridging.Bridge.1" = { Alias = "home" }
+"Bridging.Bridge.1.Port.1" = { Alias = "gateway", ManagementPort = true }
+"Bridging.Bridge.1.Port.2" = { Alias = "lan1", LowerLayers = "Ethernet.Interface.2" }
+"Bridging.Bridge.1.Port.3" = { Alias = "lan2", LowerLayers = "Ethernet.Interface.3" }
+"Bridging.Bridge.1.Port.4" = { Alias = "lan3", LowerLayers = "Ethernet.Interface.4" }
+"Bridging.Bridge.1.Port.5" = { Alias = "lan4", LowerLayers = "Ethernet.Interface.5" }
+"IP.Interface.2" = { Alias = "home", LowerLayers = "Bridging.Bridge.1.Port.1" }
+"IP.Interface.2.IPv4Address.1" = { IPAddress = "192.168.1.1", SubnetMask = "255.255.255.0" }
+"RouterAdvertisement.InterfaceSetting.1" = { Alias = "home", Interface = "IP.Interface.2" }
+"DHCPv6.Server.Pool.1" = { Alias = "home", Interface = "IP.Interface.2" }
+
+[start."DHCPv4.Server.Pool.1"]
+Alias = "home"
+Interface = "IP.Interface.2"
+MinAddress = "192.168.1.100"
+MaxAddress = "192.168.1.249"
+LeaseTime = 3600
+
+[start."Firewall.Policy.1"]
+Alias = "home to internet"
+SourceInterface = "IP.Interface.2"
+DestinationInterface = "IP.Interface.1"
+TargetChain = "Accept"
+
+[image]
+most_bytes = 6291456

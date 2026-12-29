@@ -1,0 +1,50 @@
+# dot1os in a container
+
+A whole router in a container of 3.6 MB: PPPoE, DHCP, IPv6, VLANs, NAT and the firewall, managed over USP. It is the same program as on a real
+router, and does not know the difference ([0030](decisions/0030-a-container-is-a-router-like-any-other.md)). It is for labs and tests.
+
+    make router
+
+That builds the image `dot1os-router`. It uses the kernel of the machine that it runs on, which has to be Linux with nftables, and with
+`pppoe` for PPPoE.
+
+## Try a whole network
+
+With [containerlab](https://containerlab.dev) and the image of `make image-parts`, which has the servers of the providers:
+
+    make lab LAB=pppoe                      # a provider, a router and a home
+    docker exec -it clab-dot1os-pppoe-home sh
+    scripts/lab.sh pppoe down
+
+| Lab | The provider has |
+|---|---|
+| `dhcp` | DHCP and DHCPv6, by ISC Kea, with a prefix for each home |
+| `pppoe` | PPPoE with CHAP on VLAN 101, full packets of 1500 bytes, and IPv6 on the same link |
+
+`make labs` starts each of them, does what a home does, and takes it away. A lab is a folder in `labs`: a file for containerlab, what the
+provider runs, and `cpe/router.toml` with what is different about the router. If it has a `check.sh`, that is tried as well.
+
+## In a lab of your own
+
+```yaml
+topology:
+  nodes:
+    cpe:
+      kind: linux
+      image: dot1os-router
+      binds: ["first.json:/etc/dot1os/first.json:ro"]
+      env: { DOT1OS_USP_BROKER: "172.20.20.5:1883", DOT1OS_USP_CONTROLLER: "self::controller", DOT1OS_OUI: "02D105" }
+```
+
+- **`eth1` faces the provider, and `eth2` to `eth5` are the home**, at first. `eth0` belongs to containerlab. Nothing uses it, so dot1os leaves it
+  alone. The way out that came with it is taken away at the start, because the home's way out is the provider.
+- **What it starts with** is made as for a [real router](routers.md#describe-a-model), from a folder with a `router.toml`:
+  `python3 image/model.py container <folder> <output folder>`, which writes `first.json`. Without one it asks for an address on `eth1`, and has one
+  home network, 192.168.1.0/24.
+- **A controller can change all of it** while it runs. The settings are in [the reference](reference.md#settings). Its serial number is the
+  name of the container, if none is given.
+- **Without containerlab**, `docker run --privileged` starts it. It has to be allowed to change its own network. Ports can come later.
+- **What it is told is in `/var/lib/dot1os`.** Mount something there to keep it for the next container.
+
+**What it does not show**: our own kernel, how long a router takes to start, its speed, flash, upgrades and Wi-Fi. These are tested in
+[emulated routers](architecture.md#where-a-change-is-tested) and on real ones.

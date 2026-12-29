@@ -219,12 +219,11 @@ fn find(sockets: &mut Sockets) {
     }
 }
 
-/// Whether a cable goes in it. Linux also has ports that stand on others, radios, and the
-/// inner side of a switch chip, which is not a socket.
+/// Whether a cable goes in it, a real one or not. Linux also has ports that stand on others, radios,
+/// and the inner side of a switch chip, which is not a socket.
 fn is_socket(device: &str) -> bool {
     let folder = format!("/sys/class/net/{device}");
     let there = |name: &str| fs::exists(format!("{folder}/{name}")).unwrap_or(false);
-    let real = fs::canonicalize(&folder).is_ok_and(|path| !path.to_string_lossy().contains("/virtual/"));
     let ethernet = fs::read_to_string(format!("{folder}/type")).is_ok_and(|kind| kind.trim() == "1");
-    real && ethernet && !ours(device) && !there("phy80211") && !there("dsa")
+    ethernet && !ours(device) && !["bridge", "phy80211", "dsa", "tun_flags"].into_iter().any(there)
 }
