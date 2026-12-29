@@ -44,12 +44,12 @@ and TLS are in the program, which is 4.3 MB before it is packed. In a container 
 of it OpenSSL.
 
 **The start of a real router.** A WHW03 V2 with its cables in, in a lab with a DHCP server and a controller of its own network, from the start of the kernel, on 29 December
-2026. Four starts in a row with this version. Of the one before there were five, two of which were watched in every step:
+2026. Five starts with this version, all under 10 seconds. Of the one before there were five, two of which were watched in every step:
 
 | | Before | Now |
 |---|---|---|
 | The cable to the provider is up | 7.3 to 7.5 s | 6.2 to 6.6 s |
-| Managed, over TLS | 10.8 to 13.7 s | 8.5 to 9.1 s |
+| Managed, over TLS | 10.8 to 13.7 s | 8.5 to 9.8 s |
 | Wi-Fi on the air in 2.4 and 5 GHz | 12.7 to 13.9 s | 8.3 to 9.2 s |
 
 The bootloader is not in it, which takes about as long again and is not ours. The network that it was on let nothing through until two or three seconds after the cable was up. The
