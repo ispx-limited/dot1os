@@ -35,7 +35,7 @@ that reads it.
 | `DOT1OS_USP_BROKER` | core | Address of the MQTT broker: `mqtts://name:port` for TLS, or `mqtt://name:port`, which is also what `name:port` means. It is the first row of `Device.MQTT.Client.`, unless the image has rows there. |
 | `DOT1OS_USP_CONTROLLER` | core | The endpoint ID of the first controller, unless the image has rows for them. |
 | `DOT1OS_USP_PASSWORD_FILE` | core | A file with the password for that broker. The user name is the gateway's name. |
-| `DOT1OS_USP_AUTHORITY` | usp, proof | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
+| `DOT1OS_USP_AUTHORITY` | usp, proof, apps | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
 | `DOT1OS_USP_CERTIFICATE` | usp | For TLS: a file with the gateway's own certificate and its key, to show to the broker. None is shown if not set. |
 | `DOT1OS_APPS` | apps | A folder with app images verified by SHA-256 digest. Enables `Device.SoftwareModules.` when set. |
 

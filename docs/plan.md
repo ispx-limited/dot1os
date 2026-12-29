@@ -65,7 +65,7 @@ operations outside the gateway.
   1. Groundwork: a command may take up to an hour, and the kernels have namespaces, cgroups, veth and UBI. **Done.**
   2. Switch `ipq40xx` to the small kernel config (reclaims 150 KB unused block layer) so `apps` fits in the WHW03 V2's 6 MB limit.
   3. `Device.SoftwareModules.`: install, update and remove, with states, events and faults (#160). **Done.**
-  4. Fetch an OCI image from a registry, by digest (#161).
+  4. Fetch an OCI image from a registry, by digest (#161). **Done.**
   5. Run it in a container that our program makes, with a test app that tries every way out (#162).
   6. A network for each app (#163). It needs the DNS server (#96) and opened ports (#98).
   7. The USP Broker socket for clients, with roles for apps. The portal sample serves its page (#164).

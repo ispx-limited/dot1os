@@ -501,12 +501,6 @@ fn apps_install_update_persist_and_uninstall() {
     let d2 = dot1os_apps::sha256_hex(two_v1);
     let d2_v2 = dot1os_apps::sha256_hex(two_v2);
     let tampered_digest = "b".repeat(64);
-    std::fs::write(apps_dir.join(&d1), one_v1).unwrap();
-    std::fs::write(apps_dir.join(&d1_v2), one_v2).unwrap();
-    std::fs::write(apps_dir.join(&d2), two_v1).unwrap();
-    std::fs::write(apps_dir.join(&d2_v2), two_v2).unwrap();
-    std::fs::write(apps_dir.join(&tampered_digest), b"corrupted").unwrap();
-
     let authority = state.join("authority.pem");
     std::fs::write(&authority, controller::authority().pem()).unwrap();
     let spawn = || {
@@ -527,6 +521,12 @@ fn apps_install_update_persist_and_uninstall() {
         assert!(soon.elapsed() < Duration::from_secs(5), "apps manager did not publish ExecEnv.1");
         std::thread::sleep(Duration::from_millis(20));
     }
+    // Place local test fixtures after startup GC so they are available for InstallDU/Update.
+    std::fs::write(apps_dir.join(&d1), one_v1).unwrap();
+    std::fs::write(apps_dir.join(&d1_v2), one_v2).unwrap();
+    std::fs::write(apps_dir.join(&d2), two_v1).unwrap();
+    std::fs::write(apps_dir.join(&d2_v2), two_v2).unwrap();
+    std::fs::write(apps_dir.join(&tampered_digest), b"corrupted").unwrap();
     assert_eq!(controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_Allowed"), "");
 
     for (id, kind, about) in [
@@ -625,6 +625,9 @@ fn apps_install_update_persist_and_uninstall() {
     }
     assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.1.Status"), "Installed");
     assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.2.Status"), "Installed");
+    // Startup GC removes unreferenced blobs; place the next local fixtures before Update/InstallDU.
+    std::fs::write(apps_dir.join(&d1_v2), one_v2).unwrap();
+    std::fs::write(apps_dir.join(&d2_v2), two_v2).unwrap();
 
     // Re-subscribe after restart so we verify events on update, uninstall and duplicate-name install.
     for (id, kind, about) in [
@@ -662,6 +665,7 @@ fn apps_install_update_persist_and_uninstall() {
 
     // Install another app with the same short name ("probe") while app 2 exists.
     // Row 1 was deleted, so core assigns row 3 and apps gives it a unique alias.
+    std::fs::write(apps_dir.join(&d2_v2), two_v2).unwrap();
     let url2_v2 = format!("file://probe:2.0@sha256:{d2_v2}");
     let _ = operate(&mut controller, "Device.SoftwareModules.InstallDU()", "inst3", &[("URL", &url2_v2)]);
     let (done, state_evt) = expect_pair(&mut controller, "du-done");
@@ -673,4 +677,260 @@ fn apps_install_update_persist_and_uninstall() {
     assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.3.Status"), "Installed");
     assert!(controller.read("Device.SoftwareModules.DeploymentUnit.3.Alias").starts_with("probe-"));
     assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnitNumberOfEntries"), "2");
+}
+
+#[test]
+fn apps_fetch_from_registry_reconcile_and_gc() {
+    use std::io::{Read, Write};
+    use std::sync::{Arc, Mutex};
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("apps-reg");
+    let apps_dir = state.join("apps");
+    std::fs::create_dir_all(&apps_dir).unwrap();
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+
+    // Build a two-architecture OCI index plus fault fixtures.
+    let cfg = br#"{"architecture":"amd64","os":"linux"}"#.to_vec();
+    let cfg_d = dot1os_apps::sha256_hex(&cfg);
+    let layer = b"portal-oci-layer-bytes".to_vec();
+    let layer_d = dot1os_apps::sha256_hex(&layer);
+    let m64 = format!(
+        r#"{{"schemaVersion":2,"config":{{"digest":"sha256:{cfg_d}"}},"layers":[{{"digest":"sha256:{layer_d}"}}]}}"#
+    )
+    .into_bytes();
+    let m64_d = dot1os_apps::sha256_hex(&m64);
+    let marm = format!(
+        r#"{{"schemaVersion":2,"config":{{"digest":"sha256:{cfg_d}"}},"layers":[{{"digest":"sha256:{layer_d}"}}]}}"#
+    )
+    .into_bytes();
+    let marm_d = dot1os_apps::sha256_hex(&marm);
+    let index = format!(
+        r#"{{"schemaVersion":2,"manifests":[{{"digest":"sha256:{m64_d}","platform":{{"os":"linux","architecture":"amd64"}}}},{{"digest":"sha256:{marm_d}","platform":{{"os":"linux","architecture":"arm","variant":"v7"}}}}]}}"#
+    )
+    .into_bytes();
+    let index_d = dot1os_apps::sha256_hex(&index);
+
+    let bad_layer_d = "1".repeat(64);
+    let bad_manifest = format!(
+        r#"{{"schemaVersion":2,"config":{{"digest":"sha256:{cfg_d}"}},"layers":[{{"digest":"sha256:{bad_layer_d}"}}]}}"#
+    )
+    .into_bytes();
+    let bad_manifest_d = dot1os_apps::sha256_hex(&bad_manifest);
+
+    let cut_layer_d = "2".repeat(64);
+    let cut_manifest = format!(
+        r#"{{"schemaVersion":2,"config":{{"digest":"sha256:{cfg_d}"}},"layers":[{{"digest":"sha256:{cut_layer_d}"}}]}}"#
+    )
+    .into_bytes();
+    let cut_manifest_d = dot1os_apps::sha256_hex(&cut_manifest);
+
+    let hits = Arc::new(Mutex::new(0u32));
+    let hits_bg = Arc::clone(&hits);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let reg_port = listener.local_addr().unwrap().port();
+    let paper = controller::authority().paper(&["127.0.0.1"]);
+
+    let index_c = index.clone();
+    let m64_c = m64.clone();
+    let cfg_c = cfg.clone();
+    let layer_c = layer.clone();
+    let index_dc = index_d.clone();
+    let m64_dc = m64_d.clone();
+    let cfg_dc = cfg_d.clone();
+    let layer_dc = layer_d.clone();
+    let bad_m_c = bad_manifest.clone();
+    let bad_m_dc = bad_manifest_d.clone();
+    let bad_l_dc = bad_layer_d.clone();
+    let cut_m_c = cut_manifest.clone();
+    let cut_m_dc = cut_manifest_d.clone();
+    let cut_l_dc = cut_layer_d.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming().flatten() {
+            let paper = paper.clone();
+            let hits_c = Arc::clone(&hits_bg);
+            let index_c = index_c.clone();
+            let m64_c = m64_c.clone();
+            let cfg_c = cfg_c.clone();
+            let layer_c = layer_c.clone();
+            let index_dc = index_dc.clone();
+            let m64_dc = m64_dc.clone();
+            let cfg_dc = cfg_dc.clone();
+            let layer_dc = layer_dc.clone();
+            let bad_m_c = bad_m_c.clone();
+            let bad_m_dc = bad_m_dc.clone();
+            let bad_l_dc = bad_l_dc.clone();
+            let cut_m_c = cut_m_c.clone();
+            let cut_m_dc = cut_m_dc.clone();
+            let cut_l_dc = cut_l_dc.clone();
+            std::thread::spawn(move || {
+                let Ok(mut link) = paper.accept(conn) else { return };
+                let mut buf = [0u8; 4096];
+                let Ok(n) = link.read(&mut buf) else { return };
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
+                let resp = |status: &str, ctype: &str, body: &[u8]| {
+                    let mut out = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    )
+                    .into_bytes();
+                    out.extend_from_slice(body);
+                    out
+                };
+                if path.starts_with("/token") {
+                    let _ = link.write_all(&resp("200 OK", "application/json", br#"{"token":"lab-tok"}"#));
+                    return;
+                }
+                if !req.contains("Authorization: Bearer lab-tok") {
+                    let challenge = format!(
+                        "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Bearer realm=\"https://127.0.0.1:{reg_port}/token\",service=\"reg\",scope=\"repository:demo/portal:pull\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                    let _ = link.write_all(challenge.as_bytes());
+                    return;
+                }
+                *hits_c.lock().unwrap() += 1;
+                let out = if path.ends_with(&index_dc) {
+                    resp("200 OK", "application/vnd.oci.image.index.v1+json", &index_c)
+                } else if path.ends_with(&m64_dc) {
+                    resp("200 OK", "application/vnd.oci.image.manifest.v1+json", &m64_c)
+                } else if path.ends_with(&cfg_dc) {
+                    resp("200 OK", "application/octet-stream", &cfg_c)
+                } else if path.ends_with(&layer_dc) {
+                    resp("200 OK", "application/octet-stream", &layer_c)
+                } else if path.ends_with(&bad_m_dc) {
+                    resp("200 OK", "application/vnd.oci.image.manifest.v1+json", &bad_m_c)
+                } else if path.ends_with(&bad_l_dc) {
+                    resp("200 OK", "application/octet-stream", b"wrong-bytes")
+                } else if path.ends_with(&cut_m_dc) {
+                    resp("200 OK", "application/vnd.oci.image.manifest.v1+json", &cut_m_c)
+                } else if path.ends_with(&cut_l_dc) {
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 500\r\nConnection: close\r\n\r\nshort".to_vec()
+                } else {
+                    resp("404 Not Found", "text/plain", b"not found")
+                };
+                let _ = link.write_all(&out);
+                let _ = link.flush();
+            });
+        }
+    });
+
+    let spawn = || {
+        Gateway(
+            command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority)
+                .env("DOT1OS_APPS", &apps_dir)
+                .env("DOT1OS_USP_AUTHORITY", &authority)
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let gateway = spawn();
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+    let soon = Instant::now();
+    while controller.read("Device.SoftwareModules.ExecEnv.1.Status") != "Up" {
+        assert!(soon.elapsed() < Duration::from_secs(5), "apps manager did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    for (id, kind, about) in [
+        ("du-done", "OperationComplete", "Device.SoftwareModules.InstallDU()"),
+        ("du-state", "Event", "Device.SoftwareModules.DUStateChange!"),
+    ] {
+        let row = [("ID", id), ("NotifType", kind), ("ReferenceList", about), ("Enable", "true")]
+            .map(|(k, v)| (k, v.to_string()))
+            .to_vec();
+        let ans = controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+        assert!(dig(&ans, &[3]).is_empty(), "{id}: {}", String::from_utf8_lossy(&ans));
+    }
+    let operate = |controller: &mut Controller, key: &str, url: &str| {
+        controller.ask(7, |w| {
+            w.str(1, "Device.SoftwareModules.InstallDU()").str(2, key).bool(3, true).entry(4, "URL", url);
+        })
+    };
+    let expect_pair = |controller: &mut Controller, want_op: &str| -> (Vec<u8>, Vec<u8>) {
+        let mut op_msg = None;
+        let mut state_msg = None;
+        for _ in 0..8 {
+            let msg = controller.message();
+            match text(&msg, &[1, 8, 1]).as_str() {
+                id if id == want_op => op_msg = Some(msg),
+                "du-state" => state_msg = Some(msg),
+                _ => {}
+            }
+            if let (Some(op), Some(st)) = (&op_msg, &state_msg) {
+                return (op.clone(), st.clone());
+            }
+        }
+        panic!("did not receive both {want_op} and du-state");
+    };
+
+    // Bad digest layer refused and not kept.
+    let bad_url = format!("docker://127.0.0.1:{reg_port}/demo/portal:bad@sha256:{bad_manifest_d}");
+    operate(&mut controller, "bad", &bad_url);
+    let (done, _) = expect_pair(&mut controller, "du-done");
+    assert!(text(&done, &[1, 8, 7, 5, 2]).contains("digest mismatch"));
+    assert!(!apps_dir.join(&bad_layer_d).exists());
+
+    // Mid-stream cut-off fails cleanly and gateway stays responsive.
+    let cut_url = format!("docker://127.0.0.1:{reg_port}/demo/portal:cut@sha256:{cut_manifest_d}");
+    operate(&mut controller, "cut", &cut_url);
+    let (done, _) = expect_pair(&mut controller, "du-done");
+    let cut_err = text(&done, &[1, 8, 7, 5, 2]);
+    assert!(cut_err.contains("cut short") || cut_err.contains("unexpected EOF"), "unexpected cut error: {cut_err:?}");
+    assert!(!apps_dir.join(&cut_layer_d).exists());
+
+    // Unreachable registry fails cleanly.
+    let dead_port = {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let dead_url = format!("docker://127.0.0.1:{dead_port}/demo/portal:dead@sha256:{index_d}");
+    operate(&mut controller, "dead", &dead_url);
+    let (done, _) = expect_pair(&mut controller, "du-done");
+    assert!(!text(&done, &[1, 8, 7, 5, 2]).is_empty());
+
+    // Valid two-arch image installs from registry with bearer token.
+    let ok_url = format!("docker://127.0.0.1:{reg_port}/demo/portal:1.0@sha256:{index_d}");
+    operate(&mut controller, "ok", &ok_url);
+    let (done, state_evt) = expect_pair(&mut controller, "du-done");
+    assert!(text(&done, &[1, 8, 7, 5, 2]).is_empty(), "install failed: {}", text(&done, &[1, 8, 7, 5, 2]));
+    let evt = String::from_utf8_lossy(&state_evt);
+    assert!(evt.contains("Installed") && evt.contains("Install"), "event: {evt}");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.1.Status"), "Installed");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.1.Version"), "1.0");
+    for d in [&index_d, &m64_d, &cfg_d, &layer_d] {
+        assert!(apps_dir.join(d).is_file(), "missing blob {d}");
+    }
+
+    // Delete layer, corrupt config, plant stale blob, restart: reconcile re-fetches and GC cleans up.
+    std::fs::remove_file(apps_dir.join(&layer_d)).unwrap();
+    std::fs::write(apps_dir.join(&cfg_d), b"corrupted").unwrap();
+    let stale_d = "f".repeat(64);
+    std::fs::write(apps_dir.join(&stale_d), b"stale").unwrap();
+    let hits_before = *hits.lock().unwrap();
+
+    drop(controller);
+    drop(gateway);
+    let _gateway = spawn();
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+    let soon = Instant::now();
+    while !apps_dir.join(&layer_d).is_file()
+        || std::fs::read(apps_dir.join(&cfg_d)).ok().as_deref() != Some(cfg.as_slice())
+        || apps_dir.join(&stale_d).exists()
+    {
+        assert!(soon.elapsed() < Duration::from_secs(5), "startup reconcile/GC did not complete");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(*hits.lock().unwrap() > hits_before);
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.1.Status"), "Installed");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.1.Resolved"), "true");
+    assert!(!apps_dir.join(&stale_d).exists());
 }
