@@ -1,6 +1,6 @@
 # 0040: The gateway is built for AI operators
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-29
 
 ## Context
@@ -43,15 +43,15 @@ and rollback (`X_ISPX-CO_ChangeUndone!`) across the rest of the gateway:
   server and diagnostics are in place.
 - **Structured fault records:** bounded, in-memory records per manager with timestamp, severity,
   manager name, and a typed code (building on remote diagnostics and logs, issue #99). Repeated
-  faults collapse by count so one noisy error cannot evict everything else. Secrets and subscriber
-  activity are never recorded.
+  faults collapse by count and timestamp so one noisy error cannot evict everything else. Secrets
+  and subscriber activity are never recorded.
 
 An external agent reads structured cause and effect over USP instead of parsing raw log files.
 
 ### 2. Preflight (dry-run) commit validation
 
-Add a check-only commit path in `core` and `usp` that validates a proposed multi-row change without
-applying or saving it. It runs:
+Add a check-only commit path in `core` and `usp`, exposed as `Device.LocalAgent.X_ISPX-CO_Validate()`
+(#150), that validates a proposed multi-row change without applying or saving it. It runs:
 
 - Schema, type, range, and reference checks in `core`.
 - Every owning manager's `Check` hook, with the same two-second limit as a real commit.
@@ -63,17 +63,19 @@ written to flash and no traffic is disturbed.
 ### 3. Machine-readable model schema export
 
 Because `crates/sdk` already holds every TR-181 object, range, enum, key, command, and event
-([0026](0026-everything-is-built-with-the-sdk.md)), `make docs` generates a compact JSON schema of
-the supported model alongside the markdown reference. External agents and third-party controllers
-load the exact contract once instead of guessing paths or discovering rules through failed requests.
+([0026](0026-everything-is-built-with-the-sdk.md)), `make docs` generates a compact JSON schema at
+`docs/schema.json` (#151) alongside the markdown reference, checked by `scripts/check.py`. External
+agents and third-party controllers load the exact contract once instead of guessing paths or
+discovering rules through failed requests.
 
 ### 4. External USP-to-MCP bridge and digital twin workflow
 
-Outside the gateway image, ship a companion USP-to-MCP bridge that connects as an ordinary USP
-controller (or through the provider's existing controller) with its own `ControllerTrust.Role`. A
-provider can grant a support agent read access to diagnostics and state, permission to run safe
-commands such as `NeighboringWiFiDiagnostic()`, and narrow write access to Wi-Fi or LAN settings,
-while denying `Device.LocalAgent.Controller.`, `Device.LocalAgent.ControllerTrust.`, and
+Outside the gateway image, in a separate repository outside the gateway Cargo workspace (#153), ship
+a companion USP-to-MCP bridge that connects as an ordinary USP controller (or through the
+provider's existing controller) with its own `ControllerTrust.Role`. A provider can grant a support
+agent read access to diagnostics and state, permission to run safe commands such as
+`NeighboringWiFiDiagnostic()`, and narrow write access to Wi-Fi or LAN settings, while denying
+`Device.LocalAgent.Controller.`, `Device.LocalAgent.ControllerTrust.`, and
 `Device.DeviceInfo.X_ISPX-CO_ImageKey.`.
 
 Before applying a risky change to a real home, an agent can:

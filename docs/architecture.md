@@ -330,7 +330,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 
 The settings and the data model are in [the reference](reference.md).
 
-**Not there yet, and wanted before a home:** a way to report flaws, secrets that cannot be read from the flash, remote diagnostics and causal fault records (#99), and the proposed AI-operator primitives in [ai.md](ai.md) and [0040](decisions/0040-the-gateway-is-built-for-ai-operators.md). Upgrades are signed and verified today; see [upgrades.md](upgrades.md).
+**Not there yet, and wanted before a home:** remote diagnostics and causal fault records (#99, #152), and the accepted AI-operator primitives in [ai.md](ai.md) and [0040](decisions/0040-the-gateway-is-built-for-ai-operators.md). Upgrades are signed and verified today; see [upgrades.md](upgrades.md). Flash secret boundaries are documented in [0041](decisions/0041-secrets-on-flash-are-per-unit.md), subscriber layers in [0042](decisions/0042-subscriber-settings-are-a-usp-role-layer.md), and vulnerability reporting in [SECURITY.md](https://github.com/ispx-limited/dot1os/blob/main/SECURITY.md).
 
 ## How a router starts
 
