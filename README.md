@@ -27,7 +27,7 @@ system, from the kernel up, written in Rust and open source.
   to a weak signal is moved to the radio that suits it better, and every move is logged with its reason and what came of it.
 - **A bad change undoes itself.** If a change cuts the gateway off from its controller, it goes back to the settings that
   worked, by itself, in about a minute and a half. Then it reports what it undid. Nobody has to visit.
-- **Up in a blink.** 1.99 seconds after the kernel starts, the router has an address, its controller manages it and you
+- **Up in a blink.** 2.03 seconds after the kernel starts, the router has an address, its controller manages it and you
   can log in. That is at the speed of a home router, and not of a desktop.
 - **Tiny.** The whole system is one file of 4.6 MB, with Linux, the control plane, Wi-Fi, SSH and a shell in it.
   It runs in 12 MB of memory, kernel included.
