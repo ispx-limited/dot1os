@@ -92,7 +92,7 @@ With `TLS`, or an address that begins with `mqtts://`, it is TLS 1.2 or 1.3, and
 has shown who it is. Without, whoever is on the way can read the link and change it, passwords included ([0032](decisions/0032-one-program-one-openssl-and-whose-word-counts.md), [the rules](standards.md#the-link-to-the-controller)). With TLS:
 
 - **Who vouches for the broker** is in `authority.pem` of the settings folder. Only those in there count. Without the file it is
-  [a few public authorities](../crates/tls/src/public.pem), for a broker with an ordinary certificate.
+  [a few public authorities](https://github.com/ispx-limited/dot1os/blob/main/crates/tls/src/public.pem), for a broker with an ordinary certificate.
 - **The name of the broker** has to be in the certificate.
 - **The gateway shows a certificate** if it has one, from `certificate.pem`. How each gets its own is not built yet.
 - **What is wrong is on the console**, such as `its certificate is not good: certificate has expired`.
