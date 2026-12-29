@@ -140,7 +140,7 @@ flowchart TB
     controller([controller]) <-->|USP| usp
     subgraph gateway
         core[core: the bus and the commits]
-        core <--> device & dhcp & firewall & network & ppp & time & usp & wifi
+        core <--> apps & device & dhcp & firewall & network & ppp & time & usp & wifi
         linux[Linux: ports, radios, routes, firewall, NAT]
         firewall & network & ppp & wifi -->|set up| linux
     end
@@ -155,7 +155,7 @@ Managers never talk to each other. They share state through `core`, and packet f
 |---|---|
 | Works now | Multi-network VLANs, NAT, firewall, DHCPv4/v6 (RFC 9818), PPPoE, NTPv4, WPA3 Wi-Fi with channel choice and steering, multi-controller USP over TLS with roles, signed A/B upgrades, 90 s auto-rollback, 8 MB containerlab router |
 | 0.1.0 | Secrets on flash, flaw reporting, CI checks, public release readiness |
-| 0.2.0 | DNS server, port forwarding, subscriber layer, OCI apps ([0039](docs/decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), remote diagnostics, AI-first AIOps primitives ([0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md)) |
+| 0.2.0 | DNS server, port forwarding, subscriber layer (`0042`), OCI apps (`0039`; `Device.SoftwareModules.` install/update/uninstall works now, registry fetch and container runner next), remote diagnostics, AI-first AIOps primitives ([0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md)) |
 | 0.3.0 | 64-bit ARM and 2.5G FTTx hardware offload ([hardware](docs/hardware.md)), Mesh across multiple APs |
 | 1.0.0 | 20 restarts with power cuts, second hardware model, 30-day multi-home soak |
 | After 1.0 | 10G FTTx, Wi-Fi 7 MLO, per-gateway certificates, isolated managers for integrated PON gateways |

@@ -485,3 +485,192 @@ fn a_maker_brings_its_own_manager() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[test]
+fn apps_install_update_persist_and_uninstall() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("apps");
+    let apps_dir = state.join("apps");
+    std::fs::create_dir_all(&apps_dir).unwrap();
+    let one_v1 = b"portal-v1";
+    let one_v2 = b"portal-v2";
+    let two_v1 = b"probe-v1";
+    let two_v2 = b"probe-v2";
+    let d1 = dot1os_apps::sha256_hex(one_v1);
+    let d1_v2 = dot1os_apps::sha256_hex(one_v2);
+    let d2 = dot1os_apps::sha256_hex(two_v1);
+    let d2_v2 = dot1os_apps::sha256_hex(two_v2);
+    let tampered_digest = "b".repeat(64);
+    std::fs::write(apps_dir.join(&d1), one_v1).unwrap();
+    std::fs::write(apps_dir.join(&d1_v2), one_v2).unwrap();
+    std::fs::write(apps_dir.join(&d2), two_v1).unwrap();
+    std::fs::write(apps_dir.join(&d2_v2), two_v2).unwrap();
+    std::fs::write(apps_dir.join(&tampered_digest), b"corrupted").unwrap();
+
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+    let spawn = || {
+        Gateway(
+            command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority)
+                .env("DOT1OS_APPS", &apps_dir)
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let gateway = spawn();
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+
+    let soon = Instant::now();
+    while controller.read("Device.SoftwareModules.ExecEnv.1.Status") != "Up" {
+        assert!(soon.elapsed() < Duration::from_secs(5), "apps manager did not publish ExecEnv.1");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_Allowed"), "");
+
+    for (id, kind, about) in [
+        ("du-done", "OperationComplete", "Device.SoftwareModules.InstallDU()"),
+        ("du-upd", "OperationComplete", "Device.SoftwareModules.DeploymentUnit.*.Update()"),
+        ("du-del", "OperationComplete", "Device.SoftwareModules.DeploymentUnit.*.Uninstall()"),
+        ("du-state", "Event", "Device.SoftwareModules.DUStateChange!"),
+    ] {
+        let row = [("ID", id), ("NotifType", kind), ("ReferenceList", about), ("Enable", "true")]
+            .map(|(k, v)| (k, v.to_string()))
+            .to_vec();
+        let ans = controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+        assert!(dig(&ans, &[3]).is_empty(), "{id}: {}", String::from_utf8_lossy(&ans));
+    }
+
+    let operate = |controller: &mut Controller, cmd: &str, key: &str, args: &[(&str, &str)]| {
+        controller.ask(7, |w| {
+            w.str(1, cmd).str(2, key).bool(3, true);
+            for (k, v) in args {
+                w.entry(4, k, v);
+            }
+        })
+    };
+    let expect_pair = |controller: &mut Controller, want_op: &str| -> (Vec<u8>, Vec<u8>) {
+        let mut op_msg = None;
+        let mut state_msg = None;
+        for _ in 0..8 {
+            let msg = controller.message();
+            match text(&msg, &[1, 8, 1]).as_str() {
+                id if id == want_op => op_msg = Some(msg),
+                "du-state" => state_msg = Some(msg),
+                _ => {}
+            }
+            if let (Some(op), Some(st)) = (&op_msg, &state_msg) {
+                return (op.clone(), st.clone());
+            }
+        }
+        panic!("did not receive both {want_op} and du-state notifications");
+    };
+
+    // Refusals: tag only, missing digest, tampered digest, missing role, disallowed Privileged.
+    let wrong_digest = "0".repeat(64);
+    let bad_url = format!("portal@sha256:{wrong_digest}");
+    let tampered_url = format!("portal@sha256:{tampered_digest}");
+    let url1_bare = format!("portal@sha256:{d1}");
+    for (label, args, needle) in [
+        ("tag", vec![("URL", "portal:1.0")], "tags alone"),
+        ("digest", vec![("URL", bad_url.as_str())], "not found"),
+        ("tampered", vec![("URL", tampered_url.as_str())], "digest mismatch"),
+        ("role", vec![("URL", url1_bare.as_str()), ("RequiredRoles", "no-such-role")], "no-such-role"),
+        ("priv", vec![("URL", url1_bare.as_str()), ("Privileged", "true")], "X_ISPX-CO_Allowed"),
+    ] {
+        let _ = operate(&mut controller, "Device.SoftwareModules.InstallDU()", label, &args);
+        let (done, state_evt) = expect_pair(&mut controller, "du-done");
+        let why = text(&done, &[1, 8, 7, 5, 2]);
+        assert!(why.contains(needle), "{label}: expected {needle:?} in {why:?}");
+        let evt = String::from_utf8_lossy(&state_evt);
+        assert!(evt.contains("Failed") && evt.contains("Install"), "{label}: unexpected event {evt}");
+    }
+
+    // Install two apps.
+    let url1 = format!("file://portal:1.0@sha256:{d1}");
+    let url2 = format!("file://probe:1.0@sha256:{d2}");
+    let _ = operate(
+        &mut controller,
+        "Device.SoftwareModules.InstallDU()",
+        "inst1",
+        &[("URL", &url1), ("RequiredRoles", "cpe-settings")],
+    );
+    let (done, state_evt) = expect_pair(&mut controller, "du-done");
+    assert!(text(&done, &[1, 8, 7, 5, 2]).is_empty(), "install 1 failed: {}", text(&done, &[1, 8, 7, 5, 2]));
+    let evt = String::from_utf8_lossy(&state_evt);
+    assert!(evt.contains("Installed") && evt.contains("Install"), "install 1 event: {evt}");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.1.Status"), "Installed");
+    assert_eq!(controller.read("Device.SoftwareModules.ExecutionUnit.1.Status"), "Idle");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.1.Version"), "1.0");
+
+    let _ = operate(&mut controller, "Device.SoftwareModules.InstallDU()", "inst2", &[("URL", &url2)]);
+    let (done, state_evt) = expect_pair(&mut controller, "du-done");
+    assert!(text(&done, &[1, 8, 7, 5, 2]).is_empty(), "install 2 failed");
+    let evt = String::from_utf8_lossy(&state_evt);
+    assert!(evt.contains("Installed") && evt.contains("Install"), "install 2 event: {evt}");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnitNumberOfEntries"), "2");
+
+    // Restart: both rows persist.
+    drop(controller);
+    drop(gateway);
+    let _gateway = spawn();
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+    let soon = Instant::now();
+    while controller.read("Device.SoftwareModules.DeploymentUnit.2.Status") != "Installed" {
+        assert!(soon.elapsed() < Duration::from_secs(5), "apps did not restore after restart");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.1.Status"), "Installed");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.2.Status"), "Installed");
+
+    // Re-subscribe after restart so we verify events on update, uninstall and duplicate-name install.
+    for (id, kind, about) in [
+        ("du-done", "OperationComplete", "Device.SoftwareModules.InstallDU()"),
+        ("du-upd", "OperationComplete", "Device.SoftwareModules.DeploymentUnit.*.Update()"),
+        ("du-del", "OperationComplete", "Device.SoftwareModules.DeploymentUnit.*.Uninstall()"),
+        ("du-state", "Event", "Device.SoftwareModules.DUStateChange!"),
+    ] {
+        let row = [("ID", id), ("NotifType", kind), ("ReferenceList", about), ("Enable", "true")]
+            .map(|(k, v)| (k, v.to_string()))
+            .to_vec();
+        let ans = controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+        let _ = ans;
+    }
+
+    // Update app 1.
+    let url1_v2 = format!("file://portal:2.0@sha256:{d1_v2}");
+    let _ = operate(&mut controller, "Device.SoftwareModules.DeploymentUnit.1.Update()", "upd1", &[("URL", &url1_v2)]);
+    let (done, state_evt) = expect_pair(&mut controller, "du-upd");
+    assert!(text(&done, &[1, 8, 7, 5, 2]).is_empty(), "update 1 failed: {}", text(&done, &[1, 8, 7, 5, 2]));
+    let evt = String::from_utf8_lossy(&state_evt);
+    assert!(evt.contains("Installed") && evt.contains("Update"), "update 1 event: {evt}");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.1.Version"), "2.0");
+
+    // Uninstall app 1; app 2 stays intact.
+    let _ = operate(&mut controller, "Device.SoftwareModules.DeploymentUnit.1.Uninstall()", "del1", &[]);
+    let (done, state_evt) = expect_pair(&mut controller, "du-del");
+    assert!(text(&done, &[1, 8, 7, 5, 2]).is_empty(), "uninstall 1 failed");
+    let evt = String::from_utf8_lossy(&state_evt);
+    assert!(evt.contains("Uninstalled") && evt.contains("Uninstall"), "uninstall 1 event: {evt}");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.1.Status"), "");
+    assert_eq!(controller.read("Device.SoftwareModules.ExecutionUnit.1.Status"), "");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.2.Status"), "Installed");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnitNumberOfEntries"), "1");
+
+    // Install another app with the same short name ("probe") while app 2 exists.
+    // Row 1 was deleted, so core assigns row 3 and apps gives it a unique alias.
+    let url2_v2 = format!("file://probe:2.0@sha256:{d2_v2}");
+    let _ = operate(&mut controller, "Device.SoftwareModules.InstallDU()", "inst3", &[("URL", &url2_v2)]);
+    let (done, state_evt) = expect_pair(&mut controller, "du-done");
+    assert!(text(&done, &[1, 8, 7, 5, 2]).is_empty(), "install 3 failed: {}", text(&done, &[1, 8, 7, 5, 2]));
+    let evt = String::from_utf8_lossy(&state_evt);
+    assert!(evt.contains("Installed") && evt.contains("Install"), "install 3 event: {evt}");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.1.Status"), "");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.2.Status"), "Installed");
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.3.Status"), "Installed");
+    assert!(controller.read("Device.SoftwareModules.DeploymentUnit.3.Alias").starts_with("probe-"));
+    assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnitNumberOfEntries"), "2");
+}

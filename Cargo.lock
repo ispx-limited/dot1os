@@ -28,6 +28,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 name = "dot1os"
 version = "0.0.0"
 dependencies = [
+ "dot1os-apps",
  "dot1os-bus",
  "dot1os-clock",
  "dot1os-core",
@@ -44,6 +45,15 @@ dependencies = [
  "dot1os-wifi",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "dot1os-apps"
+version = "0.0.0"
+dependencies = [
+ "dot1os-bus",
+ "dot1os-sdk",
+ "openssl",
 ]
 
 [[package]]
