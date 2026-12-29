@@ -24,6 +24,9 @@ TR-181, and [the reference](reference.md) has all of it.
 | 2131, 4.4.2: MAY keep the address over a restart | Ask from the start | It would wear the flash. A server gives a client that it knows the same address |
 | 3203: a server can force a renewal | Not taken | It must be signed, and nobody has asked for it |
 
+**The name of the gateway** is the hardware address of its first socket, by number, for DHCP and DHCPv6 alike. It waits up to ten seconds for
+that socket, because they come in any order, and a provider that sees another name sees another customer.
+
 **A server may give another address after the first upgrade to this.** Before, a gateway sent no name, and servers knew it by its hardware
 address. With the name of RFC 4361 it is a new client to them. That happened once on a WHW03 V2. A provider that ties an address or a line
 to the hardware address looks at the message itself, or sets option 61 in `SentOption` to what it expects.

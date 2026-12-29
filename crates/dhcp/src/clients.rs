@@ -126,14 +126,11 @@ pub fn run() -> io::Result<()> {
         {
             follow_rows(&mut running, &bus.values, name, clock, &tell)?;
         }
-        match next {
-            Next::Own((row, bytes)) => {
-                if let Some(one) = running.get_mut(&row) {
-                    let out = one.client.heard(&bytes, Instant::now());
-                    one.send(out);
-                }
-            }
-            _ => {}
+        if let Next::Own((row, bytes)) = next
+            && let Some(one) = running.get_mut(&row)
+        {
+            let out = one.client.heard(&bytes, Instant::now());
+            one.send(out);
         }
         let now = Instant::now();
         for one in running.values_mut().filter(|one| one.client.due().is_some_and(|due| due <= now)) {
