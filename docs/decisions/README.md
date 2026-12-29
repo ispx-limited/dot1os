@@ -46,5 +46,5 @@ a new record replaces it.
 | 0035 | [What a controller may do is in its roles](0035-what-a-controller-may-do-is-in-its-roles.md) | Accepted |
 | 0036 | [A provider has one profile for every model](0036-a-provider-has-one-profile-for-every-model.md) | Accepted |
 | 0037 | [Each gateway gets a password of its own](0037-each-gateway-gets-a-password-of-its-own.md) | Accepted |
-| 0038 | [An app is a row, and its container is ours](0038-an-app-is-a-row-and-its-container-is-ours.md) | Proposed |
+| 0038 | [An app is a row, and its container is ours](0038-an-app-is-a-row-and-its-container-is-ours.md) | Accepted |
 <!-- index end -->

@@ -1,6 +1,6 @@
 # 0038: An app is a row, and its container is ours
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-29
 
 ## Context
@@ -142,6 +142,18 @@ dot1os has a few roles with names for what apps often need, such as to read the 
   [the subscriber's page](https://github.com/ispx-limited/dot1os/issues/97) can show them and turn them off ([0011](0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md)).
 - **What an app wrote is known to be its own.** The core keeps what each value was before. When the app is removed, its rows go, and a value that nobody set since is as before.
 
+**A controller hears what happened to an app, in the ways that TR-181 has, and nothing is said that did not happen.**
+
+- **`InstallDU()`, `Update()` and `Uninstall()` end with `OperationComplete`**, and with the event `DUStateChange!`: what was done, whether it is `Installed`, `Uninstalled` or
+  `Failed`, when it began and ended, and the fault.
+- **`DeploymentUnit.{i}.Status` and `ExecutionUnit.{i}.Status` say where it is** on the way. `Installed` means fetched, checked against the digest and saved. `Active` means that
+  the program runs, and not that it was started.
+- **A fault says which thing was missing**: a role that there is none of, a name that is not in `X_ISPX-CO_Allowed`, a digest that is not the one, a registry that did not answer.
+- **What the gateway does by itself is said in the same places.** An app that was stopped for its memory, started again, is past its share of the flash, or had a change undone, has
+  it in `ExecutionFaultCode` and its message. A copy that was lost and is fetched again is `Installing` and then `Installed`.
+- **An install may take longer than other commands.** A command fails after five minutes today. The SDK gets a longest time for each command, and a fetch that stands still fails
+  with a fault.
+
 **Each known way out of a container, and what closes it here.** A test app tries every line, with each change.
 
 | The way out | Seen as | Closed by |
@@ -166,7 +178,7 @@ dot1os has a few roles with names for what apps often need, such as to read the 
 The owner chose on 29 December 2026: a runner of our own, USP for apps so that those that exist run unchanged, rights by the fields of TR-181 and not by templates, that an app may
 change what a role allows, the firewall included, that this is for 0.2.0, and that the rule of the plan about memory did not have to be kept. It is kept all the same, because of
 what was measured. Also: that nothing is refused for good, and what is risky is for the provider to turn on by name, that a change of an app that cuts the gateway off is undone, that roles which look at the home are marked, and that a digest from the provider is enough
-without a signature. The rest is proposed here.
+without a signature. The owner accepted the rest on the same day.
 
 ## Consequences
 
