@@ -1,0 +1,32 @@
+# Keeping a gateway shut
+
+For providers and makers. dot1os does not lock you out of your own gateways
+([0010](decisions/0010-root-is-not-locked-behind-a-vendor.md)). It starts shut, and it is built on the view that some flaw will be found one day
+([0012](decisions/0012-security-is-built-in-by-rule.md)). So each thing that opens a gateway is off, has a name, and is yours to turn on. This page lists all of them.
+
+## What holds without you
+
+- Nothing listens until the configuration asks for it.
+- Each manager is a process with a user of its own, and sees only the paths that its file names. What reads from the network is never root.
+- A controller without a role may do nothing ([0035](decisions/0035-what-a-controller-may-do-is-in-its-roles.md)).
+- A change that cuts the gateway off from its controller is undone.
+- Every password on a gateway is for that gateway alone, once your controller has given it one ([0037](decisions/0037-each-gateway-gets-a-password-of-its-own.md)).
+
+## What you can open
+
+| What | Its name | What it opens | To keep it shut |
+|---|---|---|---|
+| SSH | `DOT1OS_SSH=yes`, in an image with `authorized_keys` | A login as root, with a key. Today it answers on every port, also towards the internet ([#92](https://github.com/ispx-limited/dot1os/issues/92)) | Put no `authorized_keys` in an image for homes |
+| A shell on the serial port | `DOT1OS_CONSOLE=yes` | Root for whoever opens the case | Leave it out of an image for homes |
+| The link to the controller without TLS | An address of the broker that begins with `mqtt://`, or with nothing | Whoever is on the way reads and changes what is said, passwords included | Begin it with `mqtts://` |
+| Public authorities | No `DOT1OS_USP_AUTHORITY` | Any of 14 public authorities can vouch for the name of your broker | Give a file with your own authority, and only that counts |
+| A password in the image | A password in `isp.toml` | Every gateway with that image has it, and whoever takes one apart can read it | Use it for a first contact only, and have your controller give each gateway its own |
+| A controller that may do everything | `DOT1OS_USP_CONTROLLER`, or a role with every right | The whole gateway | Give a partner a role that leaves out `Device.LocalAgent.Controller.`, `Device.LocalAgent.ControllerTrust.` and `Device.MQTT.`. With one of them it can give itself the rest |
+| A manager of yours with more than it needs | `root`, `rights` or `commits` in [its file](managers.md#the-file) | What the file says, for as long as that program has no flaw | A user of its own, and only the rights and paths that it uses |
+
+A provider's [profile](profile.md) is where most of these are set, so it is the file to read before an image goes to homes.
+
+## What is missing
+
+There is no command yet that lists what an image has open. It comes with apps
+([0038](decisions/0038-an-app-is-a-row-and-its-container-is-ours.md)), which add three names of their own.

@@ -128,7 +128,7 @@ make image-test
 
 ### Ship it with your own defaults
 
-For an internet provider: [one file](docs/profile.md) for all your gateways, whatever their model.
+For an internet provider: [one file](docs/profile.md) for all your gateways, whatever their model. [What opens a gateway, and how to keep it shut](docs/hardening.md)
 
 ### Put it on a router
 
