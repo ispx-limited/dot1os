@@ -10,10 +10,13 @@ set -eu
 cd "$(dirname "$0")/.."
 lab=$1 what=${2:-check}
 [ -d "labs/$lab" ] || { echo "there is no lab $lab, there are: $(ls labs | tr '\n' ' ')" >&2; exit 1; }
-# The images are those of this tree: see image/name.sh.
+# The images and the names are those of this tree, so that several can run the same lab at once: see image/name.sh. A
+# worktree takes a network that is free, and the others the one that is in the file of the lab.
 images=$(image/name.sh)
-clab() { sudo env DOT1OS_IMAGES="$images" containerlab "$@" -t "labs/$lab/lab.clab.yml" >"target/labs/$lab/log" 2>&1 || { cat "target/labs/$lab/log" >&2; return 1; }; }
-on() { node=$1; shift; docker exec "clab-dot1os-$lab-$node" sh -c "$*" 2>&1; }
+subnet=
+[ "$images" = dot1os ] || subnet=auto
+clab() { sudo env DOT1OS_IMAGES="$images" ${subnet:+DOT1OS_SUBNET=$subnet} containerlab "$@" -t "labs/$lab/lab.clab.yml" >"target/labs/$lab/log" 2>&1 || { cat "target/labs/$lab/log" >&2; return 1; }; }
+on() { node=$1; shift; docker exec "clab-$images-$lab-$node" sh -c "$*" 2>&1; }
 
 mkdir -p "target/labs/$lab"
 [ "$what" != down ] || { clab destroy --cleanup; exit; }
@@ -24,10 +27,10 @@ for router in labs/"$lab"/*/router.toml; do
     python3 image/model.py container "labs/$lab/$router" "target/labs/$lab/$router"
 done
 clab deploy --reconfigure
-[ "$what" != up ] || { echo "docker exec -it clab-dot1os-$lab-cpe sh"; exit; }
+[ "$what" != up ] || { echo "docker exec -it clab-$images-$lab-cpe sh"; exit; }
 
 ended() {
-    [ $? = 0 ] || for node in $(sed -n 's/^    \([a-z0-9]*\):$/\1/p' "labs/$lab/lab.clab.yml"); do echo "--- $node"; on $node 'ip address; ip route; ip -6 route'; docker logs "clab-dot1os-$lab-$node" 2>&1 | tail -20; done
+    [ $? = 0 ] || for node in $(sed -n 's/^    \([a-z0-9]*\):$/\1/p' "labs/$lab/lab.clab.yml"); do echo "--- $node"; on $node 'ip address; ip route; ip -6 route'; docker logs "clab-$images-$lab-$node" 2>&1 | tail -20; done
     clab destroy --cleanup
 }
 trap ended EXIT
