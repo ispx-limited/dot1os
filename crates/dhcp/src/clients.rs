@@ -111,15 +111,22 @@ pub fn run() -> io::Result<()> {
     let tell = bus.teller();
     let clock = Clock::read();
     let mut running = BTreeMap::<String, Running>::new();
-    let mut identity = None;
+    let mut identity = Identity::new(Instant::now());
     loop {
         let due = running.values().filter_map(|one| one.client.due()).min();
-        let wait = due.map_or(Duration::from_secs(3600), |due| due.saturating_duration_since(Instant::now()));
-        match bus.next(wait)? {
-            Next::Changed => {
-                identity = identity.or_else(|| self::identity(&bus.values));
-                follow_rows(&mut running, &bus.values, identity, clock, &tell)?;
-            }
+        let mut wait = due.map_or(Duration::from_secs(3600), |due| due.saturating_duration_since(Instant::now()));
+        // Nobody is asked before it is known who asks.
+        let nobody = identity.found.is_none();
+        if nobody {
+            wait = wait.min(Duration::from_secs(1));
+        }
+        let next = bus.next(wait)?;
+        if let Some(name) = identity.get(&bus.values, Instant::now())
+            && (nobody || next == Next::Changed)
+        {
+            follow_rows(&mut running, &bus.values, name, clock, &tell)?;
+        }
+        match next {
             Next::Own((row, bytes)) => {
                 if let Some(one) = running.get_mut(&row) {
                     let out = one.client.heard(&bytes, Instant::now());
@@ -157,7 +164,7 @@ fn new(row: &str, clock: Clock, chance: u32) -> Box<dyn Talker> {
 fn follow_rows(
     running: &mut BTreeMap<String, Running>,
     values: &Values,
-    identity: Option<[u8; 6]>,
+    identity: [u8; 6],
     clock: Clock,
     tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static),
 ) -> io::Result<()> {
@@ -191,7 +198,7 @@ fn follow_rows(
         // A connection over PPP has no hardware address, and DHCPv6 needs none.
         let mac = Mac::parse(&address).map(|mac| mac.0).or_else(|| is_six(&row).then_some([0; 6]));
         if let Some(one) = running.get_mut(&row) {
-            one.client.configure(values, &row, identity.or(mac.filter(|mac| *mac != [0; 6])));
+            one.client.configure(values, &row, Some(identity));
             let out = one.client.port(mac.filter(|_| up), Instant::now());
             one.send(out);
         }
@@ -199,7 +206,53 @@ fn follow_rows(
     Ok(())
 }
 
-/// The address of the first socket, which is on the board and stays the same.
-pub fn identity(values: &Values) -> Option<[u8; 6]> {
-    Socket::all(values).into_iter().find_map(|(_, socket)| Mac::parse(&socket.MACAddress)).map(|mac| mac.0)
+/// What the gateway is known by: the hardware address of its first socket, by number. It has to be the
+/// same after every start (RFC 9915, 11), and sockets come in any order.
+pub struct Identity {
+    since: Instant,
+    found: Option<[u8; 6]>,
+}
+
+/// How long the first socket has to come, before another one will do.
+const FIRST_WITHIN: Duration = Duration::from_secs(10);
+
+impl Identity {
+    pub fn new(now: Instant) -> Identity {
+        Identity { since: now, found: None }
+    }
+
+    /// Once there is one it stays, until the next start.
+    pub fn get(&mut self, values: &Values, now: Instant) -> Option<[u8; 6]> {
+        if self.found.is_none() {
+            let sockets = Socket::all(values).into_iter().map(|(_, socket)| Mac::parse(&socket.MACAddress));
+            let patient = now < self.since + FIRST_WITHIN;
+            self.found = sockets.take(if patient { 1 } else { usize::MAX }).flatten().next().map(|mac| mac.0);
+        }
+        self.found
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The model has the first socket, and it is the last one to come.
+    #[test]
+    fn the_first_socket_is_waited_for() {
+        let mut values = Values::new();
+        let mut comes = |row: u32, address: &str| {
+            values.insert(format!("Device.Ethernet.Interface.{row}.MACAddress"), address.into());
+            values.clone()
+        };
+        let start = Instant::now();
+        let mut identity = Identity::new(start);
+        comes(1, "");
+        let without = comes(6, "02:d1:05:00:00:06");
+        assert_eq!(identity.get(&without, start), None, "not yet");
+        let with = comes(1, "02:d1:05:00:00:01");
+        assert_eq!(identity.get(&with, start), Some([2, 0xd1, 5, 0, 0, 1]));
+        assert_eq!(identity.get(&without, start + FIRST_WITHIN), Some([2, 0xd1, 5, 0, 0, 1]), "it stays");
+        let mut identity = Identity::new(start);
+        assert_eq!(identity.get(&without, start + FIRST_WITHIN), Some([2, 0xd1, 5, 0, 0, 6]), "it may be broken");
+    }
 }
