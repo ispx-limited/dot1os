@@ -77,7 +77,7 @@ You never write the number of rows of a table. The core counts them all, as `Lam
 | `extends` | Fields that it adds to somebody else's object, such as `Device.WiFi.Radio.{i}.X_02D105_`. They begin with `X_` and your number, or your domain in capitals with hyphens for dots |
 | `reads` | Paths whose values it may see |
 | `checks` | `true` to be asked before a change to what it owns is accepted |
-| `link` | `true` if what it owns may be the way to the controller. A change to it that cuts the gateway off is undone |
+| `link` | `true` if what it owns may be the way to the controller, or a list of the paths that may. A change to it that cuts the gateway off is undone |
 | `commits` | `true` if it may change the configuration and run commands, as `usp` does. Few need it |
 | `settings` | Names from `dot1os.conf` that it is given in its environment |
 | `when` | A setting that has to be there for it to run |

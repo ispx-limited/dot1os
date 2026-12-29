@@ -49,17 +49,28 @@ step for a person, because nobody sits at the command line of a gateway in a hom
 - **If the old one does not reach the controller either**, the fault is elsewhere. Both are tried in turn, less and less often, until there is an
   answer. Whichever is in use then stays.
 - **If the power goes in the middle**, the gateway starts with the old one.
-- **What is on trial** is said by the managers. One whose settings may be the way to the controller has `link` in its file.
+- **What is on trial** is said by the managers. One whose settings may be the way to the controller has `link` in its file. The controller that made the change has to answer.
 - **What it does not catch:** a change that leaves the controller in reach and the home without internet.
 
 ## The link to the controller
 
-The provider's address of the broker says how `usp` calls it. `mqtts://name:8883` is TLS 1.2 or 1.3, and nothing is said before the broker
-has shown who it is. `mqtt://name:1883` is without TLS, and then whoever is on the way can read the link and change it, passwords included ([0032](decisions/0032-one-program-one-openssl-and-whose-word-counts.md), [the rules](standards.md#the-link-to-the-controller)). With TLS:
+There can be several controllers, connected at once, and several brokers for each, the next one for when the first is gone
+([0034](decisions/0034-controllers-and-brokers-are-rows.md)):
+
+| Table | What it says |
+|---|---|
+| `Device.MQTT.Client.` | A broker: `BrokerAddress`, `BrokerPort`, `TransportProtocol`, and a login if the gateway is not known there by its endpoint |
+| `Device.LocalAgent.Controller.` | Who may manage the gateway, by `EndpointID` |
+| `Device.LocalAgent.Controller.{i}.MTP.` | Its brokers, in the order in which they are tried: `MQTT.Reference` is a row of the first table |
+
+For one of each, `DOT1OS_USP_BROKER` and `DOT1OS_USP_CONTROLLER` are enough. They become the first rows. A controller counts only on the broker that it is on, so the broker of one cannot speak for another.
+
+With `TLS`, or an address that begins with `mqtts://`, it is TLS 1.2 or 1.3, and nothing is said before the broker
+has shown who it is. Without, whoever is on the way can read the link and change it, passwords included ([0032](decisions/0032-one-program-one-openssl-and-whose-word-counts.md), [the rules](standards.md#the-link-to-the-controller)). With TLS:
 
 - **Who vouches for the broker** is in `authority.pem` of the settings folder. Only those in there count. Without the file it is
   [a few public authorities](../crates/tls/src/public.pem), for a broker with an ordinary certificate.
-- **The name in `DOT1OS_USP_BROKER`** has to be in the certificate.
+- **The name of the broker** has to be in the certificate.
 - **The gateway shows a certificate** if it has one, from `certificate.pem`. How each gets its own is not built yet.
 - **What is wrong is on the console**, such as `its certificate is not good: certificate has expired`.
 - **Without [the time](#the-time)** a certificate that seems to begin later is refused for a minute after the start, and then taken. Everything else is checked

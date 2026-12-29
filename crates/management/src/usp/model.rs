@@ -4,12 +4,6 @@ use dot1os_bus::{Def, Op, is_instance, rows, template, under};
 use dot1os_sdk::Object;
 use std::collections::BTreeMap;
 
-/// Set once a controller has been told that the gateway started. The bus keeps
-/// it, so a restart of this manager alone is not reported as one of the gateway.
-/// It is outside `Device.`, where no controller can see it.
-pub const BOOT_SAID: &str = "usp.BootSaid";
-/// Whether the controller has ever answered since the gateway started.
-pub const CONTROLLER_HEARD: &str = "usp.ControllerHeard";
 pub const SUBSCRIPTIONS: &str = "Device.LocalAgent.Subscription.";
 
 #[derive(Default)]
@@ -83,26 +77,29 @@ impl Model {
         keys.filter_map(|(name, _)| Some((name, self.values.get(&format!("{row}{name}"))?.as_str()))).collect()
     }
 
-    /// The IDs of the subscriptions that want `notif_type` for `path`.
-    pub fn subscribers(&self, notif_type: &str, path: &str) -> Vec<String> {
-        self.subscribed(notif_type, |wanted| covers(wanted, path))
+    /// The IDs of the subscriptions of this controller, by its row, that want `notif_type` for `path`.
+    pub fn subscribers(&self, controller: &str, notif_type: &str, path: &str) -> Vec<String> {
+        self.subscribed(controller, notif_type, |wanted| covers(wanted, path))
     }
 
     /// The same for a row that came or went. They are asked for by their table.
-    pub fn subscribers_to_rows(&self, notif_type: &str, row: &str) -> Vec<String> {
+    pub fn subscribers_to_rows(&self, controller: &str, notif_type: &str, row: &str) -> Vec<String> {
         let depth = |path: &str| path.trim_end_matches('.').split('.').count();
         let table = |wanted: &str| {
             let wanted = wanted.strip_suffix("*.").or(wanted.strip_suffix('*')).unwrap_or(wanted);
             wanted.ends_with('.') && depth(wanted) + 1 == depth(row) && covers(wanted, row)
         };
-        self.subscribed(notif_type, table)
+        self.subscribed(controller, notif_type, table)
     }
 
-    fn subscribed(&self, notif_type: &str, wants: impl Fn(&str) -> bool) -> Vec<String> {
+    fn subscribed(&self, controller: &str, notif_type: &str, wants: impl Fn(&str) -> bool) -> Vec<String> {
         let get = |row: &str, name| self.values.get(&format!("{row}{name}")).map_or("", String::as_str);
         rows::rows(&self.values, SUBSCRIPTIONS)
             .iter()
             .filter(|row| matches!(get(row, "Enable"), "true" | "1") && get(row, "NotifType") == notif_type)
+            .filter(|row| {
+                rows::follow(&self.values, get(row, "Recipient")).is_some_and(|recipient| recipient == controller)
+            })
             .filter(|row| get(row, "ReferenceList").split([',', ' ']).any(&wants))
             .map(|row| get(row, "ID").to_string())
             .collect()
@@ -143,11 +140,17 @@ pub mod tests {
     use super::*;
     use dot1os_bus::Kind;
 
+    /// Outside `Device.`, where no controller can see it.
+    const CONTROLLER_HEARD: &str = "usp.ControllerHeard";
+    pub const ACS: &str = "Device.LocalAgent.Controller.1.";
+
     pub fn model() -> Model {
         let mut model = Model::default();
         let text = || Kind::Text { max: 256 };
         model.learn(vec![
-            Def::status(BOOT_SAID, Kind::Bool),
+            Def::status(CONTROLLER_HEARD, Kind::Bool),
+            Def::config("Device.LocalAgent.Controller.{i}.EndpointID", text(), "").as_key(),
+            Def::config("Device.LocalAgent.Subscription.{i}.Recipient", text(), ""),
             Def::status("Device.DeviceInfo.UpTime", Kind::Uint),
             Def::config("Device.DeviceInfo.FriendlyName", text(), ""),
             Def::config("Device.LocalAgent.Subscription.{i}.ID", text(), "").as_key(),
@@ -160,9 +163,11 @@ pub mod tests {
         };
         put("Device.DeviceInfo.UpTime", "5");
         put("Device.DeviceInfo.FriendlyName", "home");
+        put(&format!("{ACS}EndpointID"), "self::acs");
         for (row, id, list) in [("1", "boot", "Device.Boot!"), ("12", "up", "Device.DeviceInfo.UpTime")] {
             put(&format!("{SUBSCRIPTIONS}{row}.ID"), id);
             put(&format!("{SUBSCRIPTIONS}{row}.Enable"), "true");
+            put(&format!("{SUBSCRIPTIONS}{row}.Recipient"), "Device.LocalAgent.Controller.1");
             put(&format!("{SUBSCRIPTIONS}{row}.NotifType"), if id == "up" { "ValueChange" } else { "Event" });
             put(&format!("{SUBSCRIPTIONS}{row}.ReferenceList"), list);
         }
@@ -210,7 +215,7 @@ pub mod tests {
             "Device.LocalAgent.Sub",
             "",
             "usp.",
-            BOOT_SAID,
+            CONTROLLER_HEARD,
         ] {
             assert!(!model.supports(path), "{path}");
         }
@@ -222,8 +227,8 @@ pub mod tests {
         assert!(covers("Device.WiFi.", "Device.WiFi.SSID.3.Status"));
         assert!(!covers("Device.WiFi.SSID.*.Status", "Device.WiFi.SSID.3.Status.X"));
         assert!(!covers("Device.WiFi", "Device.WiFi.SSID"));
-        assert_eq!(model().subscribers("ValueChange", "Device.DeviceInfo.UpTime"), ["up"]);
-        assert_eq!(model().subscribers("Event", "Device.Boot!"), ["boot"]);
+        assert_eq!(model().subscribers(ACS, "ValueChange", "Device.DeviceInfo.UpTime"), ["up"]);
+        assert_eq!(model().subscribers(ACS, "Event", "Device.Boot!"), ["boot"]);
         let mut model = model();
         let list = format!("{SUBSCRIPTIONS}12.ReferenceList");
         for (wanted, row, yes) in [
@@ -237,7 +242,7 @@ pub mod tests {
             ("Device.C., Device.A.", "Device.A.3.", true),
         ] {
             model.values.insert(list.clone(), wanted.into());
-            assert_eq!(!model.subscribers_to_rows("ValueChange", row).is_empty(), yes, "{wanted} and {row}");
+            assert_eq!(!model.subscribers_to_rows(ACS, "ValueChange", row).is_empty(), yes, "{wanted} and {row}");
         }
     }
 }

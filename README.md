@@ -41,6 +41,7 @@ system, from the kernel up, written in Rust and open source.
   notices, and after a power cut it ends the session from before, so that a provider that allows one lets it in again.
 - **Closed from the first moment.** The firewall drops what no rule lets in, and the gateway forwards nothing until
   the rules are in place. A test plays a neighbour on the provider's side who tries to get in.
+- **More than one controller.** Several manage a gateway at the same time, each over its own brokers. If one broker is gone, the next is used, and nobody else notices.
 - **It knows who it talks to.** With an `mqtts://` address the link to the controller is encrypted. The broker then has to show a certificate that your own authority vouches
   for, or a public one. In the tests five others try to pose as it, and hear nothing, not even a password.
 - **It knows what time it is.** It asks the servers that the provider names, or yours. In a test one of three says that it is tomorrow, and is not
@@ -216,6 +217,7 @@ controller speaks to. The home's traffic goes through Linux alone, and none of o
 | IPv6 | Works now | For the home in emulated routers. A real one has an address, and no prefix yet. SLAAC, and DHCPv6 with a prefix from the provider |
 | DHCPv6 with addresses, and prefixes for routers at home | Works now | In a lab, with one dot1os behind another |
 | The time, over NTP | Works now | In emulated routers, not yet on a real one |
+| Several controllers and brokers | Works now | Tested with two controllers, one of them with a second broker |
 | An encrypted link to the controller | Works now | TLS 1.2 and 1.3, for an `mqtts://` address. A broker that cannot show who it is hears nothing |
 | Signed upgrades | Then | Upgrades without a restart |
 | Your own managers | Works now | In any language, as part of an image |

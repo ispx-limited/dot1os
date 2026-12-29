@@ -515,6 +515,9 @@ impl Store {
         };
         let there = |row: &&String| self.config.rows.contains(*row) && !stay.contains(*row);
         let mut gone = now.rows.iter().filter(there).filter(|row| untouched(row)).cloned().collect::<BTreeSet<_>>();
+        if gone.is_empty() {
+            return gone;
+        }
         // How it will be, to see what still points where.
         let mut values = self.config.values.clone();
         for op in ops {

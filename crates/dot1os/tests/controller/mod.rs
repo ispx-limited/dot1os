@@ -16,7 +16,33 @@ const SOON: Duration = Duration::from_secs(30);
 /// The broker and the controller in one: it accepts the gateway's connection
 /// and speaks USP down it. A thread reads what comes, and answers pings as a broker does: a
 /// gateway that hears nothing for 30 s calls again, and a test may be busy for longer.
-pub struct Controller(Link, String, Receiver<(u8, Vec<u8>)>, VecDeque<Vec<u8>>);
+pub struct Controller(Box<dyn Wire>, String, Receiver<(u8, Vec<u8>)>, VecDeque<Vec<u8>>, String);
+
+/// A connection, with TLS or without.
+pub trait Wire: Read + Write + Send {
+    fn again(&self) -> Box<dyn Wire>;
+    fn hang_up(&self);
+}
+
+impl Wire for Link {
+    fn again(&self) -> Box<dyn Wire> {
+        Box::new(self.clone())
+    }
+
+    fn hang_up(&self) {
+        Link::hang_up(self);
+    }
+}
+
+impl Wire for TcpStream {
+    fn again(&self) -> Box<dyn Wire> {
+        Box::new(self.try_clone().unwrap())
+    }
+
+    fn hang_up(&self) {
+        let _ = self.shutdown(std::net::Shutdown::Both);
+    }
+}
 
 impl Drop for Controller {
     fn drop(&mut self) {
@@ -25,9 +51,9 @@ impl Drop for Controller {
 }
 
 /// A message to the gateway, as the broker hands it on.
-fn packet_for(gateway: &str, message: &Writer) -> Vec<u8> {
+fn packet_for(gateway: &str, from: &str, message: &Writer) -> Vec<u8> {
     let mut record = Writer::default();
-    record.str(2, gateway).str(3, "self::test").msg(7, |w| {
+    record.str(2, gateway).str(3, from).msg(7, |w| {
         w.bytes(2, &message.buf);
     });
     let mut body = vec![0, 1, b'x'];
@@ -38,7 +64,7 @@ fn packet_for(gateway: &str, message: &Writer) -> Vec<u8> {
 }
 
 /// One packet: its kind, and what is in it.
-fn read(stream: &mut Link) -> std::io::Result<(u8, Vec<u8>)> {
+fn read(stream: &mut dyn Wire) -> std::io::Result<(u8, Vec<u8>)> {
     let mut byte = [0];
     stream.read_exact(&mut byte)?;
     let kind = byte[0];
@@ -84,17 +110,29 @@ impl Controller {
         }
     }
 
+    /// Another controller, whose broker has no TLS.
+    #[allow(dead_code)]
+    pub fn accept_open(broker: &TcpListener, gateway: &str, name: &str) -> Controller {
+        broker.set_nonblocking(false).unwrap();
+        let (socket, _) = broker.accept().unwrap();
+        Controller::over(Box::new(socket), gateway, name).expect("it connects")
+    }
+
     fn on(socket: TcpStream, gateway: &str) -> Option<Controller> {
         // This machine, and the same as an emulated router sees it.
         let mut stream = authority().paper(&["127.0.0.1", "10.0.2.2"]).accept(socket).ok()?;
-        let (kind, _) = read(&mut stream).ok()?;
-        assert_eq!(kind, 0x10, "it connects");
         stream.read_within = Duration::from_secs(3600);
-        let (mut reader, mut writer) = (stream.clone(), stream.clone());
+        Controller::over(Box::new(stream), gateway, "self::test")
+    }
+
+    fn over(mut stream: Box<dyn Wire>, gateway: &str, name: &str) -> Option<Controller> {
+        let (kind, _) = read(&mut *stream).ok()?;
+        assert_eq!(kind, 0x10, "it connects");
+        let (mut reader, mut writer) = (stream.again(), stream.again());
         let (heard, packets) = channel();
-        let gateway_name = gateway.to_string();
+        let (gateway_name, own_name) = (gateway.to_string(), name.to_string());
         std::thread::spawn(move || {
-            while let Ok((kind, body)) = read(&mut reader) {
+            while let Ok((kind, body)) = read(&mut *reader) {
                 // It asks whether we are there, after a change that could have cut it off.
                 if body.windows(12).any(|part| part == b"AreYouThere!") {
                     let topic = usize::from(u16::from_be_bytes([body[0], body[1]]));
@@ -108,7 +146,7 @@ impl Controller {
                             w.msg(8, |_| {});
                         });
                     });
-                    if writer.write_all(&packet_for(&gateway_name, &message)).is_err() {
+                    if writer.write_all(&packet_for(&gateway_name, &own_name, &message)).is_err() {
                         break;
                     }
                     continue;
@@ -120,7 +158,7 @@ impl Controller {
                 }
             }
         });
-        let mut controller = Controller(stream, gateway.into(), packets, VecDeque::new());
+        let mut controller = Controller(stream, gateway.into(), packets, VecDeque::new(), name.into());
         controller.0.write_all(&[0x20, 2, 0, 0]).unwrap();
         assert_eq!(controller.packet().0, 0x82);
         controller.0.write_all(&[0x90, 3, 0, 1, 0]).unwrap();
@@ -166,7 +204,7 @@ impl Controller {
                 w.msg(field, build);
             });
         });
-        self.0.write_all(&packet_for(&self.1, &message)).unwrap();
+        self.0.write_all(&packet_for(&self.1, &self.4, &message)).unwrap();
         // What it tells by itself in the meantime is kept for `message`.
         loop {
             let body = self.next();

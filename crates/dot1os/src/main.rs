@@ -94,7 +94,50 @@ fn core() -> io::Result<()> {
     let undo = Duration::from_secs(undo);
     let first = setting("DOT1OS_FIRST").unwrap_or_else(|| "/etc/dot1os/first.json".into());
     let built = setting("DOT1OS_BUILT").filter(|_| clock).and_then(|built| built.parse().ok()).map(Duration::from_secs);
-    dot1os_core::run(std::env::current_exe()?, &state, managers, first_rows(Path::new(&first)), undo, built)
+    let mut first = first_rows(Path::new(&first));
+    first.extend(controller(&setting, &first));
+    dot1os_core::run(std::env::current_exe()?, &state, managers, first, undo, built)
+}
+
+/// The broker and the controller of the settings, as the rows that they are. Rows of the image take their place.
+fn controller(setting: &impl Fn(&str) -> Option<String>, first: &[FirstRow]) -> Vec<FirstRow> {
+    const TABLES: [&str; 2] = ["Device.MQTT.Client.", "Device.LocalAgent.Controller."];
+    let set = |name: &str| setting(name).filter(|value| !value.is_empty());
+    let (Some(broker), Some(controller)) = (set("DOT1OS_USP_BROKER"), set("DOT1OS_USP_CONTROLLER")) else {
+        return Vec::new();
+    };
+    if first.iter().any(|row| TABLES.contains(&row.table.as_str())) {
+        return Vec::new();
+    }
+    let Some((is_tls, address)) = dot1os_management::usp::address(&broker) else {
+        eprintln!("core: {broker} is no address of a broker. It is mqtt://name:port, or mqtts://name:port for TLS");
+        return Vec::new();
+    };
+    let password = set("DOT1OS_USP_PASSWORD_FILE").map(|file| {
+        std::fs::read_to_string(&file).unwrap_or_else(|error| {
+            eprintln!("core: {file}: {error}");
+            String::new()
+        })
+    });
+    let (name, port) = address.rsplit_once(':').unwrap_or((&address, "1883"));
+    let row = |table: &str, values: &[(&str, &str)]| {
+        let values = values.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+        FirstRow { table: table.into(), number: Some(1), place: None, values }
+    };
+    vec![
+        row(
+            TABLES[0],
+            &[
+                ("Alias", "cpe-settings"),
+                ("BrokerAddress", name),
+                ("BrokerPort", port),
+                ("TransportProtocol", if is_tls { "TLS" } else { "TCP/IP" }),
+                ("Password", password.unwrap_or_default().trim()),
+            ],
+        ),
+        row(TABLES[1], &[("Alias", "cpe-settings"), ("EndpointID", &controller)]),
+        row("Device.LocalAgent.Controller.1.MTP.", &[("MQTT.Reference", "Device.MQTT.Client.1")]),
+    ]
 }
 
 fn first_rows(file: &Path) -> Vec<FirstRow> {

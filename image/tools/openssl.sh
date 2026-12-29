@@ -17,7 +17,7 @@ echo "$OPENSSL_SHA256  openssl-$OPENSSL.tar.gz" | sha256sum -c - >/dev/null
 tar xzf "openssl-$OPENSSL.tar.gz"
 cd "openssl-$OPENSSL"
 without=
-for part in apps argon2 aria async autoload-config bf blake2 camellia cast chacha cmp cms comp ct dgram docs dsa dso dtls ec2m \
+for part in apps argon2 aria async autoload-config bf blake2 camellia cast chacha cmp cms comp ct dgram dh docs dsa dso dtls ec2m \
     engine err gost http idea legacy mdc2 ml-dsa ml-kem module multiblock ocb ocsp padlockeng poly1305 psk quic rc2 rc4 rc5 rfc3779 \
     rmd160 scrypt seed shared siphash siv slh-dsa sm2 sm3 sm4 sock srp srtp ssl3 ssl-trace static-engine tests tls1 tls1_1 ts \
     ui-console whirlpool; do without="$without no-$part"; done

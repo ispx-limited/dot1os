@@ -128,6 +128,68 @@ fn a_change_outlives_a_crash_and_a_restart() {
     assert_eq!(controller.read(NAME), "Lounge");
 }
 
+/// Two controllers at once: one over TLS with a second broker, and one over a broker without TLS.
+#[test]
+fn two_controllers_manage_one_gateway() {
+    let brokers = [(); 3].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+    let [main, second, partner] = &brokers;
+    let state = state("two");
+    std::fs::create_dir_all(&state).unwrap();
+    let row = |table: &str, number: u32, values: &str| {
+        format!(r#"{{"table": "Device.{table}.", "number": {number}, "values": {{{values}}}}}"#)
+    };
+    let client = |number: u32, broker: &TcpListener, kind: &str| {
+        let port = broker.local_addr().unwrap().port();
+        let values = format!(r#""BrokerAddress": "127.0.0.1", "BrokerPort": "{port}", "TransportProtocol": "{kind}""#);
+        row("MQTT.Client", number, &values)
+    };
+    let mtp = |controller: u32, number: u32, client: u32| {
+        let values = format!(r#""MQTT.Reference": "Device.MQTT.Client.{client}""#);
+        row(&format!("LocalAgent.Controller.{controller}.MTP"), number, &values)
+    };
+    let rows = [
+        client(1, main, "TLS"),
+        client(2, second, "TLS"),
+        client(3, partner, "TCP/IP"),
+        row("LocalAgent.Controller", 1, r#""EndpointID": "self::test""#),
+        row("LocalAgent.Controller", 2, r#""EndpointID": "self::partner""#),
+        mtp(1, 1, 1),
+        mtp(1, 2, 2),
+        mtp(2, 1, 3),
+    ];
+    std::fs::write(state.join("first.json"), format!("[{}]", rows.join(","))).unwrap();
+    // The settings are for one, and the rows take their place.
+    let unused = TcpListener::bind("127.0.0.1:0").unwrap();
+    let _gateway = start(&unused, &state);
+    let mut one = Controller::accept(main, "os::02D105-T1");
+    let mut two = Controller::accept_open(partner, "os::02D105-T1", "self::partner");
+    assert_eq!(text(&one.message(), &[1, 8, 8, 3]), "T1");
+    assert_eq!(text(&one.message(), &[1, 8, 3, 2]), "Boot!");
+    assert_eq!(text(&two.message(), &[1, 8, 8, 3]), "T1");
+
+    // Each hears what it asked for, and the other does not.
+    let row = [("ID", "names"), ("NotifType", "ValueChange"), ("ReferenceList", NAME), ("Enable", "true")];
+    let row = row.map(|(name, value)| (name, value.to_string())).to_vec();
+    two.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+    one.set("FriendlyName", "Lounge");
+    let told = two.message();
+    assert_eq!((text(&told, &[1, 8, 1]), text(&told, &[1, 8, 4, 2])), ("names".into(), "Lounge".into()));
+    assert_eq!((one.read(NAME), two.read(NAME)), ("Lounge".into(), "Lounge".into()));
+    let status =
+        |controller: &mut Controller| [1, 2, 3].map(|row| controller.read(&format!("Device.MQTT.Client.{row}.Status")));
+    assert_eq!(status(&mut two), ["Connected", "Disabled", "Connected"]);
+
+    // The first broker is gone, for good. The partner notices nothing.
+    drop(one);
+    let [main, second, _partner] = brokers;
+    drop(main);
+    let mut one = Controller::accept(&second, "os::02D105-T1");
+    assert_eq!(text(&one.message(), &[1, 8, 8, 3]), "T1");
+    assert_eq!(one.read(NAME), "Lounge");
+    assert_eq!(status(&mut two), ["Disabled", "Connected", "Connected"]);
+    assert!(unused.set_nonblocking(true).is_ok() && unused.accept().is_err(), "nobody calls there");
+}
+
 /// The same gateway with the next image, which has other defaults.
 #[test]
 fn what_nobody_changed_follows_the_next_image() {
