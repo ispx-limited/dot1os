@@ -40,6 +40,8 @@ pub struct Agent {
     pub model: Model,
     /// Whether it was told that the gateway started.
     pub boot_said: bool,
+    /// Whether this start is the first one of another system than before.
+    pub is_updated: bool,
     linked: bool,
     messages: u64,
     /// The numbers of the last commit and command, of all controllers together.
@@ -105,6 +107,7 @@ impl Agent {
             model: Model::default(),
             linked: false,
             boot_said: false,
+            is_updated: false,
             messages: 0,
             commits: 0,
             pending: BTreeMap::new(),
@@ -135,12 +138,13 @@ impl Agent {
         self.linked = true;
         if !std::mem::replace(&mut self.boot_said, true) {
             let shown = serde_json::json!(shown.into_iter().gather::<BTreeMap<_, _>>()).to_string();
+            let is_updated = if self.is_updated { "true" } else { "false" };
             for id in self.subscribers("Event", "Device.Boot!") {
                 out.records.push(self.notify(&id, |w| {
                     w.msg(3, |w| {
                         w.str(1, "Device.").str(2, "Boot!");
                         w.entry(3, "Cause", "LocalReboot").entry(3, "CommandKey", "");
-                        w.entry(3, "FirmwareUpdated", "false").entry(3, "ParameterMap", &shown);
+                        w.entry(3, "FirmwareUpdated", is_updated).entry(3, "ParameterMap", &shown);
                     });
                 }));
             }

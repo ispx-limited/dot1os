@@ -2089,6 +2089,27 @@ fn a_controller_brings_a_new_system() {
     assert_eq!(written, ssh("hexdump -C /tmp/good"));
     assert_eq!(ssh("/init slot"), "the next start is from slot 1\n");
 
+    // A controller that repeats itself with the system that runs changes nothing, and it hears that it is done. The router
+    // looks at what is in the slot, so that is put there first.
+    ssh(
+        "dd if=/dev/mtd3 of=/tmp/other bs=2048 count=80 2>/dev/null; dd if=/tmp/other of=/dev/mtd2 bs=2048 2>/dev/null",
+    );
+    let row = [
+        ("ID", "done"),
+        ("NotifType", "OperationComplete"),
+        ("ReferenceList", "Device.DeviceInfo.FirmwareImage.*.Download()"),
+        ("Enable", "true"),
+    ];
+    let row = row.map(|(name, value)| (name, value.to_string())).to_vec();
+    controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+    run(&mut controller, free, &[("URL", &url), ("AutoActivate", "true")]);
+    let told = text_of(&controller.message());
+    assert!(told.contains("Download()") && told.contains("upgrade"), "{told}");
+    router.wait_for("this system runs already, so nothing was written", 20);
+    assert_eq!(controller.read(&format!("{slot}Status")), "Available");
+    std::thread::sleep(Duration::from_secs(4));
+    assert_eq!(ssh("/init slot"), "the next start is from slot 1\n");
+
     // The router was told to start it, and is back on the old one: the controller hears that it did not work.
     let answer = controller.set_in("Device.DeviceInfo.", "BootFirmwareImage", "Device.DeviceInfo.FirmwareImage.2");
     assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
