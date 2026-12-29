@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Tests of model.py. Run by `make test`."""
 
+import base64
 import hashlib
 import json
 import os
@@ -235,5 +236,51 @@ with tempfile.TemporaryDirectory() as folder:
     assert done.returncode and right in done.stderr, done
     done = firmware(sha256=right, board="mine")
     assert done.returncode and "not a file of boards" in done.stderr, done
+
+# Whose signature counts is in the profile. A key is made, signs, and is known to the image.
+with tempfile.TemporaryDirectory() as folder:
+    here = Path(folder)
+    for name in ("model", "own", "out"):
+        (here / name).mkdir()
+    (here / "model" / "router.toml").write_text(GOOD)
+
+    def tool(*words):
+        return subprocess.run([sys.executable, *map(str, words)], capture_output=True, text=True)
+
+    def profile(text):
+        (here / "isp.toml").write_text(f"[images]\n{text}\n")
+        return tool(HERE / "model.py", here / "model", here / "own", here / "out", here / "isp.toml")
+
+    assert tool(HERE / "sign.py", "--key", here / "ours.pem").returncode == 0
+    assert (here / "ours.pem").stat().st_mode & 0o77 == 0, "nobody else can read it"
+    assert "there already" in tool(HERE / "sign.py", "--key", here / "ours.pem").stderr
+    done = profile('keys = ["ours.pem.pub"]\nprovider = "isp-a"\nversion = "1.2.0"\noldest = "2027-01-31"')
+    assert not done.returncode, done.stderr
+    row = json.loads((here / "out" / "first.json").read_text())[-1]
+    public = "".join((here / "ours.pem.pub").read_text().splitlines()[1:-1])
+    assert row == {"table": "Device.DeviceInfo.X_ISPX-CO_ImageKey.", "number": 1, "values": {"Alias": "cpe-ours", "Key": public}}, row
+    conf = (here / "out" / "model.conf").read_text()
+    assert "DOT1OS_PROVIDER=isp-a\n" in conf and "DOT1OS_VERSION=1.2.0\n" in conf and "DOT1OS_OLDEST=1801353600\n" in conf, conf
+    for text, why in [
+        ('keys = ["ours.pem"]', "public half"),
+        ('keys = ["nobody"]', "public half"),
+        ('provider = "a b"', "letters, digits"),
+        ('oldest = "soon"', "a day, such as"),
+        ("key = 1", "[images] has no key"),
+    ]:
+        done = profile(text)
+        assert done.returncode and why in done.stderr, done.stderr
+    # What is signed is what the image is, and can be read again with OpenSSL alone.
+    image = here / "image"
+    image.write_bytes(b"\xd0\x0d\xfe\xed" + (100).to_bytes(4, "big") + bytes(92) + b"\xff" * 20)
+    assert "Make it with pack.sh" in tool(HERE / "sign.py", image, here / "ours.pem").stderr
+    assert tool(HERE / "sign.py", "--label", 5, "1.2.0", "isp-a", image).returncode == 0
+    assert tool(HERE / "sign.py", image, here / "ours.pem", here / "ours.pem").returncode == 0
+    lines = image.read_bytes()[100:].decode().splitlines()
+    assert lines[1] == "size 100" and [line.split()[0] for line in lines[-2:]] == ["signature", "signature"], lines
+    (here / "text").write_text("\n".join(lines[:-2]) + "\n")
+    (here / "signature").write_bytes(base64.b64decode(lines[-1].split()[1]))
+    done = subprocess.run(["openssl", "dgst", "-sha256", "-verify", here / "ours.pem.pub", "-signature", here / "signature", here / "text"], capture_output=True)
+    assert b"Verified OK" in done.stdout, done
 
 print("ok: models, users and firmware")

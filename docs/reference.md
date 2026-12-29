@@ -19,8 +19,8 @@ that reads it.
 | `DOT1OS_SSH` | core | `yes` runs the SSH server, in an image that has one. |
 | `DOT1OS_PROOF` | proof | Names on the bus that must all be true before a start counts as good. |
 | `DOT1OS_START_COUNT` | proof | The part of the flash where the bootloader counts starts. Set to zero after a good one. |
-| `DOT1OS_SLOT_SETTING` | slot | The part of the flash with the bootloader's settings, and the one that says which system it starts. |
-| `DOT1OS_SLOTS` | slot | The parts of the flash that hold the two systems, with a comma between them. |
+| `DOT1OS_SLOT_SETTING` | slot, proof | The part of the flash with the bootloader's settings, and the one that says which system it starts. |
+| `DOT1OS_SLOTS` | slot, proof | The parts of the flash that hold the two systems, with a comma between them. |
 | `DOT1OS_PROOF_SECONDS` | init | How long a start has to be proven good before the router restarts. 300 if not set. |
 | `DOT1OS_OUI` | device | The maker's six hexadecimal digits, the first part of the gateway's name. |
 | `DOT1OS_SERIAL` | device | The serial number, the second part of the gateway's name. What the factory wrote if not set. |
@@ -29,10 +29,13 @@ that reads it.
 | `DOT1OS_MODEL` | device | The model name. `container` if not set. |
 | `DOT1OS_CLASS` | device | The product class, in which no two serial numbers are the same. The model name if not set. |
 | `DOT1OS_HARDWARE` | device | The hardware version. |
+| `DOT1OS_VERSION` | device, proof | The version of the system in this image. That of dot1os if not set. |
+| `DOT1OS_PROVIDER` | proof | Whose image this is. A controller can then only bring images of the same provider. |
+| `DOT1OS_OLDEST` | proof | An image that was made before this, in seconds since 1970, cannot take the place of this one. |
 | `DOT1OS_USP_BROKER` | core | Address of the MQTT broker: `mqtts://name:port` for TLS, or `mqtt://name:port`, which is also what `name:port` means. It is the first row of `Device.MQTT.Client.`, unless the image has rows there. |
 | `DOT1OS_USP_CONTROLLER` | core | The endpoint ID of the first controller, unless the image has rows for them. |
 | `DOT1OS_USP_PASSWORD_FILE` | core | A file with the password for that broker. The user name is the gateway's name. |
-| `DOT1OS_USP_AUTHORITY` | usp | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
+| `DOT1OS_USP_AUTHORITY` | usp, proof | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
 | `DOT1OS_USP_CERTIFICATE` | usp | For TLS: a file with the gateway's own certificate and its key, to show to the broker. None is shown if not set. |
 
 ## Data model
@@ -127,6 +130,17 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DHCPv6.Server.Pool.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
 | `Device.DHCPv6.Server.Pool.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.DHCPv6.Server.PoolNumberOfEntries` | unsigned number | no | - |
+| `Device.DeviceInfo.ActiveFirmwareImage` | text, up to 64 | no | - |
+| `Device.DeviceInfo.BootFirmwareImage` | text, up to 64 | yes | - |
+| `Device.DeviceInfo.FirmwareImage.{i}.Activate()` | command that takes `TimeWindow.{i}.Start`, `TimeWindow.{i}.End`, `TimeWindow.{i}.Mode`, `TimeWindow.{i}.UserMessage`, `TimeWindow.{i}.MaxRetries` and gives nothing | no | - |
+| `Device.DeviceInfo.FirmwareImage.{i}.Alias` | text, up to 64 | no | - |
+| `Device.DeviceInfo.FirmwareImage.{i}.Available` | boolean | no | - |
+| `Device.DeviceInfo.FirmwareImage.{i}.BootFailureLog` | text, up to 256 | no | - |
+| `Device.DeviceInfo.FirmwareImage.{i}.Download()` | command that takes `URL`, `AutoActivate`, `Username`, `Password`, `FileSize`, `CheckSumAlgorithm`, `CheckSum` and gives nothing | no | - |
+| `Device.DeviceInfo.FirmwareImage.{i}.Status` | one of `NoImage`, `Active`, `Downloading`, `Validating`, `Available`, `DownloadFailed`, `ValidationFailed`, `InstallationFailed`, `ActivationFailed` | no | - |
+| `Device.DeviceInfo.FirmwareImage.{i}.Version` | text, up to 32 | no | - |
+| `Device.DeviceInfo.FirmwareImage.{i}.X_ISPX-CO_Made` | large unsigned number | no | - |
+| `Device.DeviceInfo.FirmwareImageNumberOfEntries` | unsigned number | no | - |
 | `Device.DeviceInfo.FriendlyName` | text, up to 32 | yes | - |
 | `Device.DeviceInfo.HardwareVersion` | text, up to 64 | no | - |
 | `Device.DeviceInfo.Manufacturer` | text, up to 64 | no | - |
@@ -139,6 +153,10 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DeviceInfo.SerialNumber` | text, up to 64 | no | - |
 | `Device.DeviceInfo.SoftwareVersion` | text, up to 64 | no | - |
 | `Device.DeviceInfo.UpTime` | unsigned number | no | - |
+| `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Enable` | boolean | yes | `true` |
+| `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Key` | text, up to 128 | yes | - |
+| `Device.DeviceInfo.X_ISPX-CO_ImageKeyNumberOfEntries` | unsigned number | no | - |
 | `Device.Ethernet.Interface.{i}.Alias` | where the hardware is | yes | - |
 | `Device.Ethernet.Interface.{i}.MACAddress` | text, up to 17 | no | - |
 | `Device.Ethernet.Interface.{i}.Name` | text, up to 16 | no | - |
@@ -418,6 +436,8 @@ of each row.
 | `Device.DHCPv6.Server.Pool.{i}.Client.{i}.` | `SourceAddress` |
 | `Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Address.{i}.` | `IPAddress` |
 | `Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Prefix.{i}.` | `Prefix` |
+| `Device.DeviceInfo.FirmwareImage.{i}.` | `Alias` |
+| `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.` | `Key` |
 | `Device.Ethernet.Interface.{i}.` | `Alias`, `Name` |
 | `Device.Ethernet.VLANTermination.{i}.` | `Alias`, `Name` |
 | `Device.Firewall.Policy.{i}.` | `Alias` |

@@ -144,8 +144,10 @@ fn the_files_of_our_managers_ask_for_the_settings_they_read() {
         given.extend(manager.settings.iter().map(|setting| (setting.clone(), manager.name.clone())));
     }
     let outside = ["core", "init", "slot"];
-    let listed = settings::SETTINGS.iter().filter(|setting| !outside.contains(&setting.reader));
-    assert_eq!(given, listed.map(|setting| (setting.name.to_string(), setting.reader.to_string())).collect());
+    // Two of them may read the same one.
+    let readers = |setting: &'static settings::Setting| setting.reader.split(", ").map(|reader| (setting.name, reader));
+    let listed = settings::SETTINGS.iter().flat_map(readers).filter(|(_, reader)| !outside.contains(reader));
+    assert_eq!(given, listed.map(|(name, reader)| (name.to_string(), reader.to_string())).collect());
 }
 
 /// The file grants, and the code asks. Neither is made from the other, so that a mistake in one

@@ -14,7 +14,7 @@
 #
 # The settings folder holds what belongs to one gateway or one lab, and never
 # goes into the repository: dot1os.conf, and if they are used, password, authority.pem, with who may vouch for the broker,
-# certificate.pem, with the gateway's own certificate and key, authorized_keys,
+# certificate.pem, with the gateway's own certificate and key, signing.pem, a key to sign the image with that is not put in it, authorized_keys,
 # router.toml, with what is different from the model, first.json, all the rows to start with, for tests, and managers, a folder with the files of a maker's managers and their programs (see
 # docs/managers.md). With authorized_keys the image gets SSH and a shell.
 set -eu
@@ -38,7 +38,8 @@ trap 'docker rm "$tools" > /dev/null; rm -rf "$work"' EXIT
 cp "$here/target/$RUST/release/dot1os" "$work/init"
 # What the model says comes first, so that one gateway or one lab can say something else.
 # When it was made comes before both. The clock starts there, and no server can say that it is earlier.
-{ printf 'DOT1OS_BUILT=%s\n' "${SOURCE_DATE_EPOCH:-$(date +%s)}"; cat "$work/model.conf" "$settings/dot1os.conf"; } > "$work/dot1os.conf"
+made=${SOURCE_DATE_EPOCH:-$(date +%s)}
+{ printf 'DOT1OS_BUILT=%s\n' "$made"; cat "$work/model.conf" "$settings/dot1os.conf"; } > "$work/dot1os.conf"
 [ -z "${START_COUNT:-}" ] || printf '\nDOT1OS_START_COUNT=%s\n' "$START_COUNT" >> "$work/dot1os.conf"
 [ -z "${SLOT_SETTING:-}" ] || printf 'DOT1OS_SLOT_SETTING=%s\n' "$SLOT_SETTING" >> "$work/dot1os.conf"
 [ -z "${STATE:-}" ] || printf 'DOT1OS_STATE=flash:%s\n' "$STATE" >> "$work/dot1os.conf"
@@ -70,7 +71,8 @@ printf '/bin/sh\n' > "$work/shells"
         [ $file != authority ] || [ -z "${AUTHORITY:-}" ] || cp "$AUTHORITY" "$work/authority.pem"
         [ ! -e "$settings/$file.pem" ] || cp "$settings/$file.pem" "$work/"
         [ -e "$work/$file.pem" ] || continue
-        echo "file /etc/usp.$file /work/$file.pem 400 $(user usp)"
+        # Whom it believes is no secret, and whoever fetches an upgrade needs it as well.
+        echo "file /etc/usp.$file /work/$file.pem $([ $file = authority ] && echo 444 || echo 400) $(user usp)"
         printf 'DOT1OS_USP_%s=/etc/usp.%s\n' "$(echo $file | tr a-z A-Z)" "$file" >> "$work/dot1os.conf"
     done
     echo "dir /etc/dot1os 755 0 0"
@@ -137,6 +139,14 @@ docker run --rm -v "$work:/work" -u 0 -e ARCH="$ARCH" -e CROSS_COMPILE="$CROSS" 
     fi
     chown $(id -u):$(id -g) /work/kernel"
 cp "$work/kernel" "$output"
+if [ -n "${SLOTS:-}" ] && [ -n "${FIT:-}" ]; then
+    # What it is, so that a controller can bring it to a gateway, and the signature if the key is here.
+    about() { sed -n "s/^$1=//p" "$work/dot1os.conf" | tail -1; }
+    version=$(about DOT1OS_VERSION)
+    python3 "$here/image/sign.py" --label "$made" "${version:-0.0.0}" "$(about DOT1OS_PROVIDER)" "$output"
+    [ ! -e "$settings/signing.pem" ] || python3 "$here/image/sign.py" "$output" "$settings/signing.pem"
+    [ "$KEYS" != 0 ] || echo "warning: this image knows no key, so no controller can upgrade a gateway that has it. See docs/profile.md" >&2
+fi
 # What is in it, so that an advisory can be matched to an image.
 {
     docker run --rm "dot1os-kernel:$CHIP" sh -c 'echo "linux $LINUX"; echo "openwrt-patches $OPENWRT"'

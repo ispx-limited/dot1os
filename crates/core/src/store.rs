@@ -628,7 +628,7 @@ impl Store {
         if path.contains('{') || rows::above(path).any(|row| !self.has_row(row)) {
             return Err("there is no such row".into());
         }
-        match values.keys().find(|name| !input.contains(name)) {
+        match values.keys().find(|name| !input.contains(&template(name))) {
             Some(name) => Err(format!("it does not take {name}")),
             None => Ok(()),
         }

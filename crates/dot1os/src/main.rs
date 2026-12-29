@@ -30,6 +30,7 @@ fn main() -> ExitCode {
         dot1os_wifi::HOSTAPD => dot1os_hostapd::run(std::env::args().skip(2)),
         dot1os_ppp::DOOR => dot1os_ppp::door(),
         "slot" => dot1os_init::slot::run(),
+        "fetch" => dot1os_init::fetch::run(),
         _ if let Some(ours) = OURS.iter().find(|ours| ours.name == name) => (ours.run)(),
         _ => {
             eprintln!(

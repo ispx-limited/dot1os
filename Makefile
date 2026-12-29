@@ -22,8 +22,8 @@ MIPS = mips64-unknown-linux-gnuabi64
 
 # The largest the program may be on a router, in bytes. See decision 0013. It was 1000000 until the
 # firewall came, 1500000 until Wi-Fi did, 1600000 until PPPoE and IPv6, and 1800000 until TLS. Since then hostapd is in
-# it, which was 2170000 of its own. The smallest room for an image is 6 MB.
-LIMIT = 4375000
+# it, which was 2170000 of its own. 4375000 was enough until signed upgrades. The smallest room for an image is 6 MB.
+LIMIT = 4425000
 ARM = target/armv7-unknown-linux-musleabihf/release/dot1os
 # OpenSSL and hostapd, which are linked into it (decision 0032). They are the same for every chip of this kind. Of the C
 # compiler of this machine only the part that reads headers is used, so it need not know ARM.
