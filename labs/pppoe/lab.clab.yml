@@ -1,7 +1,7 @@
 # A home behind a provider with PPPoE on VLAN 101.
 # Start it with `make lab LAB=pppoe`, and read docs/containers.md.
-name: dot1os-pppoe
-mgmt: { network: dot1os-pppoe, ipv4-subnet: 172.31.232.0/24 }
+name: ${DOT1OS_IMAGES:=dot1os}-pppoe
+mgmt: { network: "${DOT1OS_IMAGES:=dot1os}-pppoe", ipv4-subnet: "${DOT1OS_SUBNET:=172.31.232.0/24}" }
 topology:
   kinds:
     linux: { image: ${DOT1OS_IMAGES:=dot1os}-emulator, cmd: sleep infinity }

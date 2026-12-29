@@ -43,7 +43,7 @@ mips: ## Build the program for a 64-bit MIPS bench router, and run the unit test
 	docker build -q -t $(IMAGES)-program:octeon -f image/program/Dockerfile .
 	@image/parts.sh octeon
 	@mkdir -p target/$(MIPS)/release # or Docker makes them, as root
-	docker run --rm -v dot1os-mips:/src/target -v $(CURDIR)/target:/out -v $(CURDIR)/target/parts/octeon:/parts:ro \
+	docker run --rm -v $(IMAGES)-mips:/src/target -v $(CURDIR)/target:/out -v $(CURDIR)/target/parts/octeon:/parts:ro \
 	    -e MIPS64_UNKNOWN_LINUX_GNUABI64_OPENSSL_DIR=/parts -e MIPS64_UNKNOWN_LINUX_GNUABI64_OPENSSL_STATIC=1 $(IMAGES)-program:octeon sh -euc ' \
 	    cargo test -q --locked -Zbuild-std=std,panic_abort,test --target $(MIPS) --workspace --lib; \
 	    cargo build -q --locked --release -Zbuild-std=std,panic_abort --target $(MIPS) -p dot1os 2>/dev/null; \
@@ -57,6 +57,7 @@ image-parts: ## Build the kernels, the tools and the emulator. Once, and then on
 
 image-gone: ## Take away the images that were built from this tree, such as before a worktree is removed
 	docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^$(IMAGES)-(kernel|tools|emulator|router|checks|program):' | xargs -r docker image rm
+	docker volume rm -f $(IMAGES)-mips >/dev/null
 
 image-test: arm ## Start whole images in emulated routers, as fast as real ones
 	cargo test --locked -p dot1os --test image -- --ignored --nocapture
