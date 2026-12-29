@@ -192,7 +192,7 @@ controller speaks to. The home's traffic goes through Linux alone, and none of o
 | Wi-Fi | Works now | WPA3, any number of radios and names. Tested in every band, and on a router in 2.4 and 5 GHz |
 | A quiet channel, and devices on the better radio | Works now | On a router too, with a phone carried through a house |
 | A bad change undoes itself | Works now | On a router too, with nobody sent out |
-| IPv6 | Works now | In emulated routers, not yet on a real one. SLAAC, and DHCPv6 with a prefix from the provider |
+| IPv6 | Works now | For the home in emulated routers. A real one has an address, and no prefix yet. SLAAC, and DHCPv6 with a prefix from the provider |
 | DHCPv6 with addresses, and prefixes for routers at home | Next | |
 | Encryption, signed upgrades | Then | Upgrades without a restart |
 | Your own managers | Works now | In any language, as part of an image |
