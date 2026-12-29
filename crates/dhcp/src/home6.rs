@@ -299,24 +299,32 @@ struct Announcing {
 
 pub struct Home {
     clock: Clock,
+    since: Instant,
     announcing: BTreeMap<String, Announcing>,
     serving: BTreeMap<String, Ear>,
     state: BTreeMap<String, Enabled>,
     identity: Identity,
     offers: BTreeMap<String, Offer>,
     leases: Leases,
+    /// The leases as they are in the file.
+    written: String,
 }
+
+/// In memory. It is there as long as the gateway is on.
+const LEASES: &str = "/run/managers/dhcp-server/leases6";
 
 impl Home {
     pub fn new() -> Home {
         Home {
             clock: Clock::read(),
+            since: Instant::now(),
             announcing: BTreeMap::new(),
             serving: BTreeMap::new(),
             state: BTreeMap::new(),
             identity: Identity::new(Instant::now()),
             offers: BTreeMap::new(),
-            leases: Leases::default(),
+            leases: Leases::read(&std::fs::read_to_string(LEASES).unwrap_or_default()),
+            written: String::new(),
         }
     }
 
@@ -383,7 +391,6 @@ impl Home {
         }
         self.serving = serving;
 
-        self.leases.tidy(&self.offers, self.clock.seconds(Instant::now()));
         let router = Router::all(values).iter().any(|(_, network)| network.Address.is_some());
         let now = Instant::now();
         let mut announcing = BTreeMap::new();
@@ -451,7 +458,20 @@ impl Home {
     }
 
     pub fn time(&mut self, now: Instant) {
-        self.leases.tidy(&self.offers, self.clock.seconds(now));
+        // At first it is not known yet what there is to give.
+        if self.offers.values().any(|offer| offer.own.is_some())
+            || self.clock.seconds(now) > self.clock.seconds(self.since) + 60
+        {
+            self.leases.tidy(&self.offers, self.clock.seconds(now));
+        }
+        let text = self.leases.write();
+        if text != self.written {
+            let new = format!("{LEASES}.new");
+            if let Err(error) = std::fs::write(&new, &text).and_then(|()| std::fs::rename(&new, LEASES)) {
+                eprintln!("dhcp-server: {LEASES}: {error}");
+            }
+            self.written = text;
+        }
         for one in self.announcing.values_mut() {
             for to in one.announcer.time(now) {
                 one.send(to, &self.clock, now);

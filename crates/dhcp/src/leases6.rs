@@ -95,6 +95,38 @@ fn free(taken: impl Iterator<Item = u32>) -> u32 {
 }
 
 impl Leases {
+    /// One on each line, for when this process has to start again. Nobody at home notices that, and would
+    /// not ask again for a long time.
+    pub fn write(&self) -> String {
+        let one = |one: &Binding| {
+            let client = one.client.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            let kind = if one.is_prefix { "prefix" } else { "address" };
+            let Binding { pool, client_row, row, number, address, from, until, .. } = one;
+            format!("{pool} {client_row} {row} {client} {number} {kind} {address} {from} {until}\n")
+        };
+        self.all.iter().map(one).collect()
+    }
+
+    pub fn read(text: &str) -> Leases {
+        let one = |line: &str| {
+            let parts = line.split(' ').collect::<Vec<_>>();
+            let [pool, client_row, row, client, number, kind, address, from, until] = parts[..] else { return None };
+            let pair = |pair: &[u8]| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok();
+            Some(Binding {
+                pool: pool.into(),
+                client_row: client_row.parse().ok()?,
+                row: row.parse().ok()?,
+                client: client.as_bytes().chunks(2).map(pair).collect::<Option<_>>()?,
+                number: number.parse().ok()?,
+                is_prefix: kind == "prefix",
+                address: address.parse().ok()?,
+                from: from.parse().ok()?,
+                until: until.parse().ok()?,
+            })
+        };
+        Leases { all: text.lines().filter_map(one).collect(), ..Leases::default() }
+    }
+
     /// What is over, or can no longer be had, is gone.
     pub fn tidy(&mut self, offers: &BTreeMap<String, Offer>, now: u64) {
         self.used.retain(|_, until| *until > now);
@@ -364,6 +396,9 @@ mod tests {
         assert_eq!((given.kind, shown(&given)), (REPLY, first.clone()));
         let rows = leases.all.iter().map(|one| (one.client_row, one.row, one.is_prefix)).collect::<Vec<_>>();
         assert_eq!(rows, [(1, 1, false), (1, 1, true)]);
+        // It is all there after this process had to start again.
+        assert_eq!(Leases::read(&leases.write()).all, leases.all);
+        assert_eq!(Leases::read("x y\n\n").all, []);
         // It asks for more time later, and gets no more than the provider left.
         let more = leases.says(&offer, &asks(RENEW, &given.groups), 18_000).unwrap();
         assert!(shown(&more).iter().all(|lease| lease.ends_with(" 0 2000")), "{:?}", shown(&more));
