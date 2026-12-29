@@ -48,5 +48,7 @@ a new record replaces it.
 | 0037 | [Each gateway gets a password of its own](0037-each-gateway-gets-a-password-of-its-own.md) | Accepted |
 | 0038 | [Whoever makes an image signs it](0038-whoever-makes-an-image-signs-it.md) | Accepted |
 | 0039 | [An app is a row, and its container is ours](0039-an-app-is-a-row-and-its-container-is-ours.md) | Accepted |
-| 0040 | [The gateway is built for AI operators](0040-the-gateway-is-built-for-ai-operators.md) | Proposed |
+| 0040 | [The gateway is built for AI operators](0040-the-gateway-is-built-for-ai-operators.md) | Accepted |
+| 0041 | [Secrets on flash are per-unit, without software-only encryption](0041-secrets-on-flash-are-per-unit.md) | Accepted |
+| 0042 | [Subscriber settings are a USP role layer](0042-subscriber-settings-are-a-usp-role-layer.md) | Accepted |
 <!-- index end -->

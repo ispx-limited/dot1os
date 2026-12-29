@@ -46,8 +46,9 @@ hardware (see [routers.md](routers.md) and [goals.md#measured](goals.md#measured
 
 Safe to publish, build, and manage over the open internet.
 
-- Secrets on flash (#93): decide and protect stored credentials.
-- Vulnerability reporting policy (#94).
+- Secrets on flash (#93): settled in [0041](decisions/0041-secrets-on-flash-are-per-unit.md) (per-unit rotated secrets, no software-only encryption on boards without hardware secure storage). **Done.**
+- Vulnerability reporting policy (#94): [SECURITY.md](https://github.com/ispx-limited/dot1os/blob/main/SECURITY.md) (GitHub Private Vulnerability Reporting and `security@ispx.co`). **Done.**
+- Signed upgrades (#91): landed in #138 and #140 ([0038](decisions/0038-whoever-makes-an-image-signs-it.md)). Physical plug-pull during flash write moved to #110. **Done.**
 - Automated CI checks on every pull request (#85).
 - Public repository readiness and clean history (#95).
 
@@ -56,31 +57,29 @@ Safe to publish, build, and manage over the open internet.
 Everything an ordinary home needs, an app ecosystem compatible with `cpecontainers`, and safe AI
 operations outside the gateway.
 
-- Local DNS server (#96).
-- Port forwarding / opening a port to a device at home (#98).
-- Subscriber configuration layer and local API (#97, [0007](decisions/0007-provider-and-subscriber-settings-are-separate-layers.md)).
+- Local DNS server (#96): bounded in-memory cache plus DHCP option 12 local names (default `.lan`).
+- Port forwarding / opening a port to a device at home (#98): `Device.NAT.PortMapping.` for IPv4, MAC-tracked `Device.Firewall.Pinhole.` for IPv6, UPnP/PCP deferred.
+- Subscriber configuration layer (#97): settled in [0042](decisions/0042-subscriber-settings-are-a-usp-role-layer.md) (provider and subscriber controller roles over USP; local UI as an OCI app over the Broker socket).
 - Sandboxed OCI apps manager `apps` (#116, [0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), in this order.
   Each step is shown in a lab with the `cpecontainers` samples before the next begins:
   1. Groundwork: a command may take up to an hour, and the kernels have namespaces, cgroups, veth and UBI. **Done.**
-  2. `Device.SoftwareModules.`: install, update and remove, with states, events and faults (#160).
-  3. Fetch an OCI image from a registry, by digest (#161).
-  4. Run it in a container that our program makes, with a test app that tries every way out (#162).
-  5. A network for each app (#163). It needs the DNS server (#96) and opened ports (#98).
-  6. The USP Broker socket for clients, with roles for apps. The portal sample serves its page (#164).
-  7. The socket for services, so that an app has objects of its own (#165).
-  8. What an app keeps, the budget for flash, and a real router (#166).
-
-  The image of a WHW03 V2 has 197 KB left of its 6 MB for all of this. If that is not enough, its kernel becomes the small
-  one first, which takes out a block layer of 150 KB that nothing of ours uses.
-- Provider interoperability: `osvbng` lab (#100), real-router PPPoE and IPv6 PD (#101), prefix
-  persistence across restarts (#102), and a day with a phone (#103).
-- Remote diagnostics and bounded structured fault records (#99).
+  2. Switch `ipq40xx` to the small kernel config (reclaims 150 KB unused block layer) so `apps` fits in the WHW03 V2's 6 MB limit.
+  3. `Device.SoftwareModules.`: install, update and remove, with states, events and faults (#160).
+  4. Fetch an OCI image from a registry, by digest (#161).
+  5. Run it in a container that our program makes, with a test app that tries every way out (#162).
+  6. A network for each app (#163). It needs the DNS server (#96) and opened ports (#98).
+  7. The USP Broker socket for clients, with roles for apps. The portal sample serves its page (#164).
+  8. The socket for services, so that an app has objects of its own (#165).
+  9. What an app keeps, the budget for flash, and a real router (#166).
+- Provider interoperability: optional BNG lab (#100), real-router PPPoE and IPv6 PD (#101), prefix
+  persistence via a shared runtime-state API on `core` (#102), and a day with a phone (#103).
+- Remote diagnostics and bounded structured fault records (#99): dedicated unprivileged `diag` manager (`packets` right only).
 - **AI-first operator primitives** ([0040](decisions/0040-the-gateway-is-built-for-ai-operators.md),
   [ai.md](ai.md)):
-  - Causal, typed diagnostic state for WAN, IPv6, DNS, and fault timelines.
-  - Preflight (dry-run) commit validation in `core` and `usp`.
-  - Machine-readable JSON schema export from `crates/sdk` via `make docs`.
-  - Companion external USP-to-MCP bridge and containerlab digital twin workflow.
+  - Causal, typed diagnostic state for WAN, IPv6, DNS, and fault timelines (#152).
+  - Preflight dry-run commit validation via `Device.LocalAgent.X_ISPX-CO_Validate()` (#150).
+  - Machine-readable JSON schema export at `docs/schema.json` via `make docs` (#151).
+  - External USP-to-MCP bridge (separate repo) and containerlab digital twin workflow (#153).
 
 ### 0.3.0: Modern FTTx hardware, core cleanup, and Mesh
 
@@ -124,7 +123,7 @@ A short checklist of core architecture work that should land before 1.0.0:
    `Check` hooks without applying or saving).
 4. **Add structured causal fault records and bounded logs** (#99) with no secrets or subscriber
    activity.
-5. **Resolve secret storage on flash** (#93).
+5. **Resolve secret storage on flash** (#93). **Done** ([0041](decisions/0041-secrets-on-flash-are-per-unit.md)).
 
 ## It must not be bricked
 

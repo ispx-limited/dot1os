@@ -28,6 +28,20 @@ For providers and makers. dot1os does not lock you out of your own gateways
 
 A provider's [profile](profile.md) is where most of these are set, so it is the file to read before an image goes to homes.
 
+## Flash storage boundary
+
+On routers without hardware secure storage (such as a TPM or fused per-unit keys), configuration
+stored on raw flash is checksummed but not encrypted
+([0041](decisions/0041-secrets-on-flash-are-per-unit.md)). Storing an encryption key on the same
+flash would give no real protection against a physical dump. Protect against fleet-wide exposure by
+rotating every gateway to unique per-unit passwords
+([0037](decisions/0037-each-gateway-gets-a-password-of-its-own.md)).
+
+## Reporting a flaw
+
+See [SECURITY.md](https://github.com/ispx-limited/dot1os/blob/main/SECURITY.md) for private
+vulnerability reporting and response targets.
+
 ## What is missing
 
 There is no command yet that lists what an image has open. It comes with apps
