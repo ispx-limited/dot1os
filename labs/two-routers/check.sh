@@ -8,8 +8,10 @@ on behind 'mkdir -p /www; echo second >/www/index.html; busybox httpd -h /www -p
 until_so home "busybox wget -q -T 2 -O - 'http://[$far]' | grep -q second" "also a page of the second home, which its own firewall allows"
 never isp "ping -c 1 -W 1 $far" "and nobody from outside reaches the second one"
 # Nobody at home notices that a process of the router had to start again, or asks for anything.
-on cpe "kill -9 \$(ps | grep '[/]dot1os dhcp-server' | sed 's/^ *//; s/ .*//')" >/dev/null
-sleep 3
-on home 'ip -6 route flush cache' >/dev/null
-until_so cpe 'ip -6 route | grep -q "^2001:db8:100:ff::/64 via fe80"' "the server is killed, and still knows who has which prefix"
+server="ps | grep '[/]dot1os dhcp-server' | sed 's/^ *//; s/ .*//'"
+before=$(on cpe "$server")
+on cpe "kill -9 $before" >/dev/null
+until_so cpe "[ -n \"\$($server)\" ] && [ \"\$($server)\" != $before ]" "the server is killed, and is there again"
+sleep 2
+until_so cpe 'ip -6 route | grep -q "^2001:db8:100:ff::/64 via fe80"' "it still knows who has which prefix"
 until_so behind 'busybox wget -q -T 2 -O - "http://[2001:db8:80::80]" | grep -q online' "so the second home stays online"
