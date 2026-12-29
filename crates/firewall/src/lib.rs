@@ -9,7 +9,7 @@
 mod nft;
 
 use dot1os_sdk::common::{Enabled, Networks};
-use dot1os_sdk::{Bus, Def, Gather, Link, Next, Object, Picture, Text, Values, choice, object};
+use dot1os_sdk::{Bus, Def, Gather, Link, List, Next, Number, Object, Picture, Text, Values, choice, object};
 use nft::{Chain, ESTABLISHED, Hook, Match, NEW, RELATED, Rule, Then};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -85,6 +85,22 @@ object! {
 object! {
     pub view struct Ssh in "ssh." { Listening: bool }
 }
+object! {
+    pub view struct SshService in "Device.SSH." { Enable: bool }
+}
+object! {
+    /// Where the gateway can be logged in to, and from where.
+    pub view struct SshServer in "Device.SSH.Server.{i}." {
+        Enable: bool,
+        Interface: Link<Networks>,
+        Port: Number<1, 65535>,
+        AllowRootLogin: bool,
+        AllowAllIPv4: bool,
+        IPv4AllowedSourcePrefix: List<Text<18>, 16>,
+        AllowAllIPv6: bool,
+        IPv6AllowedSourcePrefix: List<Text<43>, 16>,
+    }
+}
 
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
@@ -104,12 +120,44 @@ struct Known {
     served6: BTreeMap<String, BTreeSet<Ipv6Addr>>,
     /// Where a provider's server for DHCPv6 may answer.
     asked6: BTreeSet<String>,
-    ssh: bool,
+    /// Who may log in: each is a rule. Nothing is not there while the server does not run.
+    ssh: Vec<Vec<Match>>,
+}
+
+/// What a row of `Device.SSH.Server.` lets in. One whose network is not there lets in nobody, and does not count for all.
+fn logins(values: &Values) -> Vec<Vec<Match>> {
+    if !Ssh::read(values, "ssh.").Listening || !SshService::read(values, "Device.SSH.").Enable {
+        return Vec::new();
+    }
+    let mut all = Vec::new();
+    for (row, server) in SshServer::all(values).into_iter().filter(|(_, server)| server.Enable && server.AllowRootLogin)
+    {
+        let is_everywhere = values.get(&format!("{row}Interface")).is_none_or(String::is_empty);
+        let port = server.Interface.port(values);
+        if port.is_none() && !is_everywhere {
+            continue;
+        }
+        let mut to = port.map(Match::From).into_iter().collect::<Vec<_>>();
+        to.extend([Match::Protocol(TCP), Match::Header(2, (server.Port.0 as u16).to_be_bytes().to_vec())]);
+        let mut let_in = |family: Match, all_of_it: bool, prefixes: Vec<&str>| {
+            if all_of_it {
+                all.push([&[family][..], &to].concat());
+                return;
+            }
+            let good = prefixes.into_iter().filter_map(dot1os_net::prefix);
+            for (address, length) in good.filter(|(address, _)| address.is_ipv4() == (family == Match::Ipv4)) {
+                all.push([&[family.clone(), Match::Sender(address, length)][..], &to].concat());
+            }
+        };
+        let_in(Match::Ipv4, server.AllowAllIPv4, server.IPv4AllowedSourcePrefix.0.iter().map(|one| &*one.0).gather());
+        let_in(Match::Ipv6, server.AllowAllIPv6, server.IPv6AllowedSourcePrefix.0.iter().map(|one| &*one.0).gather());
+    }
+    all
 }
 
 /// Reads the rows, and says of each one what came of it.
 fn read(values: &Values) -> (Known, Picture) {
-    let mut known = Known { ssh: Ssh::read(values, "ssh.").Listening, ..Known::default() };
+    let mut known = Known { ssh: logins(values), ..Known::default() };
     let mut picture = Picture::default();
     picture.say(FIREWALL, &Firewall { Enable: true });
     let mut say = |row: &str, asked, works| picture.say(row, &RowState { Status: Enabled::of(asked, works) });
@@ -161,6 +209,7 @@ pub fn run() -> io::Result<()> {
         "Device.DHCPv6.",
         "Device.RouterAdvertisement.",
         "ssh.Listening",
+        "Device.SSH.",
     ];
     let mut bus = Bus::<()>::open(defs(), &watched, || {})?;
     bus.say(FIREWALL, &Firewall { Enable: true })?;
@@ -204,9 +253,7 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
         accept(&kind(ICMPV6, 135)),
         accept(&kind(ICMPV6, 136)),
     ];
-    if known.ssh {
-        input.push(accept(&[Match::Protocol(TCP), to_port(22)]));
-    }
+    input.extend(known.ssh.iter().map(|who| accept(who)));
     for port in &known.served {
         input.push(accept(&[Match::From(port.clone()), Match::Protocol(UDP), to_port(67)]));
     }
@@ -371,20 +418,63 @@ mod tests {
         assert_eq!(forward[2].1, Then::Shorten);
     }
 
+    /// Who may log in, by the network that they are in and the version of IP.
     #[test]
-    fn ssh_is_open_only_while_it_runs() {
-        let ssh = Match::Header(2, vec![0, 22]);
-        let open = |known: &Known| {
-            let chains = rules(known, false);
-            chains
-                .iter()
-                .filter(|chain| chain.hook == Hook::Input)
-                .any(|chain| chain.rules.iter().any(|rule| rule.0.contains(&ssh)))
+    fn a_login_is_only_where_a_row_says_so() {
+        let mut values = values();
+        let mut put = |path: &str, value: &str| values.insert(path.into(), value.into());
+        put("ssh.Listening", "true");
+        put("Device.SSH.Enable", "true");
+        let mut row = |row: u32, fields: &[(&str, &str)]| {
+            let all = [("Enable", "true"), ("AllowRootLogin", "true"), ("Port", "22")];
+            for (name, value) in all.iter().chain(fields) {
+                put(&format!("Device.SSH.Server.{row}.{name}"), value);
+            }
         };
-        let mut known = read(&values()).0;
-        assert!(!open(&known));
-        known.ssh = true;
-        assert!(open(&known));
+        row(1, &[("Interface", "Device.IP.Interface.3"), ("AllowAllIPv4", "true"), ("AllowAllIPv6", "true")]);
+        let shown = |values: &Values| read(values).0.ssh;
+        let to = |port: u16| [Match::Protocol(TCP), Match::Header(2, port.to_be_bytes().to_vec())];
+        let home = |family| [&[family, Match::From("br1".into())][..], &to(22)].concat();
+        assert_eq!(shown(&values), [home(Match::Ipv4), home(Match::Ipv6)], "at home, and nowhere else");
+
+        // From some addresses of the provider, to another port.
+        let mut row = |row: u32, fields: &[(&str, &str)]| {
+            for (name, value) in fields {
+                values.insert(format!("Device.SSH.Server.{row}.{name}"), value.to_string());
+            }
+        };
+        let mut second = vec![
+            ("Enable", "true"),
+            ("AllowRootLogin", "true"),
+            ("Port", "2222"),
+            ("Interface", "Device.IP.Interface.1"),
+        ];
+        second.push(("IPv4AllowedSourcePrefix", "192.0.2.0/24,nonsense,2001:db8::/32"));
+        row(2, &second);
+        let office = [Match::Ipv4, Match::Sender("192.0.2.0".parse().unwrap(), 24), Match::From("wan".into())];
+        assert_eq!(shown(&values)[2..], [[&office[..], &to(2222)].concat()]);
+
+        // A network that is gone is not all networks, and without an address nobody comes in.
+        for (name, value, left) in [
+            ("Interface", "Device.IP.Interface.9", 2),
+            ("Interface", "Device.IP.Interface.1", 3),
+            ("IPv4AllowedSourcePrefix", "", 2),
+            ("AllowAllIPv4", "true", 3),
+            ("AllowRootLogin", "false", 2),
+        ] {
+            values.insert(format!("Device.SSH.Server.2.{name}"), value.into());
+            assert_eq!(shown(&values).len(), left, "{name} {value}");
+        }
+        for (path, value) in [("ssh.Listening", "false"), ("Device.SSH.Enable", "false")] {
+            let mut values = values.clone();
+            values.insert(path.into(), value.into());
+            assert!(shown(&values).is_empty(), "{path}");
+        }
+        let input = |values: &Values| {
+            rules(&read(values).0, false).into_iter().find(|chain| chain.hook == Hook::Input).unwrap()
+        };
+        let ssh = Match::Header(2, vec![0, 22]);
+        assert_eq!(input(&values).rules.iter().filter(|rule| rule.0.contains(&ssh)).count(), 2);
     }
 
     #[test]

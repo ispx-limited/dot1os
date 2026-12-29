@@ -3,7 +3,7 @@
 
 use dot1os_net::{ANSWERED, NESTED, NETFILTER, Talk, attribute, message};
 use std::io;
-use std::net::Ipv6Addr;
+use std::net::{IpAddr, Ipv6Addr};
 
 const TABLE: &[u8] = b"dot1os\0";
 const FLOWS: &[u8] = b"flows\0";
@@ -49,6 +49,8 @@ pub enum Match {
     Ipv6,
     /// The packet has not come through a router, which everybody on the way takes one from (RFC 4861, 6.1).
     FromTheLink,
+    /// A sender whose address begins with as many bits of this one.
+    Sender(IpAddr, u8),
     /// An IPv6 sender outside of this /64.
     NotFrom(Ipv6Addr),
     /// The number of the protocol above IP.
@@ -176,6 +178,25 @@ fn steps(rule: &Rule) -> Vec<u8> {
             Match::FromTheLink => {
                 step(b"payload\0", &[number(1, REGISTER), number(2, 1), number(3, 7), number(4, 1)]);
                 step(b"cmp\0", &compare(0, &[255]));
+                continue;
+            }
+            Match::Sender(address, length) => {
+                // Where the sender is in the head of the packet.
+                let (at, bytes) = match address {
+                    IpAddr::V4(address) => (12, address.octets().to_vec()),
+                    IpAddr::V6(address) => (8, address.octets().to_vec()),
+                };
+                let mask = (0..bytes.len()).map(|index| {
+                    let bits = usize::from(*length).saturating_sub(8 * index).min(8);
+                    !(0xffu16 >> bits) as u8
+                });
+                let mask = mask.collect::<Vec<_>>();
+                let wanted = bytes.iter().zip(&mask).map(|(byte, mask)| byte & mask).collect::<Vec<_>>();
+                let size = bytes.len() as u32;
+                step(b"payload\0", &[number(1, REGISTER), number(2, 1), number(3, at), number(4, size)]);
+                let (mask, flip) = (value(4, &mask), value(5, &vec![0; bytes.len()]));
+                step(b"bitwise\0", &[number(1, REGISTER), number(2, REGISTER), number(3, size), mask, flip]);
+                step(b"cmp\0", &compare(0, &wanted));
                 continue;
             }
             Match::NotFrom(network) => {

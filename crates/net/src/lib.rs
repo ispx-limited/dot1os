@@ -10,11 +10,21 @@ pub use netlink::{Address6, Changes, Member, Netlink, Way, number};
 /// The part of the kernel that has the rules of the firewall.
 pub use rustix::net::netlink::NETFILTER;
 use std::fs;
+use std::net::IpAddr;
 pub use talk::{ANSWERED, NESTED, Talk, attribute, attributes, message};
 
 /// The hardware address of a port.
 pub fn mac(name: &str) -> Option<[u8; 6]> {
     Mac::parse(&read(name, "address")).map(|mac| mac.0)
+}
+
+/// Addresses that begin alike, such as `192.0.2.0/24`, or one address.
+pub fn prefix(text: &str) -> Option<(IpAddr, u8)> {
+    let (address, length) = text.split_once('/').map_or((text, None), |(address, length)| (address, Some(length)));
+    let address = address.parse::<IpAddr>().ok()?;
+    let most = if address.is_ipv4() { 32 } else { 128 };
+    let length = length.map_or(Some(most), |length| length.parse().ok())?;
+    (length <= most).then_some((address, length))
 }
 
 /// Where a port is in the hardware: its device, and which of the ports of that device it is.

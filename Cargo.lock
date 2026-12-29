@@ -126,6 +126,7 @@ name = "dot1os-management"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
+ "dot1os-net",
  "dot1os-sdk",
  "dot1os-tls",
  "rustix",
