@@ -27,8 +27,8 @@ system, from the kernel up, written in Rust and open source.
   to a weak signal is moved to the radio that suits it better, and every move is logged with its reason and what came of it.
 - **A bad change undoes itself.** If a change cuts the gateway off from its controller, it goes back to the settings that
   worked, by itself, in about a minute and a half. Then it reports what it undid. Nobody has to visit.
-- **Up in a blink.** 2.03 seconds after the kernel starts, the router has an address, its controller manages it and you
-  can log in. That is at the speed of a home router, and not of a desktop.
+- **Online in 9 seconds.** That is a real home router, from the start of its kernel until its controller manages it over an encrypted link
+  and its Wi-Fi is on the air in both bands. The cable takes three of them to agree on its speed. [How it was measured](docs/goals.md#measured)
 - **Tiny.** The whole system is one file of 4.6 MB, with Linux, the control plane, Wi-Fi, SSH and a shell in it.
   It runs in 12 MB of memory, kernel included.
 - **Online by the book, over PPPoE or DHCP.** Both clients are our own and are written from the RFCs. [One page](docs/standards.md)

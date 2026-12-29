@@ -107,6 +107,33 @@ pub fn radio(air: &OnAir, found: &Found) -> String {
     out
 }
 
+/// Has hostapd move a radio that is on. Everybody who is connected is told where to in the next ten beacons, which are a
+/// second, and goes along. Nothing if that cannot be: a channel shared with radar has to be listened to first.
+pub fn change(air: &OnAir, found: &Found) -> Option<String> {
+    let channel = air.channel?;
+    let raw = found.bands.iter().find(|raw| raw.name() == air.band.name)?;
+    let frequency = raw.channels.iter().find(|(_, about)| about.number == channel)?.0;
+    let covers = block(&air.band, channel, air.width, true)?;
+    if covers.iter().any(|one| air.band.channel(*one).is_none_or(|about| about.radar)) {
+        return None;
+    }
+    let mut out = format!("CHAN_SWITCH 10 {frequency}");
+    if air.width >= 40 {
+        let both = block(&air.band, channel, 40, false)?;
+        let side = if both.iter().any(|one| *one > channel) { 1 } else { -1 };
+        let middle = (covers.iter().min()? + covers.iter().max()?) / 2;
+        let center = i64::from(frequency) + (i64::from(middle) - i64::from(channel)) * 5;
+        write!(out, " sec_channel_offset={side} center_freq1={center}").ok()?;
+    }
+    write!(out, " bandwidth={}", air.width).ok()?;
+    for (standard, word) in [("n", "ht"), ("ac", "vht"), ("ax", "he"), ("be", "eht")] {
+        if air.standards.iter().any(|name| name == standard) {
+            write!(out, " {word}").ok()?;
+        }
+    }
+    Some(out)
+}
+
 /// The settings of one network. The first one of a radio begins with `interface`, and the others
 /// with `bss`.
 pub fn network(network: &Network, air: &OnAir, first: bool, found: &Found) -> String {
@@ -262,6 +289,34 @@ fn words(can: u32, words: &[(u32, &str)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::hardware::{Band, Channel};
+
+    /// The numbers of 802.11, in the words of `hostapd_cli chan_switch`.
+    #[test]
+    fn a_radio_is_told_where_to_go() {
+        let channel = |number: u32| Channel { number, allowed: true, radar: (52..=144).contains(&number) };
+        let raw = |kind, first: u32, numbers: Vec<u32>| RawBand {
+            kind,
+            channels: numbers.into_iter().map(|number| (first + 5 * number, channel(number))).collect(),
+            ..RawBand::default()
+        };
+        let bands = vec![raw(GHZ_2, 2407, (1..=13).collect()), raw(GHZ_5, 5000, (36..=64).step_by(4).collect())];
+        let found = Found { bands, ..Found::default() };
+        let to = |band: usize, channel: u32, width: u32, standards: &[&str]| {
+            let raw = &found.bands[band];
+            let channels = raw.channels.iter().map(|(_, channel)| *channel).collect();
+            let band = Band { name: raw.name(), channels, overlapping: band == 0, ..Band::default() };
+            let standards = standards.iter().map(|name| name.to_string()).collect();
+            change(&OnAir { band, channel: Some(channel), width, standards, ..OnAir::default() }, &found)
+        };
+        assert_eq!(to(0, 6, 20, &["g", "n"]).as_deref(), Some("CHAN_SWITCH 10 2437 bandwidth=20 ht"));
+        let wide = "CHAN_SWITCH 10 5220 sec_channel_offset=1 center_freq1=5210 bandwidth=80 ht vht";
+        assert_eq!(to(1, 44, 80, &["a", "n", "ac"]).as_deref(), Some(wide));
+        let other = "CHAN_SWITCH 10 5200 sec_channel_offset=-1 center_freq1=5190 bandwidth=40 ht";
+        assert_eq!(to(1, 40, 40, &["n"]).as_deref(), Some(other));
+        assert_eq!(to(1, 52, 20, &["n"]), None, "it has to listen for radar first");
+        assert_eq!(to(1, 44, 160, &["n"]), None, "a part of it is shared with radar");
+    }
 
     #[test]
     fn a_device_says_what_it_can_do() {

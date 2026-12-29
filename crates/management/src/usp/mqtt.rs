@@ -7,7 +7,7 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The largest packet accepted. Checked before memory is reserved.
 const MAX_PACKET: usize = 256 * 1024;
@@ -15,6 +15,10 @@ const KEEP_ALIVE: Duration = Duration::from_secs(20);
 const QUEUE: usize = 64;
 /// Short, because an address is often known a moment before there is a way out, and such a try costs nothing.
 const FIRST_PAUSE: Duration = Duration::from_millis(30);
+/// The longest pause for this long after the network changed, while Linux has no way to the broker. Such a try costs
+/// nothing and nobody hears it.
+const WHILE_OFFLINE: Duration = Duration::from_millis(60);
+const SOON: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
@@ -107,6 +111,7 @@ impl Write for Line {
 /// a new try is worth making at once. The first try is after `wait`.
 pub fn run(settings: Settings, wait: Duration, tell: impl Fn(Event) -> bool, wake: Receiver<()>) {
     let mut pause = FIRST_PAUSE;
+    let mut woken = Instant::now();
     // Made while there is no network yet, because it takes a while on a small processor.
     let make = || settings.papers.as_ref().map(Caller::new).transpose();
     let mut caller = make();
@@ -121,6 +126,7 @@ pub fn run(settings: Settings, wait: Duration, tell: impl Fn(Event) -> bool, wak
         if caller.is_err() {
             caller = make();
         }
+        let is_offline = done.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::NetworkUnreachable);
         match done {
             Ok(()) => pause = FIRST_PAUSE,
             Err(error) => {
@@ -130,8 +136,15 @@ pub fn run(settings: Settings, wait: Duration, tell: impl Fn(Event) -> bool, wak
         if !tell(Event::Down) {
             return;
         }
+        // An address is told before the way out is there.
+        if is_offline && woken.elapsed() < SOON {
+            pause = pause.min(WHILE_OFFLINE);
+        }
         pause = match wake.recv_timeout(pause) {
-            Ok(()) => FIRST_PAUSE,
+            Ok(()) => {
+                woken = Instant::now();
+                FIRST_PAUSE
+            }
             Err(RecvTimeoutError::Timeout) => (pause * 2).min(Duration::from_secs(30)),
             Err(RecvTimeoutError::Disconnected) => return,
         };

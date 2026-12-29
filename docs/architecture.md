@@ -265,11 +265,11 @@ flowchart LR
   They are not kept over a restart. While the gateway does not know [the time](#the-time), it is given as not known, and a
   controller has the time that it heard of it.
 - **`Auto` for the width** is 80 MHz at most, and wider only where three such channels fit. In the 2.4 GHz band it is 20 MHz.
-- **`Auto` for the channel** keeps away from the neighbours. Before a radio starts it listens, and for each channel counts who is
-  there, how loud, how wide, and how busy the air is. One access point with several names counts once. It takes the one with the least in the way, and of those only the ones that need
+- **`Auto` for the channel** keeps away from the neighbours. A radio starts at once, on a channel that is another one for each router, because the home waits for it.
+  After 10 to 20 s on the air it listens, and for each channel counts who is there, how loud, how wide, and how busy the air is. One access point with several names counts once. If
+  another channel is clearly better it goes there, and tells everybody who is connected a second before, so that they go along. It uses only channels that need
   no wait for radar. In the 2.4 GHz band that is 1, 6 or 11, because the last channels are heard badly. In 6 GHz it is one where devices look
-  for a network. If it cannot listen, hostapd chooses. It chooses again when the radio is turned on or its settings change, and
-  not while people are connected.
+  for a network. It listens again when the radio is turned on or its settings change.
 - **A controller can ask who is nearby**, with `Device.WiFi.NeighboringWiFiDiagnostic()`. Each radio that is on listens for some seconds, and
   the answer has the name, channel, width, strength and security of each access point, the loudest first and 128 at most. Our own are left
   out. A radio cannot listen on another channel and serve its own at once, so whoever is connected may notice short pauses. On a WHW03 V2 it was

@@ -38,6 +38,11 @@ type Sockets = BTreeMap<(String, u32), (String, String)>;
 
 pub fn run() -> io::Result<()> {
     let changes = Changes::open()?;
+    let mut hardware = Linux::open()?;
+    let mut sockets = Sockets::new();
+    find(&mut sockets);
+    // A cable needs up to three seconds until something goes through it, and nothing has to be known for that.
+    hardware.wake(sockets.values().map(|(name, _)| name.as_str()));
     let watched = [
         "Device.Ethernet.",
         "Device.Bridging.",
@@ -53,12 +58,10 @@ pub fn run() -> io::Result<()> {
     let tell = bus.teller();
     thread::spawn(move || while changes.wait().is_ok() && tell(PortChanged) {});
 
-    let mut hardware = Linux::open()?;
     let kernel = Netlink::open()?;
     // Linux answers for each of its addresses on every port. With a home on one side and a
     // provider on the other, each should hear of its own only.
     fs::write("/proc/sys/net/ipv4/conf/all/arp_ignore", "1")?;
-    let mut sockets = Sockets::new();
     let mut counts = BTreeMap::<String, Stats>::new();
     let mut complained = BTreeMap::new();
     let mut faults = BTreeMap::new();

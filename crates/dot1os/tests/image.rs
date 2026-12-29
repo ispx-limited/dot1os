@@ -814,6 +814,26 @@ fn a_phone_connects_in_each_band_and_lands_in_its_network() {
         text_of(&refused)
     );
 
+    // The radio goes to another channel and back, and both phones go along.
+    for channel in ["44", "36"] {
+        let answer = controller.set_in("Device.WiFi.Radio.5.", "Channel", channel);
+        assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
+        let started = Instant::now();
+        while controller.read("Device.WiFi.Radio.5.Channel") != channel {
+            assert!(started.elapsed() < Duration::from_secs(10), "it is not on {channel}:\n{}", router.console());
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        // A phone that is left behind notices it after a few beacons.
+        std::thread::sleep(Duration::from_secs(3));
+        for (port, network) in [("wlan3", "192.168.1."), ("wlan4", "192.168.20.")] {
+            let ask = "/etc/dot1os/managers/busybox-client udhcpc -f -n -q -t 5 -T 1 -s /etc/dot1os/managers/none";
+            let said = router.ssh(22048, &format!("{ask} -i {port} 2>&1; cat /tmp/{port}.log"));
+            let is_there = said.contains(&format!("lease of {network}")) && !said.contains("DISCONNECTED");
+            assert!(is_there, "{port} did not go along to {channel}:\n{said}");
+        }
+    }
+    assert!(!router.console().contains("has to start again"), "{}", router.console());
+
     // Whoever cannot join: the controller hears it at once, and can read it later.
     let event = "Device.WiFi.DataElements.FailedConnectionEvent.FailedConnection!";
     let answer = controller.add(&[(
@@ -883,7 +903,7 @@ fn a_radio_keeps_away_from_the_neighbours() {
     };
     let rows = [
         HOME,
-        &radio(1, "AutoChannelEnable=false Channel=1"),
+        &radio(1, "AutoChannelEnable=false Channel=11"),
         &radio(2, "AutoChannelEnable=false Channel=6"),
         &radio(3, "Enable=false"),
     ]
@@ -902,7 +922,7 @@ fn a_radio_keeps_away_from_the_neighbours() {
         }
         controller.read(&format!("Device.WiFi.Radio.{radio}.Channel"))
     };
-    assert_eq!((on(&mut controller, 1), on(&mut controller, 2)), ("1".into(), "6".into()));
+    assert_eq!((on(&mut controller, 1), on(&mut controller, 2)), ("11".into(), "6".into()));
     let enable = |controller: &mut Controller, yes: &str| {
         let answer = controller.ask(4, |w| {
             w.msg(2, |w| {
@@ -914,9 +934,17 @@ fn a_radio_keeps_away_from_the_neighbours() {
         assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
     };
     enable(&mut controller, "true");
-    assert_eq!(on(&mut controller, 3), "11", "{}", router.console());
-    assert!(router.console().contains("heard 2 neighbours"), "{}", router.console());
-    assert_eq!(router.console().matches("takes channel").count(), 1, "it listens once\n{}", router.console());
+    // It is on the air at once, on a channel that is another one for each router.
+    let first = on(&mut controller, 3);
+    assert!(first == "11" && !router.console().contains("heard"), "{first}: the test has to put a neighbour there");
+    router.wait_for("heard 2 neighbours", 60);
+    let started = Instant::now();
+    while on(&mut controller, 3) != "1" {
+        assert!(started.elapsed() < Duration::from_secs(10), "it does not move\n{}", router.console());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert!(!router.console().contains("has to start again"), "{}", router.console());
+    assert_eq!(router.console().matches("heard 2 neighbours").count(), 1, "it listens once\n{}", router.console());
     // A controller asks who is nearby, twice at once, while all three are on the air. They are
     // all ours, so nobody is, until a stranger is on the air.
     let row =

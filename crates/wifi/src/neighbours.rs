@@ -51,17 +51,21 @@ pub fn choices(band: &Band, every: impl Fn(u32) -> bool) -> Vec<u32> {
     good.map(|channel| channel.number).filter(|number| apart(*number) && every(*number)).collect()
 }
 
-/// The best of these channels at this width. The first of them if several are as good.
-pub fn choose(band: &Band, choices: &[u32], width: u32, heard: &Heard) -> Option<u32> {
+/// How much less has to be in the way elsewhere before a radio that is on moves: a neighbour that can just be used.
+const WORTH_IT: u32 = 20;
+
+/// The best of these channels at this width, for a radio that is on this one. It stays where it is unless another one is
+/// clearly better.
+pub fn choose(band: &Band, choices: &[u32], width: u32, heard: &Heard, now: u32) -> Option<u32> {
     let heard = &Heard { neighbours: radios(&heard.neighbours), busy: heard.busy.clone() };
     let possible = choices.iter().filter_map(|channel| {
         let covers = block(band, *channel, width, true)?;
         // A wide channel is as bad as all of it. Its own 20 MHz count twice, because every
         // device uses them, and the rest only at their best.
         let all = covers.iter().map(|part| trouble(*part, heard)).sum::<u32>();
-        Some((all + trouble(*channel, heard), *channel))
+        Some((all + trouble(*channel, heard) + if *channel == now { 0 } else { WORTH_IT }, *channel))
     });
-    possible.min_by_key(|(trouble, _)| *trouble).map(|(_, channel)| channel)
+    possible.min_by_key(|(trouble, channel)| (*trouble, *channel != now)).map(|(_, channel)| channel)
 }
 
 /// One of each radio, the loudest. One that has several names sends as if it were several, and
@@ -132,7 +136,7 @@ mod tests {
             // Too faint to matter.
             (&[(1, 1, -97)], 1),
         ] {
-            assert_eq!(choose(&two, &apart, 20, &heard(neighbours)), Some(best), "{neighbours:?}");
+            assert_eq!(choose(&two, &apart, 20, &heard(neighbours), 0), Some(best), "{neighbours:?}");
         }
     }
 
@@ -146,11 +150,11 @@ mod tests {
             (name.mac.0[0], name.mac.0[5], name.signal) = (first, first, -51);
             heard.neighbours.push(name);
         }
-        assert_eq!(choose(&two, &[1, 6, 11], 20, &heard), Some(6));
+        assert_eq!(choose(&two, &[1, 6, 11], 20, &heard, 0), Some(6));
         assert_eq!(radios(&heard.neighbours).iter().map(|one| one.signal).collect::<Vec<_>>(), [-40, -50, -40]);
         // Another radio on the same channel is one more.
         heard.neighbours.push(Neighbour { mac: Mac([2, 9, 9, 9, 9, 9]), ..heard.neighbours[1].clone() });
-        assert_eq!(choose(&two, &[1, 6, 11], 20, &heard), Some(1));
+        assert_eq!(choose(&two, &[1, 6, 11], 20, &heard, 0), Some(1));
     }
 
     #[test]
@@ -158,16 +162,28 @@ mod tests {
         let five = band([36, 40, 44, 48, 52, 149, 153, 157, 161], false);
         let quick = choices(&five, |_| true);
         assert!(!quick.contains(&52), "it does not wait for radar");
-        assert_eq!(choose(&five, &quick, 80, &heard(&[(44, 44, -50)])), Some(149));
+        assert_eq!(choose(&five, &quick, 80, &heard(&[(44, 44, -50)]), 0), Some(149));
         // With somebody everywhere, its own part is where they are not.
-        assert_eq!(choose(&five, &quick, 80, &heard(&[(36, 40, -50), (149, 161, -50)])), Some(44));
-        assert_eq!(choose(&five, &[], 80, &Heard::default()), None);
+        assert_eq!(choose(&five, &quick, 80, &heard(&[(36, 40, -50), (149, 161, -50)]), 0), Some(44));
+        assert_eq!(choose(&five, &[], 80, &Heard::default(), 0), None);
+    }
+
+    /// A move is for something, because devices may lose a moment by it.
+    #[test]
+    fn a_radio_that_is_on_moves_only_to_a_clearly_better_channel() {
+        let two = band(1..=13, true);
+        let goes = |neighbours: &[(u32, u32, i32)]| choose(&two, &[1, 6, 11], 20, &heard(neighbours), 6);
+        assert_eq!(goes(&[]), Some(6), "as good as the others");
+        assert_eq!(goes(&[(6, 6, -90)]), Some(6), "somebody far away");
+        assert_eq!(goes(&[(6, 6, -60)]), Some(1));
+        assert_eq!(goes(&[(6, 6, -60), (1, 1, -50), (11, 11, -80)]), Some(11));
+        assert_eq!(goes(&[(6, 6, -60), (1, 1, -60), (11, 11, -61)]), Some(6), "it is as bad everywhere");
     }
 
     #[test]
     fn a_channel_that_is_busy_with_something_else_counts_too() {
         let two = band(1..=13, true);
         let busy = Heard { busy: [(1, 70), (6, 20), (11, 40)].into(), ..Heard::default() };
-        assert_eq!(choose(&two, &[1, 6, 11], 20, &busy), Some(6));
+        assert_eq!(choose(&two, &[1, 6, 11], 20, &busy, 0), Some(6));
     }
 }
