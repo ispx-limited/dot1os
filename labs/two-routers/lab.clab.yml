@@ -5,7 +5,7 @@ name: dot1os-two-routers
 mgmt: { network: dot1os-two-routers, ipv4-subnet: 172.31.233.0/24 }
 topology:
   kinds:
-    linux: { image: dot1os-emulator, cmd: sleep infinity }
+    linux: { image: ${DOT1OS_IMAGES:=dot1os}-emulator, cmd: sleep infinity }
   nodes:
     isp:
       kind: linux
@@ -14,12 +14,12 @@ topology:
       exec: ["sh /isp/start.sh"]
     cpe:
       kind: linux
-      image: dot1os-router
+      image: ${DOT1OS_IMAGES:=dot1os}-router
       cmd: ""
       binds: ["../../target/labs/two-routers/cpe/first.json:/etc/dot1os/first.json:ro"]
     second:
       kind: linux
-      image: dot1os-router
+      image: ${DOT1OS_IMAGES:=dot1os}-router
       cmd: ""
       binds: ["../../target/labs/two-routers/second/first.json:/etc/dot1os/first.json:ro"]
     home:

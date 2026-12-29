@@ -6,11 +6,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 to=target/parts/$1
-id=$(docker image inspect --format '{{.Id}}' "dot1os-tools:$1" 2>/dev/null) || { echo "run make image-parts first" >&2; exit 1; }
+images=$(image/name.sh)
+id=$(docker image inspect --format '{{.Id}}' "$images-tools:$1" 2>/dev/null) || { echo "run make image-parts first" >&2; exit 1; }
 [ "$(cat "$to/id" 2>/dev/null)" != "$id" ] || exit 0
 rm -rf "$to"
 mkdir -p "$to"
-box=$(docker create "dot1os-tools:$1" none)
+box=$(docker create "$images-tools:$1" none)
 trap 'docker rm "$box" >/dev/null' EXIT
 docker cp -q "$box:/parts/." "$to"
 echo "$id" >"$to/id"
