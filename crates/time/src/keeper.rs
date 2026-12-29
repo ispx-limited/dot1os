@@ -99,6 +99,11 @@ impl Keeper {
         }
     }
 
+    /// Whether it was set since the start.
+    pub fn is_set(&self) -> bool {
+        self.set
+    }
+
     /// How wrong the clock can be by now.
     pub fn error(&self, now: Instant) -> Option<Duration> {
         let (heard, error) = self.heard?;

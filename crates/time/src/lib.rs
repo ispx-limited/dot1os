@@ -27,6 +27,10 @@ const OTHERS: Duration = Duration::from_secs(2);
 /// How long a server is left alone that wants to be asked less often, and one that does not want to be asked.
 const REST: Duration = Duration::from_secs(3600);
 const LONG_REST: Duration = Duration::from_secs(86400);
+/// So many rounds in which half of the servers or fewer answer are not believed at the start, and how long after such a
+/// one the next is. Whoever is the first to answer could be the one that lies.
+const THIN: u32 = 4;
+const AFTER_THIN: Duration = Duration::from_secs(4);
 /// How often the time is said on the bus.
 const SAID: Duration = Duration::from_secs(10);
 /// The time is later than this, if the image does not say when it was built. It is a day in 2023.
@@ -136,6 +140,7 @@ struct Asked {
 /// Those who were asked and have not answered.
 #[derive(Default)]
 struct Round {
+    asked: usize,
     waiting: usize,
     /// When it is over. Without one there is no round.
     until: Option<Instant>,
@@ -154,6 +159,8 @@ struct Times {
     due: Instant,
     built: Duration,
     in_use: String,
+    /// The rounds so far in which too few answered.
+    thin: u32,
     /// Whether it was said that the clock cannot be set.
     helpless: bool,
 }
@@ -173,6 +180,7 @@ pub fn run() -> io::Result<()> {
         due: now,
         built: Duration::from_secs(built),
         in_use: String::new(),
+        thin: 0,
         helpless: false,
     };
     let (mut on, mut networks) = (true, Vec::new());
@@ -228,6 +236,7 @@ impl Times {
         self.asked =
             sources.into_iter().map(|source| Asked { source, rest: None, sample: None, agreed: None }).collect();
         (self.list, self.round, self.due) = (self.list.wrapping_add(1), Round::default(), now);
+        self.thin = 0;
     }
 
     fn ask(&mut self, tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static), now: Instant) {
@@ -242,7 +251,8 @@ impl Times {
                 tell((list, index, ask::ask(&source, built)));
             });
             if started.is_ok() {
-                (self.round.waiting, self.threads) = (self.round.waiting + 1, self.threads + 1);
+                (self.round.asked, self.round.waiting) = (self.round.asked + 1, self.round.waiting + 1);
+                self.threads += 1;
             }
         }
         self.round.until = Some(now + ROUND);
@@ -267,10 +277,13 @@ impl Times {
 
     /// Everybody has answered, or had the time to. It says what is to be done with the clock, and touches nothing.
     fn conclude(&mut self, polls: (u8, u8), now: Instant) -> io::Result<Act> {
-        self.round = Round::default();
+        let asked = std::mem::take(&mut self.round).asked;
         let (which, samples): (Vec<_>, Vec<_>) =
             self.asked.iter().enumerate().filter_map(|(index, one)| Some((index, one.sample?))).unzip();
-        let chosen = keeper::choose(&samples);
+        let is_few = !samples.is_empty() && samples.len() * 2 <= asked;
+        let is_thin = is_few && !self.keeper.is_set() && self.thin < THIN;
+        self.thin += u32::from(is_thin);
+        let chosen = keeper::choose(&samples).filter(|_| !is_thin);
         for one in &mut self.asked {
             one.agreed = Some(false);
         }
@@ -281,7 +294,7 @@ impl Times {
                     self.in_use = self.asked[*index].source.name.clone();
                 }
             }
-        } else if samples.len() > 1 {
+        } else if samples.len() > 1 && !is_thin {
             eprintln!("time: the servers do not agree, and none is believed");
         }
         let best = chosen.map(|(best, _)| best);
@@ -291,7 +304,7 @@ impl Times {
             eprintln!("time: the servers say something that cannot be, and are not followed");
         }
         // A tenth more or less by chance, so that a town does not ask at once after a power cut.
-        let wait = Duration::from_secs(1 << self.keeper.every);
+        let wait = if is_thin { AFTER_THIN } else { Duration::from_secs(1 << self.keeper.every) };
         self.due = now + wait.mul_f64(0.9 + 0.2 * f64::from(random()?) / f64::from(u32::MAX));
         Ok(act)
     }
@@ -433,6 +446,7 @@ mod tests {
             due: now,
             built: Duration::ZERO,
             in_use: String::new(),
+            thin: 0,
             helpless: false,
         };
         let source =
@@ -444,7 +458,7 @@ mod tests {
     #[test]
     fn a_round_waits_a_little_for_the_others() {
         let (mut times, now) = (times(&["one", "two"]), Instant::now());
-        (times.round, times.threads) = (Round { waiting: 2, until: Some(now + ROUND) }, 3);
+        (times.round, times.threads) = (Round { asked: 2, waiting: 2, until: Some(now + ROUND) }, 3);
         times.heard((times.list - 1, 0, Outcome::Never), now);
         assert_eq!((times.round.waiting, times.threads), (2, 2), "that was an answer to an older list");
         assert!(times.asked[0].rest.is_none());
@@ -452,6 +466,26 @@ mod tests {
         assert_eq!((times.round.waiting, times.round.until), (1, Some(now + OTHERS)));
         times.heard((times.list, 1, Outcome::Never), now);
         assert_eq!((times.round.waiting, times.threads, times.asked[1].rest), (0, 0, Some(now + LONG_REST)));
+    }
+
+    /// The one that lies is the first to answer, and the others are slow.
+    #[test]
+    fn whoever_answers_alone_is_not_believed_at_once() {
+        let (mut times, now) = (times(&["liar", "two", "three"]), Instant::now());
+        let mut round = |answers: usize| {
+            times.round.asked = 3;
+            for (place, one) in times.asked.iter_mut().enumerate() {
+                one.sample = (place < answers).then_some(Sample { offset: 9_000_000_000, error: 1000 });
+            }
+            times.conclude((6, 10), now).unwrap()
+        };
+        // Before there is a network nobody answers, and that uses nothing up.
+        assert!((0..9).all(|_| round(0) == Act::Nothing));
+        assert!((0..THIN).all(|_| round(1) == Act::Nothing));
+        // The others may be gone for good.
+        assert_eq!(round(1), Act::Jump(9_000_000_000));
+        // After that one is enough, because the clock does not jump any more.
+        assert_eq!(round(1), Act::Creep(9_000_000_000));
     }
 
     #[test]
