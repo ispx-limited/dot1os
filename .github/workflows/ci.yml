@@ -15,4 +15,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      # OpenSSL and hostapd, which are linked into the program for a router.
+      - run: docker build -q --build-arg CHIP=virt -t dot1os-tools:virt -f image/tools/Dockerfile image
       - run: make lint test arm advisories

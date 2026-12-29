@@ -19,7 +19,7 @@ This is what runs on a router today. `init`, the core and each manager around it
 
 - **The core is the bus.** Every manager has one connection, to the core, and none to another manager.
 - **`usp` is a manager like the rest.** It is the only one that may commit. It calls the controller through an MQTT
-  broker, by way of Linux like any other program.
+  broker, by way of Linux like any other program, and over TLS if the provider's address of the broker says so.
 - **Managers tell Linux what to do, and Linux does it.** `network` and `firewall` set ports, addresses, routes and
   rules. The traffic of the home passes through the kernel and through none of our processes.
 - **`init` is the first program.** It starts the core, and watches whether the start is good. A small manager that is
@@ -47,6 +47,19 @@ step for a person, because nobody sits at the command line of a gateway in a hom
 - **If the power goes in the middle**, the gateway starts with the old one.
 - **What is on trial** is said by the managers. One whose settings may be the way to the controller has `link` in its file.
 - **What it does not catch:** a change that leaves the controller in reach and the home without internet.
+
+## The link to the controller
+
+The provider's address of the broker says how `usp` calls it. `mqtts://name:8883` is TLS 1.2 or 1.3, and nothing is said before the broker
+has shown who it is. `mqtt://name:1883` is without TLS, and then whoever is on the way can read the link and change it, passwords included ([0032](decisions/0032-one-program-one-openssl-and-whose-word-counts.md), [the rules](standards.md#the-link-to-the-controller)). With TLS:
+
+- **Who vouches for the broker** is in `authority.pem` of the settings folder. Only those in there count. Without the file it is
+  [a few public authorities](../crates/tls/src/public.pem), for a broker with an ordinary certificate.
+- **The name in `DOT1OS_USP_BROKER`** has to be in the certificate.
+- **The gateway shows a certificate** if it has one, from `certificate.pem`. How each gets its own is not built yet.
+- **What is wrong is on the console**, such as `its certificate is not good: certificate has expired`.
+- **Without [the time](#the-time)** a certificate that seems to begin later is refused for a minute after the start, and then taken. Everything else is checked
+  as always. Once the time is known, the gateway calls again and checks it all.
 
 ## Who controls the gateway
 
@@ -203,7 +216,8 @@ flowchart LR
 - **A name is a port.** The network manager puts it in a bridge and a VLAN as it does a socket. `wifi` knows nothing of
   networks, and `network` knows nothing of radios.
 - **The rows and the radio are apart.** `wifi` checks the rows and says what each radio should do. A back end does it. On Linux
-  that is hostapd, one for each radio, so that a fault of one leaves the others on. What is special about one band is in
+  that is hostapd, one for each radio, so that a fault of one leaves the others on. It is in the same file as dot1os, to share OpenSSL
+  ([0032](decisions/0032-one-program-one-openssl-and-whose-word-counts.md)), and each is a process of its own. What is special about one band is in
   the back end. A chip with a driver of another kind gets a back end of its own, and a controller sees no difference.
 - **What cannot be is refused before it is accepted**, with the reason, such as a channel that the radio does not have.
 - **A new name on a radio does not disturb those who are connected to it.** A change of the channel, or of the oldest name on the
@@ -244,6 +258,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `dot1os` | The executable, its settings, and the tests of the whole |
 | `firewall` | The firewall manager: what may pass, NAT, and forwarding, which it turns on last |
 | `flash` | Reads, writes and erases raw flash. It has unsafe code, for the call that erases |
+| `hostapd` | hostapd, as a part of the program, so that both have one copy of OpenSSL. It has unsafe code, for the one call that starts it |
 | `init` | The first program: mounts, the watchdog, and the proof of a good start |
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
 | `net` | How to talk to the kernel, the calls that change ports, bridges, VLANs, addresses and routes, and the state of a port |
@@ -253,6 +268,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `sdk` | What a manager is made with: objects of the data model described once, and a bus that says only what is new |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
 | `time` | The time manager: asks servers what time it is over NTP, and sets the clock. That is its only right |
+| `tls` | An encrypted connection to somebody whom the provider's authority vouches for. Everything that calls out uses this one, by the same rules |
 | `wifi` | The Wi-Fi manager: what each radio can do, the networks on it, and who is connected. It runs hostapd |
 <!-- crates end -->
 
@@ -265,7 +281,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `chips` | One folder for each chip family, with the configuration of its kernel |
 | `routers` | A folder for each [model](routers.md#describe-a-model): its parts, its flash, and what it starts with |
 | `kernel` | How a kernel is built, and what every one of them has |
-| `tools` | hostapd. SSH and a shell, for images made to find faults with |
+| `tools` | OpenSSL and hostapd, to be linked into the program. SSH and a shell, for images made to find faults with |
 | `container` | How dot1os starts [in a container](containers.md) |
 | `emulator` | An emulated router that is as fast as a real one |
 
@@ -273,8 +289,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 
 The settings and the data model are in [the reference](reference.md).
 
-**Not there yet, and wanted before a home:** encryption to the broker,
-and signed upgrades.
+**Not there yet, and wanted before a home:** signed upgrades, and a gateway that proves which one it is.
 
 ## How a router starts
 

@@ -13,6 +13,7 @@ dot1os-core.workspace = true
 dot1os-device.workspace = true
 dot1os-dhcp.workspace = true
 dot1os-firewall.workspace = true
+dot1os-hostapd.workspace = true
 dot1os-init.workspace = true
 dot1os-management.workspace = true
 dot1os-network.workspace = true
@@ -21,6 +22,13 @@ dot1os-time.workspace = true
 dot1os-wifi.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+dot1os-tls = { workspace = true, features = ["testing"] }
+
+[features]
+# For an image whose router has radios.
+hostapd = ["dot1os-hostapd/linked"]
 
 [lints]
 workspace = true

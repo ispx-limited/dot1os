@@ -23,7 +23,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub use server::end_old;
+pub use server::{HOSTAPD, end_old};
 
 /// How long the kernel has to read the rules of a country.
 const RULES: Duration = Duration::from_secs(1);

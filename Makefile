@@ -21,18 +21,27 @@ test: ## Run every test
 MIPS = mips64-unknown-linux-gnuabi64
 
 # The largest the program may be on a router, in bytes. See decision 0013. It was 1000000 until the
-# firewall came, 1500000 until Wi-Fi did, and 1600000 until PPPoE and IPv6. The smallest room for an image is 6 MB.
-LIMIT = 1800000
+# firewall came, 1500000 until Wi-Fi did, 1600000 until PPPoE and IPv6, and 1800000 until TLS. Since then hostapd is in
+# it, which was 2170000 of its own. The smallest room for an image is 6 MB.
+LIMIT = 4375000
 ARM = target/armv7-unknown-linux-musleabihf/release/dot1os
+# OpenSSL and hostapd, which are linked into it (decision 0032). They are the same for every chip of this kind. Of the C
+# compiler of this machine only the part that reads headers is used, so it need not know ARM.
+ARM_PARTS = $(CURDIR)/target/parts/virt
+ARM_WITH = HOSTAPD_PARTS=$(ARM_PARTS) ARMV7_UNKNOWN_LINUX_MUSLEABIHF_OPENSSL_DIR=$(ARM_PARTS) \
+    ARMV7_UNKNOWN_LINUX_MUSLEABIHF_OPENSSL_STATIC=1 CC_armv7_unknown_linux_musleabihf=cc CRATE_CC_NO_DEFAULTS=1
 
-arm: ## Build the program for a 32-bit ARM router, and check its size
-	cargo build --locked --release --target armv7-unknown-linux-musleabihf -p dot1os
+arm: ## Build the program for a 32-bit ARM router, and check its size. Needs `make image-parts` once
+	@image/parts.sh virt
+	$(ARM_WITH) cargo build --locked --release --target armv7-unknown-linux-musleabihf -p dot1os --features hostapd
 	@size=$$(wc -c < $(ARM)); echo "$(ARM): $$size bytes of $(LIMIT)"; test $$size -le $(LIMIT)
 
 mips: ## Build the program for a 64-bit MIPS bench router, and run the unit tests as MIPS code
 	docker build -q -t dot1os-program:octeon -f image/program/Dockerfile .
+	@image/parts.sh octeon
 	@mkdir -p target/$(MIPS)/release # or Docker makes them, as root
-	docker run --rm -v dot1os-mips:/src/target -v $(CURDIR)/target:/out dot1os-program:octeon sh -euc ' \
+	docker run --rm -v dot1os-mips:/src/target -v $(CURDIR)/target:/out -v $(CURDIR)/target/parts/octeon:/parts:ro \
+	    -e MIPS64_UNKNOWN_LINUX_GNUABI64_OPENSSL_DIR=/parts -e MIPS64_UNKNOWN_LINUX_GNUABI64_OPENSSL_STATIC=1 dot1os-program:octeon sh -euc ' \
 	    cargo test -q --locked -Zbuild-std=std,panic_abort,test --target $(MIPS) --workspace --lib; \
 	    cargo build -q --locked --release -Zbuild-std=std,panic_abort --target $(MIPS) -p dot1os 2>/dev/null; \
 	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS)/release/dot1os /out/$(MIPS)/release/dot1os'

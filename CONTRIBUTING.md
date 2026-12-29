@@ -39,7 +39,8 @@ If you changed something between a provider and a home, `make labs` tries it in 
 
 If your change goes into an image, run `make image-test` too. It needs Docker, and `make image-parts` once.
 
-You need Rust from [rustup](https://rustup.rs/), which fetches the version this project uses. The
+You need Rust from [rustup](https://rustup.rs/), which fetches the version this project uses, and the headers of OpenSSL (`libssl-dev` and `pkg-config` on
+Debian and Ubuntu). The program for a router needs `make image-parts` once. The
 tests of `make test` start the whole control plane and need no broker, no container and no root.
 
 ## Using AI

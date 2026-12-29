@@ -138,7 +138,7 @@ Passed means that it came back with nobody touching it.
 
 ### Known about this router
 
-- The device definition in OpenWrt allows a kernel of 6 MB. Our image is 5.78 MB with Wi-Fi and the firmware of two of its three radios. The
+- The device definition in OpenWrt allows a kernel of 6 MB. Our image is 6.07 MB with Wi-Fi and the firmware of two of its three radios. The
   bootloader's own settings say that it loads 13 MB, and dot1os does not use the rest of its slot. Whether a larger
   image starts has not been tried.
 - The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart. OpenWrt's
@@ -221,7 +221,7 @@ What it rests on is in [0021](decisions/0021-a-radio-says-what-it-can-do.md),
 | | A smaller program | The same image, told that it is an extender |
 |---|---|---|
 | Runs only what it needs | Yes | Yes |
-| Program | 1.20 MB, measured without the firewall, DHCP, SSH and USP | 1.74 MB |
-| Image | Hardly smaller, because the kernel and hostapd are most of it | 5.7 MB |
+| Program, before hostapd and TLS were in it | 1.20 MB, measured without the firewall, DHCP, SSH and USP | 1.74 MB |
+| Image | Hardly smaller, because the kernel and hostapd are most of it | 6.1 MB |
 | To build and test | Two of each | One |
 | A gateway can become an extender | With another image | With a setting |

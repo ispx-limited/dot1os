@@ -42,7 +42,8 @@ pub fn proof() -> io::Result<()> {
                 count::reset(&part)
                     .map_err(|error| io::Error::other(format!("cannot reset the count of starts: {error}")))?;
             }
-            fs::write(PROVEN, "")?;
+            // When it was, because `init` looks only now and then.
+            fs::write(PROVEN, fs::read_to_string("/proc/uptime")?)?;
         }
     }
 }
@@ -150,9 +151,9 @@ fn watch(limit: Duration) {
             }
             petted = Some(Instant::now());
         }
-        if !proven && Path::new(PROVEN).exists() {
+        // It is there a moment before there is something in it.
+        if !proven && let Some(up) = fs::read_to_string(PROVEN).ok().filter(|up| !up.is_empty()) {
             proven = true;
-            let up = fs::read_to_string("/proc/uptime").unwrap_or_default();
             println!(
                 "init: this start is good, {} s after the kernel started",
                 up.split(' ').next().unwrap_or_default()

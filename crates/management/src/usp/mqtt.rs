@@ -1,8 +1,8 @@
 //! An MQTT 3.1.1 client with what USP needs: connect, subscribe to one topic,
-//! publish, and stay alive.
-//!
-//! There is no TLS yet, so it is for a lab and not for a real network.
+//! publish, and stay alive. Whether it is over TLS is in the address of the broker. If it is, nothing is said
+//! before the broker has shown who it is.
 
+use dot1os_tls::{Caller, Link, Papers};
 use std::io::{self, Read, Write};
 use std::net::{Shutdown, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
@@ -13,10 +13,14 @@ use std::time::Duration;
 const MAX_PACKET: usize = 256 * 1024;
 const KEEP_ALIVE: Duration = Duration::from_secs(20);
 const QUEUE: usize = 64;
-const FIRST_PAUSE: Duration = Duration::from_millis(100);
+/// Short, because an address is often known a moment before there is a way out, and such a try costs nothing.
+const FIRST_PAUSE: Duration = Duration::from_millis(30);
 
 pub struct Settings {
+    /// Its name or address, and its port, from `address`. The name is what its certificate has to be for.
     pub broker: String,
+    /// For TLS. Without them the link is in the open.
+    pub papers: Option<Papers>,
     pub client: String,
     pub username: String,
     pub password: String,
@@ -35,12 +39,84 @@ pub enum Event {
     Time(u64),
 }
 
+/// The connection to the broker. Its clones are the same one.
+enum Line {
+    Closed(Link),
+    /// Anybody on the way can read it and write to it.
+    Open(TcpStream),
+}
+
+impl Line {
+    fn new(socket: TcpStream, broker: &str, caller: Option<&Caller>) -> io::Result<Line> {
+        // The broker answers our pings, so silence for longer than this is a dead link.
+        let (read_within, write_within) = (KEEP_ALIVE + Duration::from_secs(10), Duration::from_secs(5));
+        let Some(caller) = caller else {
+            socket.set_read_timeout(Some(read_within))?;
+            socket.set_write_timeout(Some(write_within))?;
+            return Ok(Line::Open(socket));
+        };
+        let mut link = Link::open(socket, name(broker), caller)?;
+        (link.read_within, link.write_within) = (read_within, write_within);
+        Ok(Line::Closed(link))
+    }
+
+    fn try_clone(&self) -> io::Result<Line> {
+        Ok(match self {
+            Line::Closed(link) => Line::Closed(link.clone()),
+            Line::Open(socket) => Line::Open(socket.try_clone()?),
+        })
+    }
+
+    fn is_outdated(&self) -> bool {
+        matches!(self, Line::Closed(link) if link.is_outdated())
+    }
+
+    fn hang_up(&self) {
+        match self {
+            Line::Closed(link) => link.hang_up(),
+            Line::Open(socket) => drop(socket.shutdown(Shutdown::Both)),
+        }
+    }
+}
+
+impl Read for Line {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Line::Closed(link) => link.read(into),
+            Line::Open(socket) => socket.read(into),
+        }
+    }
+}
+
+impl Write for Line {
+    fn write(&mut self, from: &[u8]) -> io::Result<usize> {
+        match self {
+            Line::Closed(link) => link.write(from),
+            Line::Open(socket) => socket.write(from),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Keeps a connection for as long as the process runs. A word on `wake` says that
 /// the network has changed, so that a new try is worth making at once.
 pub fn run(settings: Settings, tell: impl Fn(Event) -> bool, wake: Receiver<()>) {
     let mut pause = FIRST_PAUSE;
+    // Made while there is no network yet, because it takes a while on a small processor.
+    let make = || settings.papers.as_ref().map(Caller::new).transpose();
+    let mut caller = make();
     loop {
-        match session(&settings, &tell) {
+        let done = match &caller {
+            Ok(caller) => session(&settings, caller.as_ref(), &tell),
+            Err(error) => Err(io::Error::new(error.kind(), error.to_string())),
+        };
+        if caller.is_err() {
+            caller = make();
+        }
+        match done {
             Ok(()) => pause = FIRST_PAUSE,
             Err(error) => {
                 eprintln!("usp: {}: {error}, trying again in {pause:?}", settings.broker);
@@ -58,13 +134,11 @@ pub fn run(settings: Settings, tell: impl Fn(Event) -> bool, wake: Receiver<()>)
 }
 
 /// One connection. `Ok` means it was up and then ended.
-fn session(settings: &Settings, tell: &impl Fn(Event) -> bool) -> io::Result<()> {
+fn session(settings: &Settings, caller: Option<&Caller>, tell: &impl Fn(Event) -> bool) -> io::Result<()> {
     let address = settings.broker.to_socket_addrs()?.next().ok_or(io::ErrorKind::NotFound)?;
-    let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
-    stream.set_nodelay(true)?;
-    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-    // The broker answers our pings, so silence for longer than this is a dead link.
-    stream.set_read_timeout(Some(KEEP_ALIVE + Duration::from_secs(10)))?;
+    let socket = TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
+    socket.set_nodelay(true)?;
+    let mut stream = Line::new(socket, &settings.broker, caller)?;
 
     stream.write_all(&connect(settings))?;
     match read(&mut stream)? {
@@ -89,6 +163,8 @@ fn session(settings: &Settings, tell: &impl Fn(Event) -> bool) -> io::Result<()>
                     id = id.wrapping_add(1).max(1);
                     publish(&topic, id, &payload)
                 }
+                // The gateway knows the time now, and has to look at the certificate again.
+                Err(RecvTimeoutError::Timeout) if writer.is_outdated() => break,
                 Err(RecvTimeoutError::Timeout) => vec![0xc0, 0],
                 Err(RecvTimeoutError::Disconnected) => break,
             };
@@ -96,7 +172,7 @@ fn session(settings: &Settings, tell: &impl Fn(Event) -> bool) -> io::Result<()>
                 break;
             }
         }
-        let _ = writer.shutdown(Shutdown::Both);
+        writer.hang_up();
     });
 
     tell(Event::Up(queue));
@@ -107,10 +183,34 @@ fn session(settings: &Settings, tell: &impl Fn(Event) -> bool) -> io::Result<()>
             tell(Event::Record(payload.to_vec()));
         }
     }
-    let _ = stream.shutdown(Shutdown::Both);
+    stream.hang_up();
     tell(Event::Down);
     let _ = writing.join();
     Ok(())
+}
+
+/// Whether it is TLS, and the name and port: `mqtts://` is, `mqtt://` is not, and neither is one that does not
+/// say. Without a port it is the usual one. Anything else is a mistake, and is not guessed at.
+pub fn address(text: &str) -> Option<(bool, String)> {
+    let (kind, broker) = text.split_once("://").unwrap_or(("mqtt", text));
+    let (is_tls, port) = match kind.to_ascii_lowercase().as_str() {
+        "mqtt" => (false, 1883),
+        "mqtts" => (true, 8883),
+        _ => return None,
+    };
+    let broker = broker.strip_suffix('/').unwrap_or(broker);
+    if broker.is_empty() || broker.contains(['/', '@', ' ']) {
+        return None;
+    }
+    // The colons in brackets are those of an address.
+    let has_port = broker.rsplit(']').next().is_some_and(|rest| rest.contains(':'));
+    Some((is_tls, if has_port { broker.into() } else { format!("{broker}:{port}") }))
+}
+
+/// The name in `name:port` or `[address]:port`.
+fn name(broker: &str) -> &str {
+    let name = broker.rsplit_once(':').map_or(broker, |(name, _)| name);
+    name.strip_prefix('[').and_then(|name| name.strip_suffix(']')).unwrap_or(name)
 }
 
 fn refused(why: String) -> io::Error {
@@ -215,19 +315,118 @@ mod tests {
         assert!(read(&mut [0x30, 0xff, 0xff, 0xff, 0xff, 0x01].as_slice()).is_err());
     }
 
+    /// The password is not said to somebody who cannot show that they are the broker.
+    #[test]
+    fn a_broker_that_is_not_believed_hears_nothing() {
+        use dot1os_tls::testing::Authority;
+        let (ours, other) = (Authority::new("provider"), Authority::new("somebody"));
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let broker = listener.local_addr().unwrap().to_string();
+        let server = thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            other
+                .paper(&["127.0.0.1"])
+                .accept(socket)
+                .map(|mut link| link.read(&mut [0; 100]).unwrap_or(0))
+                .unwrap_or(0)
+        });
+        let text = || "secret".to_string();
+        let caller = Caller::new(&ours.papers()).unwrap();
+        let papers = None;
+        let settings = Settings {
+            broker,
+            papers,
+            client: text(),
+            username: text(),
+            password: text(),
+            inbox: text(),
+            outbox: text(),
+        };
+        let error = session(&settings, Some(&caller), &|_| panic!("nothing happened")).unwrap_err().to_string();
+        assert!(error.contains("its certificate is not good"), "{error}");
+        assert_eq!(server.join().unwrap(), 0);
+    }
+
+    #[test]
+    fn it_can_be_in_the_open() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let broker = listener.local_addr().unwrap().to_string();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            assert_eq!(read(&mut socket).unwrap().0, 0x10);
+            socket.write_all(&[0x20, 2, 0, 0]).unwrap();
+            assert_eq!(read(&mut socket).unwrap().0, 0x82);
+            socket.write_all(&[0x90, 3, 0, 1, 0]).unwrap();
+            let sent = read(&mut socket).unwrap();
+            payload(sent.0, &sent.1).unwrap().to_vec()
+        });
+        let text = String::new;
+        let settings = Settings {
+            broker,
+            papers: None,
+            client: text(),
+            username: text(),
+            password: text(),
+            inbox: text(),
+            outbox: text(),
+        };
+        let up = |event| {
+            if let Event::Up(queue) = event {
+                queue.send(b"hello".to_vec()).unwrap();
+            }
+            true
+        };
+        session(&settings, None, &up).unwrap();
+        assert_eq!(server.join().unwrap(), b"hello");
+    }
+
+    #[test]
+    fn the_address_says_whether_it_is_tls() {
+        let is = |text, is_tls, broker: &str| assert_eq!(address(text), Some((is_tls, broker.to_string())), "{text}");
+        is("mqtts://a.example:8884", true, "a.example:8884");
+        is("mqtts://a.example", true, "a.example:8883");
+        is("mqtt://a.example/", false, "a.example:1883");
+        is("a.example:1884", false, "a.example:1884");
+        is("192.0.2.1", false, "192.0.2.1:1883");
+        is("MQTTS://[2001:db8::1]", true, "[2001:db8::1]:8883");
+        is("mqtt://[2001:db8::1]:1", false, "[2001:db8::1]:1");
+        for wrong in
+            ["", "mqtts://", "mqqts://a.example", "https://a.example", "mqtts://a.example/path", "mqtts://me@a.example"]
+        {
+            assert_eq!(address(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn the_name_is_what_comes_before_the_port() {
+        for (broker, wanted) in
+            [("a.example:8883", "a.example"), ("192.0.2.1:1", "192.0.2.1"), ("[2001:db8::1]:8883", "2001:db8::1")]
+        {
+            assert_eq!(name(broker), wanted);
+        }
+    }
+
     #[test]
     fn a_change_in_the_network_ends_the_wait() {
         // Nobody listens here, so each try fails at once and the waits get longer.
         let broker = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
+        let papers = Some(dot1os_tls::testing::Authority::new("provider").papers());
         let text = String::new;
-        let settings =
-            Settings { broker, client: text(), username: text(), password: text(), inbox: text(), outbox: text() };
+        let settings = Settings {
+            broker,
+            papers,
+            client: text(),
+            username: text(),
+            password: text(),
+            inbox: text(),
+            outbox: text(),
+        };
         let (events, heard) = sync_channel(16);
         let (network, wake) = std::sync::mpsc::channel();
         thread::spawn(move || run(settings, move |event| events.send(event).is_ok(), wake));
         let tries = |n| (0..n).for_each(|_| assert!(matches!(heard.recv().unwrap(), Event::Down)));
-        // After 0.1, 0.2 and 0.4 seconds the next wait is 0.8.
-        tries(4);
+        // After 30, 60, 120, 240 and 480 ms the next wait is 960.
+        tries(6);
         let asked = std::time::Instant::now();
         network.send(()).unwrap();
         tries(1);

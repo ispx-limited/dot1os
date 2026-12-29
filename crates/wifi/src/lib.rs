@@ -34,6 +34,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use steer::{LOOK, Place, Policy, Steering};
 
+pub use linux::HOSTAPD;
 pub use objects::defs;
 
 /// How often the counters, and how well each device is heard, are read.

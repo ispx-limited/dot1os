@@ -13,7 +13,7 @@
 
 > [!WARNING]
 > **dot1os is early and will change a lot before 1.0.** It runs a home router, with several networks, and puts computers online by cable and over Wi-Fi.
-> The link to the controller is not encrypted yet. **Use it in a lab.**
+> Upgrades are not signed yet, and a gateway cannot prove which one it is. **Use it in a lab.**
 
 dot1os is the software inside the router that an internet provider puts in a home. It is the whole
 system, from the kernel up, written in Rust and open source.
@@ -27,9 +27,9 @@ system, from the kernel up, written in Rust and open source.
   to a weak signal is moved to the radio that suits it better, and every move is logged with its reason and what came of it.
 - **A bad change undoes itself.** If a change cuts the gateway off from its controller, it goes back to the settings that
   worked, by itself, in about a minute and a half. Then it reports what it undid. Nobody has to visit.
-- **Up in a blink.** 1.91 seconds after the kernel starts, the router has an address, its controller manages it and you
+- **Up in a blink.** 1.99 seconds after the kernel starts, the router has an address, its controller manages it and you
   can log in. That is at the speed of a home router, and not of a desktop.
-- **Tiny.** The whole system is one file of 4.3 MB, with Linux, the control plane, Wi-Fi, SSH and a shell in it.
+- **Tiny.** The whole system is one file of 4.6 MB, with Linux, the control plane, Wi-Fi, SSH and a shell in it.
   It runs in 12 MB of memory, kernel included.
 - **Online by the book, over PPPoE or DHCP.** Both clients are our own and are written from the RFCs. [One page](docs/standards.md)
   says which ones they follow, and the few points where they do something else, with the reason. They are tested against
@@ -41,6 +41,8 @@ system, from the kernel up, written in Rust and open source.
   notices, and after a power cut it ends the session from before, so that a provider that allows one lets it in again.
 - **Closed from the first moment.** The firewall drops what no rule lets in, and the gateway forwards nothing until
   the rules are in place. A test plays a neighbour on the provider's side who tries to get in.
+- **It knows who it talks to.** With an `mqtts://` address the link to the controller is encrypted. The broker then has to show a certificate that your own authority vouches
+  for, or a public one. In the tests five others try to pose as it, and hear nothing, not even a password.
 - **It knows what time it is.** It asks the servers that the provider names, or yours. In a test one of three says that it is tomorrow, and is not
   believed. What asks may set the clock and nothing else.
 - **A new system in 25 seconds.** Send an image, restart, and it is [running and proven](docs/goals.md#measured).
@@ -54,7 +56,7 @@ system, from the kernel up, written in Rust and open source.
   restarts and upgrades, and a power cut in the middle of a save leaves the settings from before.
 - **USP, and nothing older.** One live connection to the controller carries every change, event and command, both ways at
   once. A controller sees devices join and leave as it happens, and can ask who else is on the air. No port has to be open for it. TR-181 is the data model inside, not a translation on top.
-- **Safe by construction.** The compiler refuses unsafe code in every crate but three small ones, which hold a few calls to the kernel and nothing else. What
+- **Safe by construction.** The compiler refuses unsafe code in every crate but four small ones, which hold a few calls to the kernel and to hostapd, and nothing else. What
   reads from the network has a user of its own and no rights, what changes the network can do that and nothing else, and each process gets only the settings and the data it
   was granted. A fuzzer throws made-up input at the code that reads what strangers send.
 - **Built for AI, and people.** Small parts, clear rules and a test loop in seconds. The checks catch a
@@ -62,7 +64,8 @@ system, from the kernel up, written in Rust and open source.
 
 ## Get started
 
-You need git, make and [Rust](https://rustup.rs/). The right version of Rust fetches itself.
+You need git, make, [Rust](https://rustup.rs/), and OpenSSL to build with: `apt install libssl-dev pkg-config` on Debian and Ubuntu. The right
+version of Rust fetches itself.
 
 ```sh
 git clone https://github.com/ispx-limited/dot1os && cd dot1os
@@ -79,7 +82,7 @@ Clone https://github.com/ispx-limited/dot1os, read AGENTS.md and docs/plan.md, a
 
 ### Run a whole router, in a container
 
-It takes 3.8 MB. With [containerlab](https://containerlab.dev), this starts a provider, a router and a computer at home, and
+It takes 8 MB. With [containerlab](https://containerlab.dev), this starts a provider, a router and a computer at home, and
 the computer is online through PPPoE, IPv4 and IPv6:
 
 ```sh
@@ -93,13 +96,13 @@ It is the same program that a real router runs, and it does not know the differe
 
 ### Run the control plane alone
 
-It needs no rights at all. Point it at your MQTT broker and your USP controller:
+It needs no rights at all. Point it at your USP controller and its MQTT broker. `mqtts://` is for a broker with TLS, and `mqtt://` for one without:
 
 ```sh
 docker build -t dot1os .
 docker run --rm --init \
   -e DOT1OS_OUI=02D105 -e DOT1OS_SERIAL=0001 \
-  -e DOT1OS_USP_BROKER=broker.example:1883 \
+  -e DOT1OS_USP_BROKER=mqtts://broker.example:8883 \
   -e DOT1OS_USP_CONTROLLER=self::controller \
   dot1os
 ```
@@ -212,7 +215,8 @@ controller speaks to. The home's traffic goes through Linux alone, and none of o
 | IPv6 | Works now | For the home in emulated routers. A real one has an address, and no prefix yet. SLAAC, and DHCPv6 with a prefix from the provider |
 | DHCPv6 with addresses, and prefixes for routers at home | Works now | In a lab, with one dot1os behind another |
 | The time, over NTP | Works now | In emulated routers, not yet on a real one |
-| Encryption, signed upgrades | Then | Upgrades without a restart |
+| An encrypted link to the controller | Works now | TLS 1.2 and 1.3, for an `mqtts://` address. A broker that cannot show who it is hears nothing |
+| Signed upgrades | Then | Upgrades without a restart |
 | Your own managers | Works now | In any language, as part of an image |
 | Apps in containers | Then | Installed by the provider, with rights that it can see |
 | Mesh, for homes that need more than one access point | Then | |

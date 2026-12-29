@@ -89,6 +89,7 @@ impl Router {
         std::fs::create_dir(&folder).expect("two tests have the same port");
         let path = |file: &str| folder.join(file).to_str().unwrap().to_string();
         std::fs::write(path("dot1os.conf"), settings).unwrap();
+        std::fs::write(path("authority.pem"), controller::authority().pem()).unwrap();
         // Without any, it starts with those of its model.
         if !rows.is_empty() {
             std::fs::write(path("first.json"), first(rows)).unwrap();
@@ -294,7 +295,7 @@ fn for_controller(broker: &TcpListener) -> String {
     // 10.0.2.2 is this machine, as the emulated router sees it.
     format!(
         "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E1\nDOT1OS_SSH=yes\n\
-         DOT1OS_USP_BROKER=10.0.2.2:{}\nDOT1OS_USP_CONTROLLER=self::test\n\
+         DOT1OS_USP_BROKER=mqtts://10.0.2.2:{}\nDOT1OS_USP_CONTROLLER=self::test\n\
          DOT1OS_PROOF=Device.Firewall.Enable,ssh.Listening,usp.ControllerHeard\nDOT1OS_PROOF_SECONDS=60\n",
         broker.local_addr().unwrap().port()
     )
@@ -906,7 +907,7 @@ fn a_radio_keeps_away_from_the_neighbours() {
     router.send(22054, "stranger.conf", stranger.as_bytes());
     router.ssh(
         22054,
-        "/bin/hostapd /tmp/stranger.conf >/tmp/stranger.log 2>&1 & sleep 2; grep AP-ENABLED /tmp/stranger.log",
+        "/init hostapd /tmp/stranger.conf >/tmp/stranger.log 2>&1 & sleep 2; grep AP-ENABLED /tmp/stranger.log",
     );
     look(&mut controller, "third");
     let told = text_of(&controller.message());
@@ -1480,6 +1481,59 @@ fn a_home_has_ipv6_and_hears_when_the_prefix_changes() {
     assert!(home.run("ip -6 address show eth0 | grep '2001:db8:200:2:'").0);
 }
 
+/// Each time the gateway calls, somebody else answers. It says nothing to those that its provider's authority does not
+/// vouch for, and says on its console what was wrong.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn only_the_broker_of_the_provider_is_believed() {
+    use dot1os_tls::testing::{Authority, DAY, Paper};
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let router = Router::start("linksys-whw03v2", &for_controller(&broker), 22094, &internet(22094));
+    let (ours, us) = (controller::authority(), &["10.0.2.2"]);
+    let others = [
+        (Authority::new("the provider of the tests").paper(us), "certificate is not good"),
+        (ours.paper(&["10.0.2.9", "broker.example"]), "IP address mismatch"),
+        (ours.lasting(us, -20 * DAY, -DAY), "certificate has expired"),
+        (Paper::of_its_own(us), "self-signed certificate"),
+    ];
+    for (paper, wrong) in others {
+        let (socket, _) = broker.accept().unwrap();
+        // With TLS 1.3 this end can be done before the other one has looked.
+        if let Ok(mut link) = paper.accept(socket) {
+            assert!(!matches!(std::io::Read::read(&mut link, &mut [0; 100]), Ok(1..)), "it said something: {wrong}");
+        }
+        router.wait_for(wrong, 10);
+    }
+    // Somebody who does not speak TLS at all.
+    let (mut socket, _) = broker.accept().unwrap();
+    std::io::Write::write_all(&mut socket, &[0x20, 2, 0, 0]).unwrap();
+    drop(socket);
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    assert_eq!(controller.read("Device.DeviceInfo.SerialNumber"), "E1");
+}
+
+/// The image is older than the certificate, and nobody says what time it is. So the certificate seems to begin later.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn without_the_time_the_controller_is_reached_after_a_minute() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = format!("{}DOT1OS_BUILT=1750000000\n", for_controller(&broker))
+        .replace("PROOF_SECONDS=60", "PROOF_SECONDS=300");
+    let router = Router::start("linksys-whw03v2", &settings, 22096, &internet(22096));
+    let mut controller = Controller::accept_within(&broker, "os::02D105-E1", Duration::from_secs(110));
+    router.wait_for("certificate is not yet valid", 1);
+    controller.message();
+    controller.message();
+    let running = router.ssh(22096, "cat /proc/uptime").split('.').next().unwrap().parse::<u32>().unwrap();
+    assert!(running >= 60, "it called after {running} s");
+    // The clock began with when the image was made, by what its settings say.
+    let clock = router.ssh(22096, "date +%s").trim().parse::<i64>().unwrap() - 1_750_000_000;
+    assert!((0..300).contains(&clock), "{clock}");
+    assert_eq!(controller.read("Device.Time.Status"), "Unsynchronized");
+}
+
 /// Servers of the time that others wrote. They have the clock of this machine, and `-x` keeps them from setting it.
 fn chrony(port: u16) -> String {
     let settings = format!(r"local stratum 3\nallow\nport {port}\ncmdport 0\npidfile /tmp/chrony{port}.pid\n");
@@ -1551,6 +1605,8 @@ fn the_clock_is_set_and_a_server_that_lies_is_not_believed() {
     is("Time.Status", "Synchronized");
     // The time of an emulated router runs faster than ours, by a tenth and more when it is busy. So this is soon after
     // it was set, and later on it is only compared with how long the router has been running.
+    let kernel = router.console();
+    assert!(kernel.contains("setting system clock to 1970-01-01"), "it was right from the start");
     let apart = date() - since_1970();
     println!("the clock is {apart} s from ours");
     assert!(apart.abs() <= 3, "{apart} s apart");

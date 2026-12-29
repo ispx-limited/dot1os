@@ -4,5 +4,6 @@
   "owns": ["Device.LocalAgent.", "usp."],
   "reads": ["Device.", "usp."],
   "commits": true,
-  "settings": ["DOT1OS_USP_BROKER", "DOT1OS_USP_CONTROLLER", "DOT1OS_USP_PASSWORD_FILE"]
+  "settings": ["DOT1OS_USP_BROKER", "DOT1OS_USP_CONTROLLER", "DOT1OS_USP_PASSWORD_FILE", "DOT1OS_USP_AUTHORITY",
+    "DOT1OS_USP_CERTIFICATE"]
 }

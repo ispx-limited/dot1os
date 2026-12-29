@@ -41,19 +41,24 @@ RUN . /pre && cd "busybox-$BUSYBOX" && make -s allnoconfig >/dev/null && grep '^
     && while read -r line; do case "$line" in CONFIG_*) grep -qxF "$line" .config || echo "not taken: $line" ;; esac; done < want \
     && make -s -j"$(nproc)" CROSS_COMPILE=$PRE- >log 2>&1 || { tail -30 log; exit 1; }; cp busybox /busybox
 
+# The one cryptography library, for the link to the controller and for WPA3: the release with long support, until 2030.
+RUN apt-get install -qqy --no-install-recommends perl >/dev/null
+COPY tools/openssl.sh /build/
+RUN mkdir -p /parts && . /pre && export PRE OPENSSL_FOR && sh openssl.sh /parts
+
 # Wi-Fi, for the chips that have it: hostapd and the rules of each country. The firmware
 # of its radios is in the file of each model. These go into an image whose router has radios, and not only to find faults.
-# OpenSSL is the release with long support, until 2030.
 ENV HOSTAPD=2.12 HOSTAPD_SHA256=f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e619bd5796b70eabd \
     CLIENT_SHA256=08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6 \
-    OPENSSL=3.5.10 OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03 \
     LIBNL=3.12.0 LIBNL_SHA256=fc51ca7196f1a3f5fdf6ffd3864b50f4f9c02333be28be4eeca057e103c0dd18 \
     REGDB=2026.09.03 REGDB_SHA256=b22e0901227b820cd1c280abe681a15b773a5103a5e10dc442e94ebb34cbf58d
 RUN apt-get install -qqy --no-install-recommends bison flex perl pkg-config xz-utils >/dev/null
 COPY tools/wifi.sh /build/
-RUN sh wifi.sh libraries
+RUN sh wifi.sh libraries && if [ -d nl ]; then cp -R /parts/. nl/; fi
 COPY tools/hostapd.config tools/client.config /build/
 RUN sh wifi.sh
 
 FROM scratch
 COPY --from=build /dropbear /busybox /wifi /
+# What dot1os is linked with. See image/parts.sh.
+COPY --from=build /parts /parts

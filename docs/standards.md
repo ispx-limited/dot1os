@@ -96,6 +96,25 @@ to the hardware address looks at the message itself, or sets option 61 in `SentO
 
 **Nobody at home can take everything.** One computer gets four addresses and four prefixes at most, and there are 512 in all.
 
+## The link to the controller
+
+USP over MQTT 3.1.1 over TLS where the address of the broker is `mqtts://` ([0032](decisions/0032-one-program-one-openssl-and-whose-word-counts.md)). OpenSSL does the cryptography.
+
+| RFC | What | How it is tested |
+|---|---|---|
+| [8446](https://www.rfc-editor.org/rfc/rfc8446), [5246](https://www.rfc-editor.org/rfc/rfc5246) | TLS 1.3 and 1.2. The older ones are not spoken | Each version against a server of OpenSSL |
+| [9325](https://www.rfc-editor.org/rfc/rfc9325) | Only AES-GCM with keys made for this connection (ECDHE). No compression and no renegotiation | By its settings |
+| [9525](https://www.rfc-editor.org/rfc/rfc9525) | The name or address that was called is in the certificate, and not only in its subject. `*` stands for one whole part of a name | Good ones, and ones for others |
+| [5280](https://www.rfc-editor.org/rfc/rfc5280) | An authority that counts vouches for it, and it is good today | In an emulated router: another authority with the same name, one that ended, one for another address, one of its own |
+
+**Where we do something else**
+
+| The RFC | What we do | Why |
+|---|---|---|
+| 9325, 7.5: SHOULD see whether a certificate was taken back | Do not | It takes another service that has to answer before the gateway can be managed. A provider gives short ones |
+| 5280: a certificate counts from its first day | Without the time, that is forgiven after a minute | Otherwise a gateway that never hears the time is never managed |
+| 9325, 4.2: ChaCha20 is also good | Not there | Both ends have AES |
+
 ## The time
 
 A client of NTP version 4 ([0031](decisions/0031-the-gateway-asks-for-the-time-with-a-client-of-its-own.md)).

@@ -19,7 +19,8 @@ use std::process::{Child, Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-const PROGRAM: &str = "/bin/hostapd";
+/// hostapd is in the same file as we are (decision 0032), and this is its name there.
+pub const HOSTAPD: &str = "hostapd";
 /// The core makes this for us, and nobody else can look in it.
 const FOLDER: &str = "/run/managers/wifi";
 /// How long hostapd has to turn a radio off before it is ended.
@@ -62,7 +63,8 @@ impl Server {
         let (settings, first, others) = texts(air, radio);
         let file = write(&radio.place, &format!("{settings}{first}{}", others.values().cloned().collect::<String>()))?;
         let _ = fs::remove_file(control(radio));
-        let mut child = Command::new(PROGRAM)
+        let mut child = Command::new(std::env::current_exe()?)
+            .arg(HOSTAPD)
             .arg("-g")
             .arg(control(radio))
             .arg("-b")
@@ -203,7 +205,8 @@ pub fn end_old() {
     let own = getuid().as_raw();
     let entries = fs::read_dir("/proc").into_iter().flatten().filter_map(Result::ok);
     for entry in entries {
-        let hostapd = fs::read_to_string(entry.path().join("comm")).is_ok_and(|name| name.trim() == "hostapd");
+        let words = fs::read(entry.path().join("cmdline")).unwrap_or_default();
+        let hostapd = words.split(|byte| *byte == 0).nth(1) == Some(HOSTAPD.as_bytes());
         let ours = entry.metadata().is_ok_and(|about| about.uid() == own);
         let pid = entry.file_name().to_str().and_then(|name| name.parse().ok()).and_then(Pid::from_raw);
         if let Some(pid) = pid.filter(|_| hostapd && ours) {
