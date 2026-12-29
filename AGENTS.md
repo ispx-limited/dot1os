@@ -1,13 +1,14 @@
 # Guide for AI tools
 
 dot1os is an operating system for broadband gateways. It is at an early stage. It runs a home router, is
-managed over USP, and puts a home with several networks online by cable and over Wi-Fi. [The plan](docs/plan.md) says what is missing. Do not
+managed over USP, and puts a home with several networks online by cable and over Wi-Fi. [The milestones](https://github.com/ispx-limited/dot1os/milestones) say what is missing. Do not
 describe a feature as working unless a test shows it.
 
 ## Read first
 
-1. [docs/plan.md](docs/plan.md): where we are and the next step. Work on that step unless told
-   otherwise, and update the page in the pull request that finishes it.
+1. [The board](https://github.com/orgs/ispx-limited/projects/2): what is next. Take the top issue that is Ready in the earliest open milestone, unless told
+   otherwise. Read the issue and its comments, move it to In progress, and let the pull request close it. Write on it when you are
+   blocked or stop. [docs/plan.md](docs/plan.md) has what was done, and what may be written to a router.
 2. [docs/goals.md](docs/goals.md): the targets.
 3. [docs/architecture.md](docs/architecture.md): the parts and how they meet.
 4. [docs/decisions/README.md](docs/decisions/README.md): what is settled and what is not.
@@ -19,7 +20,7 @@ describe a feature as working unless a test shows it.
   VLANs, ranges, radios, providers and controllers are rows in tables. Look the thing up in TR-181 before you write code
   for it, and test it with two or more.
 - Do not settle an open question on the way past. Propose a decision record.
-- Do not start a later milestone before the one before it is done, unless the plan says so.
+- Do not start a later milestone before the one before it is done, unless told so.
 - Never write to a real router, or restart one, unless a person has agreed to that step. The rules in
   the plan say what may be written.
 - Speed is measured at a router's speed
