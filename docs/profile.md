@@ -56,7 +56,9 @@ Make an image of a model with it, or check it first:
 If a model has no such name, no image is made, and you are told which names there are.
 
 **Passwords.** `{ env = "NAME" }` takes a value from a variable of whoever makes the image, and `{ file = "name" }` from a file beside the profile. So it need not be in a
-repository. It is in the image all the same, and every gateway with that image has it: whoever takes one apart can read it. If you write a password in the file itself, you are
+repository. It is in the image all the same, and every gateway with that image has it: whoever takes one apart can read it. So let the
+login for the broker do no more than a first contact, and have your controller give each gateway a password of its own
+([0037](decisions/0037-each-gateway-gets-a-password-of-its-own.md)). If you write a password in the file itself, you are
 warned.
 
 **For a router in a container**, with the variables in a file of `NAME=value`:
