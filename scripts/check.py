@@ -108,7 +108,7 @@ def examples():
 
 def readme_is_for_everyone():
     """The README names no router and no chip. Those are in docs/routers.md."""
-    names = {part for path in ROOT.glob("image/routers/*/") for part in path.name.split("-")} - {"small"}
+    names = {part for path in ROOT.glob("image/routers/*/") for part in path.name.split("-")} - {"small", "container"}
     names |= {"whw03", "velop", "unifi"}
     text = (ROOT / "README.md").read_text()
     for number, line in enumerate(text.splitlines(), 1):

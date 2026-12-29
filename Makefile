@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help docs lint test arm mips image-parts image-test checks-image advisories coverage fuzz
+.PHONY: help docs lint test arm mips image-parts image-test router lab labs checks-image advisories coverage fuzz
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "%-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -45,6 +45,17 @@ image-parts: ## Build the kernels, the tools and the emulator. Once, and then on
 
 image-test: arm ## Start whole images in emulated routers, as fast as real ones
 	cargo test --locked -p dot1os --test image -- --ignored --nocapture
+
+router: ## Build dot1os as a router in a container
+	@docker build -q -t dot1os-router --target router .
+
+LAB = pppoe
+
+lab: router ## Start a provider, a router and a home in containerlab: LAB=dhcp or LAB=pppoe
+	scripts/lab.sh $(LAB) up
+
+labs: router ## Try what a home does in each lab
+	for lab in $(notdir $(wildcard labs/*)); do scripts/lab.sh $$lab check || exit 1; done
 
 # In a container that has the tools, as whoever runs this.
 CHECKS = docker run --rm --init -u $(shell id -u):$(shell id -g) -v $(CURDIR):/work dot1os-checks

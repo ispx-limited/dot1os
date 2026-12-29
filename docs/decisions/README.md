@@ -38,4 +38,5 @@ a new record replaces it.
 | 0027 | [Wi-Fi is for homes](0027-wi-fi-is-for-homes.md) | Accepted |
 | 0028 | [A device is made to use the better radio](0028-a-device-is-made-to-use-the-better-radio.md) | Accepted |
 | 0029 | [The way to the provider is ours, and follows the RFCs](0029-the-way-to-the-provider-is-ours-and-follows-the-rfcs.md) | Accepted |
+| 0030 | [A container is a router like any other](0030-a-container-is-a-router-like-any-other.md) | Accepted |
 <!-- index end -->

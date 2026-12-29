@@ -5,7 +5,7 @@
 //! What it says must never last longer than what the provider gave, and a prefix that is gone is
 //! said to be gone, or the home would go on with addresses that nobody answers (RFC 9096).
 
-use crate::clients::{Chance, Clock};
+use crate::clients::{Chance, Clock, Identity};
 use crate::{Ear, packet6, router_socket, socket6};
 use dot1os_sdk::common::{Enabled, Network, Networks};
 use dot1os_sdk::{Def, Link, Number, Object, Picture, Text, Values, object, random};
@@ -274,7 +274,7 @@ pub struct Home {
     announcing: BTreeMap<String, Announcing>,
     serving: BTreeMap<String, Ear>,
     state: BTreeMap<String, Enabled>,
-    name: Vec<u8>,
+    identity: Identity,
     dns: Vec<Ipv6Addr>,
 }
 
@@ -285,7 +285,7 @@ impl Home {
             announcing: BTreeMap::new(),
             serving: BTreeMap::new(),
             state: BTreeMap::new(),
-            name: Vec::new(),
+            identity: Identity::new(Instant::now()),
             dns: Vec::new(),
         }
     }
@@ -296,11 +296,6 @@ impl Home {
 
     /// Makes everything as the rows say.
     pub fn follow(&mut self, values: &Values, tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static)) {
-        if self.name.is_empty()
-            && let Some(mac) = crate::clients::identity(values)
-        {
-            self.name = [&[0, 3, 0, 1][..], &mac].concat();
-        }
         self.dns =
             Dns::all(values).into_iter().map(|(_, dns)| dns.Servers.0).find(|dns| !dns.is_empty()).unwrap_or_default();
         self.state.clear();
@@ -383,18 +378,19 @@ impl Home {
         }
     }
 
-    pub fn heard(&mut self, heard: Heard) {
+    pub fn heard(&mut self, heard: Heard, values: &Values) {
         let Heard { row, from, bytes } = heard;
         if let (Some(one), SocketAddr::V6(from)) = (self.announcing.get_mut(&row), from) {
             one.announcer.asks(*from.ip(), &bytes, Instant::now());
         } else if let (Some(ear), SocketAddr::V6(mut to)) = (self.serving.get(&row), from)
-            && !self.name.is_empty()
-            && let Some((id, client, wants)) = packet6::read_question(&bytes, &self.name)
+            && let Some(mac) = self.identity.get(values, Instant::now())
+            && let name = [&[0, 3, 0, 1][..], &mac].concat()
+            && let Some((id, client, wants)) = packet6::read_question(&bytes, &name)
         {
             let dns = if wants { &self.dns[..] } else { &[] };
             // Always to this port, wherever the question came from (RFC 9915, 7.2).
             to.set_port(546);
-            if let Err(error) = ear.socket.send_to(&packet6::write_reply(id, &client, &self.name, dns), to) {
+            if let Err(error) = ear.socket.send_to(&packet6::write_reply(id, &client, &name, dns), to) {
                 eprintln!("dhcp-server: {}: cannot send: {error}", ear.port);
             }
         }

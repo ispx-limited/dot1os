@@ -35,6 +35,8 @@ pub struct Linux {
     dns: Option<Vec<IpAddr>>,
     /// The ports whose size was changed here.
     sizes: BTreeSet<String>,
+    /// The ports that something was on the last time.
+    used: BTreeSet<String>,
     /// Prefixes that networks at home had, and until when somebody there may still send from them. Whoever
     /// does is told, and for that the gateway has to know where they are.
     gone: Vec<(String, Ipv6Addr, Instant)>,
@@ -45,7 +47,14 @@ impl Linux {
         let kernel = Netlink::open()?;
         // Programs on the gateway talk to each other through this one.
         kernel.up(number("lo")?)?;
-        Ok(Linux { kernel, members: BTreeMap::new(), dns: None, sizes: BTreeSet::new(), gone: Vec::new() })
+        Ok(Linux {
+            kernel,
+            members: BTreeMap::new(),
+            dns: None,
+            sizes: BTreeSet::new(),
+            used: BTreeSet::new(),
+            gone: Vec::new(),
+        })
     }
 
     fn bridge(&mut self, name: &str, picture: &Picture) -> io::Result<()> {
@@ -113,11 +122,12 @@ impl Linux {
     fn addresses(&mut self, picture: &Picture, wrong: &mut BTreeMap<String, String>) -> io::Result<()> {
         let there = self.kernel.addresses()?;
         let there6 = self.kernel.addresses6()?;
-        // A socket that nobody uses any more had an address when somebody did.
-        let sockets = crate::devices().into_iter().filter(|device| crate::is_socket(device));
         let made = picture.bridges.keys().chain(picture.vlans.keys()).chain(&picture.connections);
-        let used = picture.sockets.iter().chain(made).cloned();
-        for device in &sockets.chain(used).gather::<BTreeSet<_>>() {
+        let used = picture.sockets.iter().chain(made).cloned().gather::<BTreeSet<_>>();
+        // One that nobody uses any more had an address when somebody did. One that nobody ever used is not
+        // ours, and is left alone.
+        let before = std::mem::replace(&mut self.used, used.clone());
+        for device in before.union(&used) {
             let Ok(index) = number(device) else { continue };
             let none = BTreeSet::new();
             let wanted = picture.addresses.get(device).unwrap_or(&none);

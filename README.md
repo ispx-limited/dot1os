@@ -75,9 +75,23 @@ Or paste this into your coding agent:
 Clone https://github.com/ispx-limited/dot1os, read AGENTS.md and docs/plan.md, and run make lint test.
 ```
 
-### Run a gateway
+### Run a whole router, in a container
 
-Point it at your MQTT broker and your USP controller:
+It takes 3.6 MB. With [containerlab](https://containerlab.dev), this starts a provider, a router and a computer at home, and
+the computer is online through PPPoE, IPv4 and IPv6:
+
+```sh
+make image-parts
+make lab LAB=pppoe
+docker exec -it clab-dot1os-pppoe-home ping 198.51.100.80
+```
+
+It is the same program that a real router runs, and it does not know the difference. Put it in
+[a lab of your own](docs/containers.md), next to your BNG.
+
+### Run the control plane alone
+
+It needs no rights at all. Point it at your MQTT broker and your USP controller:
 
 ```sh
 docker build -t dot1os .
@@ -88,7 +102,7 @@ docker run --rm --init \
   dot1os
 ```
 
-It introduces itself as `os::02D105-0001`. It is the same program a router runs, not a simulation. The
+It introduces itself as `os::02D105-0001`. The
 [reference](docs/reference.md) has every setting and everything a controller can read and change.
 
 ### Start the whole system
@@ -186,6 +200,7 @@ controller speaks to. The home's traffic goes through Linux alone, and none of o
 | | | |
 |---|---|---|
 | Control plane, commits, USP | Works now | In a container, and on a router |
+| A whole router in a container | Works now | For labs, with a provider and a home beside it |
 | One image: kernel, dot1os, SSH | Works now | On real routers, and in emulated ones |
 | Networks, VLANs, DHCP, NAT, firewall | Works now | Any number of each |
 | PPPoE to the provider | Works now | In emulated routers, not yet on a real one |

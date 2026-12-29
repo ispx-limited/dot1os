@@ -24,6 +24,8 @@ starts with `Readme-unchanged:`.
 If you changed something that reads from the network, run `make fuzz` too. Something new that does gets a file in
 `fuzz/targets`. With a new or newer dependency, run `make advisories`. Both need Docker.
 
+If you changed something between a provider and a home, `make labs` tries it in containerlab ([how](docs/containers.md)).
+
 If your change goes into an image, run `make image-test` too. It needs Docker, and `make image-parts` once.
 
 You need Rust from [rustup](https://rustup.rs/), which fetches the version this project uses. The

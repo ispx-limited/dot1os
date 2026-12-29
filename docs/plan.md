@@ -185,7 +185,8 @@ First what it takes for somebody to use it for a day, and then the rest.
 | 6 | PPPoE | In a test, a server of others lets it in, and a home uses the internet through it. **Done**, on a VLAN, with a provider that dies, refuses the login and allows one session. Not yet on a router |
 | 7 | IPv6: DHCPv6 with a prefix for the home, over DHCP and PPPoE alike | In a test, each network at home has addresses out of the prefix, and drops them when it changes. **Done**, against three servers of others. A WHW03 V2 got an address and DNS servers from another router, which had no prefix to give, so the home has not been tried on one |
 | 8 | DHCPv6 at home with addresses, for each network that wants it, and prefixes for other routers there (RFC 9818) | In a test, a computer gets an address, and a router a prefix that is reached. **Next** |
-| 9 | A DNS server | In a test, and then on a router |
+| 9 | A whole router in a container ([0030](decisions/0030-a-container-is-a-router-like-any-other.md)) | In containerlab, a home is online through it over DHCP and PPPoE. **Done** |
+| 10 | A DNS server | In a test, and then on a router |
 
 Wi-Fi, in milestone 3, came between steps 3 and 4.
 

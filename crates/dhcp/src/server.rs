@@ -105,7 +105,7 @@ pub fn run() -> io::Result<()> {
                 home.follow(&bus.values, &six);
             }
             Next::Own(From::Four((port, bytes))) => servers.heard(&port, &bytes),
-            Next::Own(From::Six(heard)) => home.heard(heard),
+            Next::Own(From::Six(heard)) => home.heard(heard, &bus.values),
             _ => {}
         }
         let now = Instant::now();

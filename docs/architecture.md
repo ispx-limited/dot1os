@@ -247,6 +247,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `routers` | A folder for each [model](routers.md#describe-a-model): its parts, its flash, and what it starts with |
 | `kernel` | How a kernel is built, and what every one of them has |
 | `tools` | hostapd. SSH and a shell, for images made to find faults with |
+| `container` | How dot1os starts [in a container](containers.md) |
 | `emulator` | An emulated router that is as fast as a real one |
 
 `pack.sh` puts it all in one file for one router.
@@ -325,6 +326,7 @@ one.
 |---|---|---|
 | `make test` | Data model, commits, protocols, faults, on any machine | Every change |
 | `make image-test` | Our kernel, start time, memory, flash, DHCP, NAT, the firewall and Wi-Fi, in emulated routers with computers on their ports and phones on their radios | Every change that goes in an image |
+| `make labs` | PPPoE, DHCP, IPv6, NAT and the firewall, with dot1os as a router in [a container](containers.md) between a provider and a home, in containerlab | When one of them changed. It needs root |
 | `make fuzz` | What a stranger can send: MQTT, USP messages, DHCP on both sides, the beacons of neighbours, and what hostapd says of who is nearby. It makes up input for 20 s each, and keeps what reaches new code | When one of them changed, and longer before a release |
 | `make advisories` | Known flaws, licences and doubles in the code of others | Every change |
 | `make coverage` | Which part of the code `make test` runs, file by file | To see what is not tested |
