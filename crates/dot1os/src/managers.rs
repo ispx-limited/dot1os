@@ -38,4 +38,5 @@ pub const OURS: &[Ours] = ours! {
     "dhcp-server": dot1os_dhcp::server::run, dot1os_dhcp::server::defs;
     "ssh": dot1os_management::ssh::run, dot1os_management::ssh::defs;
     "proof": dot1os_init::proof, dot1os_init::defs;
+    "apps": dot1os_apps::run, dot1os_apps::defs;
 };

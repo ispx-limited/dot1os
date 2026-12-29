@@ -1,0 +1,10 @@
+{
+  "name": "apps",
+  "when": "DOT1OS_APPS",
+  "user": 111,
+  "owns": ["Device.SoftwareModules."],
+  "reads": ["Device.SoftwareModules.", "Device.LocalAgent.ControllerTrust.Role."],
+  "commits": true,
+  "checks": true,
+  "settings": ["DOT1OS_APPS"]
+}

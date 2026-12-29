@@ -117,4 +117,9 @@ pub const SETTINGS: &[Setting] = &[
         "usp",
         "For TLS: a file with the gateway's own certificate and its key, to show to the broker. None is shown if not set.",
     ),
+    setting(
+        "DOT1OS_APPS",
+        "apps",
+        "A folder with app images verified by SHA-256 digest. Enables `Device.SoftwareModules.` when set.",
+    ),
 ];

@@ -8,7 +8,7 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> device & dhcp-server & dhcp & firewall & network & ppp & ssh & time & usp & wifi
+        core <--> apps & device & dhcp-server & dhcp & firewall & network & ppp & ssh & time & usp & wifi
         linux[Linux: ports, radios, addresses, routes, firewall, NAT]
         firewall & network & ppp & wifi -->|set up| linux
     end
@@ -291,6 +291,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 <!-- crates start -->
 | Crate | What it is |
 |---|---|
+| `apps` | The apps manager: Device.SoftwareModules. install, update and removal |
 | `bus` | The messages, and how they are sent |
 | `clock` | The kernel's clock: whether it is right, and how it is set. It has unsafe code, for one call that Rust has no safe form of |
 | `core` | Starts the managers, carries the bus, holds the commits |

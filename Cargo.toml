@@ -25,6 +25,7 @@ openssl = "0.10"
 # Ties a socket to one port, which neither the standard library nor rustix can do safely.
 socket2 = { version = "0.6", features = ["all"] }
 
+dot1os-apps = { path = "crates/apps" }
 dot1os-bus = { path = "crates/bus" }
 dot1os-clock = { path = "crates/clock" }
 dot1os-core = { path = "crates/core" }

@@ -37,6 +37,7 @@ that reads it.
 | `DOT1OS_USP_PASSWORD_FILE` | core | A file with the password for that broker. The user name is the gateway's name. |
 | `DOT1OS_USP_AUTHORITY` | usp, proof | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
 | `DOT1OS_USP_CERTIFICATE` | usp | For TLS: a file with the gateway's own certificate and its key, to show to the broker. None is shown if not set. |
+| `DOT1OS_APPS` | apps | A folder with app images verified by SHA-256 digest. Enables `Device.SoftwareModules.` when set. |
 
 ## Data model
 
@@ -319,6 +320,56 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SSH.Server.{i}.Status` | one of `Disabled`, `Enabled`, `Error`, `Error_Misconfigured` | no | - |
 | `Device.SSH.ServerNumberOfEntries` | unsigned number | no | - |
 | `Device.SSH.Status` | one of `Disabled`, `Enabled`, `Error`, `Error_Misconfigured` | no | - |
+| `Device.SoftwareModules.DUStateChange!` | event with `UUID`, `DeploymentUnitRef`, `Version`, `CurrentState`, `Resolved`, `ExecutionUnitRefList`, `StartTime`, `CompleteTime`, `OperationPerformed`, `FaultCode`, `FaultString` | no | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.DUID` | text, up to 64 | no | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.ExecutionEnvRef` | text, up to 128 | yes | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.ExecutionUnitList` | list of 32 at most: text, up to 256 | no | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.Installed` | date and time | no | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.LastUpdate` | date and time | no | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.Name` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.Resolved` | boolean | no | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.Status` | one of `Installing`, `Installed`, `Updating`, `Uninstalling`, `Uninstalled` | no | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.URL` | text, up to 2048 | yes | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.UUID` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.Uninstall()` | command that takes `RetainData` and gives nothing | no | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.Update()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `RetainData`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options` and gives nothing | no | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.Version` | text, up to 32 | yes | - |
+| `Device.SoftwareModules.DeploymentUnitNumberOfEntries` | unsigned number | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecEnv.{i}.AllocatedCPUPercent` | number, -1 to 100 | yes | `50` |
+| `Device.SoftwareModules.ExecEnv.{i}.AllocatedDiskSpace` | number, -1 to 4194304 | yes | `8192` |
+| `Device.SoftwareModules.ExecEnv.{i}.AllocatedMemory` | number, -1 to 4194304 | yes | `65536` |
+| `Device.SoftwareModules.ExecEnv.{i}.AvailableRoles` | list of 32 at most: text, up to 256 | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.Enable` | boolean | yes | `true` |
+| `Device.SoftwareModules.ExecEnv.{i}.Name` | text, up to 64 | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.Status` | one of `Up`, `Error`, `Disabled`, `Restarting` | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.Type` | text, up to 32 | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.Vendor` | text, up to 64 | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.Version` | text, up to 32 | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_Allowed` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecEnvNumberOfEntries` | unsigned number | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.AllocatedCPUPercent` | number, -1 to 100 | yes | `-1` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.AllocatedDiskSpace` | number, -1 to 4194304 | yes | `0` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.AllocatedMemory` | number, -1 to 4194304 | yes | `8192` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.AutoStart` | boolean | yes | `true` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.EUID` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.ExecutionEnvRef` | text, up to 128 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.ExecutionFaultCode` | one of `NoFault`, `FailureOnStart`, `FailureOnAutoStart`, `FailureOnStop`, `FailureWhileActive`, `DependencyFailure`, `UnStartable` | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.ExecutionFaultMessage` | text, up to 256 | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.Name` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.AccessInterfaces` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.ShareParentNetwork` | boolean | yes | `false` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.OptionalRoles` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.Privileged` | boolean | yes | `false` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.References` | list of 32 at most: text, up to 256 | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.RegisterTrustPaths` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.RequiredRoles` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.Status` | one of `Idle`, `Starting`, `Active`, `Stopping`, `Restarting` | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.Version` | text, up to 32 | no | - |
+| `Device.SoftwareModules.ExecutionUnitNumberOfEntries` | unsigned number | no | - |
+| `Device.SoftwareModules.InstallDU()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `UUID`, `ExecutionEnvRef`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options` and gives `UUID`, `Version`, `ExecEnvRef` | no | - |
 | `Device.Time.Client.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Time.Client.{i}.Enable` | boolean | yes | `true` |
 | `Device.Time.Client.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
@@ -469,6 +520,9 @@ of each row.
 | `Device.PPP.Interface.{i}.` | `Alias`, `Name` |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.` | `Alias`, `Interface` |
 | `Device.SSH.Server.{i}.` | `Alias` |
+| `Device.SoftwareModules.DeploymentUnit.{i}.` | `UUID` |
+| `Device.SoftwareModules.ExecEnv.{i}.` | `Alias` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.` | `EUID` |
 | `Device.Time.Client.{i}.` | `Alias` |
 | `Device.WiFi.AccessPoint.{i}.` | `Alias`, `SSIDReference` |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.` | `MACAddress` |

@@ -1,0 +1,240 @@
+//! TR-181 2.20 objects, commands and events for `Device.SoftwareModules.` (decision 0039).
+
+use dot1os_sdk::{Def, Field, List, Number, Object, Secret, Text, Time, choice, command, event, object, slow_command};
+
+pub const ROOT: &str = "Device.SoftwareModules.";
+pub const EXEC_ENVS: &str = "Device.SoftwareModules.ExecEnv.";
+pub const DEPLOYMENT_UNITS: &str = "Device.SoftwareModules.DeploymentUnit.";
+pub const EXECUTION_UNITS: &str = "Device.SoftwareModules.ExecutionUnit.";
+pub const ROLES: &str = "Device.LocalAgent.ControllerTrust.Role.";
+pub const DU_STATE_CHANGE: &str = "Device.SoftwareModules.DUStateChange!";
+
+/// Names that may appear in `ExecEnv.{i}.X_ISPX-CO_Allowed`.
+pub const ALLOWED_NAMES: &[&str] = &["ShareParentNetwork", "HostObject", "Privileged"];
+
+/// Shared list type matching `management` to avoid extra SDK monomorphizations.
+pub type TextList = List<Text<256>, 32>;
+
+choice!(ExecEnvRunStatus { Up, Error, Disabled, Restarting });
+choice!(DuStatus { Installing, Installed, Updating, Uninstalling, Uninstalled });
+choice!(EuStatus { Idle, Starting, Active, Stopping, Restarting });
+choice!(FaultCode {
+    NoFault,
+    FailureOnStart,
+    FailureOnAutoStart,
+    FailureOnStop,
+    FailureWhileActive,
+    DependencyFailure,
+    UnStartable
+});
+
+object! {
+    /// Configurable execution environment settings.
+    pub config struct ExecEnvConfig in "Device.SoftwareModules.ExecEnv.{i}." by Alias {
+        Enable: bool = "true",
+        Alias: Text<64> = "",
+        /// Total memory budget in KiB across all apps in this environment.
+        AllocatedMemory: Number<-1, 4_194_304> = "65536",
+        /// Total flash budget in KiB across all apps in this environment.
+        AllocatedDiskSpace: Number<-1, 4_194_304> = "8192",
+        AllocatedCPUPercent: Number<-1, 100> = "50",
+        /// Permissions beyond the default fence: ShareParentNetwork, HostObject, Privileged.
+        Allowed as "X_ISPX-CO_Allowed": TextList = "",
+    }
+}
+
+object! {
+    /// Runtime state of an execution environment.
+    pub status struct ExecEnvState in "Device.SoftwareModules.ExecEnv.{i}." {
+        Name: Text<64>,
+        Status: ExecEnvRunStatus,
+        Type: Text<32>,
+        Vendor: Text<64>,
+        Version: Text<32>,
+        AvailableRoles: TextList,
+    }
+}
+
+object! {
+    /// Installed deployment unit configuration. Persisted across restarts.
+    pub config struct DeploymentUnitConfig in "Device.SoftwareModules.DeploymentUnit.{i}." by UUID {
+        UUID: Text<64> = "",
+        Alias: Text<64> = "",
+        Name: Text<64> = "",
+        URL: Text<2048> = "",
+        Version: Text<32> = "",
+        ExecutionEnvRef: Text<128> = "",
+    }
+}
+
+object! {
+    /// Runtime status of a deployment unit.
+    pub status struct DeploymentUnitState in "Device.SoftwareModules.DeploymentUnit.{i}." {
+        DUID: Text<64>,
+        Status: DuStatus,
+        Resolved: bool,
+        ExecutionUnitList: TextList,
+        Installed: Time,
+        LastUpdate: Time,
+    }
+}
+
+object! {
+    /// Execution unit configuration. Persisted across restarts.
+    pub config struct ExecutionUnitConfig in "Device.SoftwareModules.ExecutionUnit.{i}." by EUID {
+        EUID: Text<64> = "",
+        Alias: Text<64> = "",
+        Name: Text<64> = "",
+        AutoStart: bool = "true",
+        Privileged: bool = "false",
+        AllocatedMemory: Number<-1, 4_194_304> = "8192",
+        AllocatedDiskSpace: Number<-1, 4_194_304> = "0",
+        AllocatedCPUPercent: Number<-1, 100> = "-1",
+        RequiredRoles: TextList = "",
+        OptionalRoles: TextList = "",
+        RegisterTrustPaths: TextList = "",
+        ExecutionEnvRef: Text<128> = "",
+    }
+}
+
+object! {
+    /// Network configuration of an execution unit.
+    pub config struct ExecutionUnitNetworkConfig in "Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig." {
+        ShareParentNetwork: bool = "false",
+        AccessInterfaces: TextList = "",
+    }
+}
+
+object! {
+    /// Runtime status of an execution unit.
+    pub status struct ExecutionUnitState in "Device.SoftwareModules.ExecutionUnit.{i}." {
+        Status: EuStatus,
+        ExecutionFaultCode: FaultCode,
+        ExecutionFaultMessage: Text<256>,
+        Version: Text<32>,
+        References: TextList,
+    }
+}
+
+object! {
+    /// Roles defined by the USP agent, used to validate app requests.
+    pub view struct TrustRole in "Device.LocalAgent.ControllerTrust.Role.{i}." {
+        Enable: bool,
+        Alias: Text<64>,
+        Name: Text<64>,
+    }
+}
+
+object! {
+    /// Arguments shared by `InstallDU()` and `DeploymentUnit.{i}.Update()`.
+    pub config struct UnitInput in "" {
+        URL: Text<2048> = "",
+        Username: Text<256> = "",
+        Password: Secret<256> = "",
+        Privileged: bool = "false",
+        DisableAutoStart: bool = "false",
+        RequiredRoles: TextList = "",
+        OptionalRoles: TextList = "",
+        RegisterTrustPaths: TextList = "",
+        ModuleVersion: Text<32> = "",
+    }
+}
+
+object! {
+    /// Arguments specific to `InstallDU()`.
+    pub config struct InstallOnly in "" {
+        UUID: Text<64> = "",
+        ExecutionEnvRef: Text<128> = "",
+    }
+}
+
+object! {
+    /// Arguments specific to `DeploymentUnit.{i}.Update()`.
+    pub config struct UpdateOnly in "" {
+        RetainData: bool = "true",
+    }
+}
+
+object! {
+    /// Resource limits passed to `InstallDU()` and `Update()`.
+    pub config struct ResourcesInput in "Resources." {
+        AllocatedDiskSpace: Number<-1, 4_194_304> = "0",
+        AllocatedMemory: Number<-1, 4_194_304> = "8192",
+        AllocatedCPUPercent: Number<-1, 100> = "-1",
+    }
+}
+
+object! {
+    /// Network settings passed to `InstallDU()` and `Update()`.
+    pub config struct NetworkInput in "NetworkConfig." {
+        ShareParentNetwork: bool = "false",
+        AccessInterfaces: TextList = "",
+    }
+}
+
+object! {
+    /// Host mounts requested during `InstallDU()` or `Update()`.
+    pub config struct HostObjectInput in "HostObject.{i}." {
+        Source: Text<256> = "",
+        Destination: Text<256> = "",
+        Options: Text<64> = "",
+    }
+}
+
+object! {
+    /// Output values of `InstallDU()`.
+    pub status struct InstallOutput in "" {
+        UUID: Text<64>,
+        Version: Text<32>,
+        ExecEnvRef: Text<128>,
+    }
+}
+
+object! {
+    /// Arguments for `DeploymentUnit.{i}.Uninstall()`.
+    pub config struct UninstallInput in "" {
+        RetainData: bool = "false",
+    }
+}
+
+object! {
+    /// Payload of `Device.SoftwareModules.DUStateChange!`.
+    pub status struct StateChange in "" {
+        UUID: Text<64>,
+        DeploymentUnitRef: Text<128>,
+        Version: Text<32>,
+        CurrentState: Text<32>,
+        Resolved: bool,
+        ExecutionUnitRefList: TextList,
+        StartTime: Time,
+        CompleteTime: Time,
+        OperationPerformed: Text<32>,
+        FaultCode: u32,
+        FaultString: Text<256>,
+    }
+}
+
+pub fn defs() -> Vec<Def> {
+    let mut defs = [
+        ExecEnvConfig::defs(),
+        ExecEnvState::defs(),
+        DeploymentUnitConfig::defs(),
+        DeploymentUnitState::defs(),
+        ExecutionUnitConfig::defs(),
+        ExecutionUnitNetworkConfig::defs(),
+        ExecutionUnitState::defs(),
+    ]
+    .concat();
+    let install_in =
+        [UnitInput::defs(), InstallOnly::defs(), ResourcesInput::defs(), NetworkInput::defs(), HostObjectInput::defs()]
+            .concat();
+    let update_in =
+        [UnitInput::defs(), UpdateOnly::defs(), ResourcesInput::defs(), NetworkInput::defs(), HostObjectInput::defs()]
+            .concat();
+    defs.push(slow_command(&format!("{ROOT}InstallDU()"), &install_in, &InstallOutput::defs(), 3600));
+    defs.push(slow_command(&format!("{DEPLOYMENT_UNITS}{{i}}.Update()"), &update_in, &[], 3600));
+    defs.push(command(&format!("{DEPLOYMENT_UNITS}{{i}}.Uninstall()"), &UninstallInput::defs(), &[]));
+    defs.push(event(DU_STATE_CHANGE, &[StateChange::FIELDS]));
+    let _: &[Field] = StateChange::FIELDS;
+    defs
+}
