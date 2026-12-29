@@ -1,0 +1,52 @@
+name: Something new
+description: "Something that a home or a provider needs now."
+labels: ["kind: feature"]
+body:
+  - type: textarea
+    attributes:
+      label: Problem
+      description: "What does not work without it, and for whom. Not how to build it."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What is there
+      description: "Where the work begins: files, and the names of functions and tests, because the numbers of lines change. What you looked up already, so that nobody has to do it again."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: What is settled
+      description: "Decisions that hold here, with links to docs/decisions, and limits that must not be passed, such as size or the time of the start."
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: To decide
+      description: "What has to be answered first, or during the work. Say what speaks for each side if you know it."
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Done when
+      description: "What can be seen from outside when it is done, one line for each. Not the steps to get there."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How it is shown
+      description: "The tests, the lab or the router that show it, and what is not shown."
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Not in this
+      description: "What somebody might add on the way, and should not."
+    validations:
+      required: false
+  - type: textarea
+    attributes:
+      label: Read first, and what it needs
+      description: "RFCs with their sections, objects of TR-181, pages of ours, and issues that have to be done before."
+    validations:
+      required: false

@@ -8,7 +8,7 @@ describe a feature as working unless a test shows it.
 
 1. [The board](https://github.com/orgs/ispx-limited/projects/3): what is next. Take the top issue that is Ready in the earliest open milestone, unless told
    otherwise. Read the issue and its comments, move it to In progress, and let the pull request close it. Write on it when you are
-   blocked or stop. [docs/plan.md](docs/plan.md) has what was done, and what may be written to a router.
+   blocked or stop, and what you found out that it did not say. [docs/plan.md](docs/plan.md) has what was done, and what may be written to a router.
 2. [docs/goals.md](docs/goals.md): the targets.
 3. [docs/architecture.md](docs/architecture.md): the parts and how they meet.
 4. [docs/decisions/README.md](docs/decisions/README.md): what is settled and what is not.
