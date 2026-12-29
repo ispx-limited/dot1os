@@ -38,9 +38,9 @@ built to be small. On a router with one core everything waits for that. A new ma
 images, and no radio. With three pretend radios that are given names, all are on the air 1 to 1.5 s after the start is good. One of them
 looks for a quiet channel first. The bootloader, and the unpacking of the kernel, are not in the time.
 
-**Size.** The whole system, with SSH and a shell, is 4.6 MB for the emulated router. It is 6.07 MB for a
+**Size.** The whole system, with SSH and a shell, is 4.5 MB for the emulated router. It is 6.0 MB for a
 WHW03 V2, whose kernel still has OpenWrt's own configuration, with the firmware of two radios. hostapd with its cryptography
-and TLS are in the program, which is 4.4 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most
+and TLS are in the program, which is 4.1 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most
 of it OpenSSL.
 
 **The start of a real router.** A WHW03 V2 with its cables in, in a lab with a DHCP server and a controller of its own network, from the start of the kernel, on 29 December

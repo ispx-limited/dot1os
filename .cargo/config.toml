@@ -2,4 +2,5 @@
 [target.armv7-unknown-linux-musleabihf]
 linker = "rust-lld"
 # The program ends when something panics, so nobody reads the tables for unwinding. They were 8 KB.
-rustflags = ["-C", "force-unwind-tables=no"]
+# The second lets texts share their ends, which is 4 KB.
+rustflags = ["-C", "force-unwind-tables=no", "-C", "link-arg=-O2"]
