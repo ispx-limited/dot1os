@@ -1177,7 +1177,7 @@ mod tests {
         core.managers[0].owns = paths(&["Device.Lamp."]);
         core.managers[1].commits = true;
         let fields = |fields: &[&str]| fields.iter().map(|field| field.to_string()).collect::<Vec<_>>();
-        let kind = Kind::Command { input: fields(&["Times"]), output: fields(&["Seen.{i}.By"]) };
+        let kind = Kind::Command { input: fields(&["Times", "Window.{i}.Start"]), output: fields(&["Seen.{i}.By"]) };
         let defs = vec![Def::status("Device.Lamp.Blink()", kind)];
         core.handle(Event::Said(0, Say::Own { defs, first_rows: vec![] }));
         let given = |name: &str| BTreeMap::from([(name.to_string(), "3".to_string())]);
@@ -1200,11 +1200,13 @@ mod tests {
         for (path, name, why) in [
             ("Device.Lamp.Sing()", "Times", "there is no such command"),
             ("Device.Lamp.Blink()", "Colour", "it does not take Colour"),
+            ("Device.Lamp.Blink()", "Window.2.End", "it does not take Window.2.End"),
         ] {
             core.handle(run(8, path, name));
             assert_eq!(ran(&two), Some((8, BTreeMap::new(), Some(why.into()))));
         }
-        core.handle(run(9, "Device.Lamp.Blink()", "Times"));
+        // It may take several of something, each with its number.
+        core.handle(run(9, "Device.Lamp.Blink()", "Window.2.Start"));
         core.handle(Event::Gone(0));
         assert!(matches!(ran(&two), Some((9, _, Some(why))) if why.contains("stopped")));
         assert!(core.doing.is_empty());

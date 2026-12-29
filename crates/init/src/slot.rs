@@ -59,7 +59,7 @@ fn read(settings: &[(String, String)]) -> io::Result<(Part, Vec<u8>, usize)> {
     Ok((part, bytes, at))
 }
 
-fn choose(settings: &[(String, String)], slot: Option<&str>) -> io::Result<()> {
+pub fn choose(settings: &[(String, String)], slot: Option<&str>) -> io::Result<()> {
     let (part, mut bytes, at) = read(settings)?;
     if let Some(slot) = slot {
         let slot = match slot {
@@ -75,30 +75,101 @@ fn choose(settings: &[(String, String)], slot: Option<&str>) -> io::Result<()> {
     Ok(())
 }
 
+/// The slot that the running system came from, if this router has slots.
+pub fn running() -> Option<usize> {
+    std::fs::read_to_string(STARTED).ok()?.parse().ok().filter(|slot| *slot > 0)
+}
+
+/// The slots of this model.
+fn names(settings: &[(String, String)]) -> impl Iterator<Item = &str> {
+    let slots = settings.iter().find(|(name, _)| name == "DOT1OS_SLOTS").map_or("", |(_, value)| value.as_str());
+    slots.split(',').filter(|name| !name.is_empty())
+}
+
+pub fn count(settings: &[(String, String)]) -> usize {
+    names(settings).count()
+}
+
+fn part(settings: &[(String, String)], slot: usize) -> io::Result<Part> {
+    let name = slot.checked_sub(1).and_then(|index| names(settings).nth(index));
+    Part::open(name.ok_or_else(|| io::Error::other("this router has no such slot"))?)
+}
+
+/// How much fits in a slot.
+pub fn room(settings: &[(String, String)], slot: usize) -> io::Result<usize> {
+    Ok(part(settings, slot)?.size as usize)
+}
+
+/// The image and the label behind it. An image says itself how long it is.
+pub fn split(bytes: &[u8]) -> (&[u8], &[u8]) {
+    bytes.split_at(crate::image::length(bytes).filter(|length| *length <= bytes.len()).unwrap_or(bytes.len()))
+}
+
+/// What is behind the image in a slot.
+pub fn label(settings: &[(String, String)], slot: usize) -> Option<crate::label::Label> {
+    let part = part(settings, slot).ok()?;
+    let mut start = [0; 8];
+    part.read(0, &mut start).ok()?;
+    let at = crate::image::length(&start).and_then(|length| u32::try_from(length).ok())?;
+    let mut bytes = vec![0; crate::label::LONGEST.min(part.size.checked_sub(at)? as usize)];
+    part.read(at, &mut bytes).ok()?;
+    crate::label::read(&bytes)
+}
+
+/// Whether something in a slot looks like an image. One of root may have no label.
+pub fn is_there(settings: &[(String, String)], slot: usize) -> bool {
+    let mut start = [0; 8];
+    part(settings, slot).and_then(|part| part.read(0, &mut start)).is_ok() && crate::image::length(&start).is_some()
+}
+
+/// Whether there is a whole image for this router in a slot.
+pub fn is_whole(settings: &[(String, String)], slot: usize) -> io::Result<()> {
+    let part = part(settings, slot)?;
+    let mut start = [0; 8];
+    part.read(0, &mut start)?;
+    let length = crate::image::length(&start).filter(|length| *length <= part.size as usize);
+    let mut image = vec![0; length.ok_or_else(|| io::Error::other("there is no image in this slot"))?];
+    part.read(0, &mut image)?;
+    is_for_us(&image).map_err(io::Error::other)
+}
+
+fn is_for_us(image: &[u8]) -> Result<(), &'static str> {
+    let router = std::fs::read_to_string("/proc/device-tree/compatible").unwrap_or_default();
+    crate::image::check(image, router.split('\0').next().unwrap_or_default())
+}
+
 /// Writes an image to the slot that this system did not come from, and has the
-/// bootloader try it next. The system that is running has shown that it works, and stays
-/// as it is: if the new one does not prove itself, the bootloader comes back to this one.
+/// bootloader try it next.
 fn write(settings: &[(String, String)], file: &Path) -> io::Result<()> {
-    let started = std::fs::read_to_string(STARTED).map_err(|_| io::Error::other("this router has no slots"))?;
+    let started = running().ok_or_else(|| io::Error::other("this router has no slots"))?;
+    // The one after it, so that they take turns.
+    let other = started % count(settings).max(1) + 1;
+    put(settings, other, &std::fs::read(file)?)?;
+    println!("slot {other} has the new image, and slot {started} is the way back");
+    choose(settings, Some(&other.to_string()))
+}
+
+/// Writes an image to a slot that this system did not come from. The bootloader goes on with this one. The system that is running has shown that it works, and stays as it is: if the new one is tried and does not
+/// prove itself, the bootloader comes back to this one.
+pub fn put(settings: &[(String, String)], other: usize, file: &[u8]) -> io::Result<()> {
+    let started = running().ok_or_else(|| io::Error::other("this router has no slots"))?;
     if !Path::new(crate::PROVEN).exists() {
         return Err(io::Error::other("this start is not proven good yet, so there would be no way back"));
     }
-    let slots = settings.iter().find(|(name, _)| name == "DOT1OS_SLOTS").map_or("", |(_, value)| value.as_str());
-    let (index, other) = if started == "1" { (1, "2") } else { (0, "1") };
-    let name = slots.split(',').nth(index).ok_or_else(|| io::Error::other("DOT1OS_SLOTS does not name both slots"))?;
-    let part = Part::open(name)?;
-    let mut image = std::fs::read(file)?;
-    let router = std::fs::read_to_string("/proc/device-tree/compatible").unwrap_or_default();
-    crate::image::check(&image, router.split('\0').next().unwrap_or_default())
-        .map_err(|wrong| io::Error::other(format!("{wrong}, so nothing was written")))?;
-    if image.len() > part.size as usize {
+    if other == started {
+        return Err(io::Error::other("the running system is in this slot, and there would be no way back"));
+    }
+    let part = part(settings, other)?;
+    is_for_us(split(file).0).map_err(|wrong| io::Error::other(format!("{wrong}, so nothing was written")))?;
+    if file.len() > part.size as usize {
         return Err(io::Error::other("the image does not fit, so nothing was written"));
     }
     if part.bad_blocks()? > 0 {
         return Err(io::Error::other("the slot has blocks that are worn out, so nothing was written"));
     }
     // If the power goes while it is written, the next start is still from this system.
-    choose(settings, Some(&started))?;
+    choose(settings, Some(&started.to_string()))?;
+    let mut image = file.to_vec();
     image.resize(image.len().next_multiple_of(part.page as usize), 0xff);
     for (index, piece) in image.chunks(part.block as usize).enumerate() {
         let at = index as u32 * part.block;
@@ -110,8 +181,7 @@ fn write(settings: &[(String, String)], file: &Path) -> io::Result<()> {
             return Err(io::Error::other("the image did not take. The next start is from this system"));
         }
     }
-    println!("slot {other} has the new image, and slot {started} is the way back");
-    choose(settings, Some(other))
+    Ok(())
 }
 
 /// Where the digit of the slot is. An error if anything is not as expected, and

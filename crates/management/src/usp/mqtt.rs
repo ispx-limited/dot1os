@@ -112,6 +112,7 @@ impl Write for Line {
 pub fn run(settings: Settings, wait: Duration, tell: impl Fn(Event) -> bool, wake: Receiver<()>) {
     let mut pause = FIRST_PAUSE;
     let mut woken = Instant::now();
+    let mut said = String::new();
     // Made while there is no network yet, because it takes a while on a small processor.
     let make = || settings.papers.as_ref().map(Caller::new).transpose();
     let mut caller = make();
@@ -128,9 +129,17 @@ pub fn run(settings: Settings, wait: Duration, tell: impl Fn(Event) -> bool, wak
         }
         let is_offline = done.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::NetworkUnreachable);
         match done {
-            Ok(()) => pause = FIRST_PAUSE,
+            Ok(()) => {
+                pause = FIRST_PAUSE;
+                said.clear();
+            }
             Err(error) => {
-                eprintln!("usp: {}: {error}, trying again in {pause:?}", settings.broker);
+                // Once for each reason, because a serial port is slow and there are many tries at the start.
+                let why = error.to_string();
+                if why != said {
+                    eprintln!("usp: {}: {why}, trying again", settings.broker);
+                    said = why;
+                }
             }
         }
         if !tell(Event::Down) {

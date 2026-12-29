@@ -415,13 +415,13 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_velop_starts_is_managed_and_can_be_logged_in_to() {
-    a_good_start("linksys-whw03v2", 22022, 2.2, 12);
+    a_good_start("linksys-whw03v2", 22022, 2.0, 12);
 }
 
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_small_and_slow_router_does_too() {
-    a_good_start("small", 22024, 4.0, 12);
+    a_good_start("small", 22024, 3.7, 12);
 }
 
 #[test]
@@ -1937,6 +1937,179 @@ fn a_new_image_goes_in_the_other_slot() {
     let written = ssh(&format!("dd if=/dev/mtd3 bs={} count=1 2>/dev/null | hexdump -C", good.len()));
     assert!(written == ssh("hexdump -C /tmp/good"), "what is there is not what was sent");
     assert_eq!(ssh("hexdump -C /dev/mtd2 | head -n 1000"), running, "the way back was touched");
+}
+
+/// Files for a router to fetch, on this machine.
+fn file_server(files: Vec<(&'static str, Vec<u8>)>) -> u16 {
+    use std::io::{Read, Write};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut socket in listener.incoming().map_while(Result::ok) {
+            let mut asked = Vec::new();
+            let mut byte = [0];
+            while !asked.ends_with(b"\r\n\r\n") && socket.read_exact(&mut byte).is_ok() {
+                asked.push(byte[0]);
+            }
+            let asked = String::from_utf8_lossy(&asked).into_owned();
+            let file = files.iter().find(|(name, _)| asked.starts_with(&format!("GET /{name} ")));
+            let _ = match file {
+                Some((_, bytes)) => socket
+                    .write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", bytes.len()).as_bytes())
+                    .and_then(|()| socket.write_all(bytes)),
+                None => socket.write_all(b"HTTP/1.1 404 Not Found\r\n\r\n"),
+            };
+        }
+    });
+    port
+}
+
+/// A provider with an image of somebody else gives its own key to the router, and then its own image. Nothing that is not
+/// signed, or is not what was signed, is written.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_controller_brings_a_new_system() {
+    let folder = std::env::temp_dir().join(format!("dot1os-signed-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image/sign.py");
+    let sign = |words: &[&str]| {
+        let done = Command::new(&tool).args(words).current_dir(&folder).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    };
+    for key in ["ours", "another"] {
+        sign(&["--key", key]);
+    }
+    let file = |name: &str| std::fs::read(folder.join(name)).unwrap();
+    let label = |name: &str, router: &str, made: &str, key: Option<&str>| {
+        std::fs::write(folder.join(name), pretend_image(&folder, router)).unwrap();
+        sign(&["--label", made, "2.0.0", "isp-a", name]);
+        key.iter().for_each(|key| sign(&[name, key]));
+        file(name)
+    };
+    let good = label("good", "linux,dummy-virt", "1800000000", Some("ours"));
+    let unsigned = label("unsigned", "linux,dummy-virt", "1800000000", None);
+    let stranger = label("stranger", "linux,dummy-virt", "1800000000", Some("another"));
+    let foreign = label("foreign", "maker,another", "1800000000", Some("ours"));
+    let old = label("old", "linux,dummy-virt", "1000", Some("ours"));
+    let mut changed = good.clone();
+    changed[90_000] ^= 1;
+    let key = String::from_utf8(file("ours.pub")).unwrap();
+    let key = key.lines().filter(|line| !line.starts_with('-')).collect::<String>();
+    let _ = std::fs::remove_dir_all(&folder);
+    let port = file_server(vec![
+        ("good", good.clone()),
+        ("unsigned", unsigned),
+        ("stranger", stranger),
+        ("foreign", foreign),
+        ("old", old),
+        ("short", good[..100_000].to_vec()),
+        ("changed", changed),
+    ]);
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker) + "DOT1OS_VERSION=1.0.0\nDOT1OS_OLDEST=1700000000\n";
+    let router = Router::start("linksys-whw03v2", &settings, 22104, &internet(22104));
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    assert_eq!(controller.read("Device.DeviceInfo.SoftwareVersion"), "1.0.0");
+    router.good_after();
+    let ssh = |command: &str| router.ssh(22104, command);
+    // The first program notes the slot at the start, from flash that is empty in here.
+    let again = "kill $(ps w | grep '[/]init proof' | sed 's/^ *//; s/ .*//'); sleep 1";
+    ssh("printf 1 >/run/dot1os/slot");
+    ssh(BOOTLOADER_SETTINGS);
+    ssh(&format!("/init slot 1; {again}"));
+    let slot = "Device.DeviceInfo.FirmwareImage.2.";
+    let wait_for = |controller: &mut Controller, status: &str| {
+        let started = Instant::now();
+        loop {
+            let now = controller.read(&format!("{slot}Status"));
+            if now == status {
+                return controller.read(&format!("{slot}BootFailureLog"));
+            }
+            let why = controller.read(&format!("{slot}BootFailureLog"));
+            assert!(started.elapsed() < Duration::from_secs(40), "{now}, not {status}: {why}\n{}", router.console());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
+    let run = |controller: &mut Controller, command: &str, given: &[(&str, &str)]| {
+        let answer = controller.ask(7, |w| {
+            w.str(1, command).str(2, "upgrade").bool(3, true);
+            for (name, value) in given {
+                w.entry(4, name, value);
+            }
+        });
+        assert!(text_of(&answer).contains("Device.LocalAgent.Request."), "{}", text_of(&answer));
+    };
+    wait_for(&mut controller, "NoImage");
+    assert_eq!(controller.read("Device.DeviceInfo.ActiveFirmwareImage"), "Device.DeviceInfo.FirmwareImage.1");
+    let refused = |controller: &mut Controller, name: &str, status: &str, why: &str| {
+        run(controller, &format!("{slot}Download()"), &[("URL", &format!("http://10.0.2.2:{port}/{name}"))]);
+        // It is the same status as the time before, so the reason is what is waited for.
+        let started = Instant::now();
+        while !controller.read(&format!("{slot}BootFailureLog")).contains(why) {
+            assert!(started.elapsed() < Duration::from_secs(30), "{name}: {}", router.console());
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(controller.read(&format!("{slot}Status")), status, "{name}");
+        assert!(ssh("hexdump -C /dev/mtd3 | head -n 1").starts_with("00000000  ff ff ff ff"), "{name} was written");
+    };
+    refused(&mut controller, "good", "ValidationFailed", "no key");
+    let row = vec![("Alias", "ours".to_string()), ("Key", key)];
+    let answer = controller.add(&[("DeviceInfo.X_ISPX-CO_ImageKey.".into(), row)]);
+    assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
+    refused(&mut controller, "unsigned", "ValidationFailed", "nobody signed");
+    refused(&mut controller, "stranger", "ValidationFailed", "nobody whom this router knows");
+    refused(&mut controller, "changed", "ValidationFailed", "not the one that was signed");
+    refused(&mut controller, "short", "ValidationFailed", "nobody signed");
+    refused(&mut controller, "old", "ValidationFailed", "older than");
+    refused(&mut controller, "foreign", "InstallationFailed", "for another router");
+    refused(&mut controller, "missing", "DownloadFailed", "says 404");
+    let last = controller.delete("Device.DeviceInfo.X_ISPX-CO_ImageKey.1.");
+    assert!(text_of(&last).contains("without any key"), "{}", text_of(&last));
+
+    // The good one is written, and the router goes on as it was.
+    let sum = "00".repeat(32);
+    let url = format!("http://10.0.2.2:{port}/good");
+    let wrong = [("URL", url.as_str()), ("CheckSumAlgorithm", "SHA-256"), ("CheckSum", &sum)];
+    run(&mut controller, &format!("{slot}Download()"), &wrong);
+    assert!(wait_for(&mut controller, "ValidationFailed").contains("another checksum"));
+    // Whichever slot does not run, for a controller that does not want to look first. The other one is never written.
+    let running = controller.ask(7, |w| {
+        w.str(1, "Device.DeviceInfo.FirmwareImage.1.Download()").str(2, "running").bool(3, true).entry(4, "URL", &url);
+    });
+    assert!(text_of(&running).contains("Device.LocalAgent.Request."), "{}", text_of(&running));
+    let free = r#"Device.DeviceInfo.FirmwareImage.[Status!="Active"].Download()"#;
+    run(&mut controller, free, &[("URL", &url)]);
+    wait_for(&mut controller, "Available");
+    assert_eq!(controller.read(&format!("{slot}Version")), "2.0.0");
+    let written = ssh(&format!("dd if=/dev/mtd3 bs={} count=1 2>/dev/null | hexdump -C", good.len()));
+    router.send(22104, "good", &good);
+    assert_eq!(written, ssh("hexdump -C /tmp/good"));
+    assert_eq!(ssh("/init slot"), "the next start is from slot 1\n");
+
+    // The router was told to start it, and is back on the old one: the controller hears that it did not work.
+    let answer = controller.set_in("Device.DeviceInfo.", "BootFirmwareImage", "Device.DeviceInfo.FirmwareImage.2");
+    assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
+    let started = Instant::now();
+    while ssh("/init slot") != "the next start is from slot 2\n" {
+        assert!(started.elapsed() < Duration::from_secs(10), "the bootloader is not told: {}", router.console());
+    }
+    ssh(&format!("/init slot 1; {again}"));
+    assert!(wait_for(&mut controller, "ActivationFailed").contains("back on slot 1"));
+
+    // And now it is started with it, in a while. The last time that was asked for is the one that counts.
+    let restarts = "restarting: a controller asked for the other system";
+    let at = |start: &'static str| {
+        [("TimeWindow.1.Start", start), ("TimeWindow.1.End", "9999"), ("TimeWindow.1.Mode", "AnyTime")]
+    };
+    run(&mut controller, &format!("{slot}Activate()"), &at("4"));
+    run(&mut controller, &format!("{slot}Activate()"), &at("12"));
+    std::thread::sleep(Duration::from_secs(9));
+    assert!(!router.console().contains(restarts), "it was put off");
+    assert_eq!(ssh("/init slot"), "the next start is from slot 1\n");
+    router.wait_for(restarts, 40);
 }
 
 /// The image has nothing in it about one of them, and in the end each has a name and a password of its own.

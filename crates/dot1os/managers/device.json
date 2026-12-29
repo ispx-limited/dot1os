@@ -1,6 +1,18 @@
 {
   "name": "device",
   "user": 101,
-  "owns": ["Device.DeviceInfo."],
-  "settings": ["DOT1OS_OUI", "DOT1OS_SERIAL", "DOT1OS_MANUFACTURER", "DOT1OS_MODEL", "DOT1OS_CLASS", "DOT1OS_HARDWARE"]
+  "owns": [
+    "Device.DeviceInfo.Manufacturer",
+    "Device.DeviceInfo.ManufacturerOUI",
+    "Device.DeviceInfo.ModelName",
+    "Device.DeviceInfo.ProductClass",
+    "Device.DeviceInfo.SerialNumber",
+    "Device.DeviceInfo.HardwareVersion",
+    "Device.DeviceInfo.SoftwareVersion",
+    "Device.DeviceInfo.UpTime",
+    "Device.DeviceInfo.MemoryStatus.",
+    "Device.DeviceInfo.FriendlyName",
+    "Device.DeviceInfo.ProvisioningCode"
+  ],
+  "settings": ["DOT1OS_OUI", "DOT1OS_SERIAL", "DOT1OS_MANUFACTURER", "DOT1OS_MODEL", "DOT1OS_CLASS", "DOT1OS_HARDWARE", "DOT1OS_VERSION"]
 }

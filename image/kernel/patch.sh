@@ -16,3 +16,7 @@ for folder in generic/backport generic/pending generic/hack "$1/patches"; do
         patch -s -p1 --no-backup-if-mismatch < "$patch" || { echo "does not apply: $patch"; exit 1; }
     done
 done
+
+# The kernel is built to be small, and what unpacks our system in it to be fast. It is 12 KB more, and on a router with one
+# core the whole start waits for it.
+printf '\nccflags-y += -O2\n' >> lib/zstd/Makefile

@@ -14,6 +14,7 @@ one lab. Each is laid over the one before, and takes the place of what that says
 Python's standard library only.
 """
 
+import datetime
 import ipaddress
 import json
 import os
@@ -23,9 +24,12 @@ import sys
 import tomllib
 from pathlib import Path
 
+import sign
+
 HERE = Path(__file__).resolve().parent
 REFERENCE = HERE.parent / "docs" / "reference.md"
 PORTS, RADIOS = "Device.Ethernet.Interface.", "Device.WiFi.Radio."
+IMAGE_KEYS = "Device.DeviceInfo.X_ISPX-CO_ImageKey."
 
 # What each section may say: the type, and the name that pack.sh has for it.
 KEYS = {
@@ -64,6 +68,8 @@ SAYS = {
 # What a provider says, for every model.
 PROFILE = {
     "trust": {"authority": (str, "AUTHORITY")},
+    # What an image is, and who may replace it (docs/profile.md).
+    "images": {"provider": (str, "DOT1OS_PROVIDER"), "version": (str, "DOT1OS_VERSION"), "oldest": (str, None), "keys": (list, None)},
     "router": {"country": (str, None)},
 }
 NEEDED = [("router", "maker"), ("router", "model"), ("router", "chip"), ("router", "memory_mb"), ("image", "most_bytes")]
@@ -416,6 +422,18 @@ def start(model, known, there):
     return [row for _, row in sorted(rows, key=lambda one: one[1]["table"].count("."))] + single
 
 
+def signers(isp):
+    """Whose signature under an image counts: the name of each file, and the key in it."""
+    keys = []
+    for name in isp.data.get("images", {}).get("keys", []):
+        lines = readable(isp.file.parent / str(name)).strip().splitlines()
+        if len(lines) < 3 or lines[0] != "-----BEGIN PUBLIC KEY-----" or not re.fullmatch(r"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE[\w+/]{86}==", "".join(lines[1:-1]), re.A):
+            isp.say(f"{name} is not the public half of a key from sign.py --key, beside this file", "images", "keys")
+            continue
+        keys.append((Path(str(name)).name.split(".")[0], "".join(lines[1:-1])))
+    return keys
+
+
 def readable(path):
     try:
         return Path(path).read_text()
@@ -434,13 +452,23 @@ def merge(below, above):
 def read(name, settings=None, profile=None):
     """The settings for pack.sh, those of the gateway, the firmware and the first rows. Ends the program if something is wrong."""
     folder = Path(name) if "/" in name else HERE / "routers" / name
-    model, known, out = Model(folder), parameters(), {}
+    model, known, out, keys = Model(folder), parameters(), {}, []
     numbered(model, model.data, known)
     fetch(model, known, False)
     over = []
     if profile:
         isp = Model(profile, "isp.toml", "defaults")
         out = sections(isp, known, PROFILE, ("defaults",))
+        about, keys = isp.data.get("images", {}), signers(isp)
+        for name in ("provider", "version"):
+            if not re.fullmatch(r"[\w.+-]{1,32}", str(about.get(name, "1")), re.A):
+                isp.say(f"{name} is up to 32 letters, digits, and . _ + -", "images", name)
+        if "oldest" in about:
+            try:
+                day = datetime.datetime.strptime(str(about["oldest"]), "%Y-%m-%d").replace(tzinfo=datetime.timezone.utc)
+                out["DOT1OS_OLDEST"] = str(int(day.timestamp()))
+            except ValueError:
+                isp.say('oldest is a day, such as "2027-01-31"', "images", "oldest")
         isp.data = {section: isp.data[section] for section in ("router", "defaults") if section in isp.data}
         if "AUTHORITY" in out:
             out["AUTHORITY"] = str((isp.file.parent / out["AUTHORITY"]).resolve())
@@ -469,6 +497,13 @@ def read(name, settings=None, profile=None):
     rows = hardware(model, "ports", PORTS, known) + hardware(model, "radios", RADIOS, known)
     there = {f"{row['table']}{row['number']}" for row in rows}
     rows += start(model, known, there)
+    # A lab that has a key signs with it, and its gateways know it, without another word about it.
+    if settings and (Path(settings) / "signing.pem").exists():
+        own = ("signing", sign.public(Path(settings) / "signing.pem"))
+        keys += [own] if own[1] not in [key for _, key in keys] else []
+    for number, (name, key) in enumerate(keys, 1):
+        rows.append({"table": IMAGE_KEYS, "number": number, "values": {"Alias": f"cpe-{name}", "Key": key}})
+    out["KEYS"] = str(len(keys))
     if model.wrong:
         sys.exit("\n".join(model.wrong))
     out["MODEL"] = folder.resolve().name
