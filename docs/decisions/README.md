@@ -48,4 +48,5 @@ a new record replaces it.
 | 0037 | [Each gateway gets a password of its own](0037-each-gateway-gets-a-password-of-its-own.md) | Accepted |
 | 0038 | [Whoever makes an image signs it](0038-whoever-makes-an-image-signs-it.md) | Accepted |
 | 0039 | [An app is a row, and its container is ours](0039-an-app-is-a-row-and-its-container-is-ours.md) | Accepted |
+| 0040 | [The gateway is built for AI operators](0040-the-gateway-is-built-for-ai-operators.md) | Proposed |
 <!-- index end -->

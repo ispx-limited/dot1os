@@ -2,6 +2,25 @@
 
 What a gateway should feel like, as numbers that can be checked.
 
+## End goals
+
+dot1os aims to be the tiny, memory-safe, AI-first open operating system for broadband gateways.
+It starts with separate-ONT FTTx routers (Ethernet WAN behind an external ONT) and expands later
+to integrated PON gateways.
+
+- **Small and fast enough to keep on economical hardware**, with Linux, Wi-Fi, and USP in one
+  immutable RAM image that updates safely in place with A/B rollback.
+- **Built for AI operations outside the gateway** ([ai.md](ai.md),
+  [0040](decisions/0040-the-gateway-is-built-for-ai-operators.md)): typed causal state, preflight
+  dry-run validation, scoped USP roles, and instant containerlab digital twins instead of shell
+  scraping.
+- **Interoperable with the open broadband ecosystem**: built on OpenWrt's Linux kernel work
+  ([0015](decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md)), speaking Broadband
+  Forum TR-181 and USP ([0006](decisions/0006-tr-181-is-the-data-model.md),
+  [0018](decisions/0018-usp-is-the-only-way-to-manage-a-gateway.md)), and running unmodified OCI
+  `cpecontainers` apps ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) so
+  operators can run dot1os alongside existing OpenWrt, prplOS, and RDK-B fleets.
+
 ## Targets
 
 Most of these are not checked by a machine yet. [Measured](#measured) says what has been.
@@ -16,6 +35,10 @@ Most of these are not checked by a machine yet. [Measured](#measured) says what 
 | Restart of one manager after a crash | under 100 ms, with traffic still flowing | CI, and on a router |
 | Install a release that does not change the kernel | under 10 seconds, with no reboot | CI, and on a router |
 | A change that cuts the gateway off | undone without a visit | CI, in every run |
+| Preflight dry-run validation of a proposed commit | under 2 seconds | CI |
+| Spin up a containerlab digital twin from a gateway snapshot | under 5 seconds | CI |
+| NAT throughput on 2.5G FTTx reference hardware | line rate (2.5 Gbps) with hardware flow offload | On a router, nightly |
+| Root-cause diagnostic query over USP | structured typed answer, no SSH or syslog scraping | CI |
 
 ## Measured
 

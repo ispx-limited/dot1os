@@ -330,7 +330,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 
 The settings and the data model are in [the reference](reference.md).
 
-**Not there yet, and wanted before a home:** a way to report flaws, and secrets that cannot be read from the flash.
+**Not there yet, and wanted before a home:** a way to report flaws, secrets that cannot be read from the flash, remote diagnostics and causal fault records (#99), and the proposed AI-operator primitives in [ai.md](ai.md) and [0040](decisions/0040-the-gateway-is-built-for-ai-operators.md). Upgrades are signed and verified today; see [upgrades.md](upgrades.md).
 
 ## How a router starts
 
