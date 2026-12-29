@@ -29,6 +29,19 @@ What we read on 29 December 2026, in prplLCM as prplOS 5.2.1 builds it (cthulhu 
 On another gateway that we looked at, each company has a container template of its own, and what an app can do follows from the template. One of them shares the network of the
 gateway and may administer it.
 
+**What it costs**, measured on 29 December 2026 as the size of the packed kernel for a WHW03 V2, built on a developer's machine. Its image has 0.22 MB left of 6 MB, and its
+flash is NAND with no block layer in between. The kernel has a block layer today that nothing of ours uses. It is 150 KB, and the small configuration takes it out.
+
+| Added to a kernel without a block layer | Packed |
+|---|---|
+| Namespaces, cgroups for memory, CPU and processes, and veth | 60 KB |
+| The same, and UBI, to keep whole files on NAND | 91 KB |
+| The same, and UBIFS, for a file system that apps write to | 167 KB |
+| The same as the first, and a block layer, loop devices, EROFS, a check of each block, and UBI with blocks, to mount an image from flash | 306 KB |
+
+A runtime of somebody else, as OpenWrt 24.10.4 packs it for this kind of chip: crun 179 KB, with libseccomp 44 KB, libcap 14 KB, libgcrypt 391 KB and libgpg-error 53 KB. That is
+681 KB, and a C library that an image of ours does not have. LXC is 372 KB before its libraries. What a container costs in memory was not measured.
+
 ## Decision
 
 **The manager is called `apps`.** It answers for `Device.SoftwareModules.`, and is made with the SDK like the rest ([0026](0026-everything-is-built-with-the-sdk.md)).
@@ -38,13 +51,21 @@ gateway and may administer it.
 - A `DeploymentUnit` row holds the image by its digest, its roles and its limits. To install is a commit ([0003](0003-the-configuration-is-declarative-and-changes-are-commits.md)).
 - At a start the copies are compared with the rows. What no row names is deleted. What is missing, or does not have its digest, is fetched again.
 - The system starts from memory as before, and needs nothing of this to be online and managed.
+- **An image of the system holds rows, and never the files of an app.** A provider names apps in [its profile](0036-a-provider-has-one-profile-for-every-model.md), and a gateway
+  fetches them. So an upgrade needs no rule of its own: a row that came with the image and was not changed follows the next image, and one that a controller made stays
+  ([0033](0033-a-setting-that-nobody-changed-follows-the-image.md)).
 
-**An image is OCI, by reference, and is not changed after it is installed.**
+**An app runs from memory, as the system does.**
 
-- From a registry over HTTPS with [our TLS](0032-one-program-one-openssl-and-whose-word-counts.md), with an index for several architectures, and by digest.
-- Its layers are made into one read-only file system when it is installed, in a file with the digest as its name. It is mounted, and not unpacked into memory.
-- The kernel checks each block that it reads against a hash that the row holds.
-- A file is written whole and then given its name. None is changed afterwards.
+- An image is OCI, by reference: from a registry over HTTPS with [our TLS](0032-one-program-one-openssl-and-whose-word-counts.md), with an index for several architectures, and
+  by digest.
+- **Its layers are kept as they came**, each a whole file with its digest as the name. There is no file system on flash, and no format of ours.
+- **At each start they are read, checked against the digest, and unpacked into memory.** What was changed on flash since the install does not run.
+- **The memory that this takes counts against the limit of the app.** A provider sees it in `AllocatedMemory` before it agrees.
+- **An app never writes to flash.** What it asked to keep, in `ApplicationData`, is in memory too, as large as its `Capacity`. `apps` saves it as one whole file when the app stops,
+  and when it changed, once in a minute at most. After a power cut an app has what was saved last.
+- **A router says where they are kept**, in `[flash]` of [its file](0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md), and how: as UBI volumes on NAND, as files where
+  the flash has a block layer and a file system already, and in a folder for a container. For a WHW03 V2 it is in `alt_rootfs`, before the configuration, where no image reaches.
 - A signature is checked as [an image of the system](https://github.com/ispx-limited/dot1os/pull/138) is.
 
 **The container is made by our program**, with what the kernel has: namespaces for mounts, processes, the network, IPC and users, a root that cannot be written, cgroup v2, no
@@ -53,6 +74,7 @@ capabilities, no new privileges, and a seccomp list of what is allowed.
 - **There is one kind.** Nothing of the gateway's own files is in it.
 - **The image decides the program and its arguments, and nothing else.** There is no `config.json` of the author's.
 - **Nobody gets into one that runs**: no exec, no console, no hooks.
+- **It never shares the network of the gateway.** `ShareParentNetwork` and `Privileged` are refused.
 - **It is stopped with SIGTERM and five seconds**, and then the cgroup is killed.
 - **Its output goes to the log.**
 
@@ -62,10 +84,10 @@ capabilities, no new privileges, and a seccomp list of what is allowed.
 |---|---|---|
 | To read or change the data model | `RequiredRoles`, `OptionalRoles`: the roles of [0035](0035-what-a-controller-may-do-is-in-its-roles.md) | Nothing |
 | Objects of its own | `RegisterTrustPaths` | None |
-| A right from Linux | `RequiredUserRoles`, by `Device.Users.Role.{i}.RequiredCapabilities` | None |
+| A right from Linux | `RequiredUserRoles`, by `Device.Users.Role.{i}.RequiredCapabilities`. It holds in the app's own namespaces only | None |
 | A network | `NetworkConfig.AccessInterfaces` and `PortMapping`, each a row of ours | Loopback |
-| Memory, CPU, flash | `Resources.` | A small default |
-| To keep data | `ApplicationData.{i}.`, with its `Capacity` | Memory, gone at a stop |
+| Memory, CPU | `Resources.` | A small default |
+| To keep data | `ApplicationData.{i}.`, with its `Capacity` | Nothing is kept |
 
 dot1os has a few roles with names for what apps often need, such as to read the devices at home, to block one, and to choose a channel. A provider adds its own as rows.
 
@@ -74,42 +96,61 @@ dot1os has a few roles with names for what apps often need, such as to read the 
 - **Each app has sockets of its own**, in its container only. Who is there is known by the socket, and not by what it says its name is.
 - **An app is a controller row**, with the roles that it was given, and [0035](0035-what-a-controller-may-do-is-in-its-roles.md) holds for it as for any other.
 - **It registers only below its `RegisterTrustPaths`**, and becomes an owner on the bus like a manager.
-- **Each app has a budget**: messages and commits in a second, rows and bytes that the core holds for it, events passed on to a controller, and writes to flash. An answer has a
-  largest size, and past it an error.
-- **What an app wrote is known to be its own.** When it is removed, its rows go and the values that it changed are as before.
+- **Each app has a budget**: messages and commits in a second, rows and bytes that the core holds for it, and events passed on to a controller. An answer has a largest size, and
+  past it an error.
+- **Between an app and a controller, whoever set a value last has it**, as between two controllers. There are no layers yet
+  ([0007](0007-provider-and-subscriber-settings-are-separate-layers.md)), and when there are, an app writes where a controller does.
+- **What an app wrote is known to be its own.** The core keeps what each value was before. When the app is removed, its rows go, and a value that nobody set since is as before.
 
-**This changes what 0024 says.** An app may change the firewall, Wi-Fi and the rest, as far as a role allows it. 0024 had: never the firewall. It also changes rule 3 of
-[the plan](../plan.md#it-must-not-be-bricked): the system runs from memory and never needs a file system to start, and apps have a partition of their own.
+**Each known way out of a container, and what closes it here.** A test app tries every line, with each change.
+
+| The way out | Seen as | Closed by |
+|---|---|---|
+| Writing over the program that made the container | [CVE-2019-5736](https://nvd.nist.gov/vuln/detail/CVE-2019-5736) | Nobody enters a container that runs. Its root is nobody outside |
+| An open file of the gateway left in the app | [CVE-2024-21626](https://nvd.nist.gov/vuln/detail/CVE-2024-21626) | Every file but its output and its sockets is closed before the app starts |
+| A link in the image that sends a mount elsewhere | [CVE-2021-30465](https://nvd.nist.gov/vuln/detail/CVE-2021-30465) | We make the root and its mount points first. Unpacking stays below it, and follows no link |
+| A file in a layer that lands outside, a device, or a program that runs as root | Unpacking as root | The same, and no devices, and nothing gains rights when it runs |
+| The gateway's own `/proc` and `/sys` | Core patterns, helpers of the kernel | No `/sys`. `/proc` has processes only, and they are the app's |
+| Devices | Disks and memory as files | Five harmless ones. A user namespace cannot make more |
+| A right such as to administer or to load code | `CAP_SYS_ADMIN`, `CAP_SYS_MODULE` | None are given. What a role gives is from a short list, and counts in the app's namespaces |
+| A new namespace in which the app is root again | [CVE-2022-0185](https://nvd.nist.gov/vuln/detail/CVE-2022-0185) | The seccomp list has no call to make one, or to mount |
+| Old cgroups | [CVE-2022-0492](https://nvd.nist.gov/vuln/detail/CVE-2022-0492) | cgroup v2 only, and it is not in the container |
+| The socket of the runtime, mounted in the app | Whoever has it has the system | There is none. The sockets of USP are the app's own, with its roles |
+| The network of the gateway | A shared namespace | Never shared |
+| Using all of something | Processes, memory, CPU, flash | Limits in the cgroup, a budget at the Broker, and no writes to flash |
+| A flaw in the kernel | [CVE-2022-0847](https://nvd.nist.gov/vuln/detail/CVE-2022-0847) | Not closed by any container. The list of calls makes it harder, and an upgrade ends it |
+
+**This changes what 0024 says.** An app may change the firewall, Wi-Fi and the rest, as far as a role allows it. 0024 had: never the firewall. It also changes rule 2 of
+[the plan](../plan.md#it-must-not-be-bricked): the copies of apps are written too, by `apps` alone, as whole files. Rule 3 stays as it is, and holds for apps now.
 
 The owner chose on 29 December 2026: a runner of our own, USP for apps so that those that exist run unchanged, rights by the fields of TR-181 and not by templates, that an app may
-change what a role allows, the firewall included, that the rule of the plan does not have to hold for apps, and that this is for 0.2.0. The rest is proposed here.
-
-**Still open, and to be settled before this is accepted:**
-
-- **What the kernel needs for this costs**: a read-only file system, loop devices and the check of blocks. And what `apps` adds to the program. Both are to be measured on a router
-  ([0013](0013-an-image-holds-only-what-its-router-needs.md)), beside crun, which is the runtime that we would take otherwise.
-- **Each known way out of a container**, and how ours closes it or why it cannot happen here. Until that list is whole, nobody may say that ours is safer.
-- **Which file system the partition has** on each kind of flash, and where it is on each router ([0016](0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md)).
-- **Which layer an app writes to** ([0007](0007-provider-and-subscriber-settings-are-separate-layers.md)), and who wins when a controller sets what an app set.
-- **What happens to apps at an upgrade** when a new image has another version of one.
+change what a role allows, the firewall included, that this is for 0.2.0, and that the rule of the plan about memory did not have to be kept. It is kept all the same, because of
+what was measured. The rest is proposed here.
 
 ## Consequences
 
 - A copy that is damaged costs a download. A gateway that is replaced has its apps again once it has its configuration.
 - An app that is offline when the copy is lost stays stopped until the registry is reached.
+- **An app of 30 MB holds 30 MB of memory.** The samples hold under 0.5 MB each. If large apps come, an image that is mounted from flash is the next record, and it costs the
+  0.2 MB of kernel more that the table shows.
+- An app that keeps a database loses up to a minute of it in a power cut, and cannot keep more than fits in memory.
+- An app that needs the network of the gateway does not run here. What it wanted from there has to come from the data model.
 - An app made for another system runs here, and is refused more often: it has to ask for each thing.
-- The code that fences an app in is ours, and so are its flaws. A test app that tries to get out, and to do what no role allows, runs with every change.
-- A large app costs the memory that it uses, and not its size.
+- The code that fences an app in is ours, and so are its flaws. The table above is its test.
+- The kernel grows by 91 KB. What `apps` adds to the program is measured as it is built, by `make arm`.
 - The first app to run is the [portal](https://github.com/cpecontainers/app-sample-portal): it reads, and serves a page to the home. The eleven things of the list are the test, in
   a lab.
 
 ## Alternatives
 
-- **LXC or crun.** Used by many and read by many. They fence an app in and set its limits. To fetch, the network, restarts, roles and the model stay ours with either. LXC brings
-  templates and tools that we do not want, and crun a `config.json` to write and read. crun is what we take if the list of ways out cannot be closed.
+- **crun or LXC.** Used by many and read by many. They fence an app in and set its limits. To fetch, the network, restarts, roles and the model stay ours with either. As packed
+  for this chip they do not fit in what an image has left.
 - **An OCI runtime in Rust as a library.** Less of our own code, with a `config.json` again. Its size was not measured.
 - **Apps on the bus, as managers are.** Less to build. Every app that exists would have to be written again.
 - **One shared socket, and a password for each app**, as TR-181 has it. It works, and puts a secret into the environment of each app.
 - **A template for each kind of app.** What the context describes.
-- **To unpack an image into memory at each start.** No file system at all. A 30 MB app would hold 30 MB of memory.
-- **A file system that apps write their root to.** Simple, and nothing says afterwards whether an image is still what was installed.
+- **An image mounted from flash, with each block checked as it is read.** A large app costs only the memory that it uses. 0.2 MB more of kernel, a format of ours to write, and
+  nothing that the samples need.
+- **A file system on flash that apps write to.** As others have it. 76 KB more of kernel, an app can wear the flash out, and nothing says afterwards whether an image is still
+  what was installed.
+- **To put back what an app changed to what the image says.** Simpler to keep. A value that a controller had set before the app would be lost.
