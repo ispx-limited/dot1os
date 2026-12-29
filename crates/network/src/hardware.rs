@@ -2,16 +2,18 @@
 //! crate of its own, with the same picture, and say what it did not take.
 
 use crate::picture::{Picture, Way};
-use dot1os_net::{Member, Netlink, mac, number};
+use dot1os_net::{Address6, Member, Netlink, mac, number};
 use dot1os_sdk::Gather;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 /// The ways of one provider have this in the kernel, and those of the next twice as much. What
 /// the kernel adds itself, for an address, has nothing.
 const ORDER: u32 = 100;
+/// And this one is of what the providers gave and nobody has.
+const REFUSED: u32 = 4242;
 const RESOLVER: &str = "/etc/resolv.conf";
 
 pub trait Hardware {
@@ -24,7 +26,7 @@ pub struct Linux {
     kernel: Netlink,
     /// The VLANs of each port, as they were set last. Nothing is known at first.
     members: BTreeMap<String, Vec<Member>>,
-    dns: Option<Vec<Ipv4Addr>>,
+    dns: Option<Vec<IpAddr>>,
     /// The ports whose size was changed here.
     sizes: BTreeSet<String>,
 }
@@ -101,6 +103,7 @@ impl Linux {
 
     fn addresses(&self, picture: &Picture, wrong: &mut BTreeMap<String, String>) -> io::Result<()> {
         let there = self.kernel.addresses()?;
+        let there6 = self.kernel.addresses6()?;
         // A socket that nobody uses any more had an address when somebody did.
         let sockets = crate::devices().into_iter().filter(|device| crate::is_socket(device));
         let made = picture.bridges.keys().chain(picture.vlans.keys()).chain(&picture.connections);
@@ -111,11 +114,28 @@ impl Linux {
             let wanted = picture.addresses.get(device).unwrap_or(&none);
             let now = there.iter().filter(|(port, ..)| *port == index).map(|(_, address, prefix)| (*address, *prefix));
             let now = now.gather::<BTreeSet<_>>();
-            let gone =
-                now.difference(wanted).map(|(address, prefix)| self.kernel.remove_address(index, *address, *prefix));
-            let new =
-                wanted.difference(&now).map(|(address, prefix)| self.kernel.add_address(index, *address, *prefix));
-            for error in gone.chain(new).filter_map(Result::err) {
+            let gone = now
+                .difference(wanted)
+                .map(|(address, prefix)| self.kernel.remove_address(index, IpAddr::V4(*address), *prefix));
+            let new = wanted
+                .difference(&now)
+                .map(|(address, prefix)| self.kernel.add_address(index, IpAddr::V4(*address), *prefix));
+            // Those that Linux took from a router are its own, and so are those on the link, where it makes them.
+            let mine = |one: &&Address6| {
+                one.port == index
+                    && one.is_ours
+                    && (!one.address.is_unicast_link_local() || picture.connections.contains(device))
+            };
+            let now6 = there6.iter().filter(mine).map(|one| (one.address, one.prefix)).gather::<BTreeSet<_>>();
+            let none = BTreeSet::new();
+            let wanted6 = picture.addresses6.get(device).unwrap_or(&none);
+            let gone6 = now6
+                .difference(wanted6)
+                .map(|(address, prefix)| self.kernel.remove_address(index, IpAddr::V6(*address), *prefix));
+            let new6 = wanted6
+                .difference(&now6)
+                .map(|(address, prefix)| self.kernel.add_address(index, IpAddr::V6(*address), *prefix));
+            for error in gone.chain(new).chain(gone6).chain(new6).filter_map(Result::err) {
                 wrong.insert(device.clone(), error.to_string());
             }
         }
@@ -207,6 +227,13 @@ impl Hardware for Linux {
         for device in picture.sockets.iter().chain(picture.vlans.keys()).chain(&picture.connections) {
             note(device, believe_routers(device, picture.outside.contains(device)));
         }
+        let refused = refused(&fs::read_to_string("/proc/net/ipv6_route").unwrap_or_default());
+        for (address, length) in refused.difference(&picture.given) {
+            note("lo", self.kernel.no_longer_refuse(*address, *length, REFUSED));
+        }
+        for (address, length) in picture.given.difference(&refused) {
+            note("lo", self.kernel.refuse(*address, *length, REFUSED));
+        }
         if let Err(error) = self.addresses(picture, &mut wrong) {
             eprintln!("network: cannot read the addresses: {error}");
         }
@@ -224,10 +251,11 @@ impl Hardware for Linux {
     }
 }
 
-/// Linux believes any computer that says it is a router. Only a provider's may.
+/// Linux believes any computer that says it is a router. Only a provider's may. Since the gateway is a
+/// router itself, that takes a 2.
 fn believe_routers(device: &str, yes: bool) -> io::Result<()> {
     let file = format!("/proc/sys/net/ipv6/conf/{device}/accept_ra");
-    let wanted = if yes { "1" } else { "0" };
+    let wanted = if yes { "2" } else { "0" };
     if fs::read_to_string(&file).is_ok_and(|now| now.trim() != wanted) { fs::write(file, wanted) } else { Ok(()) }
 }
 
@@ -244,6 +272,28 @@ pub fn devices() -> Vec<String> {
     let mut names = entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()).collect::<Vec<_>>();
     names.sort_by(|a, b| b.contains('.').cmp(&a.contains('.')).then(a.cmp(b)));
     names
+}
+
+/// The parts of `/proc/net/ipv6_route`: to where, how long, the router, the order and the port.
+fn routes6(text: &str) -> impl Iterator<Item = (Ipv6Addr, u8, Ipv6Addr, u32, &str)> {
+    text.lines().filter_map(|line| {
+        let fields = line.split_whitespace().collect::<Vec<_>>();
+        let address = |at: usize| Some(Ipv6Addr::from(u128::from_str_radix(fields.get(at)?, 16).ok()?));
+        let number = |at: usize| u32::from_str_radix(fields.get(at)?, 16).ok();
+        Some((address(0)?, number(1)? as u8, address(4)?, number(5)?, *fields.last()?))
+    })
+}
+
+fn refused(text: &str) -> BTreeSet<(Ipv6Addr, u8)> {
+    routes6(text).filter(|(.., order, _)| *order == REFUSED).map(|(to, length, ..)| (to, length)).gather()
+}
+
+/// The router that a provider named on this port.
+pub fn router6(text: &str, port: &str) -> Option<Ipv6Addr> {
+    let out = |(to, length, router, _, on): &(Ipv6Addr, u8, Ipv6Addr, u32, &str)| {
+        to.is_unspecified() && *length == 0 && *on == port && !router.is_unspecified()
+    };
+    routes6(text).find(out).map(|(_, _, router, ..)| router)
 }
 
 /// Those in `/proc/net/route` that were made here.
@@ -301,6 +351,19 @@ mod tests {
     fn only_what_was_made_here_is_taken_away() {
         assert!(ours("br1") && ours("wan.20") && ours("br1.4094"));
         assert!(!["br", ".20", "bridge0", "brx", "eth0", "wan.1a", "wlan0"].into_iter().any(ours));
+    }
+
+    #[test]
+    fn routes_of_ipv6_are_read() {
+        let zero = "0".repeat(32);
+        let text = format!(
+            "{zero} 00 {zero} 00 fe800000000000000000000000000001 00000400 00000001 00000000 00450003      wan\n\
+             20010db8000100000000000000000000 38 {zero} 00 {zero} 00001092 00000001 00000000 00200200       lo\n\
+             {zero} 00 {zero} 00 {zero} ffffffff 00000001 00000000 00200200       lo\n"
+        );
+        assert_eq!(refused(&text), [("2001:db8:1::".parse().unwrap(), 56)].into());
+        assert_eq!(router6(&text, "wan"), Some("fe80::1".parse().unwrap()));
+        assert_eq!(router6(&text, "lo"), None);
     }
 
     #[test]

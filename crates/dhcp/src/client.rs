@@ -1,15 +1,10 @@
-//! The clients towards the providers (RFC 2131). There is one for each row of the table, on the
-//! network that the row points at. Each says on the bus what it got.
-//!
-//! What a client does is worked out in `Client`, from what it hears and what time it is. It
-//! touches nothing itself, so that every rule can be tested without waiting for it.
+//! The DHCP client for IPv4 (RFC 2131).
 
+use crate::clients::{Chance, Out, Talker};
 use crate::packet::{self, ACK, DISCOVER, Message, NAK, OFFER, RELEASE, REQUEST, Reply, Route};
-use crate::{Ear, Heard};
-use dot1os_sdk::common::{Network, Networks};
-use dot1os_sdk::{Bus, Def, Hex, Link, List, Mac, Next, Number, Object, Text, Values, choice, object, random};
+use dot1os_sdk::common::Networks;
+use dot1os_sdk::{Def, Hex, Link, List, Number, Object, Picture, Text, Values, choice, object};
 use std::collections::BTreeMap;
-use std::io;
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
@@ -59,20 +54,9 @@ object! {
         Routes as "X_ISPX-CO_Routes": List<Text<34>, 16>,
     }
 }
-object! {
-    /// The sockets, for an address that stays the same.
-    pub view struct Socket in "Device.Ethernet.Interface.{i}." { MACAddress: Text<17> }
-}
-
-/// The parameters this manager answers for.
+/// The parameters of this client.
 pub fn defs() -> Vec<Def> {
     [Asked::defs(), Sent::defs(), Got::defs()].concat()
-}
-
-enum Event {
-    /// The network came up, with this address, or went.
-    Port(Option<[u8; 6]>),
-    Packet(Vec<u8>),
 }
 
 /// An address that is ours for a time.
@@ -97,7 +81,7 @@ enum State {
     Bound(Lease),
 }
 
-struct Client {
+pub struct Client {
     state: State,
     mac: [u8; 6],
     /// Options to send besides our own.
@@ -111,112 +95,7 @@ struct Client {
     began: Instant,
     sent: Instant,
     due: Option<Instant>,
-    /// What chance is made of.
-    chance: u32,
-}
-
-/// Something to send, and where to.
-type Out = Option<(Vec<u8>, Ipv4Addr)>;
-
-/// A row of the table that has a port to work on.
-struct Running {
-    ear: Ear,
-    client: Client,
-}
-
-impl Running {
-    fn send(&self, out: Out) {
-        if let Some((packet, to)) = out
-            && let Err(error) = self.ear.socket.send_to(&packet, (to, 67))
-        {
-            eprintln!("dhcp: {}: cannot send: {error}", self.ear.port);
-        }
-    }
-}
-
-pub fn run() -> io::Result<()> {
-    let mut bus = Bus::<Heard>::open(defs(), &["Device.DHCPv4.Client.", "Device.IP.", "Device.Ethernet."], || {})?;
-    let tell = bus.teller();
-    let mut running = BTreeMap::<String, Running>::new();
-    let mut identity = None;
-    loop {
-        let due = running.values().filter_map(|one| one.client.due).min();
-        let wait = due.map_or(Duration::from_secs(3600), |due| due.saturating_duration_since(Instant::now()));
-        let mut gone = Vec::new();
-        match bus.next(wait)? {
-            Next::Changed => {
-                identity = identity.or_else(|| self::identity(&bus.values));
-                gone = follow_rows(&mut running, &bus.values, identity, &tell)?;
-            }
-            Next::Own((row, bytes)) => {
-                if let Some(one) = running.get_mut(&row) {
-                    let out = one.client.event(Event::Packet(bytes), Instant::now());
-                    one.send(out);
-                }
-            }
-            _ => {}
-        }
-        let now = Instant::now();
-        for one in running.values_mut().filter(|one| one.client.due.is_some_and(|due| due <= now)) {
-            let out = one.client.time(now);
-            one.send(out);
-        }
-        for row in gone {
-            bus.say(&row, &Got::default())?;
-        }
-        for (row, one) in &running {
-            bus.say(row, &one.client.got(Instant::now()))?;
-        }
-    }
-}
-
-/// Starts a client for each row that has a network, and ends those that have none. Says which
-/// ones ended.
-fn follow_rows(
-    running: &mut BTreeMap<String, Running>,
-    values: &Values,
-    identity: Option<[u8; 6]>,
-    tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static),
-) -> io::Result<Vec<String>> {
-    let mut wanted = BTreeMap::new();
-    for (row, asked) in Asked::all(values).into_iter().filter(|(_, asked)| asked.Enable) {
-        if let (Some(port), Some(network)) = (asked.Interface.port(values), &asked.Interface.0) {
-            wanted.insert(row, (port, &*Network::read(values, network).Status == "Up"));
-        }
-    }
-    let gone = running.iter().filter(|(row, one)| wanted.get(*row).is_none_or(|(port, _)| *port != one.ear.port));
-    let gone = gone.map(|(row, _)| row.clone()).collect::<Vec<_>>();
-    for row in &gone {
-        if let Some(mut one) = running.remove(row) {
-            let out = one.client.give_back();
-            one.send(out);
-        }
-    }
-    for (row, (port, up)) in wanted {
-        if !running.contains_key(&row) {
-            let (of, tell) = (row.clone(), tell.clone());
-            match Ear::open(&port, 68, move |bytes| tell((of.clone(), bytes))) {
-                Ok(ear) => drop(running.insert(row.clone(), Running { ear, client: Client::new(random()?) })),
-                Err(error) => {
-                    eprintln!("dhcp: {port}: {error}");
-                    continue;
-                }
-            }
-        }
-        let address = std::fs::read_to_string(format!("/sys/class/net/{port}/address")).unwrap_or_default();
-        let mac = up.then(|| Mac::parse(&address)).flatten().map(|mac| mac.0);
-        if let Some(one) = running.get_mut(&row) {
-            one.client.more = more(values, &row, identity.or(mac));
-            let out = one.client.event(Event::Port(mac), Instant::now());
-            one.send(out);
-        }
-    }
-    Ok(gone)
-}
-
-/// The address of the first socket, which is on the board and stays the same.
-fn identity(values: &Values) -> Option<[u8; 6]> {
-    Socket::all(values).into_iter().find_map(|(_, socket)| Mac::parse(&socket.MACAddress)).map(|mac| mac.0)
+    chance: Chance,
 }
 
 /// What to send besides our own options: who we are, and what the provider asked for.
@@ -240,7 +119,7 @@ fn more(values: &Values, row: &str, identity: Option<[u8; 6]>) -> BTreeMap<u8, V
 }
 
 impl Client {
-    fn new(chance: u32) -> Client {
+    pub fn new(chance: u32) -> Client {
         let now = Instant::now();
         Client {
             state: State::Idle,
@@ -252,48 +131,7 @@ impl Client {
             began: now,
             sent: now,
             due: None,
-            chance: chance | 1,
-        }
-    }
-
-    /// From nothing to 1, by chance.
-    fn chance(&mut self) -> f64 {
-        self.chance ^= self.chance << 13;
-        self.chance ^= self.chance >> 17;
-        self.chance ^= self.chance << 5;
-        f64::from(self.chance) / f64::from(u32::MAX)
-    }
-
-    fn event(&mut self, event: Event, now: Instant) -> Out {
-        match event {
-            Event::Port(None) => {
-                self.due = None;
-                self.state = match std::mem::replace(&mut self.state, State::Idle) {
-                    // It may be another network when the cable is back. Whoever is there is asked.
-                    State::Bound(lease) | State::Again(lease) => State::Again(lease),
-                    _ => State::Idle,
-                };
-                None
-            }
-            Event::Port(Some(mac)) => {
-                self.mac = mac;
-                match &self.state {
-                    State::Idle => self.ask(now),
-                    State::Again(lease) if self.due.is_none() => {
-                        if lease.is_over(now) {
-                            return self.ask(now);
-                        }
-                        self.start(now);
-                        self.say(now)
-                    }
-                    _ => None,
-                }
-            }
-            Event::Packet(bytes) => {
-                let client = self.more.get(&61).map(Vec::as_slice);
-                let reply = packet::read(&bytes, self.id, self.mac, client)?;
-                self.reply(reply, now)
-            }
+            chance: Chance::new(chance),
         }
     }
 
@@ -305,7 +143,7 @@ impl Client {
                 self.tries = 0;
                 self.sent = now;
                 self.state = State::Taking(reply);
-                self.say(now)
+                self.speak(now)
             }
             // Another server may answer as well. Only the one that was chosen counts.
             (State::Taking(offer), ACK | NAK) if offer.server != reply.server => None,
@@ -332,7 +170,7 @@ impl Client {
         (self.tries, self.refused) = (0, 0);
         let lasts = f64::from(reply.seconds);
         // By chance a little earlier, unless the server said when.
-        let early = 1.0 - 0.05 * self.chance();
+        let early = 1.0 - 0.05 * self.chance.part();
         let rebind = reply.rebind.map_or(lasts * 0.875 * early, f64::from);
         let renew = reply.renew.map_or(lasts * 0.5 * early, f64::from);
         let in_order = 0.0 < renew && renew < rebind && rebind < lasts;
@@ -346,23 +184,11 @@ impl Client {
         None
     }
 
-    /// Nothing came in time, or it is time to ask for more.
-    fn time(&mut self, now: Instant) -> Out {
-        let over = match &self.state {
-            State::Idle => return None,
-            State::Asking => false,
-            State::Taking(_) => self.tries >= TRIES,
-            State::Again(lease) => self.tries >= TRIES_AGAIN || lease.is_over(now),
-            State::Bound(lease) => lease.is_over(now),
-        };
-        if over { self.ask(now) } else { self.say(now) }
-    }
-
     /// Looks for a server from the start.
     fn ask(&mut self, now: Instant) -> Out {
         self.state = State::Asking;
         self.start(now);
-        self.say(now)
+        self.speak(now)
     }
 
     fn start(&mut self, now: Instant) {
@@ -373,11 +199,11 @@ impl Client {
 
     fn wait(&mut self, tries: u32) -> Duration {
         let wait = FIRST_WAIT.checked_shl(tries).unwrap_or(LAST_WAIT).min(LAST_WAIT);
-        Duration::from_secs_f64(wait as f64 - 1.0 + 2.0 * self.chance())
+        Duration::from_secs_f64(wait as f64 - 1.0 + 2.0 * self.chance.part())
     }
 
     /// Says what this state has to say, for the first time or again.
-    fn say(&mut self, now: Instant) -> Out {
+    fn speak(&mut self, now: Instant) -> Out {
         let mut to = Ipv4Addr::BROADCAST;
         let (mut kind, mut holding, mut wanted, mut server) = (REQUEST, None, None, None);
         let wait = match &self.state {
@@ -417,20 +243,8 @@ impl Client {
         let seconds = now.saturating_duration_since(self.began).as_secs().min(u16::MAX.into()) as u16;
         Some((
             Message { kind, id: self.id, seconds, mac: self.mac, holding, wanted, server, more: &self.more }.write(),
-            to,
+            (to, 67).into(),
         ))
-    }
-
-    /// The row is gone, and somebody else can have the address.
-    fn give_back(&mut self) -> Out {
-        self.due?;
-        let State::Bound(lease) = std::mem::replace(&mut self.state, State::Idle) else { return None };
-        self.due = None;
-        let (holding, server) = (Some(lease.reply.address), lease.reply.server);
-        let id = self.id.wrapping_add(1);
-        let message =
-            Message { kind: RELEASE, id, seconds: 0, mac: self.mac, holding, wanted: None, server, more: &self.more };
-        Some((message.write(), server?))
     }
 
     fn got(&self, now: Instant) -> Got {
@@ -464,6 +278,73 @@ impl Client {
     }
 }
 
+impl Talker for Client {
+    fn configure(&mut self, values: &Values, row: &str, identity: Option<[u8; 6]>) {
+        self.more = more(values, row, identity);
+    }
+
+    fn port(&mut self, up: Option<[u8; 6]>, now: Instant) -> Out {
+        let Some(mac) = up else {
+            self.due = None;
+            self.state = match std::mem::replace(&mut self.state, State::Idle) {
+                // It may be another network when the cable is back. Whoever is there is asked.
+                State::Bound(lease) | State::Again(lease) => State::Again(lease),
+                _ => State::Idle,
+            };
+            return None;
+        };
+        self.mac = mac;
+        match &self.state {
+            State::Idle => self.ask(now),
+            State::Again(lease) if self.due.is_none() => {
+                if lease.is_over(now) {
+                    return self.ask(now);
+                }
+                self.start(now);
+                self.speak(now)
+            }
+            _ => None,
+        }
+    }
+
+    fn heard(&mut self, bytes: &[u8], now: Instant) -> Out {
+        let client = self.more.get(&61).map(Vec::as_slice);
+        let reply = packet::read(bytes, self.id, self.mac, client)?;
+        self.reply(reply, now)
+    }
+
+    /// Nothing came in time, or it is time to ask for more.
+    fn time(&mut self, now: Instant) -> Out {
+        let over = match &self.state {
+            State::Idle => return None,
+            State::Asking => false,
+            State::Taking(_) => self.tries >= TRIES,
+            State::Again(lease) => self.tries >= TRIES_AGAIN || lease.is_over(now),
+            State::Bound(lease) => lease.is_over(now),
+        };
+        if over { self.ask(now) } else { self.speak(now) }
+    }
+
+    fn due(&self) -> Option<Instant> {
+        self.due
+    }
+
+    fn give_back(&mut self, _: Instant) -> Out {
+        self.due?;
+        let State::Bound(lease) = std::mem::replace(&mut self.state, State::Idle) else { return None };
+        self.due = None;
+        let (holding, server) = (Some(lease.reply.address), lease.reply.server);
+        let id = self.id.wrapping_add(1);
+        let message =
+            Message { kind: RELEASE, id, seconds: 0, mac: self.mac, holding, wanted: None, server, more: &self.more };
+        Some((message.write(), (server?, 67).into()))
+    }
+
+    fn say(&self, row: &str, now: Instant, said: &mut Picture) {
+        said.say(row, &self.got(now));
+    }
+}
+
 impl Lease {
     fn is_over(&self, now: Instant) -> bool {
         self.times.is_some_and(|[.., end]| now >= end)
@@ -479,26 +360,27 @@ impl Lease {
 mod tests {
     use super::*;
     use packet::tests::{MAC, answer, with};
+    use std::net::SocketAddr;
 
-    const SERVER: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
+    const SERVER: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)), 67);
 
     fn at(now: Instant, seconds: f64) -> Instant {
         now + Duration::from_secs_f64(seconds)
     }
 
     /// The kind of message, the address in use, and where it goes.
-    fn said(out: &Out) -> Option<(u8, [u8; 4], Ipv4Addr)> {
+    fn said(out: &Out) -> Option<(u8, [u8; 4], SocketAddr)> {
         out.as_ref().map(|(packet, to)| (packet[242], packet[12..16].try_into().unwrap(), *to))
     }
 
     const NONE: [u8; 4] = [0; 4];
     const NINE: [u8; 4] = [192, 0, 2, 9];
-    const ALL: Ipv4Addr = Ipv4Addr::BROADCAST;
+    const ALL: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::BROADCAST), 67);
 
     impl Client {
         fn hears(&mut self, kind: u8, seconds: u32, now: Instant) -> Out {
             let bytes = answer(kind, self.id, 9, seconds);
-            self.event(Event::Packet(bytes), now)
+            self.heard(&bytes, now)
         }
 
         fn wait_is(&self, now: Instant, least: f64, most: f64) {
@@ -510,7 +392,7 @@ mod tests {
     fn bound(now: Instant, seconds: u32) -> Client {
         let mut client = Client::new(6);
         assert_eq!(client.got(now).DHCPStatus, Progress::Init);
-        assert_eq!(said(&client.event(Event::Port(Some(MAC)), now)), Some((DISCOVER, NONE, ALL)));
+        assert_eq!(said(&client.port(Some(MAC), now)), Some((DISCOVER, NONE, ALL)));
         assert_eq!(client.got(now).DHCPStatus, Progress::Selecting);
         assert_eq!(said(&client.hears(OFFER, seconds, now)), Some((REQUEST, NONE, ALL)));
         assert_eq!(client.got(now).DHCPStatus, Progress::Requesting);
@@ -564,10 +446,10 @@ mod tests {
         let now = Instant::now();
         let times = |renew: u8, rebind: u8| {
             let mut client = Client::new(6);
-            client.event(Event::Port(Some(MAC)), now);
+            client.port(Some(MAC), now);
             client.hears(OFFER, 200, now);
             let more = [58, 4, 0, 0, 0, renew, 59, 4, 0, 0, 0, rebind];
-            client.event(Event::Packet(with(answer(ACK, client.id, 9, 200), &more)), now);
+            client.heard(&with(answer(ACK, client.id, 9, 200), &more), now);
             let State::Bound(lease) = client.state else { panic!() };
             lease.times.unwrap().map(|time| (time - now).as_secs())
         };
@@ -612,10 +494,10 @@ mod tests {
     fn a_cable_that_was_pulled_asks_for_the_same_address() {
         let now = Instant::now();
         let mut client = bound(now, 8000);
-        client.event(Event::Port(None), now);
+        client.port(None, now);
         assert_eq!((client.due, client.got(now).IPAddress), (None, None));
         assert_eq!(said(&client.hears(ACK, 100, now)), None);
-        let (packet, to) = client.event(Event::Port(Some(MAC)), at(now, 5.0)).unwrap();
+        let (packet, to) = client.port(Some(MAC), at(now, 5.0)).unwrap();
         assert_eq!((packet[242], &packet[12..16], to), (REQUEST, &NONE[..], ALL));
         assert_eq!(packet[243..249], [50, 4, 192, 0, 2, 9], "and no server is named after it");
         assert_ne!(packet[249], 54);
@@ -623,13 +505,13 @@ mod tests {
         client.hears(ACK, 8000, at(now, 5.0));
         assert_eq!(client.got(now).DHCPStatus, Progress::Bound);
         // Nobody knows it there, or it was away for too long.
-        gone.event(Event::Port(None), now);
-        gone.event(Event::Port(Some(MAC)), now);
+        gone.port(None, now);
+        gone.port(Some(MAC), now);
         gone.time(gone.due.unwrap());
         assert_eq!(said(&gone.time(gone.due.unwrap())), Some((DISCOVER, NONE, ALL)));
         let mut late = bound(now, 100);
-        late.event(Event::Port(None), now);
-        assert_eq!(said(&late.event(Event::Port(Some(MAC)), at(now, 101.0))), Some((DISCOVER, NONE, ALL)));
+        late.port(None, now);
+        assert_eq!(said(&late.port(Some(MAC), at(now, 101.0))), Some((DISCOVER, NONE, ALL)));
     }
 
     /// RFC 2131, 4.1.
@@ -637,7 +519,7 @@ mod tests {
     fn a_server_that_is_away_is_asked_less_and_less() {
         let mut now = Instant::now();
         let mut client = Client::new(6);
-        client.event(Event::Port(Some(MAC)), now);
+        client.port(Some(MAC), now);
         let waits = [4.0, 8.0, 16.0, 32.0, 64.0, 64.0, 64.0].map(|wait| {
             client.wait_is(now, wait - 1.0, wait + 1.0);
             let took = client.due.unwrap() - now;
@@ -654,12 +536,12 @@ mod tests {
     fn an_offer_that_is_not_kept_is_given_up_after_a_minute() {
         let start = Instant::now();
         let mut client = Client::new(6);
-        client.event(Event::Port(Some(MAC)), start);
+        client.port(Some(MAC), start);
         client.hears(OFFER, 100, start);
         let mut other = answer(ACK, client.id, 9, 100);
         other[248] = 7;
         assert_eq!(other[245..249], [192, 0, 2, 7]);
-        client.event(Event::Packet(other), start);
+        client.heard(&other, start);
         assert_eq!(client.got(start).DHCPStatus, Progress::Requesting, "another server than the one chosen");
         let mut now = client.due.unwrap();
         while said(&client.time(now)).unwrap().0 == REQUEST {
@@ -672,8 +554,8 @@ mod tests {
     fn an_address_is_given_back() {
         let now = Instant::now();
         let mut client = bound(now, 100);
-        assert_eq!(said(&client.give_back()), Some((RELEASE, NINE, SERVER)));
-        assert_eq!(said(&client.give_back()), None);
+        assert_eq!(said(&client.give_back(now)), Some((RELEASE, NINE, SERVER)));
+        assert_eq!(said(&client.give_back(now)), None);
     }
 
     #[test]

@@ -2,6 +2,9 @@
   "name": "dhcp-server",
   "when": "DOT1OS_MACHINE",
   "user": 104,
-  "owns": ["Device.DHCPv4.Server."],
-  "reads": ["Device.DHCPv4.", "Device.IP.", "Device.Firewall.", "Device.PPP."]
+  "rights": ["packets"],
+  "owns": ["Device.DHCPv4.Server.", "Device.DHCPv6.Server.", "Device.RouterAdvertisement."],
+  "reads": [
+    "Device.DHCPv4.", "Device.DHCPv6.", "Device.RouterAdvertisement.", "Device.IP.", "Device.Ethernet.", "Device.Firewall.", "Device.PPP."
+  ]
 }

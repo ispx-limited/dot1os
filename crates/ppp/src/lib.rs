@@ -29,7 +29,7 @@ use std::collections::VecDeque;
 use std::collections::btree_map::{BTreeMap, Entry};
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::fd::AsFd;
 use std::sync::{Arc, Weak};
 use std::thread;
@@ -76,6 +76,8 @@ object! {
         /// Seconds between two questions whether the provider is there, and how many may stay without an answer.
         LCPEcho: Number<0, 3600> = "10",
         LCPEchoRetry: Number<1, 100> = "3",
+        IPCPEnable: bool = "true",
+        IPv6CPEnable: bool = "true",
     }
 }
 object! {
@@ -108,9 +110,17 @@ object! {
     }
 }
 
+object! {
+    /// The addresses of both ends on the link, for IPv6.
+    pub status struct Got6 in "Device.PPP.Interface.{i}.IPv6CP." {
+        LocalInterfaceIdentifier: Option<Ipv6Addr>,
+        RemoteInterfaceIdentifier: Option<Ipv6Addr>,
+    }
+}
+
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
-    let mut defs = [Asked::defs(), Wanted::defs(), Said::defs(), Found::defs(), Got::defs()].concat();
+    let mut defs = [Asked::defs(), Wanted::defs(), Said::defs(), Found::defs(), Got::defs(), Got6::defs()].concat();
     defs.extend(Stats::defs().into_iter().filter(|def| def.path.starts_with(PPP)));
     defs
 }
@@ -199,6 +209,7 @@ pub fn run() -> io::Result<()> {
                     let state = if asked.Enable { State::LowerLayerDown } else { State::Down };
                     said.say(&row, &Said { Status: state, ..Said::default() });
                     said.say(&format!("{row}IPCP."), &Got::default());
+                    said.say(&format!("{row}IPv6CP."), &Got6::default());
                 }
             }
         }
@@ -226,6 +237,8 @@ fn follow_rows(
                 service: service.ServiceName.0,
                 provider: service.ACName.0,
                 largest: USUAL,
+                four: asked.IPCPEnable,
+                six: asked.IPv6CPEnable,
                 echo: asked.LCPEcho.0 as u32,
                 echo_misses: asked.LCPEchoRetry.0 as u32,
             };
@@ -505,6 +518,15 @@ impl Line {
                 LocalIPAddress: internet.and_then(|internet| internet.address),
                 RemoteIPAddress: internet.and_then(|internet| internet.peer),
                 DNSServers: internet.map(|internet| List(internet.dns())).unwrap_or_default(),
+            },
+        );
+        let six = self.session.agreed6();
+        let on_link = |number: u64| Ipv6Addr::from(0xfe80_u128 << 112 | u128::from(number));
+        said.say(
+            &format!("{}IPv6CP.", self.row),
+            &Got6 {
+                LocalInterfaceIdentifier: six.map(|six| on_link(six.ours)),
+                RemoteInterfaceIdentifier: six.and_then(|six| six.theirs).map(on_link),
             },
         );
         if count && !name.is_empty() {

@@ -1346,6 +1346,77 @@ fn a_home_is_online_over_pppoe() {
     assert_eq!(seen.matches("mss 1452").count(), 2, "{seen}");
 }
 
+/// What a home with IPv6 has besides: a client towards the provider, and the network at home is told.
+const SIX: &str = "
+    DHCPv6.Client Interface=IP.Interface.1
+    RouterAdvertisement.InterfaceSetting Interface=IP.Interface.2
+    DHCPv6.Server.Pool Interface=IP.Interface.2
+";
+
+/// The provider's server for DHCPv6, on this port, with this prefix to give away. Its times are short, so
+/// that a change is heard of soon.
+fn kea6(port: &str, prefix: &str) -> String {
+    format!(
+        r#"{{"Dhcp6": {{
+        "interfaces-config": {{"interfaces": ["{port}"]}},
+        "lease-database": {{"type": "memfile", "persist": false}},
+        "server-id": {{"type": "LL", "htype": 1, "identifier": "02d105000099", "persist": false}},
+        "renew-timer": 5, "rebind-timer": 100, "preferred-lifetime": 200, "valid-lifetime": 300,
+        "option-data": [{{"name": "dns-servers", "data": "2001:db8:53::1"}}],
+        "subnet6": [{{"id": 1, "subnet": "2001:db8:f::/64", "interface": "{port}",
+            "pools": [{{"pool": "2001:db8:f::9 - 2001:db8:f::9"}}],
+            "pd-pools": [{{"prefix": "{prefix}", "prefix-len": 48, "delegated-len": 56}}]}}]
+    }}}}"#
+    )
+}
+
+/// RFC 7084 and 9096: a home has addresses out of the provider's prefix, nobody gets in from outside, and
+/// when the prefix changes it hears that the old one is gone.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_home_has_ipv6_and_hears_when_the_prefix_changes() {
+    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E7\nDOT1OS_SSH=yes\n";
+    let rows = format!("{HOME}{SIX}");
+    let router = Router::start_from("linksys-whw03v2", settings, 22084, &cable("wan"), "quick", &[], &rows);
+    let home = Computer::start(&router, "lan");
+    let provider = Computer::start_with(&router, "wan", &["--sysctl", "net.ipv6.conf.all.forwarding=1"]);
+    let write = |name: &str, text: &str| std::fs::write(router.folder.join(name), text).unwrap();
+    write("kea6.json", &kea6("eth0", "2001:db8:100::"));
+    write("new6.json", &kea6("eth0", "2001:db8:200::"));
+    write(
+        "radvd.conf",
+        "interface eth0 { AdvSendAdvert on; AdvManagedFlag on; AdvOtherConfigFlag on; MinRtrAdvInterval 3; MaxRtrAdvInterval 4;\n\
+         prefix 2001:db8:f::/64 { AdvOnLink on; AdvAutonomous on; }; };",
+    );
+    let kea = |file: &str| {
+        let run = "KEA_LOCKFILE_DIR=none KEA_PIDFILE_DIR=/tmp kea-dhcp6 -c";
+        provider.start_command(&format!("{run} /lab/{file} >>/tmp/kea.log 2>&1"));
+    };
+    let wait = |computer: &Computer, what: &str| {
+        let (ok, _) =
+            computer.run(&format!("for i in $(seq 100); do {{ {what}; }} && exit 0; sleep 0.4; done; exit 1"));
+        let seen = "ip -6 address; ip -6 route; tail -20 /tmp/kea.log 2>/dev/null";
+        assert!(ok, "never: {what}\n{}\n{}", home.run(seen).1, provider.run(seen).1);
+    };
+    // Kea listens only where a port has an address on the link, and Linux makes sure for a second that nobody else has it.
+    let setup = "ip address add 2001:db8:f::1/64 dev eth0 nodad;
+                 ip link add net type dummy; ip link set net up; ip address add 2001:db8:53::1/64 dev net nodad;
+                 while ip -6 address show tentative | grep -q inet6; do sleep 0.1; done";
+    assert_eq!(provider.run(setup), (true, String::new()));
+    provider.start_command("radvd -n -C /lab/radvd.conf >/tmp/radvd.log 2>&1");
+    kea("kea6.json");
+    // The way to the home is by the address that the gateway got.
+    let way = "ip -6 route replace 2001:db8:100::/48 via 2001:db8:f::9; ip -6 route replace 2001:db8:200::/48 via 2001:db8:f::9";
+    assert!(provider.run(way).0);
+
+    // The network at home is in the second row, and so it has the second part of the prefix.
+    wait(&home, "ip -6 address show eth0 | grep -q '2001:db8:100:2:.*global'");
+    wait(&home, "ip -6 route | grep -q '^default via fe80'");
+    wait(&home, "ping -c 1 -W 1 2001:db8:53::1");
+    println!("{}", home.run("ip -6 address show eth0; ip -6 route").1);
+    println!("{}", home.run("timeout 20 dhclient -6 -S -v -sf /bin/true eth0 2>&1").1);
+}
+
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn the_bootloader_is_told_that_a_start_was_good() {

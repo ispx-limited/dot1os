@@ -11,9 +11,10 @@ mod nft;
 use dot1os_sdk::common::{Enabled, Networks};
 use dot1os_sdk::{Bus, Def, Gather, Link, Next, Object, Picture, Text, Values, choice, object};
 use nft::{Chain, ESTABLISHED, Hook, Match, NEW, RELATED, Rule, Then};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
+use std::net::Ipv6Addr;
 use std::time::Duration;
 
 /// The object that says that the rules are in place. A start without them is not a good one.
@@ -57,6 +58,27 @@ object! {
     }
 }
 object! {
+    /// The same for IPv6, and networks whose computers make their own addresses.
+    pub view struct Served6 in "Device.DHCPv6.Server.Pool.{i}." | "Device.RouterAdvertisement.InterfaceSetting.{i}." {
+        Enable: bool,
+        Interface: Link<Networks>,
+    }
+}
+object! {
+    /// A client of a provider's DHCPv6, whose answers come from somebody we did not write to.
+    pub view struct Client6 in "Device.DHCPv6.Client.{i}." {
+        Enable: bool,
+        Interface: Link<Networks>,
+    }
+}
+object! {
+    /// A part of the provider's prefix that a network has.
+    pub view struct Prefix in "Device.IP.Interface.{i}.IPv6Prefix.{i}." {
+        Prefix: Text<43>,
+        Origin: Text<16>,
+    }
+}
+object! {
     pub view struct Ssh in "ssh." { Listening: bool }
 }
 
@@ -73,6 +95,11 @@ struct Known {
     nat: BTreeSet<String>,
     /// Where the gateway gives out addresses.
     served: BTreeSet<String>,
+    /// Networks with IPv6 at home, and the /64 that each has. Without one nobody there has an address to send
+    /// from.
+    served6: BTreeMap<String, Option<Ipv6Addr>>,
+    /// Where a provider's server for DHCPv6 may answer.
+    asked6: BTreeSet<String>,
     ssh: bool,
 }
 
@@ -96,6 +123,14 @@ fn read(values: &Values) -> (Known, Picture) {
     }
     let served = Pool::all(values).into_iter().filter(|(_, pool)| pool.Enable);
     known.served = served.filter_map(|(_, pool)| pool.Interface.port(values)).gather();
+    for (_, one) in Served6::all(values).into_iter().filter(|(_, one)| one.Enable) {
+        let (Some(port), Some(network)) = (one.Interface.port(values), &one.Interface.0) else { continue };
+        let child = Prefix::inside(values, network).into_iter().find(|(_, prefix)| &*prefix.Origin == "Child");
+        let prefix = child.and_then(|(_, prefix)| prefix.Prefix.split_once('/')?.0.parse().ok());
+        known.served6.insert(port, prefix);
+    }
+    let asked = Client6::all(values).into_iter().filter(|(_, client)| client.Enable);
+    known.asked6 = asked.filter_map(|(_, client)| client.Interface.port(values)).gather();
     (known, picture)
 }
 
@@ -112,7 +147,15 @@ impl Known {
 pub fn run() -> io::Result<()> {
     // Closed first, and then opened as the networks appear.
     nft::replace(&[], &rules(&Known::default(), false))?;
-    let watched = [FIREWALL, "Device.NAT.", "Device.IP.", "Device.DHCPv4.Server.Pool.", "ssh.Listening"];
+    let watched = [
+        FIREWALL,
+        "Device.NAT.",
+        "Device.IP.",
+        "Device.DHCPv4.Server.Pool.",
+        "Device.DHCPv6.",
+        "Device.RouterAdvertisement.",
+        "ssh.Listening",
+    ];
     let mut bus = Bus::<()>::open(defs(), &watched, || {})?;
     bus.say(FIREWALL, &Firewall { Enable: true })?;
     let mut made = (Known::default(), Vec::new());
@@ -129,6 +172,7 @@ pub fn run() -> io::Result<()> {
         }
         if !forwards && !made.1.is_empty() {
             fs::write("/proc/sys/net/ipv4/ip_forward", "1")?;
+            fs::write("/proc/sys/net/ipv6/conf/all/forwarding", "1")?;
             forwards = true;
         }
         bus.show(picture)?;
@@ -161,7 +205,26 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
         input.push(accept(&[Match::From(port.clone()), Match::Protocol(UDP), to_port(67)]));
     }
 
+    for port in &known.asked6 {
+        let answer =
+            [Match::From(port.clone()), Match::Ipv6, Match::Protocol(UDP), Match::Header(0, vec![2, 35, 2, 34])];
+        input.push(accept(&answer));
+    }
+    for port in known.served6.keys() {
+        let from = [Match::From(port.clone()), Match::Ipv6];
+        input.push(accept(&[&from[..], &[Match::Protocol(UDP), to_port(547)]].concat()));
+        // Somebody asks for a router.
+        input.push(accept(&[&from[..], &kind(ICMPV6, 133), &[Match::FromTheLink]].concat()));
+    }
+
     let mut forward = Vec::new();
+    // Before anything else, because a connection from an address that the provider took back is one that was
+    // let through.
+    for (port, prefix) in &known.served6 {
+        let wrong = prefix.map(Match::NotFrom);
+        forward
+            .push(Rule([Match::From(port.clone()), Match::Ipv6].into_iter().chain(wrong).collect(), Then::WrongSender));
+    }
     if shorten {
         // Before the rule that ends it for these packets.
         forward.push(Rule(vec![Match::State(ESTABLISHED)], Then::Shorten));
@@ -170,7 +233,7 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
     forward.push(Rule(vec![Match::Protocol(TCP), Match::TcpBegins], Then::Fit));
     forward.push(answers);
     for (from, to, may) in &known.policies {
-        let new = [Match::From(from.clone()), Match::To(to.clone()), Match::Ipv4, Match::State(NEW)];
+        let new = [Match::From(from.clone()), Match::To(to.clone()), Match::State(NEW)];
         forward.push(Rule(new.into(), if *may { Then::Accept } else { Then::Drop }));
     }
     // A DHCP client without an address of its own, which it would say 12 bytes into its message.
@@ -264,6 +327,29 @@ mod tests {
         assert_eq!(state.get("Device.Firewall.Policy.2.Status"), Some("Disabled"));
         assert_eq!(state.get("Device.NAT.InterfaceSetting.1.Status"), Some("Error"));
         assert_eq!(known.policies.iter().filter(|(.., may)| *may).count(), 1);
+    }
+
+    #[test]
+    fn ipv6_leaves_only_from_the_prefix_of_the_provider() {
+        let mut values = values();
+        let mut put = |path: &str, value: &str| values.insert(format!("Device.{path}"), value.into());
+        for (row, of) in [(1, 3), (2, 4)] {
+            put(&format!("RouterAdvertisement.InterfaceSetting.{row}.Enable"), "true");
+            put(&format!("RouterAdvertisement.InterfaceSetting.{row}.Interface"), &format!("Device.IP.Interface.{of}"));
+        }
+        put("DHCPv6.Client.1.Enable", "true");
+        put("DHCPv6.Client.1.Interface", "Device.IP.Interface.1");
+        put("IP.Interface.3.IPv6Prefix.1.Prefix", "2001:db8:1:3::/64");
+        put("IP.Interface.3.IPv6Prefix.1.Origin", "Child");
+        let known = read(&values).0;
+        let prefix: Ipv6Addr = "2001:db8:1:3::".parse().unwrap();
+        assert_eq!(known.served6, [("br1".to_string(), Some(prefix)), ("vlan2".into(), None)].into());
+        assert_eq!(known.asked6, ["wan".to_string()].into());
+        let forward = rules(&known, true).pop().unwrap().rules;
+        let from = |port: &str| vec![Match::From(port.into()), Match::Ipv6];
+        assert_eq!(forward[0], Rule([from("br1"), vec![Match::NotFrom(prefix)]].concat(), Then::WrongSender));
+        assert_eq!(forward[1], Rule(from("vlan2"), Then::WrongSender), "it has no addresses now");
+        assert_eq!(forward[2].1, Then::Shorten);
     }
 
     #[test]

@@ -5,7 +5,7 @@
 use crate::discovery::{CONFIRMATION, Frame, Mac, OFFER, Offer, TERMINATION, Wish};
 use crate::layer::{Happened, Layer, Options, State, message, read};
 use crate::md5::md5;
-use crate::options::{CHAP, Internet, Link, Login, PAP};
+use crate::options::{CHAP, Internet, Internet6, Link, Login, PAP};
 use std::time::{Duration, Instant};
 
 /// What fits in an Ethernet frame of the usual size (RFC 2516, 7).
@@ -42,6 +42,9 @@ pub struct Settings {
     /// Seconds between the questions whether the other end is there, and how many may go
     /// unanswered. Nothing is asked if it is 0.
     pub echo: u32,
+    /// Which networks are wanted on the link.
+    pub four: bool,
+    pub six: bool,
     pub echo_misses: u32,
 }
 
@@ -95,6 +98,10 @@ struct Joined {
     carried: bool,
     logins: u32,
     internet: Layer<Internet>,
+    internet6: Layer<Internet6>,
+    /// Whether there is still hope for each of them. They know nothing of each other (RFC 7084, WLL-3), and
+    /// only without both the connection is of no use.
+    hope: [bool; 2],
     /// Since when there is an address.
     good_from: Option<Instant>,
     /// The provider said goodbye, and this is why.
@@ -232,12 +239,17 @@ impl Session {
         match &self.stage {
             Stage::Idle => None,
             Stage::Waiting(due) | Stage::Finding { due, .. } | Stage::Asking { due, .. } => Some(*due),
-            Stage::Joined(joined) => {
-                [joined.link.due, joined.internet.due, joined.login_due, joined.login_limit, joined.echo_due]
-                    .into_iter()
-                    .flatten()
-                    .min()
-            }
+            Stage::Joined(joined) => [
+                joined.link.due,
+                joined.internet.due,
+                joined.internet6.due,
+                joined.login_due,
+                joined.login_limit,
+                joined.echo_due,
+            ]
+            .into_iter()
+            .flatten()
+            .min(),
         }
     }
 
@@ -307,6 +319,8 @@ impl Session {
                     carried: false,
                     logins: 0,
                     internet: Layer::new(Internet::default()),
+                    internet6: Layer::new(Internet6::new(self.wish.from)),
+                    hope: [self.settings.four, self.settings.six],
                     good_from: None,
                     goodbye: None,
                     login_due: None,
@@ -397,14 +411,16 @@ impl Session {
             _ if !joined.open => {}
             Internet::PROTOCOL => match joined.internet.hears(packet, now, &mut out) {
                 Happened::Up if !joined.internet.options.is_good() => {
-                    joined.link.close(now, &mut out);
-                    end = Some((Fault::NoAddress, "the provider gave no address".into()));
+                    joined.internet.close(now, &mut out);
+                    end = joined.without(0, now, &mut out);
                 }
-                Happened::Over => {
-                    joined.link.close(now, &mut out);
-                    end = Some((Fault::NoAddress, "there is no agreement on an address".into()));
-                }
-                Happened::Up => joined.good_from = Some(now),
+                Happened::Over => end = joined.without(0, now, &mut out),
+                Happened::Up => joined.good_from = joined.good_from.or(Some(now)),
+                _ => {}
+            },
+            Internet6::PROTOCOL if self.settings.six => match joined.internet6.hears(packet, now, &mut out) {
+                Happened::Over => end = joined.without(1, now, &mut out),
+                Happened::Up => joined.good_from = joined.good_from.or(Some(now)),
                 _ => {}
             },
             _ => {
@@ -419,8 +435,13 @@ impl Session {
             joined.misses = 0;
             acts.extend(out.drain(..).map(Act::Say));
             acts.push(Act::Carry);
-            joined.internet = Layer::new(Internet::default());
-            joined.internet.open(now, &mut out);
+            joined.hope = [self.settings.four, self.settings.six];
+            if self.settings.four {
+                joined.internet.open(now, &mut out);
+            }
+            if self.settings.six {
+                joined.internet6.open(now, &mut out);
+            }
         }
         acts.extend(out.into_iter().map(Act::Say));
         if let Some((fault, why)) = end {
@@ -438,8 +459,9 @@ impl Session {
             let none = || (Fault::NoAnswer, "there is no agreement on the link".into());
             end = Some(joined.goodbye.take().unwrap_or_else(none));
         } else if joined.internet.time(now, &mut out) == Happened::Over {
-            joined.link.close(now, &mut out);
-            end = Some((Fault::NoAddress, "there is no agreement on an address".into()));
+            end = joined.without(0, now, &mut out);
+        } else if joined.internet6.time(now, &mut out) == Happened::Over {
+            end = joined.without(1, now, &mut out);
         } else if is_due(joined.login_limit) || is_due(joined.login_due) && joined.logins >= LOGINS {
             joined.link.close(now, &mut out);
             end = Some((Fault::NoAnswer, "the provider did not answer the login".into()));
@@ -470,7 +492,9 @@ impl Session {
             Stage::Joined(joined) => match joined.link.state {
                 State::Closing | State::Stopping | State::Closed => Phase::Ending,
                 State::Opened if !joined.open => Phase::LoggingIn,
-                State::Opened if joined.internet.state == State::Opened => Phase::Connected,
+                State::Opened if [joined.internet.state, joined.internet6.state].contains(&State::Opened) => {
+                    Phase::Connected
+                }
                 _ => Phase::Connecting,
             },
         }
@@ -479,8 +503,16 @@ impl Session {
     /// What was agreed on: the provider, the number of the session, the link and the address.
     pub fn agreed(&self) -> Option<(&str, u16, &Link, Option<&Internet>)> {
         let Stage::Joined(joined) = &self.stage else { return None };
-        let internet = (self.phase() == Phase::Connected).then_some(&joined.internet.options);
+        let internet = (joined.internet.state == State::Opened).then_some(&joined.internet.options);
         Some((&joined.provider, joined.number, &joined.link.options, internet))
+    }
+}
+
+impl Session {
+    /// The numbers of both ends for IPv6.
+    pub fn agreed6(&self) -> Option<&Internet6> {
+        let Stage::Joined(joined) = &self.stage else { return None };
+        (joined.internet6.state == State::Opened).then_some(&joined.internet6.options)
     }
 }
 
@@ -514,6 +546,17 @@ impl Joined {
         (self.open, self.carried, self.logins) = (false, false, 0);
         (self.login_due, self.login_limit, self.echo_due) = (None, None, None);
         self.internet = Layer::new(Internet::default());
+        self.internet6 = Layer::new(Internet6 { theirs: None, ..self.internet6.options });
+    }
+
+    /// One of the networks came to nothing. The other one goes on.
+    fn without(&mut self, which: usize, now: Instant, out: &mut Vec<Vec<u8>>) -> Option<(Fault, String)> {
+        self.hope[which] = false;
+        if self.hope.contains(&true) {
+            return None;
+        }
+        self.link.close(now, out);
+        Some((Fault::NoAddress, "there is no agreement on an address".into()))
     }
 
     /// Says who we are with PAP, or waits to be asked with CHAP.
@@ -583,9 +626,14 @@ impl Joined {
             }
             DISCARD | ECHO => {}
             NO_PROTOCOL => {
+                // It has no such network.
                 if data.get(..2)? == Internet::PROTOCOL.to_be_bytes() {
-                    self.link.close(now, out);
-                    return Some((Fault::NoAddress, "the provider has no IPv4 here".into()));
+                    self.internet = Layer::new(Internet::default());
+                    return self.without(0, now, out);
+                }
+                if data.get(..2)? == Internet6::PROTOCOL.to_be_bytes() {
+                    self.internet6 = Layer::new(Internet6 { theirs: None, ..self.internet6.options });
+                    return self.without(1, now, out);
                 }
             }
             _ => {
@@ -601,7 +649,7 @@ impl Joined {
 #[cfg(any(test, fuzzing))]
 pub fn fuzz(bytes: &[u8]) {
     let mut now = Instant::now();
-    let settings = Settings { largest: 1500, echo: 5, echo_misses: 2, ..Settings::default() };
+    let settings = Settings { largest: 1500, echo: 5, echo_misses: 2, four: true, six: true, ..Settings::default() };
     let mut session = Session::new(settings, 7);
     session.start([2; 6], now);
     let mut rest = bytes;
@@ -625,6 +673,8 @@ pub fn fuzz(bytes: &[u8]) {
                         carried: false,
                         logins: 0,
                         internet: Layer::new(Internet::default()),
+                        internet6: Layer::new(Internet6::new([2; 6])),
+                        hope: [true; 2],
                         good_from: None,
                         goodbye: None,
                         login_due: None,
@@ -669,6 +719,7 @@ mod tests {
             password: name("secret"),
             largest: 1500,
             echo: echo.0,
+            four: true,
             echo_misses: echo.1,
             ..Settings::default()
         }
@@ -950,15 +1001,42 @@ mod tests {
     #[test]
     fn what_nobody_knows_is_said_so() {
         let mut line = Line::connected();
-        // IPv6 (RFC 1661, 5.7), with the whole message, and a code of the link itself (5.6).
-        line.hears(0x8057, 1, 1, &[1, 10, 0, 0, 0, 0, 0, 0, 0, 1]);
+        // Compression (RFC 1661, 5.7), with the whole message, and a code of the link itself (5.6).
+        line.hears(0x80fd, 1, 1, &[1, 10, 0, 0, 0, 0, 0, 0, 0, 1]);
         let (code, _, data) = line.packets(LCP).remove(0);
-        assert_eq!((code, &data[..4]), (8, &[0x80, 0x57, 1, 1][..]));
+        assert_eq!((code, &data[..4]), (8, &[0x80, 0xfd, 1, 1][..]));
         line.hears(LCP, 12, 3, &[1, 2, 3, 4]);
         assert_eq!(line.packets(LCP)[0].0, 7);
         line.hears(LCP, 8, 9, &[0x80, 0x21, 1, 1, 0, 4]);
-        line.is_told("no IPv4");
+        line.is_told("no agreement on an address");
         assert_eq!(line.session.fault, Fault::NoAddress);
+    }
+
+    /// RFC 7084, WLL-3. The provider has IPv6 and no IPv4, and the other way round.
+    #[test]
+    fn the_two_networks_know_nothing_of_each_other() {
+        const SIX: u16 = 0x8057;
+        let both = || Settings { six: true, ..settings() };
+        let mut line = Line::linked(both(), &[]);
+        let (code, id, ours) = line.packets(SIX).remove(0);
+        assert_eq!((code, &ours[..]), (1, &[1, 10, 0, 0xd1, 5, 0xff, 0xfe, 0, 0, 1][..]), "made of the port's own");
+        let refused = line.packets(IPCP)[0].clone();
+        line.hears(SIX, 1, 1, &ours);
+        let (code, _, better) = line.packets(SIX).remove(0);
+        assert!(code == 3 && better != ours, "both cannot have the same one");
+        line.hears(SIX, 1, 2, &[1, 10, 0, 0, 0, 0, 0, 0, 0, 9]);
+        line.hears(SIX, 2, id, &ours);
+        assert_eq!((line.session.phase(), line.session.agreed6().unwrap().theirs), (Phase::Connected, Some(9)));
+        let whole = [&[0x80, 0x21, 1, refused.1, 0, 4 + refused.2.len() as u8][..], &refused.2].concat();
+        line.hears(LCP, 8, 9, &whole);
+        assert_eq!(line.session.phase(), Phase::Connected, "IPv6 goes on");
+        assert!(line.session.agreed().unwrap().3.is_none());
+
+        let mut line = Line::linked(both(), &[]);
+        let six = line.packets(SIX)[0].clone();
+        line.addressed();
+        line.hears(LCP, 8, 9, &[&[0x80, 0x57, 1, six.1, 0, 4 + six.2.len() as u8][..], &six.2].concat());
+        assert!(line.session.agreed6().is_none() && line.session.agreed().unwrap().3.is_some());
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 use dot1os_net::{ANSWERED, NESTED, NETFILTER, Talk, attribute, message};
 use std::io;
+use std::net::Ipv6Addr;
 
 const TABLE: &[u8] = b"dot1os\0";
 const FLOWS: &[u8] = b"flows\0";
@@ -45,6 +46,11 @@ pub enum Match {
     From(String),
     To(String),
     Ipv4,
+    Ipv6,
+    /// The packet has not come through a router, which everybody on the way takes one from (RFC 4861, 6.1).
+    FromTheLink,
+    /// An IPv6 sender outside of this /64.
+    NotFrom(Ipv6Addr),
     /// The number of the protocol above IP.
     Protocol(u8),
     /// The first packet of a TCP connection, in either direction.
@@ -57,6 +63,8 @@ pub enum Match {
 pub enum Then {
     Accept,
     Drop,
+    /// Say that nobody may send from there (RFC 7084, L-14).
+    WrongSender,
     /// Send it on with the address of the port it leaves by.
     Masquerade,
     /// Say that the sender has no address, and go on to the next rule.
@@ -164,9 +172,21 @@ fn steps(rule: &Rule) -> Vec<u8> {
                 step(b"cmp\0", &compare(1, &[0]));
                 continue;
             }
+            // One byte at 7 of the head of IPv6, and the first half of 16 at 8.
+            Match::FromTheLink => {
+                step(b"payload\0", &[number(1, REGISTER), number(2, 1), number(3, 7), number(4, 1)]);
+                step(b"cmp\0", &compare(0, &[255]));
+                continue;
+            }
+            Match::NotFrom(network) => {
+                step(b"payload\0", &[number(1, REGISTER), number(2, 1), number(3, 8), number(4, 8)]);
+                step(b"cmp\0", &compare(1, &network.octets()[..8]));
+                continue;
+            }
             Match::From(name) => (6, port(name)),
             Match::To(name) => (7, port(name)),
             Match::Ipv4 => (15, vec![2]),
+            Match::Ipv6 => (15, vec![10]),
             Match::Protocol(protocol) => (16, vec![*protocol]),
         };
         step(b"meta\0", &[number(1, REGISTER), number(2, key)]);
@@ -177,6 +197,8 @@ fn steps(rule: &Rule) -> Vec<u8> {
             let verdict = of(2 | NESTED, &of(2 | NESTED, &number(1, (rule.1 == Then::Accept).into())));
             step(b"immediate\0", &[number(1, VERDICT), verdict]);
         }
+        // Nobody is there, because the sender is against the rules, which is 5 of ICMPv6.
+        Then::WrongSender => step(b"reject\0", &[number(1, 0), of(2, &[5])]),
         Then::Masquerade => step(b"masq\0", &[]),
         Then::Unaddressed => {
             step(b"immediate\0", &[number(1, REGISTER), value(2, &[0; 4])]);

@@ -9,10 +9,13 @@ mod hardware;
 mod objects;
 mod picture;
 
-use dot1os_net::{Changes, Stats, carrier};
+use dot1os_net::{Changes, Netlink, Stats, carrier};
 use dot1os_sdk::{Bus, Gather, Object, Picture as Said, Values};
-use hardware::{Hardware, Linux, devices, ours};
-use objects::{Address, Bridge, Named, Network, PORTS, PPP, Port, Ppp, SocketState, State, Status, Termination};
+use hardware::{Hardware, Linux, devices, ours, router6};
+use objects::{
+    Address, Address6, AddressState, Bridge, Named, Network, Origin6, PORTS, PPP, Port, Ppp, Prefix6, Router6,
+    SocketState, State, Status, Termination,
+};
 use picture::{Drawn, Picture, draw};
 use std::collections::BTreeMap;
 use std::fs;
@@ -42,6 +45,8 @@ pub fn run() -> io::Result<()> {
         "Device.WiFi.SSID.",
         "Device.DHCPv4.Client.",
         "Device.PPP.",
+        "Device.DHCPv6.Client.",
+        "Device.RouterAdvertisement.",
     ];
     // If the core goes, so do we. The network stays as it is.
     let mut bus = Bus::<PortChanged>::open(defs(), &watched, || {})?;
@@ -49,6 +54,7 @@ pub fn run() -> io::Result<()> {
     thread::spawn(move || while changes.wait().is_ok() && tell(PortChanged) {});
 
     let mut hardware = Linux::open()?;
+    let kernel = Netlink::open()?;
     // Linux answers for each of its addresses on every port. With a home on one side and a
     // provider on the other, each should hear of its own only.
     fs::write("/proc/sys/net/ipv4/conf/all/arp_ignore", "1")?;
@@ -97,6 +103,7 @@ pub fn run() -> io::Result<()> {
             made = Some(now);
         }
         states(&bus.values, &drawn, &faults, &mut said);
+        six(&bus.values, &drawn, &kernel, &mut said)?;
         let complaints = drawn.wrong.clone().into_iter().chain(faults.clone()).gather::<BTreeMap<_, _>>();
         for (at, why) in complaints.iter().filter(|(at, why)| complained.get(*at) != Some(*why)) {
             eprintln!("network: {}: {why}", at.trim_end_matches('.'));
@@ -140,6 +147,43 @@ fn states(values: &Values, drawn: &Drawn, faults: &BTreeMap<String, String>, sai
             said.say(&row, &State { Status: status(&row, address.Enable, drawn.names.get(&network)) });
         }
     }
+}
+
+/// What there is of IPv6 on each network. Some of it comes from routers, and Linux takes it by itself.
+fn six(values: &Values, drawn: &Drawn, kernel: &Netlink, said: &mut Said) -> io::Result<()> {
+    let there = kernel.addresses6()?;
+    let routes = fs::read_to_string("/proc/net/ipv6_route").unwrap_or_default();
+    for (network, _) in Network::all(values) {
+        let device = drawn.names.get(&network);
+        said.say(&network, &Router6 { Router: device.and_then(|device| router6(&routes, device)) });
+        let Some(number) = device.and_then(|device| dot1os_net::number(device).ok()) else { continue };
+        for one in there.iter().filter(|one| one.port == number) {
+            let state = match one {
+                one if one.is_taken => AddressState::Duplicate,
+                one if one.is_new => AddressState::Tentative,
+                one if one.is_old => AddressState::Deprecated,
+                _ => AddressState::Preferred,
+            };
+            let origin = match one {
+                one if one.address.is_unicast_link_local() => Origin6::WellKnown,
+                one if !one.is_ours => Origin6::AutoConfigured,
+                one if one.prefix == 128 => Origin6::DHCPv6,
+                _ => Origin6::Static,
+            };
+            let address = Address6 { IPAddress: Some(one.address), IPAddressStatus: state, Origin: origin };
+            said.say_in(&format!("{network}IPv6Address."), &address);
+        }
+    }
+    for prefix in &drawn.prefixes {
+        let shown = Prefix6 {
+            Prefix: format!("{}/{}", prefix.address, prefix.length).into(),
+            Origin: prefix.from,
+            PreferredUntil: Some(prefix.preferred),
+            ValidUntil: Some(prefix.valid),
+        };
+        said.say_in(&format!("{}IPv6Prefix.", prefix.network), &shown);
+    }
+    Ok(())
 }
 
 /// The numbers that Linux has for the ports in the picture. One that went and came back has

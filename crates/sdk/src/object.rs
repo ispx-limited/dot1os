@@ -56,9 +56,9 @@ pub trait Object: Sized {
         Op::Add { table: table.into(), number: None, values: values.gather() }
     }
 
-    /// Every row of it, with the path of each.
+    /// Every row of it, with the path of each. Those of the first table come first.
     fn all(values: &Values) -> Vec<(String, Self)> {
-        read_all(values, find(values, Self::PATHS[0]))
+        read_all(values, Self::PATHS.iter().flat_map(|path| find(values, path)).collect())
     }
 
     /// The same for those inside one row of the table above.
@@ -221,4 +221,21 @@ pub fn command(path: &str, input: &[Def], output: &[Def]) -> Def {
 pub fn event(path: &str, fields: &[&[Field]]) -> Def {
     let names = fields.iter().flat_map(|fields| fields.iter()).map(|field| field.name.to_string());
     Def::status(path, Kind::Event(names.collect()))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Object, Values};
+
+    crate::object! {
+        pub view struct Client in "Device.DHCPv4.Client.{i}." | "Device.DHCPv6.Client.{i}." { Enable: bool }
+    }
+
+    #[test]
+    fn an_object_in_two_tables_has_the_rows_of_both() {
+        let row = |path: &str| (format!("Device.{path}.Enable"), "true".to_string());
+        let values = Values::from(["DHCPv6.Client.1", "DHCPv4.Client.10", "DHCPv4.Client.2"].map(row));
+        let rows = Client::all(&values).into_iter().map(|(row, _)| row).collect::<Vec<_>>();
+        assert_eq!(rows, ["Device.DHCPv4.Client.2.", "Device.DHCPv4.Client.10.", "Device.DHCPv6.Client.1."]);
+    }
 }

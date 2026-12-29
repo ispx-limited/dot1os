@@ -2,7 +2,7 @@
   "name": "dhcp",
   "when": "DOT1OS_MACHINE",
   "user": 103,
-  "owns": ["Device.DHCPv4.Client."],
-  "reads": ["Device.DHCPv4.Client.", "Device.IP."],
+  "owns": ["Device.DHCPv4.Client.", "Device.DHCPv6.Client."],
+  "reads": ["Device.DHCPv4.Client.", "Device.DHCPv6.Client.", "Device.IP.", "Device.Ethernet."],
   "link": true
 }

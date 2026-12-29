@@ -1,5 +1,5 @@
 //! What two ends agree on: about the link (LCP, RFC 1661) and about IPv4 on it (IPCP, RFC 1332,
-//! with the DNS servers of RFC 1877).
+//! with the DNS servers of RFC 1877), and about IPv6 (IPV6CP, RFC 5072).
 
 use crate::layer::{Entry, Judged, Options};
 use std::net::Ipv4Addr;
@@ -113,6 +113,59 @@ impl Options for Link {
             _ => {}
         }
     }
+}
+
+const IDENTIFIER: u8 = 1;
+
+/// Each end has a number, which its address on the link is made of. The rest of IPv6 is said over
+/// the link, as on any other.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Internet6 {
+    pub ours: u64,
+    pub theirs: Option<u64>,
+}
+
+impl Internet6 {
+    /// From the hardware address of the port below, so that it stays the same (RFC 5072, 4.1).
+    pub fn new(mac: [u8; 6]) -> Internet6 {
+        let [a, b, c, d, e, f] = mac;
+        Internet6 { ours: u64::from_be_bytes([a ^ 2, b, c, 0xff, 0xfe, d, e, f]), theirs: None }
+    }
+}
+
+impl Options for Internet6 {
+    const PROTOCOL: u16 = 0x8057;
+
+    fn ours(&self) -> Vec<Entry> {
+        vec![(IDENTIFIER, self.ours.to_be_bytes().to_vec())]
+    }
+
+    fn begin(&mut self) {
+        self.theirs = None;
+    }
+
+    fn judge(&mut self, kind: u8, value: &[u8]) -> Judged {
+        match (kind, value.try_into().ok().map(u64::from_be_bytes)) {
+            // It has none, or the same as ours. This one is certainly another.
+            (IDENTIFIER, Some(theirs)) if theirs == 0 || theirs == self.ours => {
+                Judged::Rather((self.ours ^ 1).to_be_bytes().to_vec())
+            }
+            (IDENTIFIER, Some(theirs)) => {
+                self.theirs = Some(theirs);
+                Judged::Good
+            }
+            _ => Judged::No,
+        }
+    }
+
+    fn rather(&mut self, kind: u8, value: &[u8]) {
+        let better = value.try_into().ok().map(u64::from_be_bytes).filter(|better| *better != 0);
+        if let (IDENTIFIER, Some(better)) = (kind, better) {
+            self.ours = better;
+        }
+    }
+
+    fn without(&mut self, _: u8) {}
 }
 
 const ADDRESS: u8 = 3;
