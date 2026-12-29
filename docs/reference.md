@@ -13,6 +13,8 @@ that reads it.
 | `DOT1OS_FIRST` | core | A file with the rows that a new gateway starts with. `/etc/dot1os/first.json` if not set. |
 | `DOT1OS_MANAGERS` | core | A folder with files of more managers. `/etc/dot1os/managers` if not set. |
 | `DOT1OS_UNDO_SECONDS` | core | How long the controller has to answer after a change that may cut the gateway off, before it is undone. 90 if not set. |
+| `DOT1OS_CLOCK` | core | `no` if something else sets the clock of this machine, as in a container. Then dot1os only says whether it is right. |
+| `DOT1OS_BUILT` | time | When this system was made, in seconds since 1970. It is never earlier than that, and the clock starts there. |
 | `DOT1OS_CONSOLE` | init | `yes` puts a shell on the serial port, in an image that has one. |
 | `DOT1OS_SSH` | core | `yes` runs the SSH server, in an image that has one. |
 | `DOT1OS_PROOF` | proof | Names on the bus that must all be true before a start counts as good. |
@@ -73,6 +75,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DHCPv4.Client.{i}.SentOption.{i}.Value` | bytes in hexadecimal, up to 255 | yes | - |
 | `Device.DHCPv4.Client.{i}.SentOptionNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Client.{i}.SubnetMask` | IPv4 address | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_NTPServers` | list of 4 at most: IPv4 address | no | - |
 | `Device.DHCPv4.Client.{i}.X_ISPX-CO_Routes` | list of 16 at most: text, up to 34 | no | - |
 | `Device.DHCPv4.ClientNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Server.Pool.{i}.Alias` | text, up to 64 | yes | - |
@@ -104,6 +107,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DHCPv6.Client.{i}.SentOptionNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv6.Client.{i}.X_ISPX-CO_DNSServers` | list of 4 at most: IPv6 address | no | - |
 | `Device.DHCPv6.Client.{i}.X_ISPX-CO_Leases` | list of 8 at most: text, up to 160 | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_NTPServers` | list of 4 at most: text, up to 255 | no | - |
 | `Device.DHCPv6.Client.{i}.X_ISPX-CO_PrefixLength` | number, 0 to 64 | yes | `56` |
 | `Device.DHCPv6.ClientNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv6.Server.Pool.{i}.Alias` | text, up to 64 | yes | - |
@@ -250,6 +254,21 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.MinRtrAdvInterval` | number, 3 to 1350 | yes | `200` |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.RouterAdvertisement.InterfaceSettingNumberOfEntries` | unsigned number | no | - |
+| `Device.Time.Client.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Time.Client.{i}.Enable` | boolean | yes | `true` |
+| `Device.Time.Client.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.Time.Client.{i}.MaxPoll` | number, 4 to 17 | yes | `10` |
+| `Device.Time.Client.{i}.MinPoll` | number, 4 to 17 | yes | `6` |
+| `Device.Time.Client.{i}.Port` | number, 1 to 65535 | yes | `123` |
+| `Device.Time.Client.{i}.ServerInUse` | text, up to 255 | no | - |
+| `Device.Time.Client.{i}.Servers` | list of 8 at most: text, up to 255 | yes | - |
+| `Device.Time.Client.{i}.Status` | one of `Unsynchronized`, `Synchronized`, `Disabled`, `Error_FailedToSynchronize` | no | - |
+| `Device.Time.Client.{i}.X_ISPX-CO_AfterDHCP` | boolean | yes | `false` |
+| `Device.Time.ClientNumberOfEntries` | unsigned number | no | - |
+| `Device.Time.CurrentLocalTime` | date and time | no | - |
+| `Device.Time.Enable` | boolean | yes | `true` |
+| `Device.Time.Status` | one of `Unsynchronized`, `Synchronized`, `Disabled`, `Error` | no | - |
+| `Device.Time.X_ISPX-CO_ServerInUse` | text, up to 255 | no | - |
 | `Device.WiFi.AccessPoint.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.Active` | boolean | no | - |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.LastDataDownlinkRate` | unsigned number | no | - |
@@ -378,6 +397,7 @@ of each row.
 | `Device.NAT.InterfaceSetting.{i}.` | `Alias`, `Interface` |
 | `Device.PPP.Interface.{i}.` | `Alias`, `Name` |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.` | `Alias`, `Interface` |
+| `Device.Time.Client.{i}.` | `Alias` |
 | `Device.WiFi.AccessPoint.{i}.` | `Alias`, `SSIDReference` |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.` | `MACAddress` |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.` | - |

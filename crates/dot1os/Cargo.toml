@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 dot1os-bus.workspace = true
+dot1os-clock.workspace = true
 dot1os-core.workspace = true
 dot1os-device.workspace = true
 dot1os-dhcp.workspace = true
@@ -16,6 +17,7 @@ dot1os-init.workspace = true
 dot1os-management.workspace = true
 dot1os-network.workspace = true
 dot1os-ppp.workspace = true
+dot1os-time.workspace = true
 dot1os-wifi.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -52,6 +52,7 @@ fn main() -> std::io::Result<()> {
 | Say what a row is known by | `by` and its keys, after the path. They are the unique keys of TR-181 |
 | Have rows that come and go | `say_in` and `gone_from`. Each is known by its keys, and gets and keeps a number |
 | Tell of something that happened | `bus.event` |
+| Say when it was | `Time::now()`, which is nothing while the gateway does not know the time |
 | Find a part of the hardware | `bus.find` |
 | Offer a command | `command` in the definitions, then `Next::Run`, and `bus.ran` when it is done |
 | Refuse a change, with the reason | `Next::Check`, and `bus.answer` |
@@ -71,7 +72,7 @@ You never write the number of rows of a table. The core counts them all, as `Lam
 | `name` | Small letters, digits and hyphens. With the name of one of ours, it takes its place |
 | `program` | What to start. It gets the name as its argument |
 | `user` or `root` | The number of the user it runs as, or `true` to stay root. One of them has to be there. No two managers may have the same user |
-| `rights` | What it may do without being root: `network` to change ports, addresses, routes and the firewall, `packets` to send and read them as they are |
+| `rights` | What it may do without being root: `network` to change ports, addresses, routes and the firewall, `packets` to send and read them as they are, `clock` to set the clock |
 | `owns` | Paths that it answers for, such as `Device.X_02D105_Lights.`. Nobody else may have them |
 | `extends` | Fields that it adds to somebody else's object, such as `Device.WiFi.Radio.{i}.X_02D105_`. They begin with `X_` and your number, or your domain in capitals with hyphens for dots |
 | `reads` | Paths whose values it may see |

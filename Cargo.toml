@@ -16,11 +16,14 @@ serde = { version = "1", features = ["derive"] }
 # The same.
 serde_json = "1"
 # Calls to the kernel that the standard library lacks: mount, restart, netlink. Safe to use from here.
-rustix = { version = "1", features = ["event", "fs", "mount", "net", "process", "system", "thread"] }
-# Ties a DHCP socket to one port, which neither the standard library nor rustix can do safely.
+rustix = { version = "1", features = ["event", "fs", "mount", "net", "process", "system", "thread", "time"] }
+# The call that steers the clock, which rustix does not have. socket2 brings it in any case.
+libc = "0.2"
+# Ties a socket to one port, which neither the standard library nor rustix can do safely.
 socket2 = { version = "0.6", features = ["all"] }
 
 dot1os-bus = { path = "crates/bus" }
+dot1os-clock = { path = "crates/clock" }
 dot1os-core = { path = "crates/core" }
 dot1os-device = { path = "crates/device" }
 dot1os-dhcp = { path = "crates/dhcp" }
@@ -33,6 +36,7 @@ dot1os-network = { path = "crates/network" }
 dot1os-ppp = { path = "crates/ppp" }
 dot1os-pppox = { path = "crates/pppox" }
 dot1os-sdk = { path = "crates/sdk" }
+dot1os-time = { path = "crates/time" }
 dot1os-wifi = { path = "crates/wifi" }
 
 [workspace.lints.rust]

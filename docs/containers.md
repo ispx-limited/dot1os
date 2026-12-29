@@ -1,6 +1,6 @@
 # dot1os in a container
 
-A whole router in a container of 3.6 MB: PPPoE, DHCP, IPv6, VLANs, NAT and the firewall, managed over USP. It is the same program as on a real
+A whole router in a container of 3.8 MB: PPPoE, DHCP, IPv6, VLANs, NAT and the firewall, managed over USP. It is the same program as on a real
 router, and does not know the difference ([0030](decisions/0030-a-container-is-a-router-like-any-other.md)). It is for labs and tests.
 
     make router
@@ -18,7 +18,7 @@ With [containerlab](https://containerlab.dev) and the image of `make image-parts
 
 | Lab | The provider has |
 |---|---|
-| `dhcp` | DHCP and DHCPv6, by ISC Kea, with a prefix for each home |
+| `dhcp` | DHCP and DHCPv6, by ISC Kea, with a prefix for each home, and a server of the time, by chrony |
 | `pppoe` | PPPoE with CHAP on VLAN 101, full packets of 1500 bytes, and IPv6 on the same link |
 | `two-routers` | The same as `dhcp`. The home has a second router in it, with a home of its own |
 
@@ -44,8 +44,9 @@ topology:
   home network, 192.168.1.0/24.
 - **A controller can change all of it** while it runs. The settings are in [the reference](reference.md#settings). Its serial number is the
   name of the container, if none is given.
+- **It does not set the clock**, which is that of the machine below. It asks for the time all the same, and says whether the clock is right.
 - **Without containerlab**, `docker run --privileged` starts it. It has to be allowed to change its own network. Ports can come later.
 - **What it is told is in `/var/lib/dot1os`.** Mount something there to keep it for the next container.
 
-**What it does not show**: our own kernel, how long a router takes to start, its speed, flash, upgrades and Wi-Fi. These are tested in
+**What it does not show**: our own kernel, how long a router takes to start, its speed, setting the clock, flash, upgrades and Wi-Fi. These are tested in
 [emulated routers](architecture.md#where-a-change-is-tested) and on real ones.

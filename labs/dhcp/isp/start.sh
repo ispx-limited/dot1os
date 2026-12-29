@@ -14,5 +14,7 @@ export KEA_LOCKFILE_DIR=none KEA_PIDFILE_DIR=/tmp
 kea-dhcp4 -c /isp/kea4.json >/tmp/kea4.log 2>&1 &
 kea-dhcp6 -c /isp/kea6.json >/tmp/kea6.log 2>&1 &
 radvd -C /isp/radvd.conf -p /tmp/radvd.pid
+# It knows the time, and does not set the clock of the machine that this runs on.
+printf 'local stratum 3\nallow\n' >/tmp/chrony.conf && chronyd -x -u root -f /tmp/chrony.conf
 # The way to the home's prefix is the address that the gateway gets.
 ip -6 route add 2001:db8:100::/48 via 2001:db8:f::9

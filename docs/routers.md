@@ -77,6 +77,12 @@ models here have them.
 "DHCPv6.Server.Pool.1" = { Interface = "IP.Interface.2" }
 ```
 
+**The time** comes from the servers that the provider names over DHCP. For a provider that names none, this names some:
+
+```toml
+"Time.Client.1" = { Servers = "ntp1.example,ntp2.example,ntp3.example", "X_ISPX-CO_AfterDHCP" = true }
+```
+
 **To begin one**, start any image on the router and run `/init parts`. It writes `[ports]` and `[radios]` for you, and you
 put in the labels. The models in `image/routers` show the other sections: `[flash]` for a router that has
 two systems, and `[emulator]`.

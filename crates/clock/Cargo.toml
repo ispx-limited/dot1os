@@ -1,0 +1,19 @@
+[package]
+name = "dot1os-clock"
+description = "The kernel's clock: whether it is right, and how it is set. It has unsafe code, for one call that Rust has no safe form of"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc.workspace = true
+rustix.workspace = true
+
+# As in `flash`: denied, and allowed in the one place that says why (decision 0012).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"

@@ -26,6 +26,7 @@ const DNS: u16 = 23;
 const FOR_PREFIXES: u16 = 25;
 const PREFIX: u16 = 26;
 const REFRESH: u16 = 32;
+const TIME: u16 = 56;
 const EXCLUDED: u16 = 67;
 const LONGEST_SOLICIT: u16 = 82;
 const LONGEST_INFORMATION: u16 = 83;
@@ -105,6 +106,8 @@ pub struct Answer {
     pub status: Status,
     pub groups: Vec<Group>,
     pub dns: Vec<Ipv6Addr>,
+    /// Who knows the time, by address or by name (RFC 5908).
+    pub ntp: Vec<String>,
     /// The longest waits of a client that nobody answers, if the server says so.
     pub longest_solicit: Option<u32>,
     pub longest_information: Option<u32>,
@@ -152,8 +155,8 @@ impl Message<'_> {
         }
         let wishes: &[u16] = match self.kind {
             RELEASE => &[],
-            INFORMATION => &[DNS, REFRESH, LONGEST_INFORMATION],
-            _ => &[DNS, EXCLUDED, LONGEST_SOLICIT],
+            INFORMATION => &[DNS, TIME, REFRESH, LONGEST_INFORMATION],
+            _ => &[DNS, TIME, EXCLUDED, LONGEST_SOLICIT],
         };
         if !wishes.is_empty() {
             option(&mut out, WISHES, &wishes.iter().flat_map(|code| code.to_be_bytes()).collect::<Vec<_>>());
@@ -254,6 +257,35 @@ fn group(prefixes: bool, value: &[u8]) -> Option<(u32, Group)> {
     Some((name, group))
 }
 
+/// The servers in one option (RFC 5908, 4): an address, or a name. A group that is spoken to all at once is left out.
+fn options_in_time(value: &[u8]) -> Vec<String> {
+    let one = |(code, value): (u16, &[u8])| match code {
+        1 => address(value).filter(|one| !one.is_multicast() && !one.is_unspecified()).map(|one| one.to_string()),
+        3 => host(value),
+        _ => None,
+    };
+    options(value).into_iter().flatten().filter_map(one).collect()
+}
+
+/// A name as DNS has it on the wire: parts with their length before them, and an empty one at the end. Only
+/// letters, digits and hyphens are taken, because it is handed on as text.
+fn host(mut rest: &[u8]) -> Option<String> {
+    let mut name = String::new();
+    loop {
+        let (length, after) = rest.split_first()?;
+        if *length == 0 {
+            return (after.is_empty() && !name.is_empty() && name.len() <= 253).then_some(name);
+        }
+        let part = after.get(..usize::from(*length)).filter(|part| part.len() <= 63)?;
+        if !part.iter().all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-') {
+            return None;
+        }
+        name += if name.is_empty() { "" } else { "." };
+        name.extend(part.iter().map(|byte| char::from(*byte)));
+        rest = &after[part.len()..];
+    }
+}
+
 /// Reads an answer to message `id` of this client. Anything else is `None`.
 pub fn read(bytes: &[u8], id: u32, client: &[u8], number_of_groups: u32) -> Option<Answer> {
     let [kind @ (ADVERTISE | REPLY), a, b, c, rest @ ..] = bytes else { return None };
@@ -278,6 +310,7 @@ pub fn read(bytes: &[u8], id: u32, client: &[u8], number_of_groups: u32) -> Opti
         status: one(STATUS).map(status).unwrap_or_default(),
         groups: Vec::new(),
         dns: Vec::new(),
+        ntp: Vec::new(),
         longest_solicit: seconds(LONGEST_SOLICIT, 60..=86400),
         longest_information: seconds(LONGEST_INFORMATION, 60..=86400),
         refresh: one(REFRESH).and_then(number),
@@ -289,10 +322,12 @@ pub fn read(bytes: &[u8], id: u32, client: &[u8], number_of_groups: u32) -> Opti
                 answer.groups.extend(ours.map(|(_, group)| group));
             }
             DNS => answer.dns.extend(value.chunks(16).filter_map(address).filter(|dns| !dns.is_multicast())),
+            TIME => answer.ntp.extend(options_in_time(value)),
             _ => {}
         }
     }
     answer.dns.truncate(4);
+    answer.ntp.truncate(4);
     Some(answer)
 }
 
@@ -454,6 +489,25 @@ pub mod tests {
             assert_eq!(super::read(&bytes, id, client, 1), None);
         }
         assert!((0..bytes.len()).all(|end| super::read(&bytes[..end], 7, &US, 1) != Some(read.clone())));
+    }
+
+    #[test]
+    fn who_knows_the_time_is_an_address_or_a_name() {
+        let address = [&[0, 1, 0, 16, 0x20, 1, 0xd, 0xb8][..], &[0; 11], &[7]].concat();
+        let name = b"\0\x03\0\x0e\x04time\x07example\0";
+        assert_eq!(
+            (options_in_time(&address), options_in_time(name)),
+            (vec!["2001:db8::7".into()], vec!["time.example".into()])
+        );
+        let bytes = answer(REPLY, 7, &[], &[(TIME, &address), (TIME, name)]);
+        assert_eq!(read(&bytes, 7, &US, 1).unwrap().ntp, ["2001:db8::7", "time.example"]);
+        for bad in [&b"\x04time"[..], b"\0", b"", b"\x02a,\0", b"\x02a\n\0", b"\x01a\0\x01b\0", b"\xc0\x0c", b"\x09a\0"]
+        {
+            assert_eq!(host(bad), None, "{bad:?}");
+        }
+        assert_eq!(host(&[&[63; 64][..], &[63; 64], &[63; 64], &[63; 64], &[0]].concat()), None, "too long");
+        let group = [&[0, 1, 0, 16, 0xff, 2][..], &[0; 13], &[1]].concat();
+        assert_eq!(options_in_time(&group), [""; 0]);
     }
 
     /// The example of RFC 6603, 4.3.

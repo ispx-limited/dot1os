@@ -1,6 +1,6 @@
 # Standards
 
-Which standards the way to the provider follows, and where we do something else on purpose
+Which standards the way to the provider and the time follow, and where we do something else on purpose
 ([0029](decisions/0029-the-way-to-the-provider-is-ours-and-follows-the-rfcs.md)). What is not on this page is not built. The data model is
 TR-181, and [the reference](reference.md) has all of it.
 
@@ -10,6 +10,7 @@ TR-181, and [the reference](reference.md) has all of it.
 |---|---|---|
 | [2131](https://www.rfc-editor.org/rfc/rfc2131) | Discover, request, renew with its own server, rebind with any, give back, and ask again for the same address after the cable was pulled. Waits that double up to 64 s, with chance in them | Step by step, and against ISC Kea |
 | [2132](https://www.rfc-editor.org/rfc/rfc2132) | Mask, routers, DNS servers, the times to renew and rebind. A provider sets any other option to send in `SentOption` | Against ISC Kea, which refuses who does not send it |
+| 2132, 8.3 | The servers of the time | Against ISC Kea |
 | [3396](https://www.rfc-editor.org/rfc/rfc3396) | An option in several pieces is one, also when it goes on in the fields for the server and file names | Step by step |
 | [3442](https://www.rfc-editor.org/rfc/rfc3442) | Classless routes, and then the router option counts for nothing | The examples of the RFC, and against ISC Kea |
 | [4361](https://www.rfc-editor.org/rfc/rfc4361) | A name of its own for the gateway, which stays the same | Against ISC Kea |
@@ -68,6 +69,7 @@ to the hardware address looks at the message itself, or sets option 61 in `SentO
 |---|---|---|
 | [9915](https://www.rfc-editor.org/rfc/rfc9915) | DHCPv6 as a client, which took the place of 8415: solicit, request, renew, rebind, release, and only asking for DNS servers. An address and a prefix, the best of several servers, and waits up to an hour or what the server says | Step by step, against ISC Kea and the server of the KAME project, and fuzzed |
 | 9915 | As a server at home: DNS servers, addresses for each network that wants them, and prefixes. Who renews after the prefix changed hears of the old and the new one together | Step by step, against the client of ISC and our own, and fuzzed |
+| [5908](https://www.rfc-editor.org/rfc/rfc5908) | The servers of the time, by address or by name | Step by step, and an address against ISC Kea |
 | [9818](https://www.rfc-editor.org/rfc/rfc9818) | A /64 for each router at home, the way to it, and no more than the provider gave | One dot1os behind another, in a lab |
 | [6603](https://www.rfc-editor.org/rfc/rfc6603) | A part of the prefix that the provider keeps for the line is given to nobody | The example of the RFC |
 | [5072](https://www.rfc-editor.org/rfc/rfc5072) | IPv6 over PPP. It and IPv4 know nothing of each other, and one goes on without the other | Step by step, and against pppd |
@@ -93,6 +95,37 @@ to the hardware address looks at the message itself, or sets option 61 in `SentO
 | 9915, 18.3.11: a server MAY ask its clients to renew | Do not | A router at home hears of a new prefix when it asks for more time, within 22 minutes |
 
 **Nobody at home can take everything.** One computer gets four addresses and four prefixes at most, and there are 512 in all.
+
+## The time
+
+A client of NTP version 4 ([0031](decisions/0031-the-gateway-asks-for-the-time-with-a-client-of-its-own.md)).
+
+| RFC | What | How it is tested |
+|---|---|---|
+| [5905](https://www.rfc-editor.org/rfc/rfc5905) | The packet, how far the clock is off, and which servers agree. The seconds that start again in 2036 | Step by step, against chrony, and fuzzed |
+
+**What an answer has to be**, or it is dropped:
+
+- 48 bytes, version 4, from the server that was asked, to the port that asked. That port is another one each time, and closed after 1.5 s at most.
+- With the number of 64 bits in it that the question had. It is made by chance, in the place of our own time, so nobody can answer who did not see the question.
+- From a server that knows the time itself, to within a second, and that is not further than 15 steps from a real clock.
+- Not earlier than when the image was made, and not kept by the server for longer than the whole way took.
+- In agreement with more than half of those who answered. One alone is believed, so name three.
+
+**Where we do something else**
+
+| The RFC | What we do | Why |
+|---|---|---|
+| 5905, 7.3: our own time is in the question | A number by chance | It helps nobody but who wants to guess the answer, and tells strangers what our clock says |
+| 5905, 10 and 11: the last eight answers of each server are weighed | The last one | A home needs the time to a second, and it is mostly right to some hundredths |
+| 5905, 11.3: the clock jumps whenever it is wrong by more than 0.128 s | Once, at the start | Whoever can lie later could otherwise move it as they like |
+| 5905: versions before 4 | Dropped | Nobody has asked for them |
+| 5905: symmetric, broadcast and server modes | Not there | The gateway only asks |
+| 5905, 7.3: keys. [8915](https://www.rfc-editor.org/rfc/rfc8915): NTS | Not there | Who is on the way to the server can lie at the start |
+| 5908: a group that is spoken to all at once | Left out | It answers whoever is first |
+| [4075](https://www.rfc-editor.org/rfc/rfc4075): the older option 31 of DHCPv6 | Not asked for | 5908 took its place |
+
+A server that asks to be left alone (`RATE`) is, for an hour. One that says no (`DENY`, `RSTR`) is not asked for a day.
 
 ## DHCP for IPv4, as a server
 

@@ -53,6 +53,8 @@ object! {
         DUID: Hex<130>,
         Leases as "X_ISPX-CO_Leases": List<Text<160>, 8>,
         DNSServers as "X_ISPX-CO_DNSServers": List<Ipv6Addr, 4>,
+        /// Addresses or names.
+        NTPServers as "X_ISPX-CO_NTPServers": List<Text<255>, 4>,
     }
 }
 
@@ -115,6 +117,7 @@ pub struct Client {
     server: Vec<u8>,
     held: Vec<Held>,
     dns: Vec<Ipv6Addr>,
+    ntp: Vec<String>,
     /// When to ask the server for more time, and when to ask any.
     renew: Instant,
     rebind: Instant,
@@ -141,6 +144,7 @@ impl Client {
             server: Vec::new(),
             held: Vec::new(),
             dns: Vec::new(),
+            ntp: Vec::new(),
             renew: now,
             rebind: now,
             longest_solicit: HOUR,
@@ -268,6 +272,7 @@ impl Client {
         }
         self.held.sort_by_key(|held| (held.lease.prefix, held.lease.address));
         self.dns = answer.dns.clone();
+        self.ntp = answer.ntp.clone();
         self.server = answer.server.clone();
         // The earliest of all, so that none is late (18.2.4). Without a word it is half of the time, and four
         // fifths (14.2).
@@ -325,7 +330,7 @@ impl Client {
         }
         match self.state {
             State::Informing => {
-                self.dns = answer.dns;
+                (self.dns, self.ntp) = (answer.dns, answer.ntp);
                 self.begin(State::Informed, now, Duration::ZERO);
                 // A day, and ten minutes at least (21.23).
                 let seconds = answer.refresh.unwrap_or(86400).max(600);
@@ -510,6 +515,7 @@ impl Talker for Client {
                 DUID: Hex(self.name.clone()),
                 Leases: self.held.iter().map(shown).collect(),
                 DNSServers: List(self.dns.clone()),
+                NTPServers: self.ntp.iter().map(String::as_str).collect(),
             },
         );
     }

@@ -38,6 +38,8 @@ pub struct Reply {
     /// What else the provider said how to reach.
     pub routes: Vec<Route>,
     pub dns: Vec<Ipv4Addr>,
+    /// Who knows the time (RFC 2132, 8.3).
+    pub ntp: Vec<Ipv4Addr>,
     /// `u32::MAX` is for ever.
     pub seconds: u32,
     /// When to ask the same server for more time, and when to ask any, if it said so.
@@ -89,8 +91,8 @@ impl Message<'_> {
         }
         if matches!(self.kind, DISCOVER | REQUEST) {
             // The mask, classless routes, and only then the router (RFC 3442), the DNS servers,
-            // how long, and when to ask for more.
-            out.extend([55, 7, 1, 121, 3, 6, 51, 58, 59, 57, 2]);
+            // who knows the time, how long, and when to ask for more.
+            out.extend([55, 8, 1, 121, 3, 6, 42, 51, 58, 59, 57, 2]);
             out.extend(LARGEST.to_be_bytes());
         }
         // Whoever gives something back says who it is, and nothing else (RFC 2131, table 5).
@@ -132,6 +134,7 @@ pub fn read(bytes: &[u8], id: u32, mac: [u8; 6], client: Option<&[u8]>) -> Optio
         routers: list(3).take(4).collect(),
         routes: Vec::new(),
         dns: list(6).take(4).collect(),
+        ntp: list(42).take(4).collect(),
         seconds: number(51).unwrap_or(0),
         renew: number(58),
         rebind: number(59),
@@ -360,9 +363,10 @@ pub mod tests {
         assert_eq!((reply.mask, &reply.routers[..]), (Ipv4Addr::new(255, 255, 255, 0), &[ROUTER][..]));
         assert_eq!(reply.dns, [Ipv4Addr::new(192, 0, 2, 2), Ipv4Addr::new(192, 0, 2, 3)]);
         assert_eq!((reply.renew, reply.rebind), (None, None));
-        let more = [58, 4, 0, 0, 1, 0, 59, 4, 0, 0, 2, 0];
+        let more = [58, 4, 0, 0, 1, 0, 59, 4, 0, 0, 2, 0, 42, 8, 192, 0, 2, 7, 255, 255, 255, 255];
         let reply = read(&with(answer(ACK, 7, 9, 3600), &more), 7, MAC, None).unwrap();
         assert_eq!((reply.renew, reply.rebind), (Some(256), Some(512)));
+        assert_eq!(reply.ntp, [Ipv4Addr::new(192, 0, 2, 7)], "and nobody can ask everybody");
     }
 
     #[test]

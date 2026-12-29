@@ -23,6 +23,8 @@ chmod 666 /dev/ppp
 # The network manager writes the DNS servers of the provider here.
 chown "$(sed -n 's/^network:x:\([0-9]*\):.*/\1/p' /etc/passwd)" /etc/resolv.conf
 
+# The clock is that of the machine below, which is not ours to set, even where --privileged would allow it.
+export DOT1OS_CLOCK=no
 # Several of them are not the same one.
 export DOT1OS_SERIAL="${DOT1OS_SERIAL:-$(hostname)}" DOT1OS_MACHINE=yes
 while :; do

@@ -5,7 +5,7 @@
 
 use dot1os_sdk::{Bus, Def, Object, Text, object};
 use std::io;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const EVERY: Duration = Duration::from_secs(10);
 const INFO: &str = "Device.DeviceInfo.";
@@ -60,7 +60,8 @@ pub fn run() -> io::Result<()> {
         SoftwareVersion: env!("CARGO_PKG_VERSION").into(),
     };
     bus.say(INFO, &identity)?;
-    let now = || SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
+    // Not by the time of day, which is set after the start and would add years.
+    let now = || dot1os_clock::running().as_secs();
     let started = std::env::var("DOT1OS_STARTED").ok().and_then(|text| text.parse::<u64>().ok()).unwrap_or_else(now);
     loop {
         bus.say(INFO, &Running { UpTime: now().saturating_sub(started) as u32 })?;

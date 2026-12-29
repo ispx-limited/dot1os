@@ -1,0 +1,9 @@
+{
+  "name": "time",
+  "when": "DOT1OS_MACHINE",
+  "user": 110,
+  "rights": ["clock"],
+  "owns": ["Device.Time."],
+  "reads": ["Device.Time.", "Device.DHCPv4.Client.", "Device.DHCPv6.Client.", "Device.IP.Interface."],
+  "settings": ["DOT1OS_BUILT"]
+}

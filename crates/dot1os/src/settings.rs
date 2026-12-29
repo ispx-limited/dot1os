@@ -29,6 +29,16 @@ pub const SETTINGS: &[Setting] = &[
         "core",
         "How long the controller has to answer after a change that may cut the gateway off, before it is undone. 90 if not set.",
     ),
+    setting(
+        "DOT1OS_CLOCK",
+        "core",
+        "`no` if something else sets the clock of this machine, as in a container. Then dot1os only says whether it is right.",
+    ),
+    setting(
+        "DOT1OS_BUILT",
+        "time",
+        "When this system was made, in seconds since 1970. It is never earlier than that, and the clock starts there.",
+    ),
     setting("DOT1OS_CONSOLE", "init", "`yes` puts a shell on the serial port, in an image that has one."),
     setting("DOT1OS_SSH", "core", "`yes` runs the SSH server, in an image that has one."),
     setting("DOT1OS_PROOF", "proof", "Names on the bus that must all be true before a start counts as good."),

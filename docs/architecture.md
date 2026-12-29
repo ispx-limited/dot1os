@@ -8,7 +8,7 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> device & dhcp-server & dhcp & firewall & network & ppp & ssh & usp & wifi
+        core <--> device & dhcp-server & dhcp & firewall & network & ppp & ssh & time & usp & wifi
         linux[Linux: ports, radios, addresses, routes, firewall, NAT]
         firewall & network & ppp & wifi -->|set up| linux
     end
@@ -79,7 +79,7 @@ socket on disk to find, and a manager cannot claim to be another. What each one 
 change is in a file of its own, in `crates/dot1os/managers`. A maker adds managers with files of the same kind, or
 puts its own in the place of one of ours ([how](managers.md)). No two may own the same thing. The later one is left out.
 
-A manager runs as a user of its own. What may change ports and rules has that one right, and is not root. `ssh` and
+A manager runs as a user of its own. What may change ports and rules has that one right, and is not root. `time` may set the clock, and nothing else. `ssh` and
 `proof` still are, and so are `init` and the core.
 
 The core knows the shape of every value: numbers with a range, a choice of words, addresses, lists, and rows of other
@@ -173,6 +173,20 @@ The first packets of a connection go through the rules. After that it is in the 
 straight from one network to the other, with NAT. A new set of rules empties the table, so connections that are open are
 looked at again.
 
+## The time
+
+Most routers have no clock that runs without power. `time` asks servers over NTP and sets the clock of the kernel
+([0031](decisions/0031-the-gateway-asks-for-the-time-with-a-client-of-its-own.md)). [The standards page](standards.md#the-time) says what an answer has to be.
+
+- **Whom it asks**: the servers in `Device.Time.Client.`, or else those that a provider names over DHCP or DHCPv6, or else rows with `X_ISPX-CO_AfterDHCP`, which are for a
+  model. With none of them the time stays unknown.
+- **A server that a provider names is asked in that provider's network**, with an address of that network.
+- **The clock starts** with the time of the last change, or of the image if that is later. That is not the right time, and nobody is told that it is.
+- **It jumps once, at the start**, and then moves little by little. Leases, waits and `UpTime` count from the start of the machine, so they do not notice.
+- **Whoever wants the time asks the SDK**, with `Time::now()`. The kernel knows whether it is right, so the answer is nothing until it is.
+- **`Device.Time.Status`** is `Synchronized` when it is right, and `Error` when the servers say something that cannot be. Turning `Enable` off and on
+  starts over. `CurrentLocalTime` is in UTC, and said every ten seconds.
+
 ## Wi-Fi
 
 Radios, names and access points are rows of `Device.WiFi.`, any number of each:
@@ -197,7 +211,7 @@ flowchart LR
 - **Passwords go one way.** A controller can set one, and nobody but `wifi` can read it.
 - **Who could not join is told, with the reason.** As an event when it happens, and in a table with the last 16. The numbers are those
   of the standard for Wi-Fi: status 15 is a wrong password, 17 is no room, reason 34 is a signal too weak or a channel too busy to be heard.
-  They are not kept over a restart. The gateway has no way to set its clock yet, so the time is given as not known, and a
+  They are not kept over a restart. While the gateway does not know [the time](#the-time), it is given as not known, and a
   controller has the time that it heard of it.
 - **`Auto` for the width** is 80 MHz at most, and wider only where three such channels fit. In the 2.4 GHz band it is 20 MHz.
 - **`Auto` for the channel** keeps away from the neighbours. Before a radio starts it listens, and for each channel counts who is
@@ -223,6 +237,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | Crate | What it is |
 |---|---|
 | `bus` | The messages, and how they are sent |
+| `clock` | The kernel's clock: whether it is right, and how it is set. It has unsafe code, for one call that Rust has no safe form of |
 | `core` | Starts the managers, carries the bus, holds the commits |
 | `device` | The device manager: identity, uptime, memory |
 | `dhcp` | The DHCP manager: clients towards the providers and servers for the networks at home. They read the network, so they have no rights |
@@ -237,6 +252,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `pppox` | The kernel's side of PPPoE: frames to find a provider with, and a session that the kernel carries traffic over. It has unsafe code, for calls that Rust has no safe form of |
 | `sdk` | What a manager is made with: objects of the data model described once, and a bus that says only what is new |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
+| `time` | The time manager: asks servers what time it is over NTP, and sets the clock. That is its only right |
 | `wifi` | The Wi-Fi manager: what each radio can do, the networks on it, and who is connected. It runs hostapd |
 <!-- crates end -->
 
@@ -269,8 +285,9 @@ and signed upgrades.
    addresses and put them on the bus, and the network manager uses them. The DHCP servers, which have no rights either,
    start to answer in their networks. The firewall manager closes the gateway, opens what the networks need, and turns
    on forwarding.
-4. The management process for USP calls the controller, and asks for an answer.
-5. When the firewall is in place, SSH answers and the controller has too, the start is good. What has to be true is a
+4. `time` asks for the time as soon as somebody names a server. The start does not wait for it.
+5. The management process for USP calls the controller, and asks for an answer.
+6. When the firewall is in place, SSH answers and the controller has too, the start is good. What has to be true is a
    setting, `DOT1OS_PROOF`. dot1os then sets the bootloader's count of starts back to zero. If the proof takes longer
    than allowed, the router restarts with the count one higher.
 
@@ -328,9 +345,9 @@ one.
 | Stage | Covers | Runs |
 |---|---|---|
 | `make test` | Data model, commits, protocols, faults, on any machine | Every change |
-| `make image-test` | Our kernel, start time, memory, flash, DHCP, NAT, the firewall and Wi-Fi, in emulated routers with computers on their ports and phones on their radios | Every change that goes in an image |
-| `make labs` | PPPoE, DHCP, IPv6, NAT and the firewall, with dot1os as a router in [a container](containers.md) between a provider and a home, in containerlab | When one of them changed. It needs root |
-| `make fuzz` | What a stranger can send: MQTT, USP messages, DHCP on both sides, the beacons of neighbours, and what hostapd says of who is nearby. It makes up input for 20 s each, and keeps what reaches new code | When one of them changed, and longer before a release |
+| `make image-test` | Our kernel, start time, memory, flash, DHCP, NAT, the firewall, the clock and Wi-Fi, in emulated routers with computers on their ports and phones on their radios | Every change that goes in an image |
+| `make labs` | PPPoE, DHCP, IPv6, NAT, the firewall and asking for the time, with dot1os as a router in [a container](containers.md) between a provider and a home, in containerlab | When one of them changed. It needs root |
+| `make fuzz` | What a stranger can send: MQTT, USP messages, DHCP on both sides, the time, the beacons of neighbours, and what hostapd says of who is nearby. It makes up input for 20 s each, and keeps what reaches new code | When one of them changed, and longer before a release |
 | `make advisories` | Known flaws, licences and doubles in the code of others | Every change |
 | `make coverage` | Which part of the code `make test` runs, file by file | To see what is not tested |
 | `make mips` | The unit tests on a processor that keeps numbers the other way round | Before the bench router is used |

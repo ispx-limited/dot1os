@@ -1,0 +1,16 @@
+[package]
+name = "dot1os-time"
+description = "The time manager: asks servers what time it is over NTP, and sets the clock. That is its only right"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-clock.workspace = true
+dot1os-net.workspace = true
+dot1os-sdk.workspace = true
+socket2.workspace = true
+
+[lints]
+workspace = true

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const COMMITS_KEPT: usize = 50;
 const OPS_IN_A_COMMIT: usize = 256;
@@ -152,6 +152,11 @@ impl Store {
             self.prove();
         }
         self
+    }
+
+    /// When the last commit was made, by the clock as it was then.
+    pub fn last_commit(&self) -> Duration {
+        Duration::from_secs(self.config.commits.iter().map(|commit| commit.unix_time).max().unwrap_or(0))
     }
 
     /// What was undone at the start, once.
@@ -742,7 +747,7 @@ pub struct Prepared {
 }
 
 fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs())
+    dot1os_clock::read().as_secs()
 }
 
 fn encode(config: &Config) -> Vec<u8> {
@@ -847,6 +852,8 @@ mod tests {
         assert_eq!(values["Device.LocalAgent.Subscription.1.ID"].as_deref(), Some("a"));
         assert_eq!(values["Device.LocalAgent.Subscription.1.Enable"].as_deref(), Some("false"));
         assert_eq!(store.config.commits.back().unwrap().author, "test");
+        // The clock begins with this after a restart.
+        assert!((dot1os_clock::read().as_secs() - store.last_commit().as_secs()) < 60);
     }
 
     #[test]

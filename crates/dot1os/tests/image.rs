@@ -338,6 +338,12 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
     controller.set("FriendlyName", "Lounge");
     assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "Lounge");
 
+    // Nobody said what time it is. The clock begins with when the image was made, and is not taken for right.
+    let clock = router.ssh(ssh, "date +%s").trim().parse::<i64>().unwrap();
+    assert!((clock - since_1970()).abs() < 300, "{clock}");
+    assert_eq!(controller.read("Device.Time.Status"), "Unsynchronized");
+    assert_eq!(controller.read("Device.Time.CurrentLocalTime"), "0001-01-01T00:00:00Z");
+
     let users = router.ssh(ssh, "ps w");
     for name in ["network", "dhcp", "dhcp-server", "firewall", "usp", "device"] {
         // Each user has the name of its manager, and `ps` shows eight letters of it.
@@ -1472,6 +1478,152 @@ fn a_home_has_ipv6_and_hears_when_the_prefix_changes() {
     provider.run("busybox killall radvd");
     wait(&home, "! ip -6 route | grep -q '^default'");
     assert!(home.run("ip -6 address show eth0 | grep '2001:db8:200:2:'").0);
+}
+
+/// Servers of the time that others wrote. They have the clock of this machine, and `-x` keeps them from setting it.
+fn chrony(port: u16) -> String {
+    let settings = format!(r"local stratum 3\nallow\nport {port}\ncmdport 0\npidfile /tmp/chrony{port}.pid\n");
+    format!("printf '{settings}' >/tmp/chrony{port}; chronyd -x -d -u root -f /tmp/chrony{port} >>/tmp/chrony.log 2>&1")
+}
+
+fn since_1970() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64
+}
+
+/// Two servers are right, and one says that it is a day later. The gateway starts in June 2025, by what its image says.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn the_clock_is_set_and_a_server_that_lies_is_not_believed() {
+    let liar = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let lies = liar.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let mut packet = [0; 48];
+        while let Ok((_, from)) = liar.recv_from(&mut packet) {
+            packet.copy_within(40..48, 24);
+            (packet[0], packet[1]) = (4 << 3 | 4, 1);
+            let stamp = ((since_1970() + 86400 + 2_208_988_800) as u32).to_be_bytes();
+            for at in [32, 40] {
+                packet[at..at + 4].copy_from_slice(&stamp);
+            }
+            let _ = liar.send_to(&packet, from);
+        }
+    });
+    let free = || std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let (one, two) = (free(), free());
+    // They are there first, because whoever is alone is believed.
+    let servers = format!("dot1os-image-{}-servers", std::process::id());
+    let both = format!("({}) & {}", chrony(one), chrony(two));
+    let start = ["run", "-d", "--network", "host", "--name", &servers, "dot1os-emulator", "sh", "-c", &both];
+    let started = run("docker", &start);
+    let _servers = Computer(servers.clone());
+    assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = format!("{}DOT1OS_BUILT=1750000000\n", for_controller(&broker));
+    let rows = format!(
+        "{HOME}
+        Time.Client Servers=10.0.2.2 Port={one}
+        Time.Client Servers=10.0.2.2 Port={two}
+        Time.Client Servers=10.0.2.2 Port={lies}"
+    );
+    let router = Router::start_from("linksys-whw03v2", &settings, 22086, &internet(22086), "quick", &[], &rows);
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    assert_eq!(controller.read("Device.Time.Enable"), "true");
+    router.good_after();
+    let clock = |command: &str| router.ssh(22086, command).trim().to_string();
+    let date = || clock("date +%s").parse::<i64>().unwrap();
+
+    let mut is = |path: &str, what: &str| {
+        let since = Instant::now();
+        loop {
+            let said = controller.read(&format!("Device.{path}"));
+            if said == what {
+                break;
+            }
+            assert!(since.elapsed() < Duration::from_secs(40), "{path} is {said} and not {what}");
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    };
+    is("Time.Client.1.Status", "Synchronized");
+    is("Time.Client.2.Status", "Synchronized");
+    is("Time.Client.3.Status", "Error_FailedToSynchronize");
+    is("Time.Status", "Synchronized");
+    // The time of an emulated router runs faster than ours, by a tenth and more when it is busy. So this is soon after
+    // it was set, and later on it is only compared with how long the router has been running.
+    let apart = date() - since_1970();
+    println!("the clock is {apart} s from ours");
+    assert!(apart.abs() <= 3, "{apart} s apart");
+    assert!(controller.read("Device.Time.CurrentLocalTime").starts_with("20"));
+    let up = controller.read("Device.DeviceInfo.UpTime").parse::<u32>().unwrap();
+    assert!(up < 300, "the years that the clock jumped are not in it: {up}");
+
+    // It may set the clock and nothing else, and has no port open.
+    let process = "$(ps w | grep '[/]init time' | sed 's/^ *//; s/ .*//')";
+    let rights = clock(&format!("cat /proc/{process}/status"));
+    assert!(rights.contains("CapEff:\t0000000002000000") && rights.contains("Uid:\t110\t110"), "{rights}");
+    let open = clock("netstat -lun; cat /proc/net/udp");
+    assert!(!open.contains(":123 ") && !open.contains(":007B"), "{open}");
+
+    // It dies, and the clock goes on.
+    let old = clock(&format!("echo {process}"));
+    let started = || {
+        let said = clock("echo $(date +%s) $(cat /proc/uptime)");
+        let numbers = said.split([' ', '.']).map(|part| part.parse::<i64>().unwrap()).collect::<Vec<_>>();
+        numbers[0] - numbers[1]
+    };
+    let before = started();
+    clock(&format!("kill -9 {old}"));
+    router.wait_for("core: time stopped", 5);
+    std::thread::sleep(Duration::from_secs(4));
+    let new = clock(&format!("echo {process}"));
+    assert!(new != old && (started() - before).abs() <= 1, "{old} and {new}, it jumped by {} s", started() - before);
+    assert!(controller.read("Device.Time.CurrentLocalTime").starts_with("20"), "it still knows the time");
+    assert_eq!(router.console().matches("time: the clock is set").count(), 1);
+}
+
+/// RFC 2132, 8.3, and RFC 5908. Each time there is only one way to the server.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_provider_says_who_knows_the_time() {
+    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E8\nDOT1OS_SSH=yes\nDOT1OS_BUILT=1750000000\n";
+    let four = r#"{"Dhcp4": {"interfaces-config": {"interfaces": ["eth0"]}, "lease-database": {"type": "memfile", "persist": false},
+        "valid-lifetime": 3600, "subnet4": [{"id": 1, "subnet": "198.51.100.0/24", "pools": [{"pool": "198.51.100.9 - 198.51.100.9"}],
+        "option-data": [{"name": "routers", "data": "198.51.100.1"}, {"name": "ntp-servers", "data": "198.51.100.1"}]}]}}"#;
+    // An address, 2001:db8:53::1, in the option as it is on the wire.
+    let time =
+        r#", {"code": 56, "space": "dhcp6", "csv-format": false, "data": "0001001020010db8005300000000000000000001"}]"#;
+    let six = kea6("eth0", "2001:db8:100::").replacen("}],", &format!("}}{time},"), 1);
+    std::thread::scope(|all| {
+        for (ssh, rows, kea, file) in
+            [(22088, HOME.to_string(), "kea-dhcp4", four), (22090, format!("{HOME}{SIX}"), "kea-dhcp6", &six)]
+        {
+            all.spawn(move || {
+                let router = Router::start_from("linksys-whw03v2", settings, ssh, &cable("wan"), "quick", &[], &rows);
+                let provider = Computer::start(&router, "wan");
+                std::fs::write(router.folder.join("kea.json"), file).unwrap();
+                let radvd = "interface eth0 { AdvSendAdvert on; AdvManagedFlag on; MinRtrAdvInterval 3; MaxRtrAdvInterval 4; };";
+                std::fs::write(router.folder.join("radvd.conf"), radvd).unwrap();
+                let setup = "ip address add 198.51.100.1/24 dev eth0; ip address add 2001:db8:f::1/64 dev eth0 nodad;
+                             ip link add net type dummy; ip link set net up; ip address add 2001:db8:53::1/64 dev net nodad;
+                             while ip -6 address show tentative | grep -q inet6; do sleep 0.1; done";
+                assert_eq!(provider.run(setup), (true, String::new()));
+                if kea == "kea-dhcp6" {
+                    provider.run("ip address del 198.51.100.1/24 dev eth0");
+                    provider.start_command("radvd -n -C /lab/radvd.conf >/tmp/radvd.log 2>&1");
+                }
+                provider.start_command(&chrony(123));
+                provider.start_command(&format!("KEA_LOCKFILE_DIR=none KEA_PIDFILE_DIR=/tmp {kea} -c /lab/kea.json >/tmp/kea.log 2>&1"));
+                let from = if kea == "kea-dhcp4" { "198.51.100.1" } else { "2001:db8:53::1" };
+                let since = Instant::now();
+                while !router.console().contains(&format!("time: the clock is set, from {from}")) {
+                    let seen = "tail -20 /tmp/kea.log /tmp/chrony.log; ip address";
+                    assert!(since.elapsed() < Duration::from_secs(40), "{kea}: never\n{}", provider.run(seen).1);
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            });
+        }
+    });
 }
 
 #[test]

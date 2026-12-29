@@ -55,6 +55,8 @@ pub enum Right {
     Network,
     /// Send and read packets as they are.
     Packets,
+    /// Set the clock.
+    Clock,
 }
 
 /// A manager and what it is granted, as its file says (decision 0024).
@@ -277,19 +279,24 @@ struct Core {
 }
 
 /// Runs until the process is stopped. `program` is started once for each
-/// manager, with the manager's name as its only argument.
+/// manager, with the manager's name as its only argument. `built` is when this system was made, on a machine whose
+/// clock is ours to set.
 pub fn run(
     program: PathBuf,
     state: &str,
     managers: Vec<Manager>,
     first: Vec<FirstRow>,
     undo: Duration,
+    built: Option<Duration>,
 ) -> io::Result<()> {
     let managers = that_fit(managers);
     let (events, inbox) = channel();
     let count = managers.len();
     let (disk, work) = channel::<Vec<u8>>();
     let (mut keep, mut store) = Keep::open(state)?;
+    if let Some(built) = built {
+        begin_the_clock(built.max(store.last_commit()));
+    }
     let has_model = !first.is_empty();
     store.model(first);
     let saved = events.clone();
@@ -816,6 +823,16 @@ impl Core {
     }
 }
 
+/// Most routers have no clock that runs without power, and would start in 1970. It is later than the
+/// last thing that is known. That does not make it right, and nobody is told that it is.
+fn begin_the_clock(least: Duration) {
+    if dot1os_clock::read() < least
+        && let Err(error) = dot1os_clock::jump(least)
+    {
+        eprintln!("core: the clock cannot be set: {error}");
+    }
+}
+
 /// A folder in memory for the files of one manager, which no other user can look in.
 fn own_folder(name: &str, user: u32) -> io::Result<()> {
     let folder = Path::new("/run/managers").join(name);
@@ -833,6 +850,7 @@ fn with_rights<T>(rights: &[Right], start: impl FnOnce() -> io::Result<T>) -> io
     let sets = rights.iter().map(|right| match right {
         Right::Network => CapabilitySet::NET_ADMIN,
         Right::Packets => CapabilitySet::NET_RAW,
+        Right::Clock => CapabilitySet::SYS_TIME,
     });
     let sets = sets.collect::<Vec<_>>();
     let before = capabilities(None)?;
