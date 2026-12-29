@@ -1,5 +1,7 @@
 # Plan to 1.0.0
 
+[The roadmap](roadmap.md) says what comes in each version. This page has what was done, and how.
+
 Start here. This page says what we are building towards, where we are, and what is next. A pull
 request that finishes a step updates it.
 
