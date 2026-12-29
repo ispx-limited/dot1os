@@ -29,7 +29,7 @@ system, from the kernel up, written in Rust and open source.
   worked, by itself, in about a minute and a half. Then it reports what it undid. Nobody has to visit.
 - **Online in under 10 seconds.** That is a real home router, from the start of its kernel until its controller manages it over an encrypted link
   and its Wi-Fi is on the air in both bands. The cable takes three of them to agree on its speed. [How it was measured](docs/goals.md#measured)
-- **Tiny.** The whole system is one file of 4.6 MB, with Linux, the control plane, Wi-Fi, SSH and a shell in it.
+- **Tiny.** The whole system is one file of 4.5 MB, with Linux, the control plane, Wi-Fi, SSH and a shell in it.
   It runs in 12 MB of memory, kernel included.
 - **Online by the book, over PPPoE or DHCP.** Both clients are our own and are written from the RFCs. [One page](docs/standards.md)
   says which ones they follow, and the few points where they do something else, with the reason. They are tested against
