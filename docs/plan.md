@@ -181,7 +181,7 @@ First what it takes for somebody to use it for a day, and then the rest.
 | 2 | The same on the WHW03 V2 | A laptop uses the internet through it. **Done** |
 | 3 | A computer that never stops asking | [A script](../scripts/home.py) on the laptop does what a home does: pings, names, pages and speed tests. Its times are laid beside the gateway's own counters, so that a fault can be placed on one side or the other. **Done** |
 | 4 | A change that cuts the gateway off undoes itself | A bad WAN change is undone, in a test. **Done**, and on a WHW03 V2 |
-| 5 | The DHCP client follows [the standards](standards.md) ([0029](decisions/0029-the-way-to-the-provider-is-ours-and-follows-the-rfcs.md)) | In a test, ISC Kea gives it an address, renews it, and loses it. **Done**, and not yet on a router |
+| 5 | The DHCP client follows [the standards](standards.md) ([0029](decisions/0029-the-way-to-the-provider-is-ours-and-follows-the-rfcs.md)) | In a test, ISC Kea gives it an address, renews it, and loses it. **Done**. On a WHW03 V2 it got an address from another server, and a home is online through it. A renewal has not been watched there yet |
 | 6 | PPPoE | In a test, a server of others lets it in, and a home uses the internet through it. **Done**, on a VLAN, with a provider that dies, refuses the login and allows one session. Not yet on a router |
 | 7 | IPv6: DHCPv6 with a prefix for the home, over DHCP and PPPoE alike | In a test, each network at home has addresses out of the prefix, and drops them when it changes. Then on a router. **Next** |
 | 8 | A DNS server | In a test, and then on a router |
