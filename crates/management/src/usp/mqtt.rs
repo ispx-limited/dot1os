@@ -16,6 +16,7 @@ const QUEUE: usize = 64;
 /// Short, because an address is often known a moment before there is a way out, and such a try costs nothing.
 const FIRST_PAUSE: Duration = Duration::from_millis(30);
 
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     /// Its name or address, and its port, from `address`. The name is what its certificate has to be for.
     pub broker: String,
@@ -24,15 +25,16 @@ pub struct Settings {
     pub client: String,
     pub username: String,
     pub password: String,
-    /// Where the controller sends us records.
+    /// Where the controllers send us records.
     pub inbox: String,
-    /// Where we send ours.
-    pub outbox: String,
 }
+
+/// A record, and the topic that it goes to.
+pub type Letter = (String, Vec<u8>);
 
 pub enum Event {
     /// Connected and subscribed. Payloads sent here are published.
-    Up(SyncSender<Vec<u8>>),
+    Up(SyncSender<Letter>),
     Record(Vec<u8>),
     Down,
     /// Some time went by since the change with this number, which has to be proven.
@@ -101,13 +103,16 @@ impl Write for Line {
     }
 }
 
-/// Keeps a connection for as long as the process runs. A word on `wake` says that
-/// the network has changed, so that a new try is worth making at once.
-pub fn run(settings: Settings, tell: impl Fn(Event) -> bool, wake: Receiver<()>) {
+/// Keeps a connection until the other end of `wake` is gone. A word on it says that the network has changed, so that
+/// a new try is worth making at once. The first try is after `wait`.
+pub fn run(settings: Settings, wait: Duration, tell: impl Fn(Event) -> bool, wake: Receiver<()>) {
     let mut pause = FIRST_PAUSE;
     // Made while there is no network yet, because it takes a while on a small processor.
     let make = || settings.papers.as_ref().map(Caller::new).transpose();
     let mut caller = make();
+    if !wait.is_zero() && wake.recv_timeout(wait) == Err(RecvTimeoutError::Disconnected) {
+        return;
+    }
     loop {
         let done = match &caller {
             Ok(caller) => session(&settings, caller.as_ref(), &tell),
@@ -127,7 +132,8 @@ pub fn run(settings: Settings, tell: impl Fn(Event) -> bool, wake: Receiver<()>)
         }
         pause = match wake.recv_timeout(pause) {
             Ok(()) => FIRST_PAUSE,
-            Err(_) => (pause * 2).min(Duration::from_secs(30)),
+            Err(RecvTimeoutError::Timeout) => (pause * 2).min(Duration::from_secs(30)),
+            Err(RecvTimeoutError::Disconnected) => return,
         };
         while wake.try_recv().is_ok() {}
     }
@@ -152,14 +158,13 @@ fn session(settings: &Settings, caller: Option<&Caller>, tell: &impl Fn(Event) -
         _ => return Err(refused(format!("the broker refused the topic {}", settings.inbox))),
     }
 
-    let (queue, outbox) = sync_channel::<Vec<u8>>(QUEUE);
+    let (queue, outbox) = sync_channel::<Letter>(QUEUE);
     let mut writer = stream.try_clone()?;
-    let topic = settings.outbox.clone();
     let writing = thread::spawn(move || {
         let mut id = 0u16;
         loop {
             let packet = match outbox.recv_timeout(KEEP_ALIVE) {
-                Ok(payload) => {
+                Ok((topic, payload)) => {
                     id = id.wrapping_add(1).max(1);
                     publish(&topic, id, &payload)
                 }
@@ -184,7 +189,6 @@ fn session(settings: &Settings, caller: Option<&Caller>, tell: &impl Fn(Event) -
         }
     }
     stream.hang_up();
-    tell(Event::Down);
     let _ = writing.join();
     Ok(())
 }
@@ -333,15 +337,7 @@ mod tests {
         let text = || "secret".to_string();
         let caller = Caller::new(&ours.papers()).unwrap();
         let papers = None;
-        let settings = Settings {
-            broker,
-            papers,
-            client: text(),
-            username: text(),
-            password: text(),
-            inbox: text(),
-            outbox: text(),
-        };
+        let settings = Settings { broker, papers, client: text(), username: text(), password: text(), inbox: text() };
         let error = session(&settings, Some(&caller), &|_| panic!("nothing happened")).unwrap_err().to_string();
         assert!(error.contains("its certificate is not good"), "{error}");
         assert_eq!(server.join().unwrap(), 0);
@@ -361,18 +357,11 @@ mod tests {
             payload(sent.0, &sent.1).unwrap().to_vec()
         });
         let text = String::new;
-        let settings = Settings {
-            broker,
-            papers: None,
-            client: text(),
-            username: text(),
-            password: text(),
-            inbox: text(),
-            outbox: text(),
-        };
+        let settings =
+            Settings { broker, papers: None, client: text(), username: text(), password: text(), inbox: text() };
         let up = |event| {
             if let Event::Up(queue) = event {
-                queue.send(b"hello".to_vec()).unwrap();
+                queue.send(("there".into(), b"hello".to_vec())).unwrap();
             }
             true
         };
@@ -412,18 +401,10 @@ mod tests {
         let broker = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
         let papers = Some(dot1os_tls::testing::Authority::new("provider").papers());
         let text = String::new;
-        let settings = Settings {
-            broker,
-            papers,
-            client: text(),
-            username: text(),
-            password: text(),
-            inbox: text(),
-            outbox: text(),
-        };
+        let settings = Settings { broker, papers, client: text(), username: text(), password: text(), inbox: text() };
         let (events, heard) = sync_channel(16);
         let (network, wake) = std::sync::mpsc::channel();
-        thread::spawn(move || run(settings, move |event| events.send(event).is_ok(), wake));
+        thread::spawn(move || run(settings, Duration::ZERO, move |event| events.send(event).is_ok(), wake));
         let tries = |n| (0..n).for_each(|_| assert!(matches!(heard.recv().unwrap(), Event::Down)));
         // After 30, 60, 120, 240 and 480 ms the next wait is 960.
         tries(6);

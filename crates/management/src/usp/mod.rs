@@ -1,27 +1,33 @@
-//! The USP manager: lets a controller manage the gateway over USP (TR-369).
+//! The USP manager: lets controllers manage the gateway over USP (TR-369).
 //!
 //! It holds no special right. It sees the model over the bus and changes it by
-//! commits, as any other way in does.
+//! commits, as any other way in does. There can be several controllers at once, each behind brokers of its own, and a broker
+//! is a connection here (`mqtt`). Who is on which is worked out in `group`, and what a controller is answered in `agent`.
 
 mod agent;
+mod group;
 mod model;
 mod mqtt;
 pub mod pb;
 
-use agent::{Agent, Output, Running};
-use dot1os_sdk::{Bus, Def, Hear, Object, Text, Word, choice, event, object};
+use agent::Running;
+use dot1os_sdk::{Bus, Def, Gather, Hear, Link, Number, Object, Secret, Text, Word, choice, event, object, tables};
 use dot1os_tls::{Authorities, Papers};
-use model::{BOOT_SAID, CONTROLLER_HEARD, SUBSCRIPTIONS};
+use group::{Group, Wanted, Work};
+use model::SUBSCRIPTIONS;
+pub use mqtt::address;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{SyncSender, channel};
+use std::sync::mpsc::{Sender, SyncSender, channel};
 use std::thread;
 use std::time::Duration;
 
-const CONTROLLER: &str = "Device.LocalAgent.Controller.1.";
+const CLIENTS: &str = "Device.MQTT.Client.";
+const CONTROLLERS: &str = "Device.LocalAgent.Controller.";
+const BOOTS: &str = "usp.Controller.";
 const CHANGE_UNDONE: &str = "Device.LocalAgent.X_ISPX-CO_ChangeUndone!";
 /// How long a change has to do its harm, before an answer of the controller proves anything.
 const HARM: Duration = Duration::from_secs(3);
@@ -29,86 +35,131 @@ const HARM: Duration = Duration::from_secs(3);
 const ASK_EVERY: Duration = Duration::from_secs(8);
 const REQUESTS: &str = "Device.LocalAgent.Request.";
 
+/// A connection to a broker, or the tries to have one.
+struct Line {
+    /// Its number, by which its events are known. One that is made anew has another.
+    number: u32,
+    settings: mqtt::Settings,
+    queue: Option<SyncSender<mqtt::Letter>>,
+    /// Without this end its thread stops.
+    network: Sender<()>,
+    /// Whether it could not be reached the last time.
+    failed: bool,
+}
+
+/// An event of the connection with this number.
+type Told = (u32, mqtt::Event);
+
+struct Usp {
+    bus: Bus<Told>,
+    group: Group,
+    lines: BTreeMap<String, Line>,
+    last_line: u32,
+    papers: Papers,
+    /// The change that has to be proven.
+    latest: Arc<AtomicU64>,
+}
+
 pub fn run() -> io::Result<()> {
-    let setting = |name: &str| std::env::var(name).unwrap_or_default();
-    let (broker, controller) = (setting("DOT1OS_USP_BROKER"), setting("DOT1OS_USP_CONTROLLER"));
-    let password = match setting("DOT1OS_USP_PASSWORD_FILE") {
-        file if file.is_empty() => String::new(),
-        file => std::fs::read_to_string(file)?.trim().to_string(),
-    };
-    let file = |name: &str| Some(setting(name)).filter(|file| !file.is_empty()).map(PathBuf::from);
-    // The broker's name is from the provider's own settings, so the public ones may vouch for it.
+    let file = |name: &str| std::env::var(name).ok().filter(|file| !file.is_empty()).map(PathBuf::from);
+    // The names of the brokers are the provider's, so the public ones may vouch for them.
     let authorities = file("DOT1OS_USP_AUTHORITY").map_or(Authorities::Public, Authorities::File);
     let papers = Papers { authorities, own: file("DOT1OS_USP_CERTIFICATE") };
-    // Whether it is TLS is in the address, as the provider wrote it.
-    let address = mqtt::address(&broker);
-    if address.is_none() && !broker.is_empty() {
-        eprintln!("usp: {broker} is no address of a broker. It is mqtt://name:port, or mqtts://name:port for TLS");
-    }
 
     let first = vec![boot_subscription().row(SUBSCRIPTIONS)];
-    let mut bus = Bus::<mqtt::Event>::relay(defs(), first, &["Device.", BOOT_SAID, CONTROLLER_HEARD])?;
-    bus.say(CONTROLLER, &Controller { EndpointID: controller.as_str().into(), Enable: true })?;
-
+    let mut bus = Bus::relay(defs(), first, &["Device.", "usp."])?;
     // Nobody waits for what an earlier life of this manager asked.
     bus.gone(REQUESTS)?;
-
-    let originator = controller.clone();
-    let mut agent = Agent::new(controller);
-    let mut link: Option<SyncSender<Vec<u8>>> = None;
-    let (network, wake) = channel();
-    let mut wake = Some(wake);
-    // The number of the change that has to be proven.
-    let latest = Arc::new(AtomicU64::new(0));
+    let (group, lines, latest) = (Group::default(), BTreeMap::new(), Arc::new(AtomicU64::new(0)));
+    let mut usp = Usp { bus, group, lines, last_line: 0, papers, latest };
     loop {
-        let out = match bus.hear()? {
-            Word::Bus(hear) => {
-                if let Hear::Prove { id } = hear {
-                    // A thread of its own, which ends once the change is proven or is another one.
-                    latest.store(id, Ordering::Relaxed);
-                    let (tell, latest) = (bus.teller(), latest.clone());
-                    thread::spawn(move || {
-                        thread::sleep(HARM);
-                        while latest.load(Ordering::Relaxed) == id && tell(mqtt::Event::Time(id)) {
-                            thread::sleep(ASK_EVERY);
-                        }
-                    });
-                }
-                // It is tried now, and not at the next time.
-                if link.is_none()
-                    && let Hear::Changed { values } = &hear
-                    && values.iter().any(|(path, value)| is_worth_a_try(path, value.as_deref()))
-                {
-                    let _ = network.send(());
-                }
-                agent.heard(hear)
-            }
-            Word::Own(mqtt::Event::Up(queue)) => {
-                link = Some(queue);
-                agent.link_up()
-            }
-            Word::Own(mqtt::Event::Record(bytes)) => agent.record(&bytes),
-            Word::Own(mqtt::Event::Down) => {
-                link = None;
-                agent.link_down();
-                Output::default()
-            }
-            Word::Own(mqtt::Event::Time(id)) => {
-                if link.is_none() {
-                    let _ = network.send(());
-                }
-                agent.time_for_proof(id).unwrap_or_default()
-            }
+        // The bus says a lot at the start, and hardly any of it is about the links.
+        let word = usp.bus.hear()?;
+        let is_link = matches!(word, Word::Own(_));
+        let (work, mut is_other) = match word {
+            Word::Bus(hear) => usp.heard(hear),
+            Word::Own((number, event)) => usp.told(number, event),
         };
-        if let Some(id) = out.proved {
-            latest.store(0, Ordering::Relaxed);
-            bus.proved(id)?;
+        // Our name comes from the device manager, whenever it has started.
+        if usp.group.endpoint.is_empty()
+            && let Some(endpoint) = endpoint(&usp.group.model.values)
+        {
+            usp.bus.say("Device.LocalAgent.", &LocalAgent { EndpointID: endpoint.as_str().into() })?;
+            usp.group.endpoint = endpoint;
+            is_other = true;
         }
-        bus.say("usp.", &agent.said)?;
-        for (id, ops) in out.commits {
-            bus.commit(id, ops)?;
+        usp.work(work)?;
+        if is_other {
+            usp.group.configure();
+            usp.connect();
         }
-        for (id, Running { command, key, values }) in out.runs {
+        if is_other || is_link {
+            usp.say()?;
+        }
+    }
+}
+
+impl Usp {
+    fn heard(&mut self, hear: Hear) -> (Work, bool) {
+        if let Hear::Prove { id } = &hear {
+            // A thread of its own, which ends once the change is proven or is another one.
+            let id = *id;
+            self.latest.store(id, Ordering::Relaxed);
+            let (tell, latest) = (self.bus.teller(), self.latest.clone());
+            thread::spawn(move || {
+                thread::sleep(HARM);
+                while latest.load(Ordering::Relaxed) == id && tell((0, mqtt::Event::Time(id))) {
+                    thread::sleep(ASK_EVERY);
+                }
+            });
+        }
+        if let Hear::Changed { values } = &hear
+            && values.iter().any(|(path, value)| is_worth_a_try(path, value.as_deref()))
+        {
+            self.try_now();
+        }
+        self.group.hear(hear)
+    }
+
+    /// Whoever waits for the next try has it now.
+    fn try_now(&self) {
+        for line in self.lines.values().filter(|line| line.queue.is_none()) {
+            let _ = line.network.send(());
+        }
+    }
+
+    fn told(&mut self, number: u32, event: mqtt::Event) -> (Work, bool) {
+        if let mqtt::Event::Time(id) = event {
+            self.try_now();
+            return (self.group.time_for_proof(id), false);
+        }
+        // One that is no longer there. Its thread ends, because nobody has the other end of what it sent.
+        let Some((broker, line)) = self.lines.iter_mut().find(|(_, line)| line.number == number) else {
+            return (Work::default(), false);
+        };
+        match event {
+            mqtt::Event::Up(queue) => {
+                (line.queue, line.failed) = (Some(queue), false);
+                (self.group.up(broker), false)
+            }
+            mqtt::Event::Record(bytes) => (self.group.record(broker, &bytes), false),
+            mqtt::Event::Down | mqtt::Event::Time(_) => {
+                (line.queue, line.failed) = (None, true);
+                self.group.down(broker);
+                (Work::default(), true)
+            }
+        }
+    }
+
+    fn work(&mut self, work: Work) -> io::Result<()> {
+        if let Some(id) = work.proved {
+            self.latest.store(0, Ordering::Relaxed);
+            self.bus.proved(id)?;
+        }
+        for (id, ops) in work.commits {
+            self.bus.commit(id, ops)?;
+        }
+        for (id, Running { command, key, values }, originator) in work.runs {
             let request = Request {
                 Alias: format!("cpe-{id}").as_str().into(),
                 Originator: originator.as_str().into(),
@@ -117,46 +168,84 @@ pub fn run() -> io::Result<()> {
                 Status: Progress::Active,
             };
             let row = format!("{REQUESTS}{id}.");
-            bus.say(&row, &request)?;
+            self.bus.say(&row, &request)?;
             // The answer names this row, and whoever reads it at once has to find it.
-            agent.model.put(&row, &request);
-            bus.run(id, command, values)?;
+            self.group.model.put(&row, &request);
+            self.bus.run(id, command, values)?;
         }
-        for id in out.done {
+        for id in work.done {
             let row = format!("{REQUESTS}{id}.");
-            bus.gone(&row)?;
-            agent.model.take(&row);
+            self.bus.gone(&row)?;
+            self.group.model.take(&row);
         }
-        for record in out.records {
-            if link.as_ref().is_some_and(|link| link.try_send(record).is_err()) {
+        for (broker, topic, record) in work.letters {
+            let queue = self.lines.get(&broker).and_then(|line| line.queue.as_ref());
+            if queue.is_some_and(|queue| queue.try_send((topic, record)).is_err()) {
                 eprintln!("usp: the broker is not keeping up, a message was dropped");
             }
         }
-        if out.hang_up {
+        for broker in work.hang_up {
             // The connection ends with this, and a new one is made.
-            link = None;
-            agent.link_down();
-        }
-        // Our name comes from the device manager, whenever it has started.
-        if agent.endpoint.is_empty()
-            && let Some(endpoint) = endpoint(&agent.model.values)
-        {
-            agent.endpoint.clone_from(&endpoint);
-            bus.say("Device.LocalAgent.", &LocalAgent { EndpointID: endpoint.as_str().into() })?;
-            if let Some((wake, (is_tls, broker))) = wake.take().zip(address.clone()) {
-                let settings = mqtt::Settings {
-                    broker,
-                    papers: is_tls.then(|| papers.clone()),
-                    client: endpoint.clone(),
-                    username: endpoint.clone(),
-                    password: password.clone(),
-                    inbox: format!("usp/v1/agent/{endpoint}/#"),
-                    outbox: format!("usp/v1/controller/{endpoint}/reply-to=usp%2Fv1%2Fagent%2F{endpoint}"),
-                };
-                let tell = bus.teller();
-                thread::spawn(move || mqtt::run(settings, tell, wake));
+            if let Some(line) = self.lines.get_mut(&broker) {
+                line.queue = None;
             }
         }
+        Ok(())
+    }
+
+    /// Makes the connections that are wanted, and ends the others.
+    fn connect(&mut self) {
+        let wanted = self.group.wanted().into_iter();
+        let wanted = wanted.map(|(broker, wanted)| (broker, (wanted.wait, self.settings(wanted))));
+        let wanted = wanted.gather::<BTreeMap<_, _>>();
+        self.lines.retain(|broker, line| wanted.get(broker).is_some_and(|(_, settings)| *settings == line.settings));
+        for (broker, (wait, settings)) in wanted {
+            if self.lines.contains_key(&broker) {
+                continue;
+            }
+            self.last_line += 1;
+            let (number, tell) = (self.last_line, self.bus.teller());
+            let (network, wake) = channel();
+            let line = Line { number, settings: settings.clone(), queue: None, network, failed: false };
+            self.lines.insert(broker, line);
+            thread::spawn(move || mqtt::run(settings, wait, move |event| tell((number, event)), wake));
+        }
+    }
+
+    fn settings(&self, wanted: Wanted) -> mqtt::Settings {
+        let Wanted { client, password, .. } = wanted;
+        let or_our_name = |text: &str| if text.is_empty() { self.group.endpoint.clone() } else { text.into() };
+        let name = client.BrokerAddress.trim_matches(['[', ']']);
+        let name = if name.contains(':') { format!("[{name}]") } else { name.into() };
+        mqtt::Settings {
+            broker: format!("{name}:{}", client.BrokerPort.0),
+            papers: (client.TransportProtocol == Transport::Tls).then(|| self.papers.clone()),
+            client: or_our_name(&client.ClientID),
+            username: or_our_name(&client.Username),
+            password,
+            inbox: format!("usp/v1/agent/{}/#", self.group.endpoint),
+        }
+    }
+
+    fn say(&mut self) -> io::Result<()> {
+        if self.group.heard {
+            self.bus.say("usp.", &Heard { ControllerHeard: true })?;
+        }
+        for (row, boot) in self.group.boots() {
+            self.bus.say(&row, &boot)?;
+        }
+        for (row, client) in Client::all(&self.group.model.values) {
+            let line = self.lines.get(&row);
+            let status = match line {
+                _ if client.Enable && client.BrokerAddress.is_empty() => ClientStatus::Misconfigured,
+                None => ClientStatus::Disabled,
+                Some(line) if line.queue.is_some() => ClientStatus::Connected,
+                Some(line) if line.failed => ClientStatus::Unreachable,
+                Some(_) => ClientStatus::Connecting,
+            };
+            self.bus.say(&row, &ClientNow { Status: status })?;
+        }
+        Ok(())
     }
 }
 
@@ -173,15 +262,67 @@ fn endpoint(values: &BTreeMap<String, String>) -> Option<String> {
 
 object! {
     /// For the gateway itself. No controller can see it.
-    pub status struct Said in "usp." { BootSaid: Option<bool>, ControllerHeard: Option<bool> }
+    pub status struct Heard in "usp." { ControllerHeard: bool }
+}
+object! {
+    /// The bus keeps it, so that a restart of this manager alone is not told as one of the gateway.
+    pub status struct Boot in "usp.Controller.{i}." by EndpointID { EndpointID: Text<256>, BootSaid: bool }
 }
 object! {
     pub status struct LocalAgent in "Device.LocalAgent." { EndpointID: Text<64> }
 }
+tables!(
+    /// Brokers.
+    Clients = "Device.MQTT.Client."
+);
+choice!(Transport { Tcp = "TCP/IP", Tls = "TLS" });
 object! {
-    pub status struct Controller in "Device.LocalAgent.Controller.{i}." by EndpointID {
-        EndpointID: Text<64>,
-        Enable: bool,
+    /// A broker. Without a name of its own the gateway is known there by its endpoint, for both `ClientID` and `Username`.
+    pub config struct Client in "Device.MQTT.Client.{i}." by Alias {
+        Enable: bool = "true",
+        Alias: Text<64> = "",
+        BrokerAddress: Text<256> = "",
+        BrokerPort: Number<1, 65535> = "1883",
+        TransportProtocol: Transport = "TCP/IP",
+        ClientID: Text<256> = "",
+        Username: Text<256> = "",
+        Password: Secret<256> = "",
+    }
+}
+choice!(
+    /// One that nobody is on now, such as a second one while the first is there, is `Disabled`.
+    ClientStatus {
+        Disabled,
+        Connecting,
+        Connected,
+        Misconfigured = "Error_Misconfigured",
+        Unreachable = "Error_BrokerUnreachable",
+    }
+);
+object! {
+    pub status struct ClientNow in "Device.MQTT.Client.{i}." { Status: ClientStatus }
+}
+object! {
+    pub config struct Controller in "Device.LocalAgent.Controller.{i}." by Alias, EndpointID {
+        Enable: bool = "true",
+        Alias: Text<64> = "",
+        EndpointID: Text<256> = "",
+    }
+}
+choice!(Protocol { MQTT });
+object! {
+    /// A way to the controller. The first that works is used, in the order of the rows.
+    pub config struct Mtp in "Device.LocalAgent.Controller.{i}.MTP.{i}." by Alias, Protocol {
+        Enable: bool = "true",
+        Alias: Text<64> = "",
+        Protocol: Protocol = "MQTT",
+    }
+}
+object! {
+    pub config struct MtpMqtt in "Device.LocalAgent.Controller.{i}.MTP.{i}.MQTT." {
+        Reference: Link<Clients> = "",
+        /// Where the controller listens. Without one it is `usp/v1/controller/` and the endpoint of the gateway.
+        Topic: Text<256> = "",
     }
 }
 object! {
@@ -218,9 +359,14 @@ object! {
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
     [
-        Said::defs(),
+        Heard::defs(),
+        Boot::defs(),
         LocalAgent::defs(),
+        Client::defs(),
+        ClientNow::defs(),
         Controller::defs(),
+        Mtp::defs(),
+        MtpMqtt::defs(),
         Subscription::defs(),
         Request::defs(),
         vec![event(CHANGE_UNDONE, &[Undone::FIELDS])],
@@ -267,8 +413,7 @@ pub fn fuzz_mqtt(bytes: &[u8]) {
 /// subscriptions. The bytes are a message, in a record that is for us.
 #[cfg(fuzzing)]
 pub fn fuzz_message(bytes: &[u8]) {
-    let mut agent = Agent::new("self::acs".into());
-    agent.endpoint = "os::gateway".into();
+    let mut agent = agent::Agent::new("os::gateway".into(), "self::acs".into(), format!("{CONTROLLERS}1."));
     agent.model.learn(defs());
     for row in 1..=2 {
         let dot1os_sdk::Op::Add { values, .. } = boot_subscription().row(SUBSCRIPTIONS) else { return };
@@ -292,7 +437,7 @@ pub fn fuzz_message(bytes: &[u8]) {
             why: String::new(),
         };
         let paths = ops.iter().map(|_| format!("{SUBSCRIPTIONS}1.ID")).collect();
-        agent.heard(Hear::Committed { id, result: if id % 2 == 0 { Err(refusal) } else { Ok(paths) } });
+        agent.heard(&Hear::Committed { id, result: if id % 2 == 0 { Err(refusal) } else { Ok(paths) } });
     }
     agent.record(bytes);
 }

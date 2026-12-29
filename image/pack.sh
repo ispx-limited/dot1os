@@ -58,8 +58,8 @@ printf '/bin/sh\n' > "$work/shells"
     echo "file /etc/dot1os.conf /work/dot1os.conf 600 0 0"
     if [ -e "$settings/password" ]; then
         cp "$settings/password" "$work/"
-        # Only the USP manager may read it.
-        echo "file /etc/usp.password /work/password 400 $(user usp)"
+        # Only the core may read it, which is root.
+        echo "file /etc/usp.password /work/password 400 0 0"
     fi
     # Whom it believes that somebody is the broker, and what it shows of itself. Neither is needed.
     for file in authority certificate; do

@@ -37,7 +37,7 @@ const PATIENCE: Duration = Duration::from_secs(60);
 const NOT_YET: i32 = 9;
 
 /// Whose word counts for who somebody is.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Authorities {
     /// Those in this file, and no others.
     File(PathBuf),
@@ -49,7 +49,7 @@ pub enum Authorities {
 const PUBLIC: &[u8] = include_bytes!("public.pem");
 
 /// Whom to believe, and who we are.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Papers {
     pub authorities: Authorities,
     /// A file with our own certificate, those between it and its authority, and its key.

@@ -70,11 +70,19 @@ pub const SETTINGS: &[Setting] = &[
     setting("DOT1OS_HARDWARE", "device", "The hardware version."),
     setting(
         "DOT1OS_USP_BROKER",
-        "usp",
-        "Address of the MQTT broker: `mqtts://name:port` for TLS, or `mqtt://name:port`, which is also what `name:port` means. No connection is made without it.",
+        "core",
+        "Address of the MQTT broker: `mqtts://name:port` for TLS, or `mqtt://name:port`, which is also what `name:port` means. It is the first row of `Device.MQTT.Client.`, unless the image has rows there.",
     ),
-    setting("DOT1OS_USP_CONTROLLER", "usp", "The endpoint ID of the one controller that is answered."),
-    setting("DOT1OS_USP_PASSWORD_FILE", "usp", "A file with the broker password. The user name is the gateway's name."),
+    setting(
+        "DOT1OS_USP_CONTROLLER",
+        "core",
+        "The endpoint ID of the first controller, unless the image has rows for them.",
+    ),
+    setting(
+        "DOT1OS_USP_PASSWORD_FILE",
+        "core",
+        "A file with the password for that broker. The user name is the gateway's name.",
+    ),
     setting(
         "DOT1OS_USP_AUTHORITY",
         "usp",

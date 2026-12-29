@@ -59,6 +59,20 @@ pub enum Right {
     Clock,
 }
 
+/// What of a manager may be the way to the controller.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Link {
+    All(bool),
+    Under(Vec<String>),
+}
+
+impl Default for Link {
+    fn default() -> Link {
+        Link::All(false)
+    }
+}
+
 /// A manager and what it is granted, as its file says (decision 0024).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -82,10 +96,10 @@ pub struct Manager {
     pub reads: Vec<String>,
     #[serde(default)]
     pub commits: bool,
-    /// What it owns may be the way to the controller. A change to it that cuts the gateway off
-    /// is undone.
+    /// What it owns may be the way to the controller, all of it or what is under these. A change to it that cuts the
+    /// gateway off is undone.
     #[serde(default)]
-    pub link: bool,
+    pub link: Link,
     /// It is asked before a change to what it owns is accepted.
     #[serde(default)]
     pub checks: bool,
@@ -141,6 +155,14 @@ impl Manager {
     /// Whether it adds this field, by its path in the data model.
     fn adds(&self, path: &str) -> bool {
         self.extends.iter().any(|added| path.starts_with(added.as_str()))
+    }
+
+    fn is_link(&self, path: &str) -> bool {
+        let named = match &self.link {
+            Link::All(all) => *all,
+            Link::Under(paths) => paths.iter().any(|prefix| under(path, prefix)),
+        };
+        named && self.may_publish(path)
     }
 
     fn may_publish(&self, path: &str) -> bool {
@@ -368,10 +390,8 @@ impl Core {
                     self.proved();
                 }
                 let managers = &self.managers;
-                let may_cut_off = |changes: &Changes| {
-                    let link = managers.iter().filter(|manager| manager.link);
-                    link.into_iter().any(|manager| changes.keys().any(|path| manager.may_publish(path)))
-                };
+                let may_cut_off =
+                    |changes: &Changes| managers.iter().any(|manager| changes.keys().any(|path| manager.is_link(path)));
                 match self.store.prepare(&managers[asked.by].name, asked.ops, may_cut_off) {
                     Ok(made) => self.check((asked.by, asked.id), made),
                     Err(refusal) => self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) }),
@@ -1194,7 +1214,7 @@ mod tests {
     fn on_trial(name: &str) -> (Core, [Receiver<Hear>; 2], Receiver<Vec<u8>>) {
         let (mut core, heard, written) = core(name);
         core.managers[0].owns = paths(&["Device.Wan."]);
-        core.managers[0].link = true;
+        core.managers[0].link = Link::All(true);
         core.managers[1].commits = true;
         let defs = ["Device.Wan.Vlan", "Device.Wan.Name"].map(|path| Def::config(path, Kind::Text { max: 9 }, "1"));
         core.handle(Event::Said(0, Say::Own { defs: defs.into(), first_rows: vec![] }));
@@ -1282,7 +1302,7 @@ mod tests {
         assert_eq!(Store::read(Some(&bytes)).undone(), Vec::<String>::new());
         // What nobody needs to reach the controller is not on trial.
         let (mut core, [_one, two], _written) = on_trial("harmless");
-        core.managers[0].link = false;
+        core.managers[0].link = Link::All(false);
         vlan(&mut core, 1, "7");
         assert!(asked(&two).is_none() && !core.store.on_trial());
     }

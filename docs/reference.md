@@ -28,9 +28,9 @@ that reads it.
 | `DOT1OS_MODEL` | device | The model name. `container` if not set. |
 | `DOT1OS_CLASS` | device | The product class, in which no two serial numbers are the same. The model name if not set. |
 | `DOT1OS_HARDWARE` | device | The hardware version. |
-| `DOT1OS_USP_BROKER` | usp | Address of the MQTT broker: `mqtts://name:port` for TLS, or `mqtt://name:port`, which is also what `name:port` means. No connection is made without it. |
-| `DOT1OS_USP_CONTROLLER` | usp | The endpoint ID of the one controller that is answered. |
-| `DOT1OS_USP_PASSWORD_FILE` | usp | A file with the broker password. The user name is the gateway's name. |
+| `DOT1OS_USP_BROKER` | core | Address of the MQTT broker: `mqtts://name:port` for TLS, or `mqtt://name:port`, which is also what `name:port` means. It is the first row of `Device.MQTT.Client.`, unless the image has rows there. |
+| `DOT1OS_USP_CONTROLLER` | core | The endpoint ID of the first controller, unless the image has rows for them. |
+| `DOT1OS_USP_PASSWORD_FILE` | core | A file with the password for that broker. The user name is the gateway's name. |
 | `DOT1OS_USP_AUTHORITY` | usp | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
 | `DOT1OS_USP_CERTIFICATE` | usp | For TLS: a file with the gateway's own certificate and its key, to show to the broker. None is shown if not set. |
 
@@ -189,8 +189,15 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.IP.Interface.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
 | `Device.IP.Interface.{i}.X_ISPX-CO_IPv6Router` | IPv6 address | no | - |
 | `Device.IP.InterfaceNumberOfEntries` | unsigned number | no | - |
-| `Device.LocalAgent.Controller.{i}.Enable` | boolean | no | - |
-| `Device.LocalAgent.Controller.{i}.EndpointID` | text, up to 64 | no | - |
+| `Device.LocalAgent.Controller.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.LocalAgent.Controller.{i}.Enable` | boolean | yes | `true` |
+| `Device.LocalAgent.Controller.{i}.EndpointID` | text, up to 256 | yes | - |
+| `Device.LocalAgent.Controller.{i}.MTP.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.LocalAgent.Controller.{i}.MTP.{i}.Enable` | boolean | yes | `true` |
+| `Device.LocalAgent.Controller.{i}.MTP.{i}.MQTT.Reference` | row of `Device.MQTT.Client.` | yes | - |
+| `Device.LocalAgent.Controller.{i}.MTP.{i}.MQTT.Topic` | text, up to 256 | yes | - |
+| `Device.LocalAgent.Controller.{i}.MTP.{i}.Protocol` | one of `MQTT` | yes | `MQTT` |
+| `Device.LocalAgent.Controller.{i}.MTPNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.ControllerNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.EndpointID` | text, up to 64 | no | - |
 | `Device.LocalAgent.Request.{i}.Alias` | text, up to 64 | no | - |
@@ -210,6 +217,16 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.Subscription.{i}.TimeToLive` | unsigned number | yes | `0` |
 | `Device.LocalAgent.SubscriptionNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.X_ISPX-CO_ChangeUndone!` | event with `Paths` | no | - |
+| `Device.MQTT.Client.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.MQTT.Client.{i}.BrokerAddress` | text, up to 256 | yes | - |
+| `Device.MQTT.Client.{i}.BrokerPort` | number, 1 to 65535 | yes | `1883` |
+| `Device.MQTT.Client.{i}.ClientID` | text, up to 256 | yes | - |
+| `Device.MQTT.Client.{i}.Enable` | boolean | yes | `true` |
+| `Device.MQTT.Client.{i}.Password` | secret text, up to 256, reads as nothing | yes | - |
+| `Device.MQTT.Client.{i}.Status` | one of `Disabled`, `Connecting`, `Connected`, `Error_Misconfigured`, `Error_BrokerUnreachable` | no | - |
+| `Device.MQTT.Client.{i}.TransportProtocol` | one of `TCP/IP`, `TLS` | yes | `TCP/IP` |
+| `Device.MQTT.Client.{i}.Username` | text, up to 256 | yes | - |
+| `Device.MQTT.ClientNumberOfEntries` | unsigned number | no | - |
 | `Device.NAT.InterfaceSetting.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.NAT.InterfaceSetting.{i}.Enable` | boolean | yes | `true` |
 | `Device.NAT.InterfaceSetting.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
@@ -393,9 +410,11 @@ of each row.
 | `Device.IP.Interface.{i}.IPv4Address.{i}.` | `Alias`, `IPAddress`, `SubnetMask` |
 | `Device.IP.Interface.{i}.IPv6Address.{i}.` | `IPAddress` |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.` | `Prefix` |
-| `Device.LocalAgent.Controller.{i}.` | `EndpointID` |
+| `Device.LocalAgent.Controller.{i}.` | `Alias`, `EndpointID` |
+| `Device.LocalAgent.Controller.{i}.MTP.{i}.` | `Alias`, `Protocol` |
 | `Device.LocalAgent.Request.{i}.` | `Alias` |
 | `Device.LocalAgent.Subscription.{i}.` | `Alias`, `ID`, `Recipient` |
+| `Device.MQTT.Client.{i}.` | `Alias` |
 | `Device.NAT.InterfaceSetting.{i}.` | `Alias`, `Interface` |
 | `Device.PPP.Interface.{i}.` | `Alias`, `Name` |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.` | `Alias`, `Interface` |
@@ -410,3 +429,4 @@ of each row.
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.` | - |
 | `Device.WiFi.Radio.{i}.` | `Alias`, `Name` |
 | `Device.WiFi.SSID.{i}.` | `Alias`, `BSSID`, `Name` |
+| `usp.Controller.{i}.` | `EndpointID` |

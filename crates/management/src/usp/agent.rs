@@ -1,8 +1,7 @@
 //! The USP agent: reads a controller's requests, answers from the model, and
 //! turns changes into commits.
 
-use super::Said;
-use super::model::{BOOT_SAID, CONTROLLER_HEARD, Model};
+use super::model::{Model, SUBSCRIPTIONS};
 use super::pb::{Value, Writer, all, fields, get};
 use super::{CHANGE_UNDONE, REQUESTS};
 use dot1os_bus::{Gather, Hear, Kind, Op, Reason, Refusal, is_instance, template, under};
@@ -28,20 +27,23 @@ pub struct Output {
 
 pub struct Agent {
     pub endpoint: String,
+    /// Its endpoint, and its row in the data model.
     pub controller: String,
+    pub row: String,
+    /// Lent by the group while it does something.
     pub model: Model,
-    /// What the gateway is to know of the link. Nothing is said of what is not known yet,
-    /// because the bus may still have it from before this process was started again.
-    pub said: Said,
+    /// Whether it was told that the gateway started.
+    pub boot_said: bool,
     linked: bool,
     messages: u64,
-    commits: u64,
+    /// The numbers of the last commit and command, of all controllers together.
+    pub commits: u64,
     /// Changes that wait for the core, by a number of our own.
     pending: BTreeMap<u64, Change>,
     /// For each commit sent, the change it belongs to and the objects in it.
     asked: BTreeMap<u64, (u64, Vec<usize>)>,
     running: Vec<(u64, Running)>,
-    runs: u64,
+    pub runs: u64,
     proof: Option<Proof>,
     /// Changes that were undone, and that the controller has not been told of.
     undone: Vec<Vec<String>>,
@@ -88,13 +90,14 @@ struct Object {
 }
 
 impl Agent {
-    pub fn new(controller: String) -> Agent {
+    pub fn new(endpoint: String, controller: String, row: String) -> Agent {
         Agent {
-            endpoint: String::new(),
+            endpoint,
             controller,
+            row,
             model: Model::default(),
             linked: false,
-            said: Said::default(),
+            boot_said: false,
             messages: 0,
             commits: 0,
             pending: BTreeMap::new(),
@@ -122,11 +125,9 @@ impl Agent {
             });
         }));
         self.linked = true;
-        if self.model.values.get(BOOT_SAID).is_none_or(|said| said != "true") {
-            self.model.values.insert(BOOT_SAID.into(), "true".into());
-            self.said.BootSaid = Some(true);
+        if !std::mem::replace(&mut self.boot_said, true) {
             let shown = serde_json::json!(shown.into_iter().gather::<BTreeMap<_, _>>()).to_string();
-            for id in self.model.subscribers("Event", "Device.Boot!") {
+            for id in self.model.subscribers(&self.row, "Event", "Device.Boot!") {
                 out.records.push(self.notify(&id, |w| {
                     w.msg(3, |w| {
                         w.str(1, "Device.").str(2, "Boot!");
@@ -177,7 +178,7 @@ impl Agent {
             return;
         }
         for paths in std::mem::take(&mut self.undone) {
-            for id in self.model.subscribers("Event", CHANGE_UNDONE) {
+            for id in self.model.subscribers(&self.row, "Event", CHANGE_UNDONE) {
                 out.records.push(self.notify(&id, |w| {
                     w.msg(3, |w| {
                         w.str(1, "Device.LocalAgent.").str(2, "X_ISPX-CO_ChangeUndone!");
@@ -193,20 +194,30 @@ impl Agent {
         self.linked = false;
     }
 
-    pub fn heard(&mut self, hear: Hear) -> Output {
+    /// Whether this one asked for the commit with this number.
+    pub fn asked_for(&self, commit: u64) -> bool {
+        self.asked.contains_key(&commit)
+    }
+
+    /// Somebody else has proven it.
+    pub fn is_proven(&mut self, id: u64) {
+        self.proof.take_if(|proof| proof.id == id);
+    }
+
+    /// The model has what is new already.
+    pub fn heard(&mut self, hear: &Hear) -> Output {
         let mut out = Output::default();
         match hear {
-            Hear::Prove { id } => self.proof = Some(Proof { id, asked: Vec::new(), ready: false }),
+            Hear::Prove { id } => self.proof = Some(Proof { id: *id, asked: Vec::new(), ready: false }),
             Hear::Undone { paths } => {
-                self.undone.push(paths);
+                self.undone.push(paths.clone());
                 self.tell_undone(&mut out);
             }
-            Hear::Known { defs } => self.model.learn(defs),
+            Hear::Known { .. } => {}
             Hear::Changed { values } => {
-                self.model.update(&values);
                 if self.linked {
                     for (path, value) in values.iter().filter_map(|(path, value)| Some((path, value.as_ref()?))) {
-                        for id in self.model.subscribers("ValueChange", path) {
+                        for id in self.model.subscribers(&self.row, "ValueChange", path) {
                             out.records.push(self.notify(&id, |w| {
                                 w.msg(4, |w| {
                                     w.str(1, path).str(2, value);
@@ -218,16 +229,13 @@ impl Agent {
             }
             Hear::Rows { new, gone } if self.linked => {
                 for row in new {
-                    for id in self.model.subscribers_to_rows("ObjectCreation", &row) {
-                        let keys = self
-                            .model
-                            .keys(&row)
-                            .into_iter()
-                            .map(|(name, value)| (name.to_string(), value.to_string()));
+                    for id in self.model.subscribers_to_rows(&self.row, "ObjectCreation", row) {
+                        let keys =
+                            self.model.keys(row).into_iter().map(|(name, value)| (name.to_string(), value.to_string()));
                         let keys = keys.collect::<Vec<_>>();
                         out.records.push(self.notify(&id, |w| {
                             w.msg(5, |w| {
-                                w.str(1, &row);
+                                w.str(1, row);
                                 for (name, value) in &keys {
                                     w.entry(2, name, value);
                                 }
@@ -236,10 +244,10 @@ impl Agent {
                     }
                 }
                 for row in gone {
-                    for id in self.model.subscribers_to_rows("ObjectDeletion", &row) {
+                    for id in self.model.subscribers_to_rows(&self.row, "ObjectDeletion", row) {
                         out.records.push(self.notify(&id, |w| {
                             w.msg(6, |w| {
-                                w.str(1, &row);
+                                w.str(1, row);
                             });
                         }));
                     }
@@ -248,12 +256,12 @@ impl Agent {
             Hear::Rows { .. } => {}
             Hear::Event { path, values } => {
                 let (object, name) = path.split_at(path.rfind('.').map_or(0, |dot| dot + 1));
-                let wanted = if self.linked { self.model.subscribers("Event", &path) } else { Vec::new() };
+                let wanted = if self.linked { self.model.subscribers(&self.row, "Event", path) } else { Vec::new() };
                 for id in wanted {
                     out.records.push(self.notify(&id, |w| {
                         w.msg(3, |w| {
                             w.str(1, object).str(2, name);
-                            for (name, value) in &values {
+                            for (name, value) in values {
                                 w.entry(3, name, value);
                             }
                         });
@@ -262,10 +270,11 @@ impl Agent {
             }
             // It does not ask for these.
             Hear::Check { .. } | Hear::Place { .. } | Hear::Run { .. } => {}
-            Hear::Ran { id, values, wrong } => self.ran(id, &values, wrong.as_deref(), &mut out),
+            // The group finds out whose it is.
+            Hear::Ran { .. } => {}
             Hear::Committed { id, result } => {
-                if let Some((change, objects)) = self.asked.remove(&id) {
-                    out.records.extend(self.committed(change, &objects, result));
+                if let Some((change, objects)) = self.asked.remove(id) {
+                    out.records.extend(self.committed(change, &objects, result.clone()));
                 }
             }
         }
@@ -284,10 +293,6 @@ impl Agent {
         if text(2) != self.endpoint || text(3) != self.controller {
             eprintln!("usp: dropped a record from {:?} to {:?}", text(3), text(2));
             return None;
-        }
-        if self.model.values.get(CONTROLLER_HEARD).is_none_or(|heard| heard != "true") {
-            self.model.values.insert(CONTROLLER_HEARD.into(), "true".into());
-            self.said.ControllerHeard = Some(true);
         }
         let payload = fields(get(&record, 7)?.bytes()).ok()?;
         let message = fields(get(&payload, 2)?.bytes()).ok()?;
@@ -311,7 +316,7 @@ impl Agent {
             2 => self.answer(self.supported(&id, &paths(1), [2, 3, 4, 5].map(flag))),
             3 => self.answer(self.instances(&id, &paths(1), flag(2))),
             4 => self.change(id, Verb::Set, flag(1), self.sets(all(&content, 2))),
-            5 => self.change(id, Verb::Add, flag(1), adds(all(&content, 2))),
+            5 => self.change(id, Verb::Add, flag(1), self.adds(all(&content, 2))),
             6 => self.change(id, Verb::Delete, flag(1), self.deletes(&paths(2))),
             7 => {
                 let values = all(&content, 4).filter_map(|entry| {
@@ -502,6 +507,20 @@ impl Agent {
             .collect()
     }
 
+    fn adds<'a>(&self, objects: impl Iterator<Item = Value<'a>>) -> Vec<Object> {
+        settings(objects)
+            .map(|(table, values)| {
+                let mut values = values.into_iter().gather::<BTreeMap<_, _>>();
+                if table == SUBSCRIPTIONS {
+                    // It is for whoever makes it.
+                    values.entry("Recipient".into()).or_insert_with(|| self.row.trim_end_matches('.').into());
+                }
+                let ops = vec![Op::Add { table: table.clone(), number: None, values }];
+                Object { ops, requested: table, outcome: Ok(Vec::new()) }
+            })
+            .collect()
+    }
+
     fn deletes(&self, paths: &[&str]) -> Vec<Object> {
         let ops = |path| self.model.expand(path).into_iter().map(|path| Op::Delete { path }).collect();
         paths
@@ -652,16 +671,23 @@ impl Agent {
         out
     }
 
-    fn ran(&mut self, number: u64, values: &BTreeMap<String, String>, wrong: Option<&str>, out: &mut Output) {
-        let Some(at) = self.running.iter().position(|(one, _)| *one == number) else { return };
-        let (_, Running { command, key, .. }) = self.running.remove(at);
-        out.done.push(number);
-        let wanted = if self.linked { self.model.subscribers("OperationComplete", &command) } else { Vec::new() };
+    /// A command that this one asked for is done.
+    pub fn take_run(&mut self, number: u64) -> Option<Running> {
+        let at = self.running.iter().position(|(one, _)| *one == number)?;
+        Some(self.running.remove(at).1)
+    }
+
+    /// What came of a command, for whoever subscribed, also if another controller asked for it.
+    pub fn ran(&mut self, run: &Running, values: &BTreeMap<String, String>, wrong: Option<&str>) -> Output {
+        let mut out = Output::default();
+        let Running { command, key, .. } = run;
+        let wanted =
+            if self.linked { self.model.subscribers(&self.row, "OperationComplete", command) } else { Vec::new() };
         let (object, name) = command.split_at(command.rfind('.').map_or(0, |dot| dot + 1));
         for id in wanted {
             out.records.push(self.notify(&id, |w| {
                 w.msg(7, |w| {
-                    w.str(1, object).str(2, name).str(3, &key);
+                    w.str(1, object).str(2, name).str(3, key);
                     match wrong {
                         None => w.msg(4, |w| {
                             for (name, value) in values {
@@ -675,6 +701,7 @@ impl Agent {
                 });
             }));
         }
+        out
     }
 
     fn answer(&self, record: Vec<u8>) -> Output {
@@ -736,16 +763,6 @@ fn settings<'a>(objects: impl Iterator<Item = Value<'a>>) -> impl Iterator<Item 
     })
 }
 
-fn adds<'a>(objects: impl Iterator<Item = Value<'a>>) -> Vec<Object> {
-    settings(objects)
-        .map(|(table, values)| Object {
-            ops: vec![Op::Add { table: table.clone(), number: None, values: values.into_iter().gather() }],
-            requested: table,
-            outcome: Ok(Vec::new()),
-        })
-        .collect()
-}
-
 fn code(refusal: &Refusal, verb: Verb, supported: bool) -> u32 {
     match refusal.reason {
         Reason::UnknownPath if supported => 7016,
@@ -780,15 +797,19 @@ fn reason(refusal: &Refusal) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usp::model::SUBSCRIPTIONS;
+    use crate::usp::model::tests::ACS;
     use crate::usp::pb::map;
 
     fn agent() -> Agent {
-        let mut agent = Agent::new("self::acs".into());
-        agent.endpoint = "os::gateway".into();
+        let mut agent = Agent::new("os::gateway".into(), "self::acs".into(), ACS.into());
         agent.model = crate::usp::model::tests::model();
-        agent.model.values.insert(CONTROLLER_HEARD.into(), "true".into());
         agent
+    }
+
+    /// As the group does it.
+    fn changed(agent: &mut Agent, values: BTreeMap<String, Option<String>>) -> Output {
+        agent.model.update(&values);
+        agent.heard(&Hear::Changed { values })
     }
 
     fn ask(from: &str, field: u32, build: impl FnOnce(&mut Writer)) -> Vec<u8> {
@@ -834,21 +855,6 @@ mod tests {
     }
 
     #[test]
-    fn the_first_word_from_the_controller_is_passed_on() {
-        let mut agent = agent();
-        agent.model.values.remove(CONTROLLER_HEARD);
-        let get = |from| {
-            ask(from, 1, |w| {
-                w.str(1, "Device.DeviceInfo.");
-            })
-        };
-        agent.record(&get("self::stranger"));
-        assert_eq!(agent.said.ControllerHeard, None, "a stranger proves nothing");
-        agent.record(&get("self::acs"));
-        assert_eq!(agent.said, Said { BootSaid: None, ControllerHeard: Some(true) });
-    }
-
-    #[test]
     fn only_our_controller_is_answered() {
         let request = ask("self::stranger", 1, |w| {
             w.str(1, "Device.");
@@ -873,8 +879,8 @@ mod tests {
         assert!(out.records.is_empty(), "nothing is said before it is true");
         let path = "Device.DeviceInfo.FriendlyName".to_string();
         assert_eq!(out.commits, [(1, vec![Op::Set { path: path.clone(), value: "attic".into() }])]);
-        agent.heard(Hear::Changed { values: [(path.clone(), Some("attic".into()))].into() });
-        let out = agent.heard(Hear::Committed { id: 1, result: Ok(vec![path]) });
+        changed(&mut agent, [(path.clone(), Some("attic".into()))].into());
+        let out = agent.heard(&Hear::Committed { id: 1, result: Ok(vec![path]) });
         let updated = dig(&out.records[0], &[7, 2, 2, 2, 4, 1, 2, 2, 1]);
         assert_eq!(map(&fields(updated).unwrap(), 3), [("FriendlyName", "attic")]);
     }
@@ -890,7 +896,7 @@ mod tests {
                 reason: Reason::NotWritable,
                 why: String::new(),
             };
-            let out = agent.heard(Hear::Committed { id: 1, result: Err(refusal) });
+            let out = agent.heard(&Hear::Committed { id: 1, result: Err(refusal) });
             let failure = fields(dig(&out.records[0], trail)).unwrap();
             assert_eq!(get(&failure, 1), Some(Value::Fixed32(7013)));
         }
@@ -908,8 +914,8 @@ mod tests {
             }
         }));
         assert_eq!(out.commits.len(), 2);
-        assert!(agent.heard(Hear::Committed { id: 2, result: Ok(vec!["b".into()]) }).records.is_empty());
-        let out = agent.heard(Hear::Committed { id: 1, result: Ok(vec!["a".into()]) });
+        assert!(agent.heard(&Hear::Committed { id: 2, result: Ok(vec!["b".into()]) }).records.is_empty());
+        let out = agent.heard(&Hear::Committed { id: 1, result: Ok(vec!["a".into()]) });
         assert_eq!(string(&out.records[0], &[7, 2, 2, 2, 5, 1, 2, 2, 1]), "a");
         assert!(agent.pending.is_empty() && agent.asked.is_empty());
     }
@@ -917,13 +923,12 @@ mod tests {
     #[test]
     fn a_change_is_reported_to_who_asked() {
         let mut agent = agent();
-        let change =
-            |value: &str| Hear::Changed { values: [("Device.DeviceInfo.UpTime".into(), Some(value.into()))].into() };
-        assert!(agent.heard(change("6")).records.is_empty(), "the link is not up yet");
+        let change = |value: &str| [("Device.DeviceInfo.UpTime".to_string(), Some(value.to_string()))].into();
+        assert!(changed(&mut agent, change("6")).records.is_empty(), "the link is not up yet");
         let hello = agent.link_up();
         assert_eq!(hello.records.len(), 2, "who we are, and Boot!");
         assert_eq!(agent.link_up().records.len(), 1, "Boot! is said once");
-        let out = agent.heard(change("7"));
+        let out = changed(&mut agent, change("7"));
         assert_eq!(string(&out.records[0], &[7, 2, 2, 1, 8, 1]), "up");
         assert_eq!(string(&out.records[0], &[7, 2, 2, 1, 8, 4, 2]), "7");
     }
@@ -935,7 +940,13 @@ mod tests {
         }));
         let result = fields(dig(&out.records[0], &[7, 2, 2, 2, 2, 1])).unwrap();
         let objects = all(&result, 5).map(|o| string(o.bytes(), &[1])).collect::<Vec<_>>();
-        let expected = ["Device.", "Device.DeviceInfo.", "Device.LocalAgent.", "Device.LocalAgent.Subscription.{i}."];
+        let expected = [
+            "Device.",
+            "Device.DeviceInfo.",
+            "Device.LocalAgent.",
+            "Device.LocalAgent.Controller.{i}.",
+            "Device.LocalAgent.Subscription.{i}.",
+        ];
         assert_eq!(objects, expected);
     }
 
@@ -946,7 +957,7 @@ mod tests {
         }));
         let result = fields(dig(&out.records[0], &[7, 2, 2, 2, 3, 1])).unwrap();
         let rows = all(&result, 4).map(|o| string(o.bytes(), &[1])).collect::<Vec<_>>();
-        assert_eq!(rows, [format!("{SUBSCRIPTIONS}1."), format!("{SUBSCRIPTIONS}12.")]);
+        assert_eq!(rows, [ACS.to_string(), format!("{SUBSCRIPTIONS}1."), format!("{SUBSCRIPTIONS}12.")]);
     }
 
     #[test]
@@ -970,7 +981,7 @@ mod tests {
         let number = |out: &Output| string(&out.records[0], &[7, 2, 1, 1]);
         let mut agent = agent();
         agent.link_up();
-        assert!(agent.heard(Hear::Prove { id: 4 }).records.is_empty(), "the change has not done its harm yet");
+        assert!(agent.heard(&Hear::Prove { id: 4 }).records.is_empty(), "the change has not done its harm yet");
         assert_eq!(agent.record(&answer("notify-1")).proved, None, "an answer from before proves nothing");
         let first = number(&agent.time_for_proof(4).unwrap());
         assert!(agent.time_for_proof(3).is_none());
@@ -995,6 +1006,7 @@ mod tests {
             ("Enable", "true"),
             ("NotifType", "OperationComplete"),
             ("ReferenceList", "Device.Lamp."),
+            ("Recipient", "Device.LocalAgent.Controller.1"),
         ] {
             agent.model.values.insert(format!("{row}{name}"), value.into());
         }
@@ -1009,13 +1021,13 @@ mod tests {
         let (number, running) = &out.runs[0];
         assert_eq!((*number, running.values["Times"].as_str()), (1, "3"));
         let values = BTreeMap::from([("Seen".to_string(), "yes".to_string())]);
-        let out = agent.heard(Hear::Ran { id: 1, values: values.clone(), wrong: None });
+        let run = agent.take_run(1).unwrap();
+        let out = agent.ran(&run, &values, None);
         let told = fields(dig(&out.records[0], &[7, 2, 2, 1, 8, 7])).unwrap();
         let text = |number| get(&told, number).unwrap().str();
         assert_eq!((text(1), text(2), text(3)), ("Device.Lamp.", "Blink()", "mine"));
         assert_eq!(map(&fields(get(&told, 4).unwrap().bytes()).unwrap(), 1), [("Seen", "yes")]);
-        assert_eq!(out.done, [1]);
-        assert!(agent.heard(Hear::Ran { id: 1, values, wrong: None }).records.is_empty(), "once");
+        assert!(agent.take_run(1).is_none(), "once");
         let out = agent.record(&operate("Device.Lamp.Sing()"));
         assert!(out.runs.is_empty());
         let failure = fields(dig(&out.records[0], &[7, 2, 2, 2, 7, 1, 4])).unwrap();
