@@ -4,3 +4,5 @@
 /fuzz/artifacts/
 /fuzz/target/
 __pycache__/
+# What containerlab writes beside a lab while it runs: keys, and the names of folders on this machine.
+clab-*/
