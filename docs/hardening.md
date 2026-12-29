@@ -8,6 +8,7 @@ For providers and makers. dot1os does not lock you out of your own gateways
 
 - Nothing listens until the configuration asks for it.
 - Each manager is a process with a user of its own, and sees only the paths that its file names. What reads from the network is never root.
+- An upgrade that a controller brings has to be signed by a key that the gateway knows, and that cannot be turned off ([how](upgrades.md)).
 - A controller without a role may do nothing ([0035](decisions/0035-what-a-controller-may-do-is-in-its-roles.md)).
 - A change that cuts the gateway off from its controller is undone.
 - Every password on a gateway is for that gateway alone, once your controller has given it one ([0037](decisions/0037-each-gateway-gets-a-password-of-its-own.md)).
@@ -22,6 +23,7 @@ For providers and makers. dot1os does not lock you out of your own gateways
 | Public authorities | No `DOT1OS_USP_AUTHORITY` | Any of 14 public authorities can vouch for the name of your broker | Give a file with your own authority, and only that counts |
 | A password in the image | A password in `isp.toml` | Every gateway with that image has it, and whoever takes one apart can read it | Use it for a first contact only, and have your controller give each gateway its own |
 | A controller that may do everything | `DOT1OS_USP_CONTROLLER`, or a role with every right | The whole gateway | Give a partner a role that leaves out `Device.LocalAgent.Controller.`, `Device.LocalAgent.ControllerTrust.` and `Device.MQTT.`. With one of them it can give itself the rest |
+| A controller that may add a key for images | A role that may write `Device.DeviceInfo.X_ISPX-CO_ImageKey.` | It can bring any system to the gateway ([0038](decisions/0038-whoever-makes-an-image-signs-it.md)) | Give that right to one controller, and to no partner |
 | A manager of yours with more than it needs | `root`, `rights` or `commits` in [its file](managers.md#the-file) | What the file says, for as long as that program has no flaw | A user of its own, and only the rights and paths that it uses |
 
 A provider's [profile](profile.md) is where most of these are set, so it is the file to read before an image goes to homes.

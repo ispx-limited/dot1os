@@ -47,4 +47,5 @@ a new record replaces it.
 | 0036 | [A provider has one profile for every model](0036-a-provider-has-one-profile-for-every-model.md) | Accepted |
 | 0037 | [Each gateway gets a password of its own](0037-each-gateway-gets-a-password-of-its-own.md) | Accepted |
 | 0038 | [Whoever makes an image signs it](0038-whoever-makes-an-image-signs-it.md) | Accepted |
+| 0039 | [An app is a row, and its container is ours](0039-an-app-is-a-row-and-its-container-is-ours.md) | Accepted |
 <!-- index end -->
