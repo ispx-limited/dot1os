@@ -9,6 +9,16 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
+/// The name of an image that `make image-parts` built from this tree, which in a worktree is its own.
+fn image(name: &str) -> String {
+    static FIRST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let first = FIRST.get_or_init(|| {
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image/name.sh");
+        String::from_utf8(run(script.to_str().unwrap(), &[]).stdout).unwrap().trim().to_string()
+    });
+    format!("{first}-{name}")
+}
+
 fn run(program: &str, args: &[&str]) -> Output {
     Command::new(program).args(args).output().unwrap_or_else(|error| panic!("{program}: {error}"))
 }
@@ -259,7 +269,7 @@ impl Computer {
             &[
                 &["run", "-d", "--name", &name, "--network", "none", "--cap-add", "NET_ADMIN"][..],
                 more,
-                &["--device", "/dev/net/tun", "-v", &lab, "dot1os-emulator", "socat", tap, &socket],
+                &["--device", "/dev/net/tun", "-v", &lab, &image("emulator"), "socat", tap, &socket],
             ]
             .concat(),
         );
@@ -720,7 +730,7 @@ impl Phone<'_> {
 
 /// What a file of the test tools has in it.
 fn tool(name: &str) -> Vec<u8> {
-    let container = String::from_utf8(run("docker", &["create", "dot1os-tools:virt", "none"]).stdout).unwrap();
+    let container = String::from_utf8(run("docker", &["create", &image("tools:virt"), "none"]).stdout).unwrap();
     // By the container too, because several tests may want the same one.
     let own = &container.trim()[..12];
     let place = std::env::temp_dir().join(format!("dot1os-tool-{own}-{name}"));
@@ -1693,7 +1703,8 @@ fn the_clock_is_set_and_a_server_that_lies_is_not_believed() {
     std::thread::sleep(Duration::from_secs(13));
     let servers = format!("dot1os-image-{}-servers", std::process::id());
     let both = format!("({}) & {}", chrony(one), chrony(two));
-    let start = ["run", "-d", "--network", "host", "--name", &servers, "dot1os-emulator", "sh", "-c", &both];
+    let emulator = image("emulator");
+    let start = ["run", "-d", "--network", "host", "--name", &servers, &emulator, "sh", "-c", &both];
     let started = run("docker", &start);
     let _servers = Computer(servers.clone());
     assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
@@ -1888,7 +1899,7 @@ fn pretend_image(folder: &Path, router: &str) -> Vec<u8> {
     let make = "cd /tmp && head -c 150000 /dev/urandom >kernel && dtc -q -o hardware.dtb /lab/hardware.dts &&
                 sh /build/openwrt/scripts/mkits.sh -A arm -C none -a 0 -e 0 -c 1 -v 1 -k kernel -D x -d hardware.dtb -o its &&
                 mkimage -f its image >/dev/null 2>&1 && cat image >/lab/new";
-    let made = run("docker", &["run", "--rm", "-v", &lab, "dot1os-kernel:virt", "sh", "-euc", make]);
+    let made = run("docker", &["run", "--rm", "-v", &lab, &image("kernel:virt"), "sh", "-euc", make]);
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
     std::fs::read(folder.join("new")).unwrap()
 }

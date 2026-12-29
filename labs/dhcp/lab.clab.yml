@@ -4,7 +4,7 @@ name: dot1os-dhcp
 mgmt: { network: dot1os-dhcp, ipv4-subnet: 172.31.231.0/24 }
 topology:
   kinds:
-    linux: { image: dot1os-emulator, cmd: sleep infinity }
+    linux: { image: ${DOT1OS_IMAGES:=dot1os}-emulator, cmd: sleep infinity }
   nodes:
     isp:
       kind: linux
@@ -13,7 +13,7 @@ topology:
       exec: ["sh /isp/start.sh"]
     cpe:
       kind: linux
-      image: dot1os-router
+      image: ${DOT1OS_IMAGES:=dot1os}-router
       cmd: ""
       # What a new router starts with, made from cpe/router.toml.
       binds: ["../../target/labs/dhcp/cpe/first.json:/etc/dot1os/first.json:ro"]

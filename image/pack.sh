@@ -33,7 +33,8 @@ if [ -n "${4:-}" ]; then
     STATE="NAND simulator partition 4"
 fi
 . "$here/image/chips/$CHIP/chip.conf"
-tools=$(docker create "dot1os-tools:$CHIP" none)
+images=$("$here/image/name.sh")
+tools=$(docker create "$images-tools:$CHIP" none)
 trap 'docker rm "$tools" > /dev/null; rm -rf "$work"' EXIT
 cp "$here/target/$RUST/release/dot1os" "$work/init"
 # What the model says comes first, so that one gateway or one lab can say something else.
@@ -114,14 +115,14 @@ printf '/bin/sh\n' > "$work/shells"
     fi
 } > "$work/files"
 if [ "${4:-}" = quick ]; then
-    docker run --rm -v "$work:/work" -u "$(id -u):$(id -g)" "dot1os-kernel:$CHIP" sh -eu -c "
+    docker run --rm -v "$work:/work" -u "$(id -u):$(id -g)" "$images-kernel:$CHIP" sh -eu -c "
         cd linux && cp $KERNEL /work/kernel && usr/gen_init_cpio /work/files > /work/kernel.files"
     mv "$work/kernel" "$output"
     mv "$work/kernel.files" "$output.files"
     exit
 fi
 # The kernel is linked again with these inside it. Its build tree is in the image.
-docker run --rm -v "$work:/work" -u 0 -e ARCH="$ARCH" -e CROSS_COMPILE="$CROSS" "dot1os-kernel:$CHIP" sh -eu -c "
+docker run --rm -v "$work:/work" -u 0 -e ARCH="$ARCH" -e CROSS_COMPILE="$CROSS" "$images-kernel:$CHIP" sh -eu -c "
     cd linux
     sed -i 's|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE=\"/work/files\"\nCONFIG_INITRAMFS_COMPRESSION_ZSTD=y|' .config
     make -s olddefconfig
@@ -149,7 +150,7 @@ if [ -n "${SLOTS:-}" ] && [ -n "${FIT:-}" ]; then
 fi
 # What is in it, so that an advisory can be matched to an image.
 {
-    docker run --rm "dot1os-kernel:$CHIP" sh -c 'echo "linux $LINUX"; echo "openwrt-patches $OPENWRT"'
+    docker run --rm "$images-kernel:$CHIP" sh -c 'echo "linux $LINUX"; echo "openwrt-patches $OPENWRT"'
     sed -n 's/^OPENSSL=/openssl /p' "$here/image/tools/openssl.sh"
     # Whom it believes. Those of a provider take the place of the public ones.
     [ -e "$work/authority.pem" ] || sed -n '/^# SHA-256/!s/^# \(.*\)/\1/p' "$here/crates/tls/src/public.pem" | sed '1,3d; s/^/authority /'

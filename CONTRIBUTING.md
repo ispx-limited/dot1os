@@ -37,7 +37,8 @@ If you changed something that reads from the network, run `make fuzz` too. Somet
 
 If you changed something between a provider and a home, `make labs` tries it in containerlab ([how](docs/containers.md)).
 
-If your change goes into an image, run `make image-test` too. It needs Docker, and `make image-parts` once.
+If your change goes into an image, run `make image-test` too. It needs Docker, and `make image-parts` once. In a git worktree in
+`.worktrees` that is once for each worktree, because its images are its own. What did not change comes from Docker's cache. `make image-gone` takes them away again.
 
 You need Rust from [rustup](https://rustup.rs/), which fetches the version this project uses, and the headers of OpenSSL (`libssl-dev` and `pkg-config` on
 Debian and Ubuntu). The program for a router needs `make image-parts` once. The

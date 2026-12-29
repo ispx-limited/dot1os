@@ -10,7 +10,9 @@ set -eu
 cd "$(dirname "$0")/.."
 lab=$1 what=${2:-check}
 [ -d "labs/$lab" ] || { echo "there is no lab $lab, there are: $(ls labs | tr '\n' ' ')" >&2; exit 1; }
-clab() { sudo containerlab "$@" -t "labs/$lab/lab.clab.yml" >"target/labs/$lab/log" 2>&1 || { cat "target/labs/$lab/log" >&2; return 1; }; }
+# The images are those of this tree: see image/name.sh.
+images=$(image/name.sh)
+clab() { sudo env DOT1OS_IMAGES="$images" containerlab "$@" -t "labs/$lab/lab.clab.yml" >"target/labs/$lab/log" 2>&1 || { cat "target/labs/$lab/log" >&2; return 1; }; }
 on() { node=$1; shift; docker exec "clab-dot1os-$lab-$node" sh -c "$*" 2>&1; }
 
 mkdir -p "target/labs/$lab"

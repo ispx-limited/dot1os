@@ -32,6 +32,6 @@ if [ -n "${FACTORY:-}" ]; then
     set -- "$@" -drive "if=pflash,unit=1,format=raw,readonly=on,file=/lab/$FACTORY"
     factory="phram.phram=devinfo,0x4000000,0x40000"
 fi
-docker run -d --network host --name "$name" -v "$folder:/lab" dot1os-emulator qemu-system-arm -M virt -cpu cortex-a7 \
+docker run -d --network host --name "$name" -v "$folder:/lab" "$("$(dirname "$0")/../name.sh")-emulator" qemu-system-arm -M virt -cpu cortex-a7 \
     -m "$MEMORY" -icount "shift=$SPEED,sleep=on" -rtc base=1970-01-01 -nographic -no-reboot -kernel "/lab/$(basename "$image")" \
     -append "numcores rootdelay=1 nandsim.id_bytes=0x20,0xa2,0x00,0x15 nandsim.parts=2,4,64,64,64 mac80211_hwsim.radios=${RADIOS:-0} $factory" "$@"

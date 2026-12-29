@@ -5,7 +5,8 @@ router, and does not know the difference ([0030](decisions/0030-a-container-is-a
 
     make router
 
-That builds the image `dot1os-router`. It uses the kernel of the machine that it runs on, which has to be Linux with nftables, and with
+That builds the image `dot1os-router`. In a git worktree in `.worktrees` every image has the name of that folder in it, such as `dot1os-apps-router`, so that two
+trees on one machine do not use each other's. `image/name.sh` says which. It uses the kernel of the machine that it runs on, which has to be Linux with nftables, and with
 `pppoe` for PPPoE.
 
 ## Try a whole network
