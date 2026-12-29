@@ -9,6 +9,10 @@ publish.workspace = true
 [dependencies]
 dot1os-sdk.workspace = true
 dot1os-flash.workspace = true
+# To fetch an upgrade over HTTPS.
+dot1os-tls.workspace = true
+# To check who signed it.
+openssl.workspace = true
 rustix.workspace = true
 
 [lints]

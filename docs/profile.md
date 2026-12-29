@@ -31,6 +31,11 @@ Obj = "rwxn"
 InstantiatedObj = "rwxn"
 CommandEvent = "rwxn"
 
+# [images]                          # Who signs your images, and so may upgrade your gateways (docs/upgrades.md)
+# keys = ["ours.pem.pub"]
+# provider = "myisp"                # A gateway of yours takes no image of somebody else
+# version = "1.2.0"                 # What your controller sees as SoftwareVersion
+
 # [trust]
 # authority = "authority.pem"       # Who may vouch for the brokers, and nobody else. Without it a few public authorities may
 ```

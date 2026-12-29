@@ -7,10 +7,13 @@
 
 mod count;
 mod factory;
+pub mod fetch;
 mod image;
+mod label;
 pub mod slot;
+mod upgrade;
 
-use dot1os_sdk::{Bus, Gather};
+use dot1os_sdk::{Bus, Gather, Next};
 use rustix::mount::{MountFlags, mount};
 use rustix::process::{WaitOptions, wait};
 use rustix::system::{RebootCommand, reboot};
@@ -22,6 +25,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
+use upgrade::Upgrades;
+
+pub use upgrade::defs;
 
 const SETTINGS: &str = "/etc/dot1os.conf";
 /// Made by the core once everything named in `DOT1OS_PROOF` is true.
@@ -31,12 +37,18 @@ pub const PROVEN: &str = "/run/dot1os/proven";
 ///
 /// If the bootloader cannot be told, the start is not good. It would be counted as
 /// failed anyway, and the router should not find that out days later.
+///
+/// After that it looks after upgrades.
 pub fn proof() -> io::Result<()> {
     let names = std::env::var("DOT1OS_PROOF").unwrap_or_default();
     let mut missing = names.split(',').map(str::to_string).gather::<BTreeSet<_>>();
-    let mut bus = Bus::<()>::open(Vec::new(), &names.split(',').collect::<Vec<_>>(), || {})?;
+    let watched = names.split(',').chain(upgrade::WATCHED).collect::<Vec<_>>();
+    let mut bus = Bus::<upgrade::Event>::open(upgrade::defs(), &watched, || {})?;
+    let mut upgrades = None::<Upgrades>;
+    let mut is_open = false;
     loop {
-        bus.next(Duration::from_secs(3600))?;
+        let is_leaving = upgrades.as_ref().is_some_and(Upgrades::is_leaving);
+        let next = bus.next(Duration::from_secs(if is_leaving { 5 } else { 3600 }))?;
         missing.retain(|name| bus.values.get(name).is_none_or(|value| value != "true"));
         if missing.is_empty() && !Path::new(PROVEN).exists() {
             if let Ok(part) = std::env::var("DOT1OS_START_COUNT") {
@@ -45,6 +57,29 @@ pub fn proof() -> io::Result<()> {
             }
             // When it was, because `init` looks only now and then.
             fs::write(PROVEN, fs::read_to_string("/proc/uptime")?)?;
+        }
+        if !is_open && missing.is_empty() {
+            is_open = true;
+            upgrades = Upgrades::open(std::env::vars().collect(), &bus.values);
+            upgrades.iter().try_for_each(|upgrades| upgrades.show(&mut bus))?;
+        }
+        match (next, &mut upgrades) {
+            (Next::Changed, Some(upgrades)) => upgrades.changed(&mut bus)?,
+            (Next::Check(id, wanted), upgrades) => {
+                let wrong = upgrades.as_ref().and_then(|upgrades| upgrades.check(&bus.values, &wanted));
+                bus.answer(id, wrong)?;
+            }
+            (Next::Run(id, path, given), Some(upgrades)) => {
+                if let Err(why) = upgrades.run(&mut bus, id, &path, &given) {
+                    bus.ran(id, Err(why))?;
+                }
+            }
+            (Next::Run(id, ..), None) => {
+                bus.ran(id, Err("this router has no slots, or its start is not proven yet".into()))?
+            }
+            (Next::Own(event), Some(upgrades)) => upgrades.heard(&mut bus, event)?,
+            (Next::Quiet, Some(upgrades)) => upgrades.is_late(),
+            _ => {}
         }
     }
 }

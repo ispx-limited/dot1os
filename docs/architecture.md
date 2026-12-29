@@ -326,7 +326,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 
 The settings and the data model are in [the reference](reference.md).
 
-**Not there yet, and wanted before a home:** signed upgrades, and a gateway that proves which one it is.
+**Not there yet, and wanted before a home:** a way to report flaws, and secrets that cannot be read from the flash.
 
 ## How a router starts
 
@@ -371,8 +371,10 @@ Before anything is written it checks that
 While it writes, the next start is still from the running system. The bootloader is told of the new one only after it was
 read back. A system that starts and does not prove itself is ended by its own clock, or by the hardware's if it hangs.
 
-**What this does not cover.** It does not check who made the image, so it is for root on a router in a lab. The signed
-upgrade that a controller can ask for is in milestone 4. A fault that shows only after a start was proven good does not
+This is how root does it, with any image. A controller does the same with `Download()` and `Activate()`, and only with an image that is signed by somebody whom the gateway knows:
+[upgrades](upgrades.md).
+
+**What this does not cover.** A fault that shows only after a start was proven good does not
 go back by itself. The bootloader's settings are one block of flash, and if the power goes in the moment that it is
 rewritten, the bootloader has only the settings it was built with. A kernel that hangs before it has started the watchdog
 needs the power cut by hand.

@@ -48,6 +48,8 @@ system, from the kernel up, written in Rust and open source.
 - **It knows what time it is.** It asks the servers that the provider names, or yours. In a test one of three says that it is tomorrow, and is not
   believed. What asks may set the clock and nothing else.
 - **A new system in 25 seconds.** Send an image, restart, and it is [running and proven](docs/goals.md#measured).
+- **Upgrades that are signed.** Your controller sends them, now or at night. The gateway takes only what somebody signed whom it knows, for this provider and this router. [You hold the key](docs/upgrades.md),
+  and you can change to images of your own without asking anybody.
 - **A bad upgrade undoes itself.** A new system goes beside the one that works, never over it. If it does not prove
   itself in three starts, the router is back on the last good one, with nobody touching it.
 - **Hard to knock over.** Every feature is a process of its own. Kill one and it comes

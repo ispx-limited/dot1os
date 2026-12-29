@@ -42,6 +42,11 @@ pub fn check(image: &[u8], router: &str) -> Result<(), &'static str> {
     if fits { Ok(()) } else { Err("the image is for another router") }
 }
 
+/// How long an image is, by what it says itself.
+pub fn length(start: &[u8]) -> Option<usize> {
+    (word(start, 0)? == MARK).then(|| word(start, 4)).flatten().map(|length| length as usize)
+}
+
 fn word(bytes: &[u8], at: usize) -> Option<u32> {
     let bytes = bytes.get(at..at.checked_add(4)?)?;
     Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))

@@ -46,4 +46,5 @@ a new record replaces it.
 | 0035 | [What a controller may do is in its roles](0035-what-a-controller-may-do-is-in-its-roles.md) | Accepted |
 | 0036 | [A provider has one profile for every model](0036-a-provider-has-one-profile-for-every-model.md) | Accepted |
 | 0037 | [Each gateway gets a password of its own](0037-each-gateway-gets-a-password-of-its-own.md) | Accepted |
+| 0038 | [Whoever makes an image signs it](0038-whoever-makes-an-image-signs-it.md) | Accepted |
 <!-- index end -->

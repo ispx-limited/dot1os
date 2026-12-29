@@ -57,7 +57,7 @@ pub fn run() -> io::Result<()> {
         ModelName: model.into(),
         SerialNumber: setting("DOT1OS_SERIAL", "0"),
         HardwareVersion: setting("DOT1OS_HARDWARE", ""),
-        SoftwareVersion: env!("CARGO_PKG_VERSION").into(),
+        SoftwareVersion: setting("DOT1OS_VERSION", env!("CARGO_PKG_VERSION")),
     };
     bus.say(INFO, &identity)?;
     // Not by the time of day, which is set after the start and would add years.

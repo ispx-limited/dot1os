@@ -116,6 +116,8 @@ version = "0.0.0"
 dependencies = [
  "dot1os-flash",
  "dot1os-sdk",
+ "dot1os-tls",
+ "openssl",
  "rustix",
 ]
 

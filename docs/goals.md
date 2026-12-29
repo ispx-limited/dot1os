@@ -27,20 +27,20 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 2.03 s | 3.92 s | 2.2 s and 4 s |
-| Memory in use, kernel included | 12 MB | 11 MB | 12 MB |
+| From the start of the kernel to managed and open to SSH | 1.72 s | 3.31 s | 2 s and 3.7 s |
+| Memory in use, kernel included | 12 MB | 12 MB | 12 MB |
 
 Free pages that the kernel keeps at hand for each processor do not count as in use. `free` counts them, 1.3 to 1.7 MB of them.
 
-The first took 1.98 to 2.08 s in twelve runs. It had a limit of 2 s until several controllers and their roles came, and went over it. The limit is higher now, and the start is
-not faster. There is room for one more manager at most, and the second is near its limit too. Each costs up to 0.1 s of it, and TLS 0.1 s: 0.06 to get ready and
+The first took 1.68 to 1.77 s in five runs, and the second 3.27 to 3.35 s. It was 2.03 and 3.92 s until the part of Linux that unpacks our system was built to be fast, and the rest of Linux still is
+built to be small. On a router with one core everything waits for that. A new manager costs time as well. Each costs up to 0.1 s of it, and TLS 0.1 s: 0.06 to get ready and
 0.04 to agree with the broker. Until then these times were rounded up by as much as 0.1 s, because `init` looked only that often. hostapd is in these
 images, and no radio. With three pretend radios that are given names, all are on the air 1 to 1.5 s after the start is good. One of them
 looks for a quiet channel first. The bootloader, and the unpacking of the kernel, are not in the time.
 
 **Size.** The whole system, with SSH and a shell, is 4.6 MB for the emulated router. It is 6.07 MB for a
 WHW03 V2, whose kernel still has OpenWrt's own configuration, with the firmware of two radios. hostapd with its cryptography
-and TLS are in the program, which is 4.3 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most
+and TLS are in the program, which is 4.4 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most
 of it OpenSSL.
 
 **The start of a real router.** A WHW03 V2 with its cables in, in a lab with a DHCP server and a controller of its own network, from the start of the kernel, on 29 December
@@ -63,6 +63,9 @@ it. That was before NAT, the firewall and Wi-Fi, so it does not show that the ta
 **A new image on a router.** On a WHW03 V2, from sending it over the network to a start that is proven good: 24 s,
 in several tries. 3 s of that is the sending and writing. With an image that could never be good, the last good one was
 back 238 s after the restart, after three tries of a minute each, with nobody touching the router.
+
+**An upgrade by a controller.** On a WHW03 V2, from the command to a gateway that is managed again with the new system: 35 s, of which 6 s are to fetch the image over the local network, check it and
+write it. A system that never proved itself was tried three times for a minute each, and the gateway was back on the old one by itself after 3 minutes and 52 seconds, and said so. Both on 29 December 2026.
 
 **A change that cuts the gateway off.** On a WHW03 V2, a controller turned off the network that it was reached by. It was cut off
 after 3 s, and managed again 92 s after the change. 90 s of that is the time that the controller has to answer, which is a setting.
@@ -98,7 +101,7 @@ neighbour uses the same channel in 2.4 GHz and the signal is weak, up to one joi
 | Fresh clone, to every test passed | 22 s | `make test`, with Rust and its packages already downloaded |
 | Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-wifi` |
 | The same for the ways in, whose tests take longest | 0.9 s | `cargo test -p dot1os-management` |
-| Start whole images in 29 tests, with computers on their ports and phones on their radios | 83 s, of which one waits a minute for the time | `make image-test`, with the kernels and the program already built |
+| Start whole images in 30 tests, with computers on their ports and phones on their radios | 86 s, of which one waits a minute for the time | `make image-test`, with the kernels and the program already built |
 | Tools and source, with Rust and a full build | 3.1 GB, a little over the target | `du`, without the three kernels, which are containers of up to 3 GB each |
 
 ## Restart time
