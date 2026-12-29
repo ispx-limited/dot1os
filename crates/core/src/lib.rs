@@ -590,8 +590,9 @@ impl Core {
                 changes.extend(self.store.first_rows(&name, first_rows));
                 for watcher in self.running.keys().copied().collect::<Vec<_>>() {
                     let watches = &self.running[&watcher].watches;
-                    let new = self.store.known(watches).into_iter().filter(|def| defs.contains(def));
-                    let new = new.collect::<Vec<_>>();
+                    let watches = watches.iter().map(|prefix| template(prefix)).collect::<Vec<_>>();
+                    let seen = |def: &&Def| watches.iter().any(|prefix| under(&def.path, prefix));
+                    let new = defs.iter().filter(seen).cloned().collect::<Vec<_>>();
                     if !new.is_empty() {
                         self.tell(watcher, Hear::Known { defs: new });
                     }
