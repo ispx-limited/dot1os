@@ -5,7 +5,7 @@ request that finishes a step updates it.
 
 ## Where we are
 
-**What is next is on [the board](https://github.com/orgs/ispx-limited/projects/2)**, and what comes in each version is in [the milestones](https://github.com/ispx-limited/dot1os/milestones). This page says what 1.0.0 means,
+**What is next is on [the board](https://github.com/orgs/ispx-limited/projects/3)**, and what comes in each version is in [the milestones](https://github.com/ispx-limited/dot1os/milestones). This page says what 1.0.0 means,
 and has what was done and how it works. The steps below that are still open have issues there. How fast it is, is [measured](goals.md#measured).
 
 Which socket is for the provider is in the rows of the model. Working it out is part of milestone 2: the one with a

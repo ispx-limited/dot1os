@@ -6,7 +6,7 @@ survive real gateways and why, and results from controllers we have not tried.
 ## What is being worked on
 
 - **[The milestones](https://github.com/ispx-limited/dot1os/milestones) say what comes in each version.** `later` is wanted and not scheduled.
-- **[The board](https://github.com/orgs/ispx-limited/projects/2) says what is next, and in what order**: Inbox is not agreed yet, Ready can be taken, and then In progress, Blocked
+- **[The board](https://github.com/orgs/ispx-limited/projects/3) says what is next, and in what order**: Inbox is not agreed yet, Ready can be taken, and then In progress, Blocked
   and Done.
 - **Work starts from an issue**, and the pull request closes it. Say on the issue when you start, when you are blocked and on what, and when you
   stop.
