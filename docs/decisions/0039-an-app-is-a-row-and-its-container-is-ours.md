@@ -1,4 +1,4 @@
-# 0038: An app is a row, and its container is ours
+# 0039: An app is a row, and its container is ours
 
 Status: Accepted
 Date: 2026-12-29

@@ -29,4 +29,4 @@ A provider's [profile](profile.md) is where most of these are set, so it is the 
 ## What is missing
 
 There is no command yet that lists what an image has open. It comes with apps
-([0038](decisions/0038-an-app-is-a-row-and-its-container-is-ours.md)), which add three names of their own.
+([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), which add three names of their own.
