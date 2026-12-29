@@ -317,9 +317,15 @@ fn a_controller_hears_that_the_system_is_another_one() {
         let mut controller = Controller::accept(&broker, "os::02D105-T1");
         controller.message();
         let said = String::from_utf8_lossy(&controller.message()).into_owned();
-        // An answer shows that it is there, and then it is saved what it heard of.
+        // An answer shows that it is there, and then it is saved what it heard of. That is a commit, and it is on its way
+        // to the disk for a while. A fixed wait was too short on a machine that is busy, so this looks until it is there.
         controller.read(NAME);
-        std::thread::sleep(Duration::from_millis(300));
+        let saved = format!(r#""usp.System":"{made}""#);
+        let since = Instant::now();
+        while !std::fs::read_to_string(state.join("config.json")).is_ok_and(|kept| kept.contains(&saved)) {
+            assert!(since.elapsed() < Duration::from_secs(30), "the system that the controller heard of is not saved");
+            std::thread::sleep(Duration::from_millis(20));
+        }
         drop((gateway, controller));
         let (_, after) = said.split_once("FirmwareUpdated").expect("it says so");
         (after.contains("true"), after.contains("false"))
