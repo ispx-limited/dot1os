@@ -2,7 +2,7 @@
 
 A manager is a program that has a part of the gateway. Ours and yours are the same kind of thing
 ([0024](decisions/0024-whoever-writes-a-manager-describes-it-the-same-way.md)). Any language will do, and there is no
-library to link with. [An example in 90 lines of Python](../crates/dot1os/tests/maker/lights.py) is part of the tests.
+library to link with. [An example in 90 lines of Python](https://github.com/ispx-limited/dot1os/blob/main/crates/dot1os/tests/maker/lights.py) is part of the tests.
 
 > The messages may still change before 1.0. There is no version in them yet.
 
@@ -88,7 +88,7 @@ goes on.
 Put the files and the programs in a folder called `managers`, beside `dot1os.conf`, and `pack.sh` puts them in the image.
 
 **One of ours** is the same file in `crates/dot1os/managers`, and one line in
-[`managers.rs`](../crates/dot1os/src/managers.rs). `make docs` adds it to the reference and the pictures, and `pack.sh` makes
+[`managers.rs`](https://github.com/ispx-limited/dot1os/blob/main/crates/dot1os/src/managers.rs). `make docs` adds it to the reference and the pictures, and `pack.sh` makes
 its user.
 
 ## The bus
@@ -168,7 +168,7 @@ flowchart LR
   keys, as far as they are known by then.
 - **A secret** is told to nobody but its owner.
 
-[The example](../crates/dot1os/tests/maker/lights.py) has a table, an event and a command, and a test in which a controller uses them.
+[The example](https://github.com/ispx-limited/dot1os/blob/main/crates/dot1os/tests/maker/lights.py) has a table, an event and a command, and a test in which a controller uses them.
 
 ## What you can count on
 
