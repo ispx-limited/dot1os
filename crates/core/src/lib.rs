@@ -39,8 +39,10 @@ const SETTLED: Duration = Duration::from_secs(30);
 /// How long the owner of a parameter has to say whether a change is right.
 const ANSWER: Duration = Duration::from_secs(2);
 
-/// How long a command may take, and how many may be on their way.
+/// How long a command may take, and how many may be on their way. One that fetches something
+/// can ask for more, and gets an hour at most, so that it does not keep its place for ever.
 const LONGEST_COMMAND: Duration = Duration::from_secs(300);
+const LONGEST_ASKED: u32 = 3600;
 const COMMANDS: usize = 16;
 
 /// The longest time between two tries, while the controller is reached with neither the old
@@ -742,13 +744,23 @@ impl Core {
         self.commands += 1;
         let number = self.commands;
         self.doing.push(Doing { number, owner, asker, path: path.clone() });
+        let path_of = path.clone();
         self.tell(owner, Hear::Run { id: number, path, values });
         let events = self.events.clone();
+        let patience = self.patience(&path_of);
         thread::spawn(move || {
-            thread::sleep(LONGEST_COMMAND);
+            thread::sleep(patience);
             let _ = events.send(Event::Endless(number));
         });
         Ok(())
+    }
+
+    /// How long this command may take before it is told as a failure.
+    fn patience(&self, path: &str) -> Duration {
+        match self.store.longest(path) {
+            0 => LONGEST_COMMAND,
+            asked => Duration::from_secs(asked.min(LONGEST_ASKED).into()),
+        }
     }
 
     fn done(&mut self, number: u64, mut values: BTreeMap<String, String>, wrong: Option<String>) {
@@ -1177,9 +1189,21 @@ mod tests {
         core.managers[0].owns = paths(&["Device.Lamp."]);
         core.managers[1].commits = true;
         let fields = |fields: &[&str]| fields.iter().map(|field| field.to_string()).collect::<Vec<_>>();
-        let kind = Kind::Command { input: fields(&["Times", "Window.{i}.Start"]), output: fields(&["Seen.{i}.By"]) };
-        let defs = vec![Def::status("Device.Lamp.Blink()", kind)];
+        let kind = |longest| Kind::Command {
+            input: fields(&["Times", "Window.{i}.Start"]),
+            output: fields(&["Seen.{i}.By"]),
+            longest,
+        };
+        let defs = vec![
+            Def::status("Device.Lamp.Blink()", kind(0)),
+            Def::status("Device.Lamp.Fetch()", kind(1800)),
+            Def::status("Device.Lamp.Wait()", kind(u32::MAX)),
+        ];
         core.handle(Event::Said(0, Say::Own { defs, first_rows: vec![] }));
+        // One that fetches something says how long it may take, and nobody gets more than an hour.
+        let patience =
+            ["Blink()", "Fetch()", "Wait()"].map(|name| core.patience(&format!("Device.Lamp.{name}")).as_secs());
+        assert_eq!(patience, [300, 1800, 3600]);
         let given = |name: &str| BTreeMap::from([(name.to_string(), "3".to_string())]);
         let run = |id, path: &str, name: &str| Event::Said(1, Say::Run { id, path: path.into(), values: given(name) });
         let ran = |heard: &Receiver<Hear>| {

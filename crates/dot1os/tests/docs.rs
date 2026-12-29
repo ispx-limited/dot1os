@@ -23,7 +23,7 @@ fn shown(kind: &Kind) -> String {
         Kind::Hex { max } => format!("bytes in hexadecimal, up to {max}"),
         Kind::Place => "where the hardware is".into(),
         Kind::Event(fields) => format!("event with `{}`", fields.join("`, `")),
-        Kind::Command { input, output } => {
+        Kind::Command { input, output, .. } => {
             let names = |names: &[String]| {
                 if names.is_empty() { "nothing".into() } else { format!("`{}`", names.join("`, `")) }
             };

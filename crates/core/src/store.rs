@@ -634,6 +634,14 @@ impl Store {
         }
     }
 
+    /// How many seconds a command asked to be given, or 0 if it did not say.
+    pub fn longest(&self, path: &str) -> u32 {
+        match self.defs.get(&template(path)).map(|def| &def.kind) {
+            Some(Kind::Command { longest, .. }) => *longest,
+            _ => 0,
+        }
+    }
+
     /// Takes out what a command does not say that it gives.
     pub fn only_output(&self, path: &str, values: &mut BTreeMap<String, String>) {
         if let Some(Kind::Command { output, .. }) = self.defs.get(&template(path)).map(|def| &def.kind) {

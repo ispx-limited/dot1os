@@ -54,7 +54,7 @@ fn main() -> std::io::Result<()> {
 | Tell of something that happened | `bus.event` |
 | Say when it was | `Time::now()`, which is nothing while the gateway does not know the time |
 | Find a part of the hardware | `bus.find` |
-| Offer a command | `command` in the definitions, then `Next::Run`, and `bus.ran` when it is done |
+| Offer a command | `command` in the definitions, then `Next::Run`, and `bus.ran` when it is done. `slow_command` for one that may take more than five minutes |
 | Refuse a change, with the reason | `Next::Check`, and `bus.answer` |
 | Hear from your own threads | `bus.teller` |
 | Hear every word as it comes, such as events and new rows of others, and keep no picture | `Bus::relay`, and `bus.hear` |
@@ -125,7 +125,7 @@ table is known by it, and a controller is told it of each row. Every table shoul
 | `"Ipv4"`, `"Ipv6"`, `"Mac"` | An address, or nothing |
 | `{"Row": ["Device.IP.Interface."]}` | A row of one of these tables, such as `Device.IP.Interface.2`, or nothing |
 | `{"Event": ["By"]}` | Not a value: something that can happen, with these fields. Its path ends with `!` |
-| `{"Command": {"input": ["Times"], "output": ["Lamp.{i}.Times"]}}` | Not a value: something that can be done, with what it takes and gives. Its path ends with `()` |
+| `{"Command": {"input": ["Times"], "output": ["Lamp.{i}.Times"]}}` | Not a value: something that can be done, with what it takes and gives. Its path ends with `()`. With `"longest": 1800` it may take that many seconds, and an hour at most |
 | `{"List": {"of": "Ipv4", "most": 4}}` | Up to four of the same, with commas |
 
 The core refuses a value that does not fit, before you hear of it. A `Row` has to exist, and it cannot be deleted while
@@ -144,7 +144,7 @@ change its settings but not add or delete it.
 | `{"Rows": {"new": ["Device.X.4."], "gone": []}}` | Rows that came or went under what you watch. The values of a new one were in the `Changed` before |
 | `{"Event": {"path": "Device.X.Rang!", "values": {...}}}` | Something happened under what you watch |
 | `{"Check": {"id": 7, "values": {...}}}` | A change that somebody wants, before it is accepted. Answer within two seconds |
-| `{"Run": {"id": 7, "path": "Device.X.Blink()", "values": {"Times": "3"}}}` | Somebody wants this command done. Answer with `Ran`, now or later. It fails if you stop, or after five minutes |
+| `{"Run": {"id": 7, "path": "Device.X.Blink()", "values": {"Times": "3"}}}` | Somebody wants this command done. Answer with `Ran`, now or later. It fails if you stop, or after five minutes, or after what the command says is its longest |
 | `{"Prove": {"id": 7}}` | For one that commits. A change that it asked for may have cut the gateway off. Say `{"Proved": {"id": 7}}` once the controller answers, or the change is undone |
 | `{"Undone": {"paths": ["Device.X.Colour"]}}` | That happened, and these are as they were |
 | `{"Place": {"place": "left", "row": "Device.X.2."}}` | The row of a part that you found |

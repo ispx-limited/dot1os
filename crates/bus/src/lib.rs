@@ -59,16 +59,23 @@ pub enum Kind {
     /// Not a value but something that happens, whose path ends with `!`. It has these fields.
     Event(Vec<String>),
     /// Not a value but something that can be done, whose path ends with `()`. It takes these
-    /// fields, and gives these. `{i}` in one that it gives stands for a number.
+    /// fields, and gives these. `{i}` in one that it gives stands for a number. `longest` is how
+    /// many seconds it may take before the core says that it failed, or 0 for the usual five minutes.
     Command {
         input: Vec<String>,
         output: Vec<String>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        longest: u32,
     },
     /// Up to `most` of the same, with commas between them.
     List {
         of: Box<Kind>,
         most: u32,
     },
+}
+
+fn is_zero(number: &u32) -> bool {
+    *number == 0
 }
 
 impl Kind {
