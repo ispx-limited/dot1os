@@ -151,3 +151,5 @@ names of TR-181.
 
 A router with a chip that is already in `image/chips` needs a [model](#describe-a-model), a measurement of its speed, and a
 start on the real thing ([0016](decisions/0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md)).
+
+For upcoming FTTx reference hardware, the `aarch64` build plan, and the low-cost test kit, see [hardware.md](hardware.md).
