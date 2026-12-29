@@ -25,7 +25,8 @@ This is what runs on a router today. `init`, the core and each manager around it
 - **`init` is the first program.** It starts the core, and watches whether the start is good. A small manager that is
   not in the picture, `proof`, helps it.
 
-Decided and not there yet: a local API, apps, and [a layer](#hardware-interface) between the managers and Linux.
+Decided and not there yet: a local API, apps, and [a layer](#hardware-interface) between the managers and Linux. Of apps, the kernel has its part
+([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)): namespaces, limits, a link and UBI. No manager uses them yet.
 
 ## Configuration and commits
 
