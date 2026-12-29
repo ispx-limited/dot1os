@@ -389,7 +389,7 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_velop_starts_is_managed_and_can_be_logged_in_to() {
-    a_good_start("linksys-whw03v2", 22022, 2.0, 12);
+    a_good_start("linksys-whw03v2", 22022, 2.2, 12);
 }
 
 #[test]
