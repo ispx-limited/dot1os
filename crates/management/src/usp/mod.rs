@@ -9,9 +9,12 @@ mod group;
 mod model;
 mod mqtt;
 pub mod pb;
+mod roles;
 
 use agent::Running;
-use dot1os_sdk::{Bus, Def, Gather, Hear, Link, Number, Object, Secret, Text, Word, choice, event, object, tables};
+use dot1os_sdk::{
+    Bus, Def, Gather, Hear, Link, List, Number, Object, Secret, Text, Word, choice, event, object, tables,
+};
 use dot1os_tls::{Authorities, Papers};
 use group::{Group, Wanted, Work};
 use model::SUBSCRIPTIONS;
@@ -27,6 +30,7 @@ use std::time::Duration;
 
 const CLIENTS: &str = "Device.MQTT.Client.";
 const CONTROLLERS: &str = "Device.LocalAgent.Controller.";
+const ROLES: &str = "Device.LocalAgent.ControllerTrust.Role.";
 const BOOTS: &str = "usp.Controller.";
 const CHANGE_UNDONE: &str = "Device.LocalAgent.X_ISPX-CO_ChangeUndone!";
 /// How long a change has to do its harm, before an answer of the controller proves anything.
@@ -307,6 +311,35 @@ object! {
         Enable: bool = "true",
         Alias: Text<64> = "",
         EndpointID: Text<256> = "",
+        /// What it may do is what any of these allow. Without one it may do nothing.
+        AssignedRole: List<Link<Roles>, 8> = "",
+    }
+}
+tables!(
+    /// What somebody may do.
+    Roles = "Device.LocalAgent.ControllerTrust.Role."
+);
+object! {
+    pub config struct Role in "Device.LocalAgent.ControllerTrust.Role.{i}." by Alias, Name {
+        Enable: bool = "false",
+        Alias: Text<64> = "",
+        Name: Text<64> = "",
+    }
+}
+object! {
+    /// The rights are `rwxn`: to read, to write, to execute and to be told, with `-` for each that is not there. They are for
+    /// parameters, for objects, for the rows of a table, and for commands and events. Among those of a role that are about
+    /// a path the one with the highest `Order` counts.
+    pub config struct Permission in "Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}." by Alias, Order {
+        Enable: bool = "false",
+        Alias: Text<64> = "",
+        Order: u32 = "0",
+        /// Each is an object, a row or a parameter, with `*` for any row, and with all that is below it.
+        Targets: List<Text<256>, 32> = "",
+        Param: Text<4> = "----",
+        Obj: Text<4> = "----",
+        InstantiatedObj: Text<4> = "----",
+        CommandEvent: Text<4> = "----",
     }
 }
 choice!(Protocol { MQTT });
@@ -365,6 +398,8 @@ pub fn defs() -> Vec<Def> {
         Client::defs(),
         ClientNow::defs(),
         Controller::defs(),
+        Role::defs(),
+        Permission::defs(),
         Mtp::defs(),
         MtpMqtt::defs(),
         Subscription::defs(),
@@ -414,6 +449,10 @@ pub fn fuzz_mqtt(bytes: &[u8]) {
 #[cfg(fuzzing)]
 pub fn fuzz_message(bytes: &[u8]) {
     let mut agent = agent::Agent::new("os::gateway".into(), "self::acs".into(), format!("{CONTROLLERS}1."));
+    // Half of them may do everything, and the others nothing.
+    if bytes.len() % 2 == 0 {
+        agent.permit = roles::Permit::full();
+    }
     agent.model.learn(defs());
     for row in 1..=2 {
         let dot1os_sdk::Op::Add { values, .. } = boot_subscription().row(SUBSCRIPTIONS) else { return };

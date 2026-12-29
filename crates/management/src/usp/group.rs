@@ -4,6 +4,7 @@
 use super::agent::{Agent, Output, Running};
 use super::model::Model;
 use super::pb::{Value, fields, get};
+use super::roles::{Of, Permit, Right};
 use super::{BOOTS, Boot, CONTROLLERS, Client, Controller, Mtp, MtpMqtt};
 use dot1os_bus::{Hear, Op};
 use dot1os_sdk::{Gather, Object};
@@ -68,6 +69,9 @@ pub struct Group {
     secrets: BTreeMap<String, String>,
     /// Whether any controller has said something.
     pub heard: bool,
+    /// Whether somebody may change who may do what, now and before this was last another answer.
+    is_managed: bool,
+    was_managed: bool,
 }
 
 /// A broker that has to be connected to.
@@ -96,7 +100,10 @@ impl Group {
         work.commits.extend(out.commits);
         work.runs.extend(out.runs.into_iter().map(|(number, run)| (number, run, controller.clone())));
         work.done.extend(out.done);
-        if let Some(id) = out.proved {
+        if out.proved.is_some() && !self.is_managed && self.was_managed {
+            eprintln!("usp: with this change nobody may change the roles any more, so it is not kept");
+        } else if let Some(id) = out.proved {
+            self.was_managed = self.is_managed;
             work.proved = Some(id);
             self.each.iter_mut().for_each(|each| each.agent.is_proven(id));
         }
@@ -127,8 +134,9 @@ impl Group {
                 self.model.update(values);
                 // How a broker is comes from here, and is heard again.
                 let set = |path: &String| !path.ends_with(".Status") && !path.ends_with("NumberOfEntries");
-                let about =
-                    |path: &String| (path.starts_with(super::CLIENTS) || path.starts_with(CONTROLLERS)) && set(path);
+                let about = |path: &String| {
+                    [super::CLIENTS, CONTROLLERS, super::ROLES].iter().any(|table| path.starts_with(table)) && set(path)
+                };
                 is_other = values.keys().any(about);
             }
             Hear::Committed { id, result } => {
@@ -212,6 +220,19 @@ impl Group {
                 }
             };
             self.each.push(each);
+        }
+        for each in &mut self.each {
+            let permit = Permit::read(&self.model.values, &each.agent.row);
+            if permit != each.agent.permit && permit.is_nothing() {
+                eprintln!("usp: {} has no role that allows anything", each.agent.controller);
+            }
+            each.agent.permit = permit;
+        }
+        let roles = format!("{}{{i}}.Permission.{{i}}.Param", super::ROLES);
+        let may = |each: &Each| each.broker().is_some() && each.agent.permit.may(Of::Param, Right::Write, &roles);
+        let is_managed = self.each.iter().any(may);
+        if is_managed != self.is_managed {
+            self.was_managed = std::mem::replace(&mut self.is_managed, is_managed);
         }
     }
 
@@ -312,6 +333,10 @@ mod tests {
         Device.LocalAgent.Controller.2.EndpointID=self::partner
         Device.LocalAgent.Controller.2.MTP.1.MQTT.Reference=Device.MQTT.Client.2
         Device.LocalAgent.Controller.2.MTP.1.MQTT.Topic=partner/in
+        Device.LocalAgent.Controller.1.AssignedRole=Device.LocalAgent.ControllerTrust.Role.1
+        Device.LocalAgent.Controller.2.AssignedRole=Device.LocalAgent.ControllerTrust.Role.1 Device.LocalAgent.ControllerTrust.Role.1.Enable=true
+        Device.LocalAgent.ControllerTrust.Role.1.Permission.1.Enable=true Device.LocalAgent.ControllerTrust.Role.1.Permission.1.Targets=Device. Device.LocalAgent.ControllerTrust.Role.1.Permission.1.Param=rwxn
+        Device.LocalAgent.ControllerTrust.Role.1.Permission.1.Obj=rwxn Device.LocalAgent.ControllerTrust.Role.1.Permission.1.InstantiatedObj=rwxn Device.LocalAgent.ControllerTrust.Role.1.Permission.1.CommandEvent=rwxn
         Device.LocalAgent.Subscription.1.ID=a Device.LocalAgent.Subscription.1.Enable=true
         Device.LocalAgent.Subscription.1.NotifType=ValueChange
         Device.LocalAgent.Subscription.1.ReferenceList=Device.DeviceInfo.
@@ -475,6 +500,43 @@ mod tests {
         group.maker = None;
         group.hear(Hear::Prove { id: 8 });
         assert_eq!(group.time_for_proof(8).letters.len(), 2);
+    }
+
+    /// It would be for good, because whoever could mend it is locked out as well.
+    #[test]
+    fn a_change_after_which_nobody_can_change_the_roles_is_not_proven() {
+        let role = "Device.LocalAgent.ControllerTrust.Role.1.Permission.1.Param";
+        let mut group = group();
+        group.up(ONE);
+        let answer = |group: &mut Group, id: u64| {
+            group.hear(Hear::Prove { id });
+            let asked = group.time_for_proof(id).letters.remove(0).2;
+            let message =
+                fields(get(&fields(get(&fields(&asked).unwrap(), 7).unwrap().bytes()).unwrap(), 2).unwrap().bytes())
+                    .unwrap();
+            let number = get(&fields(get(&message, 1).unwrap().bytes()).unwrap(), 1).unwrap().str().to_string();
+            let mut message = Writer::default();
+            message.msg(1, |w| {
+                w.str(1, &number);
+            });
+            message.msg(2, |w| {
+                w.msg(2, |w| {
+                    w.msg(8, |_| {});
+                });
+            });
+            let mut record = Writer::default();
+            record.str(2, "os::gateway").str(3, "self::main").msg(7, |w| {
+                w.bytes(2, &message.buf);
+            });
+            group.record(ONE, &record.buf).proved
+        };
+        assert_eq!(answer(&mut group, 1), Some(1));
+        group.hear(values(&format!("{role}=r---")));
+        group.configure();
+        assert_eq!(answer(&mut group, 2), None, "it answers, and it is locked out");
+        group.hear(values(&format!("{role}=rwxn")));
+        group.configure();
+        assert_eq!(answer(&mut group, 3), Some(3));
     }
 
     /// The gateway needs it, and no controller may read it.

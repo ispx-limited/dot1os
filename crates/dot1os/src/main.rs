@@ -101,6 +101,7 @@ fn core() -> io::Result<()> {
 
 /// The broker and the controller of the settings, as the rows that they are. Rows of the image take their place.
 fn controller(setting: &impl Fn(&str) -> Option<String>, first: &[FirstRow]) -> Vec<FirstRow> {
+    const ROLES: &str = "Device.LocalAgent.ControllerTrust.Role.";
     const TABLES: [&str; 2] = ["Device.MQTT.Client.", "Device.LocalAgent.Controller."];
     let set = |name: &str| setting(name).filter(|value| !value.is_empty());
     let (Some(broker), Some(controller)) = (set("DOT1OS_USP_BROKER"), set("DOT1OS_USP_CONTROLLER")) else {
@@ -124,6 +125,9 @@ fn controller(setting: &impl Fn(&str) -> Option<String>, first: &[FirstRow]) -> 
         let values = values.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
         FirstRow { table: table.into(), number: Some(1), place: None, values }
     };
+    // It may do everything, as before there were roles.
+    let number = first.iter().filter(|row| row.table == ROLES).filter_map(|row| row.number).max().unwrap_or(0) + 1;
+    let role = format!("{ROLES}{number}");
     vec![
         row(
             TABLES[0],
@@ -135,7 +139,23 @@ fn controller(setting: &impl Fn(&str) -> Option<String>, first: &[FirstRow]) -> 
                 ("Password", password.unwrap_or_default().trim()),
             ],
         ),
-        row(TABLES[1], &[("Alias", "cpe-settings"), ("EndpointID", &controller)]),
+        FirstRow {
+            number: Some(number),
+            ..row(ROLES, &[("Alias", "cpe-settings"), ("Name", "Full Access"), ("Enable", "true")])
+        },
+        row(
+            &format!("{role}.Permission."),
+            &[
+                ("Enable", "true"),
+                ("Order", "1"),
+                ("Targets", "Device."),
+                ("Param", "rwxn"),
+                ("Obj", "rwxn"),
+                ("InstantiatedObj", "rwxn"),
+                ("CommandEvent", "rwxn"),
+            ],
+        ),
+        row(TABLES[1], &[("Alias", "cpe-settings"), ("EndpointID", &controller), ("AssignedRole", &role)]),
         row("Device.LocalAgent.Controller.1.MTP.", &[("MQTT.Reference", "Device.MQTT.Client.1")]),
     ]
 }

@@ -3,11 +3,15 @@
 
 use super::model::{Model, SUBSCRIPTIONS};
 use super::pb::{Value, Writer, all, fields, get};
+use super::roles::{Of, Permit, Right};
 use super::{CHANGE_UNDONE, REQUESTS};
-use dot1os_bus::{Gather, Hear, Kind, Op, Reason, Refusal, is_instance, template, under};
+use dot1os_bus::{Gather, Hear, Kind, Op, Reason, Refusal, is_instance, rows, template, under};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const VERSION: &str = "1.3";
+
+/// `Permission denied` of TR-369.
+const DENIED: u32 = 7006;
 
 /// What the agent wants done after an event. It does no input or output itself.
 #[derive(Default)]
@@ -30,6 +34,8 @@ pub struct Agent {
     /// Its endpoint, and its row in the data model.
     pub controller: String,
     pub row: String,
+    /// What it may do.
+    pub permit: Permit,
     /// Lent by the group while it does something.
     pub model: Model,
     /// Whether it was told that the gateway started.
@@ -95,6 +101,7 @@ impl Agent {
             endpoint,
             controller,
             row,
+            permit: Permit::default(),
             model: Model::default(),
             linked: false,
             boot_said: false,
@@ -118,6 +125,7 @@ impl Agent {
         let (oui, class, serial) = (info("ManufacturerOUI"), info("ProductClass"), info("SerialNumber"));
         let shown = ["SoftwareVersion", "HardwareVersion", "ProvisioningCode"]
             .map(|name| (format!("Device.DeviceInfo.{name}"), info(name)));
+        let shown = shown.into_iter().filter(|(path, _)| self.is_readable(path)).collect::<Vec<_>>();
         // It asks for an answer, which is how we know that the controller is there.
         out.records.push(self.notify("", |w| {
             w.bool(2, true).msg(8, |w| {
@@ -127,7 +135,7 @@ impl Agent {
         self.linked = true;
         if !std::mem::replace(&mut self.boot_said, true) {
             let shown = serde_json::json!(shown.into_iter().gather::<BTreeMap<_, _>>()).to_string();
-            for id in self.model.subscribers(&self.row, "Event", "Device.Boot!") {
+            for id in self.subscribers("Event", "Device.Boot!") {
                 out.records.push(self.notify(&id, |w| {
                     w.msg(3, |w| {
                         w.str(1, "Device.").str(2, "Boot!");
@@ -140,6 +148,62 @@ impl Agent {
         self.ask_for_proof(&mut out);
         self.tell_undone(&mut out);
         out
+    }
+
+    /// Its subscriptions that want this, if it may be told.
+    fn subscribers(&self, notif_type: &str, path: &str) -> Vec<String> {
+        let of = if notif_type == "ValueChange" { Of::Param } else { Of::Command };
+        if !self.permit.may(of, Right::Notify, path) {
+            return Vec::new();
+        }
+        self.model.subscribers(&self.row, notif_type, path)
+    }
+
+    fn subscribers_to_rows(&self, notif_type: &str, row: &str) -> Vec<String> {
+        let may = match notif_type {
+            "ObjectCreation" => self.permit.may(Of::Object, Right::Notify, table_of(row)),
+            _ => self.permit.may(Of::Instance, Right::Notify, row),
+        };
+        if may { self.model.subscribers_to_rows(&self.row, notif_type, row) } else { Vec::new() }
+    }
+
+    fn is_readable(&self, path: &str) -> bool {
+        self.permit.may(Of::Param, Right::Read, path)
+    }
+
+    /// What tells a row from its neighbours, as far as it may be read.
+    fn keys(&self, row: &str) -> Vec<(&str, &str)> {
+        let mut keys = self.model.keys(row);
+        keys.retain(|(name, _)| self.is_readable(&format!("{row}{name}")));
+        keys
+    }
+
+    /// The real paths that one means. With `*` or a search it finds only rows that may be listed, and by nothing that
+    /// may not be read, because the answer would tell what is in it.
+    fn expand(&self, path: &str) -> Vec<String> {
+        let wanted = rows::split(path);
+        let is_found = |real: &String| {
+            let mut end = 0;
+            real.split_inclusive('.').zip(&wanted).all(|(part, want)| {
+                end += part.len();
+                let want = want.trim_end_matches('.');
+                if want != "*" && !want.starts_with('[') {
+                    return true;
+                }
+                let row = format!("{}.", real[..end].trim_end_matches('.'));
+                let tests = want.trim_matches(['[', ']']).split("&&").filter(|test| test.contains('='));
+                let mut names = tests.map(|test| test.split(['=', '!']).next().unwrap_or_default().trim());
+                self.permit.may(Of::Instance, Right::Read, &row)
+                    && names.all(|name| self.is_readable(&format!("{row}{name}")))
+            })
+        };
+        self.model.expand(path).into_iter().filter(is_found).collect()
+    }
+
+    /// Whether there is such a path, as far as this controller is to know (R-GET.1, R-GSP.0).
+    fn supports(&self, of: &[Of], path: &str) -> bool {
+        let could = |path: &str| of.iter().any(|of| self.permit.could(*of, Right::Read, path));
+        self.model.supports(path) && self.model.supported(path).any(could)
     }
 
     /// Asks the controller whether it is there, if a change waits for that.
@@ -178,7 +242,7 @@ impl Agent {
             return;
         }
         for paths in std::mem::take(&mut self.undone) {
-            for id in self.model.subscribers(&self.row, "Event", CHANGE_UNDONE) {
+            for id in self.subscribers("Event", CHANGE_UNDONE) {
                 out.records.push(self.notify(&id, |w| {
                     w.msg(3, |w| {
                         w.str(1, "Device.LocalAgent.").str(2, "X_ISPX-CO_ChangeUndone!");
@@ -217,7 +281,7 @@ impl Agent {
             Hear::Changed { values } => {
                 if self.linked {
                     for (path, value) in values.iter().filter_map(|(path, value)| Some((path, value.as_ref()?))) {
-                        for id in self.model.subscribers(&self.row, "ValueChange", path) {
+                        for id in self.subscribers("ValueChange", path) {
                             out.records.push(self.notify(&id, |w| {
                                 w.msg(4, |w| {
                                     w.str(1, path).str(2, value);
@@ -229,9 +293,9 @@ impl Agent {
             }
             Hear::Rows { new, gone } if self.linked => {
                 for row in new {
-                    for id in self.model.subscribers_to_rows(&self.row, "ObjectCreation", row) {
+                    for id in self.subscribers_to_rows("ObjectCreation", row) {
                         let keys =
-                            self.model.keys(row).into_iter().map(|(name, value)| (name.to_string(), value.to_string()));
+                            self.keys(row).into_iter().map(|(name, value)| (name.to_string(), value.to_string()));
                         let keys = keys.collect::<Vec<_>>();
                         out.records.push(self.notify(&id, |w| {
                             w.msg(5, |w| {
@@ -244,7 +308,7 @@ impl Agent {
                     }
                 }
                 for row in gone {
-                    for id in self.model.subscribers_to_rows(&self.row, "ObjectDeletion", row) {
+                    for id in self.subscribers_to_rows("ObjectDeletion", row) {
                         out.records.push(self.notify(&id, |w| {
                             w.msg(6, |w| {
                                 w.str(1, row);
@@ -256,7 +320,7 @@ impl Agent {
             Hear::Rows { .. } => {}
             Hear::Event { path, values } => {
                 let (object, name) = path.split_at(path.rfind('.').map_or(0, |dot| dot + 1));
-                let wanted = if self.linked { self.model.subscribers(&self.row, "Event", path) } else { Vec::new() };
+                let wanted = if self.linked { self.subscribers("Event", path) } else { Vec::new() };
                 for id in wanted {
                     out.records.push(self.notify(&id, |w| {
                         w.msg(3, |w| {
@@ -339,13 +403,15 @@ impl Agent {
             for path in paths {
                 w.msg(1, |w| {
                     w.str(1, path);
-                    if !self.model.supports(path) {
+                    if !self.supports(&[Of::Param], path) {
                         w.fixed32(2, 7026).str(3, "this path is not in the data model");
                         return;
                     }
                     let mut objects = BTreeMap::<&str, Vec<(&str, &str)>>::new();
-                    let real = self.model.expand(path);
-                    for (path, value) in real.iter().flat_map(|path| self.model.under(path)) {
+                    let real = self.expand(path);
+                    let seen =
+                        real.iter().flat_map(|path| self.model.under(path)).filter(|(path, _)| self.is_readable(path));
+                    for (path, value) in seen {
                         let (object, name) = path.split_at(path.rfind('.').map_or(0, |dot| dot + 1));
                         objects.entry(object).or_default().push((name, value));
                     }
@@ -367,12 +433,12 @@ impl Agent {
             for path in paths {
                 w.msg(1, |w| {
                     w.str(1, path);
-                    if !self.model.supports(path) {
+                    if !self.supports(&[Of::Param, Of::Instance], path) {
                         w.fixed32(2, 7026).str(3, "this path is not in the data model");
                         return;
                     }
                     let mut rows = BTreeSet::new();
-                    for root in self.model.expand(path) {
+                    for root in self.expand(path) {
                         for (found, _) in self.model.under(&root) {
                             let mut end = root.len();
                             for part in found[root.len()..].split_inclusive('.') {
@@ -386,10 +452,11 @@ impl Agent {
                             }
                         }
                     }
+                    rows.retain(|row| self.permit.may(Of::Instance, Right::Read, row));
                     for row in rows {
                         w.msg(4, |w| {
                             w.str(1, &row);
-                            for (name, value) in self.model.keys(&row) {
+                            for (name, value) in self.keys(&row) {
                                 w.entry(2, name, value);
                             }
                         });
@@ -404,7 +471,7 @@ impl Agent {
             for path in paths {
                 w.msg(1, |w| {
                     w.str(1, path);
-                    if !self.model.supports(path) || !path.ends_with('.') {
+                    if !self.supports(&[Of::Object], path) || !path.ends_with('.') {
                         w.fixed32(2, 7026).str(3, "this object is not in the data model");
                         return;
                     }
@@ -423,6 +490,15 @@ impl Agent {
                         let (object, name) = def.path.split_at(def.path.rfind('.').map_or(0, |dot| dot + 1));
                         objects.entry(object).or_default().push((name, def));
                     }
+                    // What it may not know of is as if it was not there.
+                    objects.retain(|object, defs| {
+                        defs.retain(|(_, def)| {
+                            let is_done = matches!(def.kind, Kind::Event(_) | Kind::Command { .. });
+                            let of = if is_done { Of::Command } else { Of::Param };
+                            self.permit.could(of, Right::Read, &def.path)
+                        });
+                        self.permit.could(Of::Object, Right::Read, object)
+                    });
                     let depth = |path: &str| path.replace(".{i}.", ".").matches('.').count();
                     for (object, defs) in objects {
                         if first_level && depth(object) > depth(&root) + 1 {
@@ -432,7 +508,10 @@ impl Agent {
                         w.msg(5, |w| {
                             w.str(1, object);
                             w.uint(2, (table && defs.iter().any(|(_, def)| def.writable)).into()).bool(3, table);
-                            if events && object == "Device." {
+                            if events
+                                && object == "Device."
+                                && self.permit.could(Of::Command, Right::Read, "Device.Boot!")
+                            {
                                 w.msg(5, |w| {
                                     w.str(1, "Boot!");
                                     for name in ["Cause", "CommandKey", "FirmwareUpdated", "ParameterMap"] {
@@ -495,12 +574,14 @@ impl Agent {
         settings(objects)
             .map(|(path, values)| {
                 let mut ops = Vec::new();
-                for row in self.model.expand(&path) {
-                    let set = |(name, value): &(String, String)| Op::Set {
-                        path: format!("{row}{name}"),
-                        value: value.clone(),
-                    };
-                    ops.extend(values.iter().map(set));
+                for row in self.expand(&path) {
+                    for Setting { name, value, .. } in &values {
+                        let path = format!("{row}{name}");
+                        if !self.permit.may(Of::Param, Right::Write, &path) {
+                            return denied(path);
+                        }
+                        ops.push(Op::Set { path, value: value.clone() });
+                    }
                 }
                 Object { requested: path, ops, outcome: Ok(Vec::new()) }
             })
@@ -509,8 +590,20 @@ impl Agent {
 
     fn adds<'a>(&self, objects: impl Iterator<Item = Value<'a>>) -> Vec<Object> {
         settings(objects)
-            .map(|(table, values)| {
-                let mut values = values.into_iter().gather::<BTreeMap<_, _>>();
+            .map(|(table, settings)| {
+                let kind = Model::kind(&table);
+                if !self.permit.may(Of::Object, Right::Write, &kind) {
+                    return denied(table);
+                }
+                let mut values = BTreeMap::new();
+                for Setting { name, value, required } in settings {
+                    // One that may not be set, and need not be, is left as it is at first (TR-369, 7.4.3).
+                    if self.permit.may(Of::Param, Right::Write, &format!("{kind}{{i}}.{name}")) {
+                        values.insert(name, value);
+                    } else if required {
+                        return denied(table);
+                    }
+                }
                 if table == SUBSCRIPTIONS {
                     // It is for whoever makes it.
                     values.entry("Recipient".into()).or_insert_with(|| self.row.trim_end_matches('.').into());
@@ -522,17 +615,26 @@ impl Agent {
     }
 
     fn deletes(&self, paths: &[&str]) -> Vec<Object> {
-        let ops = |path| self.model.expand(path).into_iter().map(|path| Op::Delete { path }).collect();
-        paths
-            .iter()
-            .map(|path| Object { requested: path.to_string(), ops: ops(path), outcome: Ok(Vec::new()) })
-            .collect()
+        let one = |path: &&str| {
+            let rows = self.expand(path);
+            if !rows.iter().all(|row| self.permit.may(Of::Instance, Right::Write, row)) {
+                return denied(path.to_string());
+            }
+            let ops = rows.into_iter().map(|path| Op::Delete { path }).collect();
+            Object { requested: path.to_string(), ops, outcome: Ok(Vec::new()) }
+        };
+        paths.iter().map(one).collect()
     }
 
     /// Sends a change to the core. With `partial` each object stands alone, so
     /// each is a commit. Without it they are one commit.
     fn change(&mut self, message: String, verb: Verb, partial: bool, objects: Vec<Object>) -> Output {
         let mut out = Output::default();
+        let wrong = objects.iter().find_map(|object| object.outcome.as_ref().err());
+        if let Some((code, why)) = wrong.filter(|_| !partial) {
+            out.records.push(self.error(&message, *code, why));
+            return out;
+        }
         let with_work = (0..objects.len()).filter(|at| !objects[*at].ops.is_empty()).collect::<Vec<_>>();
         let groups = match (with_work.is_empty(), partial) {
             (true, _) => Vec::new(),
@@ -608,16 +710,19 @@ impl Agent {
                             Verb::Add => {
                                 let row = touched.first().map_or("", String::as_str);
                                 w.str(1, row);
-                                for (name, value) in self.model.keys(row) {
+                                for (name, value) in self.keys(row) {
                                     w.entry(3, name, value);
                                 }
                             }
-                            Verb::Delete => touched.iter().for_each(|path| {
-                                w.str(1, path);
-                            }),
+                            Verb::Delete => {
+                                let seen = |row: &&String| self.permit.may(Of::Instance, Right::Read, row);
+                                touched.iter().filter(seen).for_each(|path| {
+                                    w.str(1, path);
+                                });
+                            }
                             Verb::Set => {
                                 let mut rows = BTreeMap::<&str, Vec<(&str, &str)>>::new();
-                                for path in touched {
+                                for path in touched.iter().filter(|path| self.is_readable(path)) {
                                     let (row, name) = path.split_at(path.rfind('.').map_or(0, |dot| dot + 1));
                                     let value = self.model.values.get(path).map_or("", String::as_str);
                                     rows.entry(row).or_default().push((name, value));
@@ -643,7 +748,11 @@ impl Agent {
     fn operate(&mut self, id: &str, asked: &str, key: &str, answer: bool, values: BTreeMap<String, String>) -> Output {
         let mut out = Output::default();
         let known = matches!(self.model.def(asked).map(|def| &def.kind), Some(Kind::Command { .. }));
-        let commands = if known { self.model.expand(asked) } else { Vec::new() };
+        let mut commands = if known { self.expand(asked) } else { Vec::new() };
+        let found = commands.len();
+        commands.retain(|command| self.permit.may(Of::Command, Right::Execute, command));
+        let could = self.permit.could(Of::Command, Right::Execute, &Model::kind(asked));
+        let is_denied = commands.len() < found || known && !could;
         for command in commands {
             self.runs += 1;
             let running = Running { command, key: key.into(), values: values.clone() };
@@ -658,8 +767,11 @@ impl Agent {
                     });
                 }
                 if out.runs.is_empty() {
-                    let (code, why) =
-                        if known { (7016, "there is no such row") } else { (7022, "this command is not supported") };
+                    let (code, why) = match known {
+                        _ if is_denied => (DENIED, "this controller may not do that"),
+                        true => (7016, "there is no such row"),
+                        false => (7022, "this command is not supported"),
+                    };
                     w.msg(1, |w| {
                         w.str(1, asked).msg(4, |w| {
                             w.fixed32(1, code).str(2, why);
@@ -681,8 +793,7 @@ impl Agent {
     pub fn ran(&mut self, run: &Running, values: &BTreeMap<String, String>, wrong: Option<&str>) -> Output {
         let mut out = Output::default();
         let Running { command, key, .. } = run;
-        let wanted =
-            if self.linked { self.model.subscribers(&self.row, "OperationComplete", command) } else { Vec::new() };
+        let wanted = if self.linked { self.subscribers("OperationComplete", command) } else { Vec::new() };
         let (object, name) = command.split_at(command.rfind('.').map_or(0, |dot| dot + 1));
         for id in wanted {
             out.records.push(self.notify(&id, |w| {
@@ -750,14 +861,32 @@ impl Agent {
     }
 }
 
+/// One value in a Set or an Add.
+struct Setting {
+    name: String,
+    value: String,
+    required: bool,
+}
+
+fn denied(path: String) -> Object {
+    let why = format!("{path}: this controller may not do that");
+    Object { requested: path, ops: Vec::new(), outcome: Err((DENIED, why)) }
+}
+
+fn table_of(row: &str) -> &str {
+    let row = row.trim_end_matches('.');
+    &row[..row.rfind('.').map_or(0, |dot| dot + 1)]
+}
+
 /// The path and values of each object in a Set or an Add.
-fn settings<'a>(objects: impl Iterator<Item = Value<'a>>) -> impl Iterator<Item = (String, Vec<(String, String)>)> {
+fn settings<'a>(objects: impl Iterator<Item = Value<'a>>) -> impl Iterator<Item = (String, Vec<Setting>)> {
     objects.filter_map(|object| {
         let object = fields(object.bytes()).ok()?;
         let values = all(&object, 2).filter_map(|setting| {
             let setting = fields(setting.bytes()).ok()?;
             let text = |number| get(&setting, number).map_or("", Value::str).to_string();
-            Some((text(1), text(2)))
+            let required = get(&setting, 3).is_some_and(|value| value.uint() != 0);
+            Some(Setting { name: text(1), value: text(2), required })
         });
         Some((get(&object, 1).map_or("", Value::str).to_string(), values.collect()))
     })
@@ -803,6 +932,7 @@ mod tests {
     fn agent() -> Agent {
         let mut agent = Agent::new("os::gateway".into(), "self::acs".into(), ACS.into());
         agent.model = crate::usp::model::tests::model();
+        agent.permit = Permit::full();
         agent
     }
 
@@ -958,6 +1088,159 @@ mod tests {
         let result = fields(dig(&out.records[0], &[7, 2, 2, 2, 3, 1])).unwrap();
         let rows = all(&result, 4).map(|o| string(o.bytes(), &[1])).collect::<Vec<_>>();
         assert_eq!(rows, [ACS.to_string(), format!("{SUBSCRIPTIONS}1."), format!("{SUBSCRIPTIONS}12.")]);
+    }
+
+    /// It reads what a device is and sees its subscriptions, and may change the name of the second one only.
+    fn limited() -> Agent {
+        let mut agent = agent();
+        agent.permit = crate::usp::roles::tests::permit(
+            "1 1 Device.DeviceInfo. r--- r--- r--- r---
+             1 2 Device.LocalAgent.Subscription. r--- r--- r--- r---
+             1 3 Device.LocalAgent.Subscription.*.ReferenceList ---- ---- ---- ----
+             1 4 Device.LocalAgent.Subscription.12.ID rw-- ---- ---- ----",
+        );
+        agent
+    }
+
+    /// The code of the error that a request got as a whole.
+    fn code_of(out: &Output) -> Option<Value<'_>> {
+        get(&fields(dig(&out.records[0], &[7, 2, 2, 3])).unwrap(), 1)
+    }
+
+    fn text_of(out: &Output) -> String {
+        String::from_utf8_lossy(&out.records[0]).into_owned()
+    }
+
+    #[test]
+    fn what_a_role_may_not_read_is_as_if_it_was_not_there() {
+        let mut agent = limited();
+        let mut asks = |field: u32, path: &str| {
+            agent.record(&ask("self::acs", field, |w| {
+                w.str(1, path);
+                if field == 2 {
+                    w.bool(5, true).bool(4, true).bool(3, true);
+                }
+            }))
+        };
+        let seen = text_of(&asks(1, "Device."));
+        assert!(seen.contains("FriendlyName") && seen.contains("NotifType"), "{seen}");
+        assert!(
+            !seen.contains("ReferenceList") && !seen.contains("self::acs\u{12}") && !seen.contains("EndpointID"),
+            "{seen}"
+        );
+        for path in ["Device.LocalAgent.Controller.", "Device.LocalAgent.Controller.1.EndpointID", "Device.WiFi."] {
+            let out = asks(1, path);
+            let failure = fields(dig(&out.records[0], &[7, 2, 2, 2, 1, 1])).unwrap();
+            assert_eq!(get(&failure, 2), Some(Value::Fixed32(7026)), "{path} is not told from one that does not exist");
+        }
+        let model = text_of(&asks(2, "Device."));
+        assert!(model.contains("UpTime") && !model.contains("Controller.") && !model.contains("Boot!"), "{model}");
+        assert!(!model.contains("ReferenceList"));
+        let rows = text_of(&asks(3, "Device."));
+        assert!(rows.contains("Subscription.12.") && !rows.contains("Controller.1."), "{rows}");
+    }
+
+    /// Whether a search finds something would tell what is in it.
+    #[test]
+    fn nobody_can_search_by_what_they_may_not_read() {
+        let find = |agent: &mut Agent, test: &str| {
+            let path = format!("{SUBSCRIPTIONS}[{test}].ID");
+            text_of(&agent.record(&ask("self::acs", 1, |w| {
+                w.str(1, &path);
+            })))
+        };
+        let secret = "ReferenceList==\"Device.DeviceInfo.UpTime\"";
+        assert!(find(&mut agent(), secret).contains("Subscription.12."));
+        let mut agent = limited();
+        assert!(find(&mut agent, "NotifType==\"ValueChange\"").contains("Subscription.12."));
+        assert!(!find(&mut agent, secret).contains("Subscription.12."));
+        assert!(!find(&mut agent, &format!("NotifType==\"ValueChange\"&&{secret}")).contains("Subscription.12."));
+        let change = set(&format!("{SUBSCRIPTIONS}[{secret}]."), "ID", "x", false);
+        assert!(agent.record(&change).commits.is_empty());
+    }
+
+    #[test]
+    fn what_a_role_may_not_change_is_refused() {
+        let mut agent = limited();
+        let refused = |out: &Output| {
+            assert!(out.commits.is_empty() && out.runs.is_empty());
+            assert_eq!(code_of(out), Some(Value::Fixed32(7006)));
+        };
+        refused(&agent.record(&set("Device.DeviceInfo.", "FriendlyName", "attic", false)));
+        refused(&agent.record(&set(&format!("{SUBSCRIPTIONS}1."), "ID", "x", false)));
+        // Of all of them it may change one, and that is not all of them.
+        refused(&agent.record(&set(&format!("{SUBSCRIPTIONS}*."), "ID", "x", false)));
+        assert_eq!(agent.record(&set(&format!("{SUBSCRIPTIONS}12."), "ID", "x", false)).commits.len(), 1);
+        refused(&agent.record(&ask("self::acs", 5, |w| {
+            w.msg(2, |w| {
+                w.str(1, SUBSCRIPTIONS);
+            });
+        })));
+        refused(&agent.record(&ask("self::acs", 6, |w| {
+            w.str(2, &format!("{SUBSCRIPTIONS}12."));
+        })));
+        // One that is partial says it for each.
+        let out = agent.record(&set("Device.DeviceInfo.", "FriendlyName", "attic", true));
+        let failure = fields(dig(&out.records[0], &[7, 2, 2, 2, 4, 1, 2, 1])).unwrap();
+        assert!(out.commits.is_empty() && get(&failure, 1) == Some(Value::Fixed32(7006)));
+    }
+
+    /// TR-369, 8.9.2.1: one that may not be set is left out, unless it is needed.
+    #[test]
+    fn an_add_leaves_out_what_may_not_be_set() {
+        let mut agent = agent();
+        agent.permit = crate::usp::roles::tests::permit(
+            "1 1 Device. rwxn rwxn rwxn rwxn
+             1 2 Device.LocalAgent.Subscription.*.ReferenceList ---- ---- ---- ----",
+        );
+        let mut add = |required: bool| {
+            agent.record(&ask("self::acs", 5, |w| {
+                w.msg(2, |w| {
+                    w.str(1, SUBSCRIPTIONS);
+                    for name in ["ID", "ReferenceList"] {
+                        w.msg(2, |w| {
+                            w.str(1, name).str(2, "x").bool(3, required && name != "ID");
+                        });
+                    }
+                });
+            }))
+        };
+        let out = add(false);
+        let Op::Add { values, .. } = &out.commits[0].1[0] else { panic!("it adds") };
+        assert_eq!(values.keys().collect::<Vec<_>>(), ["ID", "Recipient"]);
+        assert_eq!(code_of(&add(true)), Some(Value::Fixed32(7006)));
+    }
+
+    #[test]
+    fn only_who_may_be_told_is_told() {
+        let mut agent = agent();
+        assert_eq!(agent.link_up().records.len(), 2);
+        let change = |value: &str| [("Device.DeviceInfo.UpTime".to_string(), Some(value.to_string()))].into();
+        assert_eq!(changed(&mut agent, change("8")).records.len(), 1);
+        agent.permit = limited().permit;
+        assert!(changed(&mut agent, change("9")).records.is_empty(), "it may read it, and not subscribe to it");
+        agent.boot_said = false;
+        assert_eq!(agent.link_up().records.len(), 1, "who we are, and no Boot!");
+    }
+
+    #[test]
+    fn a_command_needs_the_right_to_run_it() {
+        let mut agent = agent();
+        let kind = || Kind::Command { input: vec![], output: vec![] };
+        let defs = ["Device.Lamp.Blink()", "Device.Lamp.Burn()"].map(|path| dot1os_sdk::Def::status(path, kind()));
+        agent.model.learn(defs.to_vec());
+        agent.permit = crate::usp::roles::tests::permit(
+            "1 1 Device. r--- r--- r--- r---\n1 2 Device.Lamp.Blink() ---- ---- ---- r-x-",
+        );
+        let mut operate = |command: &str| {
+            agent.record(&ask("self::acs", 7, |w| {
+                w.str(1, command).str(2, "mine").bool(3, true);
+            }))
+        };
+        assert_eq!(operate("Device.Lamp.Blink()").runs.len(), 1);
+        let out = operate("Device.Lamp.Burn()");
+        let failure = fields(dig(&out.records[0], &[7, 2, 2, 2, 7, 1, 4])).unwrap();
+        assert!(out.runs.is_empty() && get(&failure, 1) == Some(Value::Fixed32(7006)));
     }
 
     #[test]

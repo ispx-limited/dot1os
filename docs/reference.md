@@ -190,6 +190,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.IP.Interface.{i}.X_ISPX-CO_IPv6Router` | IPv6 address | no | - |
 | `Device.IP.InterfaceNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.Controller.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.LocalAgent.Controller.{i}.AssignedRole` | list of 8 at most: row of `Device.LocalAgent.ControllerTrust.Role.` | yes | - |
 | `Device.LocalAgent.Controller.{i}.Enable` | boolean | yes | `true` |
 | `Device.LocalAgent.Controller.{i}.EndpointID` | text, up to 256 | yes | - |
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.Alias` | text, up to 64 | yes | - |
@@ -199,6 +200,19 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.Protocol` | one of `MQTT` | yes | `MQTT` |
 | `Device.LocalAgent.Controller.{i}.MTPNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.ControllerNumberOfEntries` | unsigned number | no | - |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.Enable` | boolean | yes | `false` |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.Name` | text, up to 64 | yes | - |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.CommandEvent` | text, up to 4 | yes | `----` |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.Enable` | boolean | yes | `false` |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.InstantiatedObj` | text, up to 4 | yes | `----` |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.Obj` | text, up to 4 | yes | `----` |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.Order` | unsigned number | yes | `0` |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.Param` | text, up to 4 | yes | `----` |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.Targets` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.PermissionNumberOfEntries` | unsigned number | no | - |
+| `Device.LocalAgent.ControllerTrust.RoleNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.EndpointID` | text, up to 64 | no | - |
 | `Device.LocalAgent.Request.{i}.Alias` | text, up to 64 | no | - |
 | `Device.LocalAgent.Request.{i}.Command` | text, up to 256 | no | - |
@@ -412,6 +426,8 @@ of each row.
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.` | `Prefix` |
 | `Device.LocalAgent.Controller.{i}.` | `Alias`, `EndpointID` |
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.` | `Alias`, `Protocol` |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.` | `Alias`, `Name` |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.` | `Alias`, `Order` |
 | `Device.LocalAgent.Request.{i}.` | `Alias` |
 | `Device.LocalAgent.Subscription.{i}.` | `Alias`, `ID`, `Recipient` |
 | `Device.MQTT.Client.{i}.` | `Alias` |

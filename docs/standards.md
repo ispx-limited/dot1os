@@ -115,6 +115,26 @@ USP over MQTT 3.1.1 over TLS where the address of the broker is `mqtts://` ([003
 | 5280: a certificate counts from its first day | Without the time, that is forgiven after a minute | Otherwise a gateway that never hears the time is never managed |
 | 9325, 4.2: ChaCha20 is also good | Not there | Both ends have AES |
 
+## What a controller may do
+
+TR-369 of the Broadband Forum, issue 1 amendment 4, 8.9.2 ([0035](decisions/0035-what-a-controller-may-do-is-in-its-roles.md)).
+
+| Part | What | How it is tested |
+|---|---|---|
+| 8.9.2.1 | Roles with rights for each target, and the highest order first | Its examples |
+| 8.9.2.3 | Several roles are put together | Its example |
+| R-GET.1, R-GET.4, R-GIN.0, R-GIN.1, R-GSP.0 | What may not be read is as if it was not there | Step by step |
+| R-ADD.6, R-SET.3, R-DEL.2 | It is not in the answer to a change either | By reading. No test has a role that may change what it may not read |
+| 7.4.3 | A value that may not be set is left out of an Add, unless it is needed | Step by step |
+
+**Where we do something else**
+
+| The standard | What we do | Why |
+|---|---|---|
+| A search can be a target | It makes the role allow nothing | What it is about would change with each value |
+| 8.9.2.4: roles by certificate, and by a challenge | Not there | Nobody has asked for them |
+| 8.9.2.2: a role for secrets | Not there. A secret is told to nobody | A controller sets passwords and need not read them |
+
 ## The time
 
 A client of NTP version 4 ([0031](decisions/0031-the-gateway-asks-for-the-time-with-a-client-of-its-own.md)).
