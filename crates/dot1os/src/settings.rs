@@ -36,7 +36,7 @@ pub const SETTINGS: &[Setting] = &[
     ),
     setting(
         "DOT1OS_BUILT",
-        "time",
+        "time, usp",
         "When this system was made, in seconds since 1970. It is never earlier than that, and the clock starts there.",
     ),
     setting("DOT1OS_CONSOLE", "init", "`yes` puts a shell on the serial port, in an image that has one."),

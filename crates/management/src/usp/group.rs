@@ -69,6 +69,8 @@ pub struct Group {
     secrets: BTreeMap<String, String>,
     /// Whether any controller has said something.
     pub heard: bool,
+    /// Whether this start is the first one of another system than before.
+    pub is_updated: bool,
     /// Whether somebody may change who may do what, now and before this was last another answer.
     is_managed: bool,
     was_managed: bool,
@@ -216,6 +218,7 @@ impl Group {
                     let mut agent = Agent::new(self.endpoint.clone(), controller.EndpointID.0.clone(), row.clone());
                     let boot = Boot::read(values, &boot_row(&row));
                     agent.boot_said = boot.BootSaid && boot.EndpointID == controller.EndpointID;
+                    agent.is_updated = self.is_updated;
                     Each { agent, topic, brokers, at: 0, failures: 0, up: false }
                 }
             };

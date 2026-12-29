@@ -83,12 +83,14 @@ pub fn check<'a>(image: &[u8], label: &[u8], keys: impl Iterator<Item = &'a str>
         return Err("the image is signed by nobody whom this router knows");
     }
     let label = read(signed.as_bytes()).ok_or("the label of the image makes no sense")?;
-    let sum = hash(MessageDigest::sha256(), image).map_err(|_| "the image cannot be checked")?;
-    let sum = sum.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
-    if label.size != image.len() || label.sha256 != sum {
-        return Err("the image is not the one that was signed");
-    }
-    Ok(label)
+    if is_about(&label, image) { Ok(label) } else { Err("the image is not the one that was signed") }
+}
+
+/// Whether a label is that of this image, by its size and its SHA-256.
+pub fn is_about(label: &Label, image: &[u8]) -> bool {
+    let sum = hash(MessageDigest::sha256(), image)
+        .map(|sum| sum.iter().map(|byte| format!("{byte:02x}")).collect::<String>());
+    label.size == image.len() && sum.is_ok_and(|sum| label.sha256 == sum)
 }
 
 #[cfg(test)]

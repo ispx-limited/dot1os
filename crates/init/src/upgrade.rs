@@ -105,7 +105,7 @@ pub enum Event {
     Fetched {
         id: u64,
         slot: usize,
-        done: Result<Label, (Status, String)>,
+        done: Result<Option<Label>, (Status, String)>,
         activate: bool,
     },
     /// It is time to restart with this one, or it cannot be.
@@ -123,6 +123,8 @@ pub struct Upgrades {
     running: usize,
     /// One for each slot, the first one first.
     images: Vec<Image>,
+    /// How the slot was before the download that goes on now.
+    before: Option<Image>,
     is_busy: bool,
     /// The last start that was put off. An earlier one no longer counts.
     due: u32,
@@ -177,7 +179,7 @@ impl Upgrades {
             image
         };
         let images = (1..=slot::count(&settings)).map(image).gather::<Vec<_>>();
-        Some(Upgrades { settings, running, images, is_busy: false, due: 0, leaving: None, next })
+        Some(Upgrades { settings, running, images, before: None, is_busy: false, due: 0, leaving: None, next })
     }
 
     pub fn show(&self, bus: &mut Bus<Event>) -> io::Result<()> {
@@ -236,6 +238,7 @@ impl Upgrades {
             let keys = Key::all(&bus.values).into_iter().filter(|(_, key)| key.Enable).map(|(_, key)| key.Key.0);
             let keys = keys.collect::<Vec<_>>();
             self.is_busy = true;
+            self.before = Some(self.images[slot - 1].clone());
             thread::spawn(move || {
                 let done = install(&settings, slot, &wanted, &keys, &|status| {
                     tell(Event::Now(slot, status));
@@ -270,8 +273,15 @@ impl Upgrades {
             Event::Now(slot, status) => self.set(slot, status, ""),
             Event::Fetched { id, slot, done, activate } => {
                 self.is_busy = false;
+                let before = self.before.take().unwrap_or_else(|| self.images[slot - 1].clone());
                 match done {
-                    Ok(label) => {
+                    Ok(None) => {
+                        println!("upgrade: this system runs already, so nothing was written");
+                        self.images[slot - 1] = before;
+                        self.show(bus)?;
+                        bus.ran(id, Ok(Picture::default()))?;
+                    }
+                    Ok(Some(label)) => {
                         let image = &mut self.images[slot - 1];
                         (image.Version, image.Made, image.Available) =
                             (label.version.as_str().into(), label.made, true);
@@ -351,14 +361,14 @@ impl Upgrades {
     }
 }
 
-/// Fetches an image, looks at it and writes it.
+/// Fetches an image, looks at it and writes it. Nothing if it is the one that runs.
 fn install(
     settings: &[(String, String)],
     slot: usize,
     wanted: &Wanted,
     keys: &[String],
     now: &dyn Fn(Status),
-) -> Result<Label, (Status, String)> {
+) -> Result<Option<Label>, (Status, String)> {
     let failed = |status: Status| move |error: io::Error| (status, error.to_string());
     // Known before anything is fetched, and slow lines are not kept busy for nothing.
     if keys.is_empty() {
@@ -373,8 +383,13 @@ fn install(
     let (image, behind) = slot::split(&file);
     let label = label::check(image, behind, keys.iter().map(String::as_str)).map_err(|why| refused(why.into()))?;
     may_be(settings, &label).map_err(refused)?;
+    // The other slot is the way back, and a second copy of what runs is none.
+    let runs = slot::running().and_then(|slot| slot::image(settings, slot).ok());
+    if runs.is_some_and(|runs| label::is_about(&label, &runs)) {
+        return Ok(None);
+    }
     slot::put(settings, slot, &file).map_err(failed(Status::InstallationFailed))?;
-    Ok(label)
+    Ok(Some(label))
 }
 
 /// Whether the one that runs may be replaced by this one.

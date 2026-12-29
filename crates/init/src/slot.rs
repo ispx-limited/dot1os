@@ -122,15 +122,20 @@ pub fn is_there(settings: &[(String, String)], slot: usize) -> bool {
     part(settings, slot).and_then(|part| part.read(0, &mut start)).is_ok() && crate::image::length(&start).is_some()
 }
 
-/// Whether there is a whole image for this router in a slot.
-pub fn is_whole(settings: &[(String, String)], slot: usize) -> io::Result<()> {
+/// The image in a slot, without what is behind it.
+pub fn image(settings: &[(String, String)], slot: usize) -> io::Result<Vec<u8>> {
     let part = part(settings, slot)?;
     let mut start = [0; 8];
     part.read(0, &mut start)?;
     let length = crate::image::length(&start).filter(|length| *length <= part.size as usize);
     let mut image = vec![0; length.ok_or_else(|| io::Error::other("there is no image in this slot"))?];
     part.read(0, &mut image)?;
-    is_for_us(&image).map_err(io::Error::other)
+    Ok(image)
+}
+
+/// Whether there is a whole image for this router in a slot.
+pub fn is_whole(settings: &[(String, String)], slot: usize) -> io::Result<()> {
+    is_for_us(&image(settings, slot)?).map_err(io::Error::other)
 }
 
 fn is_for_us(image: &[u8]) -> Result<(), &'static str> {

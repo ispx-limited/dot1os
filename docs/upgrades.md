@@ -80,6 +80,10 @@ any moment leaves a system that starts, because the one that runs is never writt
 | Start with it | `Device.DeviceInfo.FirmwareImage.{i}.Activate()`, at once, or with `TimeWindow.1.Start` in seconds from now |
 | Whose images are taken | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.` |
 
+- **When it is done**, whoever subscribed to it hears `OperationComplete!`, with the key of the command, as USP has it. A controller that wants that makes a row of `Device.LocalAgent.Subscription.` with
+  `NotifType` `OperationComplete` and `ReferenceList` `Device.DeviceInfo.FirmwareImage.*.Download()`, or a [profile](profile.md) has it. The first `Boot!` of another system has `FirmwareUpdated` true.
+- **The system that runs is not written a second time**, if a controller sends it again. The answer is that it is done, and the way back stays. TR-181 wants each download to be done, and this one is
+  fetched and checked, but not written. It is the same if the SHA-256 in its label is that of what is in the slot.
 - **At night** is `Activate()` with a `Start` of so many seconds. It is answered at once, and a restart before that time forgets it. `AnyTime` and `Immediately` do the same, and the other modes are refused.
 - **A bad release is taken back** with `Activate()` on the other slot, as long as nothing else was written there. That is the system from before.
 - **Which slot** is another one after each upgrade, and the one that runs is never written to. `Device.DeviceInfo.FirmwareImage.[Status!="Active"].Download()` is always the right one on a router with two.

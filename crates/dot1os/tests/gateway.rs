@@ -35,7 +35,21 @@ fn start_as(kind: &str, broker: &TcpListener, state: &Path, managers: &Path) -> 
     std::fs::create_dir_all(state).unwrap();
     let authority = state.join("authority.pem");
     std::fs::write(&authority, controller::authority().pem()).unwrap();
-    let child = Command::new(env!("CARGO_BIN_EXE_dot1os"))
+    Gateway(command(kind, broker, state, managers, &authority).spawn().unwrap())
+}
+
+/// One whose system was made at this time.
+fn start_made(broker: &TcpListener, state: &Path, made: &str) -> Gateway {
+    std::fs::create_dir_all(state).unwrap();
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+    let mut command = command("mqtts://", broker, state, Path::new("/nowhere"), &authority);
+    Gateway(command.env("DOT1OS_BUILT", made).spawn().unwrap())
+}
+
+fn command(kind: &str, broker: &TcpListener, state: &Path, managers: &Path, authority: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_dot1os"));
+    command
         .arg("core")
         .env("DOT1OS_STATE", state)
         .env("DOT1OS_MANAGERS", managers)
@@ -45,9 +59,8 @@ fn start_as(kind: &str, broker: &TcpListener, state: &Path, managers: &Path) -> 
         .env("DOT1OS_USP_BROKER", format!("{kind}{}", broker.local_addr().unwrap()))
         .env("DOT1OS_USP_CONTROLLER", "self::test")
         .env("DOT1OS_UNDO_SECONDS", UNDO.to_string())
-        .env("DOT1OS_USP_AUTHORITY", authority)
-        .spawn();
-    Gateway(child.unwrap())
+        .env("DOT1OS_USP_AUTHORITY", authority);
+    command
 }
 
 fn state(name: &str) -> PathBuf {
@@ -292,6 +305,31 @@ fn each_broker_has_a_password_of_its_own_and_a_new_image_keeps_it() {
     let [main, second] = brokers;
     drop((controller, main));
     assert_eq!(Controller::accept(&second, "os::02D105-T1").5, "shared later");
+}
+
+/// USP recommends this to a controller that wants to know whether an upgrade came through (TR-369, firmware management).
+#[test]
+fn a_controller_hears_that_the_system_is_another_one() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("updated");
+    let boot = |made: &str| {
+        let gateway = start_made(&broker, &state, made);
+        let mut controller = Controller::accept(&broker, "os::02D105-T1");
+        controller.message();
+        let said = String::from_utf8_lossy(&controller.message()).into_owned();
+        // An answer shows that it is there, and then it is saved what it heard of.
+        controller.read(NAME);
+        std::thread::sleep(Duration::from_millis(300));
+        drop((gateway, controller));
+        let (_, after) = said.split_once("FirmwareUpdated").expect("it says so");
+        (after.contains("true"), after.contains("false"))
+    };
+    let (yes, no) = ((true, false), (false, true));
+    assert_eq!(boot("100"), no, "the first start of all");
+    assert_eq!(boot("100"), no);
+    assert_eq!(boot("200"), yes);
+    assert_eq!(boot("200"), no, "it is said once");
+    assert_eq!(boot("100"), yes, "back on the one from before");
 }
 
 /// The same gateway with the next image, which has other defaults.

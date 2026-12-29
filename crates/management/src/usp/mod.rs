@@ -13,7 +13,7 @@ mod roles;
 
 use agent::Running;
 use dot1os_sdk::{
-    Bus, Def, Gather, Hear, Link, List, Number, Object, Secret, Text, Word, choice, event, object, tables,
+    Bus, Def, Gather, Hear, Link, List, Number, Object, Op, Secret, Text, Word, choice, event, object, tables,
 };
 use dot1os_tls::{Authorities, Papers};
 use group::{Group, Wanted, Work};
@@ -60,6 +60,8 @@ struct Usp {
     lines: BTreeMap<String, Line>,
     last_line: u32,
     papers: Papers,
+    /// Which system this is, by when it was made. Nothing once it is saved that a controller heard of it.
+    system: String,
     /// The change that has to be proven.
     latest: Arc<AtomicU64>,
 }
@@ -75,7 +77,8 @@ pub fn run() -> io::Result<()> {
     // Nobody waits for what an earlier life of this manager asked.
     bus.gone(REQUESTS)?;
     let (group, lines, latest) = (Group::default(), BTreeMap::new(), Arc::new(AtomicU64::new(0)));
-    let mut usp = Usp { bus, group, lines, last_line: 0, papers, latest };
+    let system = std::env::var("DOT1OS_BUILT").unwrap_or_default();
+    let mut usp = Usp { bus, group, lines, last_line: 0, papers, system, latest };
     // Whether controllers or brokers are others than those that we are connected to.
     let mut is_late = false;
     loop {
@@ -93,6 +96,8 @@ pub fn run() -> io::Result<()> {
         {
             usp.bus.say("Device.LocalAgent.", &LocalAgent { EndpointID: endpoint.as_str().into() })?;
             usp.group.endpoint = endpoint;
+            let known = Known::read(&usp.group.model.values, "usp.").System.0;
+            usp.group.is_updated = !known.is_empty() && !usp.system.is_empty() && known != usp.system;
             is_other = true;
         }
         usp.work(work)?;
@@ -246,6 +251,11 @@ impl Usp {
     fn say(&mut self) -> io::Result<()> {
         if self.group.heard {
             self.bus.say("usp.", &Heard { ControllerHeard: true })?;
+            let system = std::mem::take(&mut self.system);
+            if !system.is_empty() && Known::read(&self.group.model.values, "usp.").System.0 != system {
+                // Nobody asked for it, so nobody waits for an answer to this number.
+                self.bus.commit(0, vec![Op::Set { path: "usp.System".into(), value: system }])?;
+            }
         }
         for (row, boot) in self.group.boots() {
             self.bus.say(&row, &boot)?;
@@ -279,6 +289,10 @@ fn endpoint(values: &BTreeMap<String, String>) -> Option<String> {
 object! {
     /// For the gateway itself. No controller can see it.
     pub status struct Heard in "usp." { ControllerHeard: bool }
+}
+object! {
+    /// The system of the last start that a controller heard of, by when it was made. It is kept over a restart.
+    pub config struct Known in "usp." { System: Text<32> = "" }
 }
 object! {
     /// The bus keeps it, so that a restart of this manager alone is not told as one of the gateway.
@@ -406,6 +420,7 @@ pub fn defs() -> Vec<Def> {
     [
         Heard::defs(),
         Boot::defs(),
+        Known::defs(),
         LocalAgent::defs(),
         Client::defs(),
         ClientNow::defs(),

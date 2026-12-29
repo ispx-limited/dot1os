@@ -5,5 +5,5 @@
   "reads": ["Device.", "usp."],
   "commits": true,
   "link": ["Device.MQTT.Client.", "Device.LocalAgent.Controller.", "Device.LocalAgent.ControllerTrust."],
-  "settings": ["DOT1OS_USP_AUTHORITY", "DOT1OS_USP_CERTIFICATE"]
+  "settings": ["DOT1OS_USP_AUTHORITY", "DOT1OS_USP_CERTIFICATE", "DOT1OS_BUILT"]
 }
