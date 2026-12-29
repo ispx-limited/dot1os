@@ -304,7 +304,7 @@ pub fn write_reply(id: [u8; 3], client: &[u8], server: &[u8], dns: &[Ipv6Addr]) 
     out
 }
 
-#[cfg(any(test, fuzzing))]
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
