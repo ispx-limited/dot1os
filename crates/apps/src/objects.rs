@@ -18,6 +18,7 @@ pub type TextList = List<Text<256>, 32>;
 choice!(ExecEnvRunStatus { Up, Error, Disabled, Restarting });
 choice!(DuStatus { Installing, Installed, Updating, Uninstalling, Uninstalled });
 choice!(EuStatus { Idle, Starting, Active, Stopping, Restarting });
+choice!(RequestedState { Idle, Active });
 choice!(FaultCode {
     NoFault,
     FailureOnStart,
@@ -106,12 +107,35 @@ object! {
 }
 
 object! {
+    /// Host mounts persisted on an execution unit.
+    pub config struct ExecutionUnitHostObject in "Device.SoftwareModules.ExecutionUnit.{i}.HostObject.{i}." by Alias {
+        Alias: Text<64> = "",
+        Source: Text<256> = "",
+        Destination: Text<256> = "",
+        Options: Text<64> = "",
+    }
+}
+
+object! {
+    /// Auto-restart policy for an execution unit.
+    pub config struct ExecutionUnitAutoRestart in "Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart." {
+        Enable: bool = "false",
+        RetryMinimumWaitInterval: u32 = "5",
+        RetryMaximumWaitInterval: u32 = "300",
+        RetryIntervalMultiplier: u32 = "2000",
+        MaximumRetryCount: u32 = "5",
+        ResetPeriod: u32 = "600",
+    }
+}
+
+object! {
     /// Runtime status of an execution unit.
     pub status struct ExecutionUnitState in "Device.SoftwareModules.ExecutionUnit.{i}." {
         Status: EuStatus,
         ExecutionFaultCode: FaultCode,
         ExecutionFaultMessage: Text<256>,
         Version: Text<32>,
+        MemoryInUse: Number<-1, 4_194_304>,
         References: TextList,
     }
 }
@@ -152,6 +176,13 @@ object! {
     /// Arguments specific to `DeploymentUnit.{i}.Update()`.
     pub config struct UpdateOnly in "" {
         RetainData: bool = "true",
+    }
+}
+
+object! {
+    /// Arguments for `ExecutionUnit.{i}.SetRequestedState()`.
+    pub config struct RequestedStateInput in "" {
+        RequestedState: RequestedState = "Idle",
     }
 }
 
@@ -222,6 +253,8 @@ pub fn defs() -> Vec<Def> {
         DeploymentUnitState::defs(),
         ExecutionUnitConfig::defs(),
         ExecutionUnitNetworkConfig::defs(),
+        ExecutionUnitHostObject::defs(),
+        ExecutionUnitAutoRestart::defs(),
         ExecutionUnitState::defs(),
     ]
     .concat();
@@ -234,6 +267,7 @@ pub fn defs() -> Vec<Def> {
     defs.push(slow_command(&format!("{ROOT}InstallDU()"), &install_in, &InstallOutput::defs(), 3600));
     defs.push(slow_command(&format!("{DEPLOYMENT_UNITS}{{i}}.Update()"), &update_in, &[], 3600));
     defs.push(command(&format!("{DEPLOYMENT_UNITS}{{i}}.Uninstall()"), &UninstallInput::defs(), &[]));
+    defs.push(command(&format!("{EXECUTION_UNITS}{{i}}.SetRequestedState()"), &RequestedStateInput::defs(), &[]));
     defs.push(event(DU_STATE_CHANGE, &[StateChange::FIELDS]));
     let _: &[Field] = StateChange::FIELDS;
     defs

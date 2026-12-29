@@ -151,6 +151,7 @@ fn mounts() {
         ("sysfs", "/sys", quiet, None),
         ("devtmpfs", "/dev", MountFlags::NOSUID | MountFlags::NOEXEC, None),
         ("devpts", "/dev/pts", MountFlags::NOSUID | MountFlags::NOEXEC, None),
+        ("cgroup2", "/sys/fs/cgroup", quiet, None),
         ("tmpfs", "/run", quiet, Some(c"mode=755")),
         ("tmpfs", "/tmp", quiet, None),
     ] {

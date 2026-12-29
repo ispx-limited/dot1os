@@ -31,6 +31,7 @@ fn main() -> ExitCode {
         dot1os_ppp::DOOR => dot1os_ppp::door(),
         "slot" => dot1os_init::slot::run(),
         "fetch" => dot1os_init::fetch::run(),
+        "app-run" => dot1os_apps::run_container(),
         _ if let Some(ours) = OURS.iter().find(|ours| ours.name == name) => (ours.run)(),
         _ => {
             eprintln!(

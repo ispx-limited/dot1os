@@ -67,6 +67,8 @@ WHW03 V2, whose kernel still has OpenWrt's own configuration, with the firmware 
 and TLS are in the program, which is 4.1 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most
 of it OpenSSL.
 
+**A container.** Measured on a developer's machine on 29 December 2026 inside a privileged Linux container with `cgroup2`: a fenced container running a static C test probe (13 isolation checks, `tmpfs` rootfs, minimal `/proc` and `/dev`, seccomp allowlist) reached a cgroup `memory.peak` of 1,605,632 bytes (1.53 MiB), with 28,672 bytes left right after exit. That number includes the static glibc probe binary in `tmpfs`; a small static musl app like `cpecontainers/app-sample-portal` (under 0.5 MB) is expected to use less, and router-speed memory has not been measured yet.
+
 **The start of a real router.** A WHW03 V2 with its cables in, in a lab with a DHCP server and a controller of its own network, from the start of the kernel, on 29 December
 2026. Five starts with this version, all under 10 seconds. Of the one before there were five, two of which were watched in every step:
 

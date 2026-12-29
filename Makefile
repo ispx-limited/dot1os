@@ -25,8 +25,9 @@ MIPS = mips64-unknown-linux-gnuabi64
 # it, which was 2170000 of its own. 4425000 was needed for
 # signed upgrades, until OpenSSL was built to be small. 4250000 was needed for apps.
 # 4300000 was needed for apps and registry fetching.
+# 4400000 was needed for the container runner and OCI unpacker.
 # The smallest room for an image is 6 MB.
-LIMIT = 4300000
+LIMIT = 4400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)
 ARM = target/armv7-unknown-linux-musleabihf/release/dot1os

@@ -35,6 +35,7 @@ dot1os-firewall = { path = "crates/firewall" }
 dot1os-flash = { path = "crates/flash" }
 dot1os-hostapd = { path = "crates/hostapd" }
 dot1os-init = { path = "crates/init" }
+dot1os-jail = { path = "crates/jail" }
 dot1os-management = { path = "crates/management" }
 dot1os-net = { path = "crates/net" }
 dot1os-network = { path = "crates/network" }

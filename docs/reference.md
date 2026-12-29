@@ -353,11 +353,23 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecutionUnit.{i}.AllocatedCPUPercent` | number, -1 to 100 | yes | `-1` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AllocatedDiskSpace` | number, -1 to 4194304 | yes | `0` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AllocatedMemory` | number, -1 to 4194304 | yes | `8192` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart.Enable` | boolean | yes | `false` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart.MaximumRetryCount` | unsigned number | yes | `5` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart.ResetPeriod` | unsigned number | yes | `600` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart.RetryIntervalMultiplier` | unsigned number | yes | `2000` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart.RetryMaximumWaitInterval` | unsigned number | yes | `300` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart.RetryMinimumWaitInterval` | unsigned number | yes | `5` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AutoStart` | boolean | yes | `true` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.EUID` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.ExecutionEnvRef` | text, up to 128 | yes | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.ExecutionFaultCode` | one of `NoFault`, `FailureOnStart`, `FailureOnAutoStart`, `FailureOnStop`, `FailureWhileActive`, `DependencyFailure`, `UnStartable` | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.ExecutionFaultMessage` | text, up to 256 | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.HostObject.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.HostObject.{i}.Destination` | text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.HostObject.{i}.Options` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.HostObject.{i}.Source` | text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.HostObjectNumberOfEntries` | unsigned number | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.MemoryInUse` | number, -1 to 4194304 | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.Name` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.AccessInterfaces` | list of 32 at most: text, up to 256 | yes | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.ShareParentNetwork` | boolean | yes | `false` |
@@ -366,6 +378,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecutionUnit.{i}.References` | list of 32 at most: text, up to 256 | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.RegisterTrustPaths` | list of 32 at most: text, up to 256 | yes | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.RequiredRoles` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.SetRequestedState()` | command that takes `RequestedState` and gives nothing | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.Status` | one of `Idle`, `Starting`, `Active`, `Stopping`, `Restarting` | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.Version` | text, up to 32 | no | - |
 | `Device.SoftwareModules.ExecutionUnitNumberOfEntries` | unsigned number | no | - |
@@ -523,6 +536,7 @@ of each row.
 | `Device.SoftwareModules.DeploymentUnit.{i}.` | `UUID` |
 | `Device.SoftwareModules.ExecEnv.{i}.` | `Alias` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.` | `EUID` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.HostObject.{i}.` | `Alias` |
 | `Device.Time.Client.{i}.` | `Alias` |
 | `Device.WiFi.AccessPoint.{i}.` | `Alias`, `SSIDReference` |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.` | `MACAddress` |

@@ -170,7 +170,11 @@ impl FolderStore {
         FolderStore { root }
     }
 
-    fn blob_path(&self, digest: &str) -> Result<PathBuf, String> {
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn blob_path(&self, digest: &str) -> Result<PathBuf, String> {
         let d = digest.to_ascii_lowercase();
         if !is_sha256_hex(&d) {
             return Err("invalid SHA-256 digest".into());

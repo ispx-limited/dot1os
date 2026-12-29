@@ -567,7 +567,7 @@ fn apps_install_update_persist_and_uninstall() {
         panic!("did not receive both {want_op} and du-state notifications");
     };
 
-    // Refusals: tag only, missing digest, tampered digest, missing role, disallowed Privileged.
+    // Refusals: tag only, missing digest, tampered digest, missing role, disallowed Privileged, disallowed HostObject.
     let wrong_digest = "0".repeat(64);
     let bad_url = format!("portal@sha256:{wrong_digest}");
     let tampered_url = format!("portal@sha256:{tampered_digest}");
@@ -578,6 +578,11 @@ fn apps_install_update_persist_and_uninstall() {
         ("tampered", vec![("URL", tampered_url.as_str())], "digest mismatch"),
         ("role", vec![("URL", url1_bare.as_str()), ("RequiredRoles", "no-such-role")], "no-such-role"),
         ("priv", vec![("URL", url1_bare.as_str()), ("Privileged", "true")], "X_ISPX-CO_Allowed"),
+        (
+            "hostobj",
+            vec![("URL", url1_bare.as_str()), ("HostObject.1.Source", "/etc"), ("HostObject.1.Destination", "/host")],
+            "HostObject",
+        ),
     ] {
         let _ = operate(&mut controller, "Device.SoftwareModules.InstallDU()", label, &args);
         let (done, state_evt) = expect_pair(&mut controller, "du-done");

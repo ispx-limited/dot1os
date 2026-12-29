@@ -302,6 +302,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `flash` | Reads, writes and erases raw flash. It has unsafe code, for the call that erases |
 | `hostapd` | hostapd, as a part of the program, so that both have one copy of OpenSSL. It has unsafe code, for the one call that starts it |
 | `init` | The first program: mounts, the watchdog, and the proof of a good start |
+| `jail` | Linux container isolation: namespaces, mounts, cgroup v2, capabilities and seccomp. It has unsafe code for kernel calls that Rust has no safe form of |
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
 | `net` | How to talk to the kernel, the calls that change ports, bridges, VLANs, addresses and routes, and the state of a port |
 | `network` | The network manager: ports, VLANs, bridges, IP interfaces, addresses and routes, any number of each |
