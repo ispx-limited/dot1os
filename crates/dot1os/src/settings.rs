@@ -21,7 +21,7 @@ pub const SETTINGS: &[Setting] = &[
     setting(
         "DOT1OS_FIRST",
         "core",
-        "A file with the rows that a new gateway starts with. `/etc/dot1os/first.json` if not set.",
+        "A file with the rows and values that a gateway starts with. Those that nobody changed follow it. `/etc/dot1os/first.json` if not set.",
     ),
     setting("DOT1OS_MANAGERS", "core", "A folder with files of more managers. `/etc/dot1os/managers` if not set."),
     setting(

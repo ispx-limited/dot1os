@@ -37,13 +37,40 @@ struct Config {
     next: BTreeMap<String, u32>,
     commits: VecDeque<Commit>,
     last_commit: u64,
+    /// What came with the image. A gateway that has nothing saved has this from the start. Without it, it is from before
+    /// this was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    defaults: Option<Defaults>,
     /// The last one with which the controller was reached, while it is not known whether it can
     /// be with this one. A gateway that starts with both takes this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     before: Option<Box<Config>>,
 }
 
+/// What an image brought, so that the next one can bring something else.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct Defaults {
+    /// Its rows. One of these that is not there was deleted by somebody, and does not come back.
+    rows: BTreeSet<String>,
+    /// The fields that nobody has set since, whatever is in them.
+    untouched: BTreeSet<String>,
+    /// Rows that an image took away again. They can come back with their number, such as when the gateway goes back to
+    /// the image from before.
+    #[serde(default)]
+    dropped: BTreeSet<String>,
+}
+
 impl Config {
+    /// Somebody decided about these, and the next image does not.
+    fn touch(&mut self, op: &Op) {
+        let Some(defaults) = &mut self.defaults else { return };
+        match op {
+            Op::Set { path, .. } => drop(defaults.untouched.remove(path)),
+            Op::Delete { path } => defaults.untouched.retain(|field| !under(field, path)),
+            Op::Add { .. } => {}
+        }
+    }
+
     /// Notes where the hardware of a row is, in the one before as well.
     fn stands_for(&mut self, row: &str, place: &str) {
         if self.rows.contains(row) {
@@ -55,7 +82,7 @@ impl Config {
     }
 }
 
-/// One of the rows that a model of gateway starts with.
+/// One of the rows that a gateway starts with, by its model or its provider, or the fields of an object that there is one of.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FirstRow {
@@ -69,6 +96,12 @@ pub struct FirstRow {
     pub place: Option<String>,
     #[serde(default)]
     pub values: BTreeMap<String, String>,
+}
+
+impl FirstRow {
+    fn path(&self) -> Option<String> {
+        self.number.map(|number| format!("{}{number}.", self.table))
+    }
 }
 
 pub struct Store {
@@ -147,6 +180,9 @@ impl Store {
 
     /// A gateway that stopped in the middle of a trial starts with what is known to work.
     fn settled(mut self) -> Store {
+        if self.config == Config::default() {
+            self.config.defaults = Some(Defaults::default());
+        }
         if self.config.before.is_some() {
             self.undone = self.swap().into_keys().collect();
             self.prove();
@@ -308,6 +344,12 @@ impl Store {
         values.entry(field).or_insert_with(|| format!("cpe-{place}").chars().take(64).collect());
         let changes = self.add_quietly(author, vec![Op::Add { table: table.into(), number: Some(number), values }]);
         let row = format!("{table}{number}.");
+        let fields = self.fields(&row);
+        for config in [Some(&mut self.config), self.waiting.as_mut()].into_iter().flatten() {
+            if let Some(defaults) = &mut config.defaults {
+                defaults.untouched.extend(fields.iter().cloned());
+            }
+        }
         for config in [Some(&mut self.config), self.waiting.as_mut()].into_iter().flatten() {
             config.stands_for(&row, place);
         }
@@ -335,16 +377,16 @@ impl Store {
         }
     }
 
-    /// The rows that a model of gateway starts with, all or none of them. They wait until
-    /// every table is there, because managers start in any order. `None` is not yet.
+    /// Brings what comes with the image, all or none of it. It waits until every table is there, because managers start
+    /// in any order. `None` is not yet.
     ///
-    /// Nothing is added on a gateway where one of the tables has ever had a row: it has a
-    /// configuration, and that is not overwritten. Its hardware is the same all the same.
+    /// A gateway that is new gets everything. On one that is in use a field that nobody has set follows the image, and so does
+    /// a row that nobody has changed, also when it is no longer in the image. What somebody set or deleted stays as it is.
     pub fn first(&mut self) -> Option<Changes> {
         let known = |row: &FirstRow| {
             let columns = self.columns(&row.table);
             let field = |name: &String| columns.iter().any(|def| def.path.ends_with(&format!("{{i}}.{name}")));
-            !columns.is_empty() && row.values.keys().all(field)
+            self.is_single(row) || !columns.is_empty() && row.values.keys().all(field)
         };
         if !self.model.iter().all(known) {
             return None;
@@ -352,17 +394,159 @@ impl Store {
         let (hardware, others): (Vec<_>, Vec<_>) =
             self.model.clone().into_iter().partition(|row| self.is_hardware(&row.table));
         let mut changes = Changes::new();
+        let mut parts = Vec::new();
         for row in hardware {
-            match row.place {
-                Some(place) => changes.extend(self.found("the model", &row.table, &place).1),
+            match &row.place {
+                Some(place) => {
+                    let (at, new) = self.found("the model", &row.table, place);
+                    changes.extend(new);
+                    parts.extend(at.map(|at| (at, row.values)));
+                }
                 None => eprintln!("core: a row of the model for {} does not say its place", row.table),
             }
         }
-        if !others.is_empty() && !others.iter().any(|row| self.config.next.contains_key(&row.table)) {
-            let add = |row: FirstRow| Op::Add { table: row.table, number: row.number, values: row.values };
-            changes.extend(self.add_quietly("the model", others.into_iter().map(add).collect()));
+        let (single, rows): (Vec<_>, Vec<_>) = others.into_iter().partition(|row| self.is_single(row));
+        let single = single.into_iter().flat_map(|FirstRow { table, values, .. }| {
+            values.into_iter().map(move |(name, value)| (format!("{table}{name}"), value))
+        });
+        let single = single.collect::<BTreeMap<_, _>>();
+
+        let was = self.config.defaults.clone();
+        let mut now = was.clone().unwrap_or_default();
+        if was.is_none() {
+            // From before this was kept, so nobody knows what was changed, and all of it counts as if it was. It gets no
+            // more rows in a table that it uses, because it may have its own way to do the same.
+            let had = |row: &&FirstRow| self.config.next.contains_key(&row.table);
+            now.rows = rows.iter().filter(had).filter_map(FirstRow::path).collect();
+        }
+        let mut ops = Vec::new();
+        for row in &rows {
+            let Some(path) = row.path() else {
+                // One without a number is for a gateway that is new.
+                if was.as_ref().is_some_and(|was| was.rows.is_empty()) && !self.config.next.contains_key(&row.table) {
+                    ops.push(Op::Add { table: row.table.clone(), number: None, values: row.values.clone() });
+                }
+                continue;
+            };
+            if self.config.rows.contains(&path) {
+                ops.extend(self.follow(&path, &row.values, &now));
+            } else if !now.rows.contains(&path)
+                && (now.dropped.remove(&path)
+                    || self.config.next.get(&row.table).is_none_or(|next| row.number >= Some(*next)))
+            {
+                ops.push(Op::Add { table: row.table.clone(), number: row.number, values: row.values.clone() });
+                now.untouched.extend(self.fields(&path));
+                now.rows.insert(path);
+            }
+        }
+        for (path, values) in &parts {
+            ops.extend(self.follow(path, values, &now));
+        }
+        for (path, value) in &single {
+            let current = self.config.values.get(path);
+            if current.is_none() || now.untouched.contains(path) {
+                now.untouched.insert(path.clone());
+                if current != Some(value) {
+                    ops.push(Op::Set { path: path.clone(), value: value.clone() });
+                }
+            }
+        }
+        // What is no longer in the image. A single value goes back to what it is without one.
+        for path in now.untouched.iter().filter(|path| parent_row(path).is_none() && !single.contains_key(*path)) {
+            let first = self.defs.get(path).map(|def| &def.default);
+            if let Some(value) = first.filter(|first| self.config.values.get(path) != Some(first)) {
+                ops.push(Op::Set { path: path.clone(), value: value.clone() });
+            }
+        }
+        let stay = rows.iter().filter_map(FirstRow::path).collect::<BTreeSet<_>>();
+        let gone = self.no_longer(&now, &stay, &ops);
+        now.rows.retain(|row| !gone.contains(row));
+        now.dropped.extend(gone.iter().cloned());
+        now.untouched.retain(|path| !gone.iter().any(|row| under(path, row)));
+        // One that is inside another goes with it.
+        let outer = |row: &&String| !gone.iter().any(|other| other != *row && under(row, other));
+        ops.extend(gone.iter().filter(outer).map(|path| Op::Delete { path: path.clone() }));
+
+        if !ops.is_empty() {
+            let last = self.config.last_commit;
+            changes.extend(self.add_quietly("the image", ops));
+            if self.config.last_commit == last {
+                // It was refused, and says why. Nothing is noted of what is not there.
+                return Some(changes);
+            }
+        }
+        if was.as_ref() != Some(&now) {
+            for config in [Some(&mut self.config), self.waiting.as_mut()].into_iter().flatten() {
+                config.defaults = Some(now.clone());
+            }
+            self.unsaved = true;
         }
         Some(changes)
+    }
+
+    /// The fields of a row that can be set, but for the one that says which hardware it is.
+    fn fields(&self, row: &str) -> Vec<String> {
+        let object = template(row);
+        let names = self.defs.range(object.clone()..).map_while(|(path, def)| Some((path.strip_prefix(&object)?, def)));
+        let own = names.filter(|(name, def)| def.writable && def.kind != Kind::Place && !name.contains("{i}"));
+        own.map(|(name, _)| format!("{row}{name}")).collect()
+    }
+
+    /// What there is to set so that a row is as the image has it, where nobody has set it.
+    fn follow(&self, row: &str, values: &BTreeMap<String, String>, now: &Defaults) -> Vec<Op> {
+        let wanted = |path: String| {
+            let first = || self.defs.get(&template(&path)).map(|def| &def.default);
+            let value = values.get(&path[row.len()..]).or_else(first)?.clone();
+            (now.untouched.contains(&path) && self.config.values.get(&path) != Some(&value))
+                .then_some(Op::Set { path, value })
+        };
+        self.fields(row).into_iter().filter_map(wanted).collect()
+    }
+
+    /// The rows of earlier images that are not in this one, that nobody has changed, and that nothing which stays points at.
+    fn no_longer(&self, now: &Defaults, stay: &BTreeSet<String>, ops: &[Op]) -> BTreeSet<String> {
+        let untouched = |row: &String| {
+            let inside = |path: &&String| under(path, row);
+            // Whatever is in it goes with it, so that has to be from an image as well.
+            self.config.rows.iter().filter(inside).all(|one| now.rows.contains(one) && !stay.contains(one))
+                && self.config.values.keys().filter(inside).all(|path| {
+                    now.untouched.contains(path) || self.defs.get(&template(path)).is_none_or(|def| !def.writable)
+                })
+        };
+        let there = |row: &&String| self.config.rows.contains(*row) && !stay.contains(*row);
+        let mut gone = now.rows.iter().filter(there).filter(|row| untouched(row)).cloned().collect::<BTreeSet<_>>();
+        // How it will be, to see what still points where.
+        let mut values = self.config.values.clone();
+        for op in ops {
+            match op {
+                Op::Set { path, value } => drop(values.insert(path.clone(), value.clone())),
+                Op::Add { table, number: Some(number), values: own } => {
+                    values.extend(own.iter().map(|(name, value)| (format!("{table}{number}.{name}"), value.clone())));
+                }
+                _ => {}
+            }
+        }
+        loop {
+            let left = values.iter().filter(|(path, _)| !gone.iter().any(|row| under(path, row)));
+            let pointed = left.flat_map(|(path, value)| {
+                let kind = self.defs.get(&template(path)).map(|def| &def.kind);
+                let to = kind.map(|kind| kind.points_at(value)).unwrap_or_default();
+                to.into_iter().filter_map(|to| rows::follow(&values, to)).collect::<Vec<_>>()
+            });
+            let pointed = pointed.collect::<BTreeSet<_>>();
+            let before = gone.len();
+            gone.retain(|row| !pointed.iter().any(|to| under(to, row)));
+            // One that stays may point at another.
+            if gone.len() == before {
+                return gone;
+            }
+        }
+    }
+
+    /// Whether these are fields that are in no table, and which exist.
+    fn is_single(&self, row: &FirstRow) -> bool {
+        let there = |name| self.defs.contains_key(&format!("{}{name}", row.table));
+        self.columns(&row.table).is_empty() && !row.values.is_empty() && row.values.keys().all(there)
     }
 
     /// Records what a manager reports, and returns what is new in it.
@@ -546,6 +730,9 @@ impl Store {
                 why: String::new(),
             })?;
             touched.push(path);
+            if strict {
+                next.touch(op);
+            }
         }
         // Rows that come with the gateway may point at a port that has not been found yet.
         if strict {
@@ -997,6 +1184,7 @@ mod tests {
     fn hardware_gets_rows_on_a_gateway_that_is_in_use() {
         let path = directory("in-use");
         let mut store = Store::open(&path).unwrap();
+        store.config.defaults = None;
         store.own(lamps());
         let person = Op::Add { table: "Device.Person.".into(), number: None, values: BTreeMap::new() };
         commit(&path, &mut store, vec![person]).unwrap();
@@ -1004,6 +1192,143 @@ mod tests {
         store.first();
         let count = |table: &str| rows::rows(&store.config.values, table).len();
         assert_eq!((count("Device.Lamp."), count("Device.Person.")), (2, 1));
+    }
+
+    /// A gateway with this image, after a start. The commits are what a controller did before the next image.
+    fn with_image(path: &Path, image: &str) -> Store {
+        let mut store = open(path);
+        store.own(lamps());
+        store.model(serde_json::from_str(image).unwrap());
+        store.first().expect("every table is there");
+        save(path, &encode(&store.config)).unwrap();
+        store
+    }
+
+    fn all(store: &Store) -> BTreeMap<String, String> {
+        let values =
+            store.values(&["Device.Lamp.".into(), "Device.Person.".into(), "Device.DeviceInfo.FriendlyName".into()]);
+        values.into_iter().map(|(path, value)| (path["Device.".len()..].into(), value.unwrap())).collect()
+    }
+
+    const ONE: &str = r#"[
+        {"table": "Device.Lamp.", "number": 5, "place": "high", "values": {"Alias": "cpe-TOP", "Colour": "blue"}},
+        {"table": "Device.Person.", "number": 1, "values": {"Alias": "me", "Lamp": "Device.Lamp.5"}},
+        {"table": "Device.Person.", "number": 2, "values": {"Alias": "you"}},
+        {"table": "Device.DeviceInfo.", "values": {"FriendlyName": "attic"}}]"#;
+    const TWO: &str = r#"[
+        {"table": "Device.Lamp.", "number": 5, "place": "high", "values": {"Alias": "cpe-TOP", "Colour": "red"}},
+        {"table": "Device.Person.", "number": 1, "values": {"Alias": "us"}},
+        {"table": "Device.Person.", "number": 3, "values": {"Alias": "they"}},
+        {"table": "Device.DeviceInfo.", "values": {"FriendlyName": "cellar"}}]"#;
+
+    #[test]
+    fn what_nobody_changed_follows_the_image() {
+        let path = directory("follows");
+        let store = with_image(&path, ONE);
+        assert_eq!(all(&store)["Person.1.Lamp"], "Device.Lamp.5");
+        let first = all(&store);
+        let store = with_image(&path, TWO);
+        let now = all(&store);
+        let fields = ["Lamp.5.Colour", "Person.1.Alias", "Person.1.Lamp", "Person.3.Alias", "DeviceInfo.FriendlyName"];
+        assert_eq!(fields.map(|field| now[field].as_str()), ["red", "us", "", "they", "cellar"]);
+        assert!(!now.contains_key("Person.2.Alias"), "it is not in the image any more");
+        let commits = store.config.last_commit;
+        assert_eq!(with_image(&path, TWO).config.last_commit, commits, "nothing is new, so nothing is written");
+        // Back to the image from before, as after an upgrade that was not proven good.
+        assert_eq!(all(&with_image(&path, ONE)), first);
+        // And without any of it.
+        let left = all(&with_image(&path, r#"[{"table": "Device.Person.", "number": 9, "values": {}}]"#));
+        assert_eq!((left["DeviceInfo.FriendlyName"].as_str(), left.contains_key("Person.1.Alias")), ("home", false));
+        assert_eq!(left["Lamp.5.Colour"], "blue", "hardware stays, and what the image says no more of it is as it was");
+    }
+
+    /// A manager has rows of its own for a gateway that is new, and says so before every table is there.
+    #[test]
+    fn a_gateway_is_new_until_it_has_its_image() {
+        let mut store = open(&directory("new"));
+        store.own(lamps());
+        assert!(!store.first_rows("usp", vec![add("boot")]).is_empty());
+        let image = ONE.replacen(
+            '[',
+            r#"[{"table": "Device.LocalAgent.Subscription.", "number": 2, "values": {"ID": "ours"}},"#,
+            1,
+        );
+        store.model(serde_json::from_str(&image).unwrap());
+        store.first().unwrap();
+        let ids = store.values(&[TABLE.into()]);
+        assert_eq!([1, 2].map(|row| ids[&format!("{TABLE}{row}.ID")].clone().unwrap()), ["boot", "ours"]);
+        assert_eq!(all(&store)["Lamp.5.Colour"], "blue");
+        let untouched = &store.config.defaults.as_ref().unwrap().untouched;
+        assert!(untouched.contains("Device.Lamp.5.Colour") && !untouched.contains("Device.Lamp.5.Alias"));
+        assert!(!untouched.contains(&format!("{TABLE}1.ID")), "that one is the manager's");
+    }
+
+    #[test]
+    fn what_somebody_set_or_deleted_stays() {
+        let path = directory("stays");
+        let mut store = with_image(&path, ONE);
+        let (own, gone) =
+            (Op::Add { table: "Device.Person.".into(), number: None, values: BTreeMap::new() }, "Device.Person.1.");
+        // The same value as before is a decision as well.
+        let sets = [
+            set("Device.Lamp.5.Colour", "blue"),
+            set("Device.Person.2.Alias", "her"),
+            set("Device.DeviceInfo.FriendlyName", "x"),
+        ];
+        commit(&path, &mut store, sets.into_iter().chain([own, Op::Delete { path: gone.into() }]).collect()).unwrap();
+        let now = all(&with_image(&path, TWO));
+        assert_eq!((now["Lamp.5.Colour"].as_str(), now["DeviceInfo.FriendlyName"].as_str()), ("blue", "x"));
+        assert_eq!(now["Person.2.Alias"], "her", "it is not in the image, but somebody changed it");
+        assert!(!now.contains_key("Person.1.Alias"), "what was deleted does not come back");
+        assert_eq!(now["Person.3.Alias"], "", "that number has a row of the controller, and it stays the controller's");
+    }
+
+    #[test]
+    fn a_row_that_something_points_at_stays() {
+        let path = directory("pointed");
+        let image = r#"[{"table": "Device.LocalAgent.Subscription.", "number": 1, "values": {"ID": "a"}},
+            {"table": "Device.Friend.", "number": 1, "values": {"Of": "Device.LocalAgent.Subscription.1"}}]"#;
+        let friends = || vec![Def::config("Device.Friend.{i}.Of", Kind::row(&["Device.LocalAgent.Subscription."]), "")];
+        let start = |image: &str| {
+            let mut store = open(&path);
+            store.own(friends());
+            store.model(serde_json::from_str(image).unwrap());
+            store.first().unwrap();
+            save(&path, &encode(&store.config)).unwrap();
+            store
+        };
+        let mut store = start(image);
+        let add = Op::Add {
+            table: "Device.Friend.".into(),
+            number: None,
+            values: [("Of".to_string(), "Device.LocalAgent.Subscription.1".to_string())].into(),
+        };
+        commit(&path, &mut store, vec![add]).unwrap();
+        let rows = |store: &Store| store.config.rows.iter().cloned().collect::<Vec<_>>();
+        let left = rows(&start("[]"));
+        assert_eq!(left, ["Device.Friend.2.", "Device.LocalAgent.Subscription.1."], "the controller's row needs it");
+    }
+
+    /// Everything that it has stays, and it gets what it never had.
+    #[test]
+    fn a_gateway_from_before_keeps_all_that_it_has() {
+        let path = directory("before");
+        let mut store = with_image(&path, ONE);
+        store.config.defaults = None;
+        store.config.values.remove("Device.DeviceInfo.FriendlyName");
+        save(&path, &encode(&store.config)).unwrap();
+        let was = all(&store);
+        let store = with_image(&path, TWO);
+        let mut now = all(&store);
+        assert_eq!(
+            now.insert("DeviceInfo.FriendlyName".into(), "home".into()).as_deref(),
+            Some("cellar"),
+            "it never had one"
+        );
+        assert_eq!(now, was);
+        // From then on it is known what is new.
+        let next = all(&with_image(&path, &TWO.replace("cellar", "garden")));
+        assert_eq!(next["DeviceInfo.FriendlyName"], "garden");
     }
 
     #[test]

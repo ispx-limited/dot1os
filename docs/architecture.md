@@ -37,6 +37,10 @@ arrives, becomes a commit: checked as a whole, applied as a whole, and recorded.
 Today a commit is checked, applied, recorded and saved. A new gateway starts with the rows of
 its [model](routers.md#describe-a-model). They are ordinary configuration, and a controller can change or delete them.
 
+**What nobody changed follows the image.** The rows and values that a gateway starts with come with its image. An upgrade brings the new ones where neither
+a controller nor anybody else has set or deleted something, takes away rows that are no longer in it, and leaves the rest alone
+([0033](decisions/0033-a-setting-that-nobody-changed-follows-the-image.md)).
+
 **A change that cuts the gateway off undoes itself.** One to a network, the firewall or a DHCP client counts at once and is on trial.
 The gateway asks the controller whether it is there. Without an answer in 90 seconds it goes back to the last configuration with
 which there was one, and tells the controller what was undone, with the event `Device.LocalAgent.X_ISPX-CO_ChangeUndone!`. There is no

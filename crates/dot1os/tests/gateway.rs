@@ -36,6 +36,7 @@ fn start_as(kind: &str, broker: &TcpListener, state: &Path, managers: &Path) -> 
         .arg("core")
         .env("DOT1OS_STATE", state)
         .env("DOT1OS_MANAGERS", managers)
+        .env("DOT1OS_FIRST", state.join("first.json"))
         .env("DOT1OS_OUI", "02D105")
         .env("DOT1OS_SERIAL", "T1")
         .env("DOT1OS_USP_BROKER", format!("{kind}{}", broker.local_addr().unwrap()))
@@ -125,6 +126,32 @@ fn a_change_outlives_a_crash_and_a_restart() {
     controller.message();
     controller.message();
     assert_eq!(controller.read(NAME), "Lounge");
+}
+
+/// The same gateway with the next image, which has other defaults.
+#[test]
+fn what_nobody_changed_follows_the_next_image() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("defaults");
+    std::fs::create_dir_all(&state).unwrap();
+    let image = |code: &str, name: &str| {
+        let single = format!(
+            r#"{{"table": "Device.DeviceInfo.", "values": {{"ProvisioningCode": "{code}", "FriendlyName": "{name}"}}}}"#
+        );
+        std::fs::write(state.join("first.json"), format!("[{single}]")).unwrap();
+        let gateway = start(&broker, &state);
+        let mut controller = Controller::accept(&broker, "os::02D105-T1");
+        controller.message();
+        controller.message();
+        (gateway, controller)
+    };
+    let code = "Device.DeviceInfo.ProvisioningCode";
+    let (gateway, mut controller) = image("isp-1", "Router");
+    assert_eq!((controller.read(code), controller.read(NAME)), ("isp-1".into(), "Router".into()));
+    controller.set("FriendlyName", "Lounge");
+    drop(gateway);
+    let (_gateway, mut controller) = image("isp-2", "Box");
+    assert_eq!((controller.read(code), controller.read(NAME)), ("isp-2".into(), "Lounge".into()));
 }
 
 /// A maker adds a manager, in another language, with nothing changed in ours. Beside it
