@@ -6,7 +6,6 @@ pub const ROOT: &str = "Device.SoftwareModules.";
 pub const EXEC_ENVS: &str = "Device.SoftwareModules.ExecEnv.";
 pub const DEPLOYMENT_UNITS: &str = "Device.SoftwareModules.DeploymentUnit.";
 pub const EXECUTION_UNITS: &str = "Device.SoftwareModules.ExecutionUnit.";
-pub const ROLES: &str = "Device.LocalAgent.ControllerTrust.Role.";
 pub const DU_STATE_CHANGE: &str = "Device.SoftwareModules.DUStateChange!";
 
 /// Names that may appear in `ExecEnv.{i}.X_ISPX-CO_Allowed`.
@@ -55,6 +54,7 @@ object! {
         Vendor: Text<64>,
         Version: Text<32>,
         AvailableRoles: TextList,
+        MarkedApps as "X_ISPX-CO_MarkedApps": TextList,
     }
 }
 
@@ -153,6 +153,15 @@ object! {
 }
 
 object! {
+    /// Environment variables persisted on an execution unit.
+    pub config struct ExecutionUnitEnvVar in "Device.SoftwareModules.ExecutionUnit.{i}.EnvVariable.{i}." by Alias {
+        Alias: Text<64> = "",
+        Key: Text<128> = "",
+        Value: Text<512> = "",
+    }
+}
+
+object! {
     /// Runtime status of an execution unit.
     pub status struct ExecutionUnitState in "Device.SoftwareModules.ExecutionUnit.{i}." {
         Status: EuStatus,
@@ -161,6 +170,8 @@ object! {
         Version: Text<32>,
         MemoryInUse: Number<-1, 4_194_304>,
         References: TextList,
+        Marked as "X_ISPX-CO_Marked": bool,
+        MarkedReasons as "X_ISPX-CO_MarkedReasons": TextList,
     }
 }
 
@@ -170,6 +181,7 @@ object! {
         Enable: bool,
         Alias: Text<64>,
         Name: Text<64>,
+        InspectsHome as "X_ISPX-CO_InspectsHome": bool,
     }
 }
 
@@ -237,6 +249,14 @@ object! {
 }
 
 object! {
+    /// Environment variables requested during `InstallDU()` or `Update()`.
+    pub config struct EnvVarInput in "EnvVariable.{i}." {
+        Key: Text<128> = "",
+        Value: Text<512> = "",
+    }
+}
+
+object! {
     /// Output values of `InstallDU()`.
     pub status struct InstallOutput in "" {
         UUID: Text<64>,
@@ -280,16 +300,29 @@ pub fn defs() -> Vec<Def> {
         ExecutionUnitNetworkState::defs(),
         ExecutionUnitPortMapping::defs(),
         ExecutionUnitHostObject::defs(),
+        ExecutionUnitEnvVar::defs(),
         ExecutionUnitAutoRestart::defs(),
         ExecutionUnitState::defs(),
     ]
     .concat();
-    let install_in =
-        [UnitInput::defs(), InstallOnly::defs(), ResourcesInput::defs(), NetworkInput::defs(), HostObjectInput::defs()]
-            .concat();
-    let update_in =
-        [UnitInput::defs(), UpdateOnly::defs(), ResourcesInput::defs(), NetworkInput::defs(), HostObjectInput::defs()]
-            .concat();
+    let install_in = [
+        UnitInput::defs(),
+        InstallOnly::defs(),
+        ResourcesInput::defs(),
+        NetworkInput::defs(),
+        HostObjectInput::defs(),
+        EnvVarInput::defs(),
+    ]
+    .concat();
+    let update_in = [
+        UnitInput::defs(),
+        UpdateOnly::defs(),
+        ResourcesInput::defs(),
+        NetworkInput::defs(),
+        HostObjectInput::defs(),
+        EnvVarInput::defs(),
+    ]
+    .concat();
     defs.push(slow_command(&format!("{ROOT}InstallDU()"), &install_in, &InstallOutput::defs(), 3600));
     defs.push(slow_command(&format!("{DEPLOYMENT_UNITS}{{i}}.Update()"), &update_in, &[], 3600));
     defs.push(command(&format!("{DEPLOYMENT_UNITS}{{i}}.Uninstall()"), &UninstallInput::defs(), &[]));

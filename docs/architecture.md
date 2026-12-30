@@ -8,7 +8,7 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> apps & device & dhcp-server & dhcp & firewall & network & ppp & ssh & time & usp & wifi
+        core <--> apps & broker & device & dhcp-server & dhcp & firewall & network & ppp & ssh & time & usp & wifi
         linux[Linux: ports, radios, addresses, routes, firewall, NAT]
         firewall & network & ppp & wifi -->|set up| linux
     end
@@ -247,6 +247,16 @@ provider rotates the prefix. Both report their status and `X_ISPX-CO_Reason`.
 Two apps cannot reach each other by default. Gateway DNS listens on each app's gateway IP when the relay is enabled,
 and apps can send ICMP echo requests over unprivileged ping sockets. `ShareParentNetwork` stays off unless named in
 `ExecEnv.{i}.X_ISPX-CO_Allowed`, and still drops to non-root with zero capabilities and seccomp.
+
+An unprivileged `broker` manager (uid `111`) gives each live execution unit its own TR-369 Unix domain socket
+(`broker_agent_path`, mounted at `/var/run/usp` and `/run/usp`). Each app is a `Device.LocalAgent.Controller.` row
+with `Protocol = UDS` and `EndpointID = app::<uuid>`, so authorization stays bound to its socket rather than its
+claimed identity. Apps with no role may do nothing, and unpermitted paths look absent. Each app has rate, frame,
+response, subscription, event, and store write budgets. `core` tracks app-created rows and prior values so uninstall
+removes the app's rows and restores parameters nobody changed since, while link-affecting changes made by an app can
+only be proved by an external controller. Roles with `X_ISPX-CO_InspectsHome`, `ShareParentNetwork`, `Privileged`,
+or `HostObject` mounts mark the app in `ExecutionUnit.{i}.X_ISPX-CO_Marked` and `ExecEnv.{i}.X_ISPX-CO_MarkedApps`.
+Install and update parameters in `EnvVariable.{i}.` are passed into the container environment.
 
 ## The time
 

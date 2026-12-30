@@ -356,13 +356,29 @@ impl Agent {
     /// Reads one record. Whatever is not a request to us from our controller is
     /// dropped without an answer.
     pub fn record(&mut self, bytes: &[u8]) -> Output {
-        self.request(bytes).unwrap_or_default()
+        self.request(bytes, true).unwrap_or_default()
     }
 
-    fn request(&mut self, bytes: &[u8]) -> Option<Output> {
+    /// Reads one record from an authenticated UDS broker socket.
+    /// Authorization stays bound to `self.row` and `self.permit`; `from_id` is only validated as present.
+    pub fn broker_record(&mut self, bytes: &[u8]) -> Output {
+        self.request(bytes, false).unwrap_or_default()
+    }
+
+    /// Marks the link active without emitting Boot/Connect notifications (for UDS broker clients).
+    pub fn set_linked(&mut self, linked: bool) {
+        self.linked = linked;
+    }
+
+    /// Builds a USP ERROR response addressed to this agent's peer.
+    pub fn broker_error(&self, id: &str, code: u32, why: &str) -> Vec<u8> {
+        self.error(id, code, why)
+    }
+
+    fn request(&mut self, bytes: &[u8], check_controller: bool) -> Option<Output> {
         let record = fields(bytes).ok()?;
         let text = |number| get(&record, number).map_or("", Value::str);
-        if text(2) != self.endpoint || text(3) != self.controller {
+        if text(2) != self.endpoint || (check_controller && text(3) != self.controller) || text(3).is_empty() {
             eprintln!("usp: dropped a record from {:?} to {:?}", text(3), text(2));
             return None;
         }

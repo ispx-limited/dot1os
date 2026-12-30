@@ -5,11 +5,13 @@
 //! is a connection here (`mqtt`). Who is on which is worked out in `group`, and what a controller is answered in `agent`.
 
 mod agent;
+pub mod broker;
 mod group;
 mod model;
 mod mqtt;
 pub mod pb;
 mod roles;
+pub mod uds;
 
 use agent::Running;
 use dot1os_sdk::{
@@ -350,6 +352,7 @@ object! {
         Enable: bool = "false",
         Alias: Text<64> = "",
         Name: Text<64> = "",
+        InspectsHome as "X_ISPX-CO_InspectsHome": bool = "false",
     }
 }
 object! {
@@ -368,7 +371,7 @@ object! {
         CommandEvent: Text<4> = "----",
     }
 }
-choice!(Protocol { MQTT });
+choice!(Protocol { MQTT, UDS });
 object! {
     /// A way to the controller. The first that works is used, in the order of the rows.
     pub config struct Mtp in "Device.LocalAgent.Controller.{i}.MTP.{i}." by Alias, Protocol {

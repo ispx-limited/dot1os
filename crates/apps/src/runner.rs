@@ -44,6 +44,8 @@ pub struct ContainerSpec {
     pub cpu_pct: i64,
     pub pids_max: u32,
     pub host_mounts: Vec<HostMountSpec>,
+    pub usp_socket_dir: Option<String>,
+    pub env_vars: Vec<(String, String)>,
     pub uid_outside: u32,
 }
 
@@ -89,7 +91,12 @@ pub fn run_container() -> io::Result<()> {
 
     let mut argv = fields.entrypoint.unwrap_or_default();
     argv.extend(fields.cmd.unwrap_or_default());
-    let envp = fields.env.unwrap_or_else(|| vec!["PATH=/usr/local/bin:/usr/bin:/bin".into()]);
+    let mut envp = fields.env.unwrap_or_else(|| vec!["PATH=/usr/local/bin:/usr/bin:/bin".into()]);
+    for (k, v) in spec.env_vars {
+        let prefix = format!("{k}=");
+        envp.retain(|e| !e.starts_with(&prefix));
+        envp.push(format!("{k}={v}"));
+    }
     let working_dir = fields.working_dir.unwrap_or_else(|| "/".into());
 
     let mem_kib = if spec.mem_kib > 0 { spec.mem_kib } else { DEFAULT_MEM_KIB };
@@ -116,6 +123,7 @@ pub fn run_container() -> io::Result<()> {
         argv,
         envp,
         host_mounts,
+        usp_socket_dir: spec.usp_socket_dir.map(PathBuf::from),
         privileged: spec.privileged,
         share_parent_network: spec.share_parent_network,
         network,

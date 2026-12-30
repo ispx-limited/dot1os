@@ -14,8 +14,19 @@ use std::time::Duration;
 const COMMITS_KEPT: usize = 50;
 const OPS_IN_A_COMMIT: usize = 256;
 const ROWS_IN_A_TABLE: usize = 64;
+const MAX_APP_ROWS: usize = 64;
+const MAX_APP_BYTES: usize = 64 * 1024;
 
 pub type Changes = BTreeMap<String, Option<String>>;
+
+/// Tracks rows created and prior values modified by one app so uninstall can revert cleanly.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct AppWrites {
+    #[serde(default)]
+    rows: BTreeSet<String>,
+    #[serde(default)]
+    prior: BTreeMap<String, Option<String>>,
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Commit {
@@ -45,6 +56,9 @@ struct Config {
     /// be with this one. A gateway that starts with both takes this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     before: Option<Box<Config>>,
+    /// Per-app provenance for rows created and prior parameter values modified by apps.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    app_writes: BTreeMap<String, AppWrites>,
 }
 
 /// What an image brought, so that the next one can bring something else.
@@ -67,7 +81,7 @@ impl Config {
         match op {
             Op::Set { path, .. } => drop(defaults.untouched.remove(path)),
             Op::Delete { path } => defaults.untouched.retain(|field| !under(field, path)),
-            Op::Add { .. } => {}
+            Op::Add { .. } | Op::RevertOwner { .. } => {}
         }
     }
 
@@ -289,18 +303,18 @@ impl Store {
 
     /// Adds rows that nobody asked for. They count at once and are saved when there is time.
     fn add_quietly(&mut self, author: &str, rows: Vec<Op>) -> Changes {
-        match self.next(&self.config, author, rows.clone(), false) {
+        match self.next(&self.config, author, rows.clone(), false, None) {
             Ok((mut config, _, changes)) => {
                 // Whichever of the two it will be, the hardware is the same.
                 if let Some(before) = config.before.take() {
-                    let same = self.next(&before, author, rows.clone(), false).map(|(before, _, _)| before);
+                    let same = self.next(&before, author, rows.clone(), false, None).map(|(before, _, _)| before);
                     config.before = Some(same.map_or(before, Box::new));
                 }
                 self.config = config;
                 self.unsaved = true;
                 // A commit that is being saved was made without them.
                 if let Some(waiting) = &self.waiting {
-                    self.waiting = self.next(waiting, author, rows, false).ok().map(|(config, _, _)| config);
+                    self.waiting = self.next(waiting, author, rows, false, None).ok().map(|(config, _, _)| config);
                 }
                 changes
             }
@@ -374,6 +388,7 @@ impl Store {
             Op::Add { table, number, .. } => number.is_some() || self.is_hardware(table),
             Op::Delete { path } => self.is_hardware(&table_of(path)),
             Op::Set { path, .. } => self.defs.get(&template(path)).is_some_and(|def| def.kind == Kind::Place),
+            Op::RevertOwner { .. } => false,
         }
     }
 
@@ -688,8 +703,9 @@ impl Store {
         author: &str,
         ops: Vec<Op>,
         may_cut_off: impl Fn(&Changes) -> bool,
+        owner: Option<&str>,
     ) -> Result<Prepared, Refusal> {
-        let (mut config, touched, changes) = self.next(&self.config, author, ops, true)?;
+        let (mut config, touched, changes) = self.next(&self.config, author, ops, true, owner)?;
         if config.before.is_none() && may_cut_off(&changes) {
             config.before = Some(Box::new(Config { commits: VecDeque::new(), ..self.config.clone() }));
         }
@@ -716,6 +732,7 @@ impl Store {
         author: &str,
         ops: Vec<Op>,
         strict: bool,
+        owner: Option<&str>,
     ) -> Result<(Config, Vec<String>, Changes), Refusal> {
         if ops.len() > OPS_IN_A_COMMIT {
             return Err(Refusal {
@@ -728,26 +745,36 @@ impl Store {
         let mut next = config.clone();
         let mut changes = Changes::new();
         let mut touched = Vec::with_capacity(ops.len());
+        let mut deleted_rows = BTreeSet::new();
         for (index, op) in ops.iter().enumerate() {
             if strict && self.is_fixed(op) {
-                let (Op::Set { path, .. } | Op::Delete { path } | Op::Add { table: path, .. }) = op;
+                let (Op::Set { path, .. } | Op::Delete { path } | Op::Add { table: path, .. }) = op else {
+                    unreachable!()
+                };
                 let (path, why) = (path.clone(), String::new());
                 return Err(Refusal { op: index, path, reason: Reason::NotWritable, why });
             }
-            let path = self.apply(&mut next, op, &mut changes).map_err(|(path, reason)| Refusal {
-                op: index,
-                path,
-                reason,
-                why: String::new(),
-            })?;
-            touched.push(path);
+            let old_val = if let Op::Set { path, .. } = op { next.values.get(path).cloned() } else { None };
+            let path = self
+                .apply(&mut next, op, &mut changes, &mut deleted_rows)
+                .map_err(|(path, reason)| Refusal { op: index, path, reason, why: String::new() })?;
             if strict {
                 next.touch(op);
+                self.track_owner(&mut next, op, &path, old_val, owner);
             }
+            touched.push(path);
+        }
+        if strict && let Some(app_owner) = owner {
+            self.check_app_budget(&next, app_owner).map_err(|why| Refusal {
+                op: 0,
+                path: String::new(),
+                reason: Reason::TooMany,
+                why,
+            })?;
         }
         // Rows that come with the gateway may point at a port that has not been found yet.
         if strict {
-            self.point_at_rows(&next, &ops, &changes)?;
+            self.point_at_rows(&next, &ops, &changes, &deleted_rows)?;
         }
         next.last_commit += 1;
         next.commits.push_back(Commit { number: next.last_commit, unix_time: now(), author: author.into(), ops });
@@ -757,14 +784,69 @@ impl Store {
         Ok((next, touched, changes))
     }
 
+    fn track_owner(&self, next: &mut Config, op: &Op, touched: &str, old_val: Option<String>, owner: Option<&str>) {
+        match op {
+            Op::Add { .. } => {
+                if let Some(app_owner) = owner {
+                    next.app_writes.entry(app_owner.to_string()).or_default().rows.insert(touched.to_string());
+                }
+            }
+            Op::Set { path, .. } => {
+                for (name, w) in &mut next.app_writes {
+                    if owner != Some(name.as_str()) {
+                        w.prior.remove(path);
+                    }
+                }
+                if let Some(app_owner) = owner {
+                    let w = next.app_writes.entry(app_owner.to_string()).or_default();
+                    if !w.rows.iter().any(|r| under(path, r)) {
+                        w.prior.entry(path.clone()).or_insert(old_val);
+                    }
+                }
+            }
+            Op::Delete { path } => {
+                for w in next.app_writes.values_mut() {
+                    w.rows.retain(|r| !under(r, path));
+                    w.prior.retain(|p, _| !under(p, path));
+                }
+                next.app_writes.retain(|_, w| !w.rows.is_empty() || !w.prior.is_empty());
+            }
+            Op::RevertOwner { .. } => {}
+        }
+    }
+
+    fn check_app_budget(&self, config: &Config, owner: &str) -> Result<(), String> {
+        let Some(w) = config.app_writes.get(owner) else { return Ok(()) };
+        if w.rows.len() > MAX_APP_ROWS {
+            return Err(format!("app row limit ({MAX_APP_ROWS}) exceeded"));
+        }
+        let bytes: usize = config
+            .values
+            .iter()
+            .filter(|(p, _)| w.prior.contains_key(*p) || w.rows.iter().any(|r| under(p, r)))
+            .map(|(p, v)| p.len() + v.len())
+            .sum();
+        if bytes > MAX_APP_BYTES {
+            return Err(format!("app storage limit ({MAX_APP_BYTES} bytes) exceeded"));
+        }
+        Ok(())
+    }
+
     /// A commit may not leave a value that points at nothing: neither one that it sets, nor
     /// one that pointed at a row which it deletes. What was wrong before is not its fault,
     /// such as a port that has gone.
-    fn point_at_rows(&self, next: &Config, ops: &[Op], changes: &Changes) -> Result<(), Refusal> {
+    fn point_at_rows(
+        &self,
+        next: &Config,
+        ops: &[Op],
+        changes: &Changes,
+        deleted_rows: &BTreeSet<String>,
+    ) -> Result<(), Refusal> {
         let refusal = |path: &str, reason| {
             let about = |op: &Op| match op {
                 Op::Set { path: at, .. } | Op::Delete { path: at } => under(path, at) || at == path,
                 Op::Add { table, .. } => under(path, table),
+                Op::RevertOwner { .. } => true,
             };
             let op = ops.iter().position(about).unwrap_or(0);
             Refusal { op, path: path.into(), reason, why: String::new() }
@@ -789,11 +871,7 @@ impl Store {
                 return Err(refusal(path, Reason::Taken));
             }
         }
-        let gone = ops
-            .iter()
-            .filter_map(|op| if let Op::Delete { path } = op { Some(path) } else { None })
-            .collect::<Vec<_>>();
-        if !gone.is_empty() {
+        if !deleted_rows.is_empty() {
             // What pointed at one of them before, and still wants to.
             let mut before = self.status.clone();
             before.extend(self.config.values.clone());
@@ -801,7 +879,7 @@ impl Store {
                 let to = points(path, value)
                     .iter()
                     .filter_map(|to| rows::follow(&before, to))
-                    .find(|row| gone.iter().any(|gone| under(row, gone)));
+                    .find(|row| deleted_rows.iter().any(|gone| under(row, gone)));
                 if let Some(row) = to {
                     return Err(refusal(&row, Reason::InUse));
                 }
@@ -810,7 +888,13 @@ impl Store {
         Ok(())
     }
 
-    fn apply(&self, config: &mut Config, op: &Op, changes: &mut Changes) -> Result<String, (String, Reason)> {
+    fn apply(
+        &self,
+        config: &mut Config,
+        op: &Op,
+        changes: &mut Changes,
+        deleted_rows: &mut BTreeSet<String>,
+    ) -> Result<String, (String, Reason)> {
         match op {
             Op::Set { path, value } => {
                 self.set(config, path, value, changes)?;
@@ -867,6 +951,7 @@ impl Store {
                 if !config.rows.contains(path) {
                     return Err((path.clone(), Reason::UnknownPath));
                 }
+                deleted_rows.insert(path.clone());
                 config.rows.retain(|row| !under(row, path));
                 let gone = config.values.keys().filter(|p| under(p, path)).cloned().collect::<Vec<_>>();
                 for value in gone {
@@ -874,6 +959,37 @@ impl Store {
                     changes.insert(value, None);
                 }
                 Ok(path.clone())
+            }
+            Op::RevertOwner { owner } => {
+                let Some(writes) = config.app_writes.remove(owner) else {
+                    return Ok(owner.clone());
+                };
+                let mut rows: Vec<String> = writes.rows.into_iter().collect();
+                rows.sort_by(|a, b| b.matches('.').count().cmp(&a.matches('.').count()).then_with(|| b.cmp(a)));
+                for row in rows {
+                    if !config.rows.contains(&row) {
+                        continue;
+                    }
+                    deleted_rows.insert(row.clone());
+                    config.rows.retain(|r| !under(r, &row));
+                    let gone = config.values.keys().filter(|p| under(p, &row)).cloned().collect::<Vec<_>>();
+                    for value in gone {
+                        config.values.remove(&value);
+                        changes.insert(value, None);
+                    }
+                }
+                for (path, prior) in writes.prior {
+                    if parent_row(&path).is_some_and(|r| !config.rows.contains(&r)) {
+                        continue;
+                    }
+                    let Some(def) = self.defs.get(&template(&path)).filter(|d| d.writable) else { continue };
+                    let target = prior.unwrap_or_else(|| def.default.clone());
+                    if def.kind.accepts(&target) {
+                        config.values.insert(path.clone(), target.clone());
+                        changes.insert(path, Some(target));
+                    }
+                }
+                Ok(owner.clone())
             }
         }
     }
@@ -1008,7 +1124,7 @@ mod tests {
 
     /// A commit with nothing else going on.
     fn commit(path: &Path, store: &mut Store, ops: Vec<Op>) -> Result<(Vec<String>, Changes), Refusal> {
-        let made = store.prepare("test", ops, |_| false)?;
+        let made = store.prepare("test", ops, |_| false, None)?;
         let saved = save(path, &made.bytes).is_ok();
         store.settle(saved);
         assert!(saved);
@@ -1072,7 +1188,7 @@ mod tests {
         let name = |store: &Store| store.values(&["Device.DeviceInfo.FriendlyName".into()]).into_values().next();
         for (saved, after) in [(false, "home"), (true, "x")] {
             store
-                .prepare("test", vec![set("Device.DeviceInfo.FriendlyName", "x")], |_| false)
+                .prepare("test", vec![set("Device.DeviceInfo.FriendlyName", "x")], |_| false, None)
                 .unwrap_or_else(|_| panic!());
             assert_eq!(name(&store), Some(Some("home".into())));
             store.settle(saved);
@@ -1085,7 +1201,9 @@ mod tests {
     #[test]
     fn first_rows_are_not_lost_under_a_commit() {
         let mut store = open(&directory("under"));
-        store.prepare("test", vec![set("Device.DeviceInfo.FriendlyName", "x")], |_| false).unwrap_or_else(|_| panic!());
+        store
+            .prepare("test", vec![set("Device.DeviceInfo.FriendlyName", "x")], |_| false, None)
+            .unwrap_or_else(|_| panic!());
         store.first_rows("usp", vec![add("boot")]);
         store.settle(true);
         let values = store.values(&["Device.".into()]);
@@ -1442,5 +1560,73 @@ mod tests {
         assert!(store.publish(up("soon")).is_empty());
         assert_eq!(store.publish(up("5")).len(), 1);
         assert!(store.publish(up("5")).is_empty(), "nothing new");
+    }
+
+    #[test]
+    fn app_writes_revert_without_overwriting_controller_changes() {
+        let path = directory("app-revert");
+        let mut store = open(&path);
+        // Set initial values as a controller.
+        commit(&path, &mut store, vec![set("Device.DeviceInfo.FriendlyName", "orig")]).unwrap();
+        let app_commit = |store: &mut Store, ops: Vec<Op>, owner: Option<&str>| -> Result<(), Refusal> {
+            let made = store.prepare("app", ops, |_| false, owner)?;
+            save(&path, &made.bytes).unwrap();
+            store.settle(true);
+            Ok(())
+        };
+        // App creates a row and modifies FriendlyName.
+        app_commit(&mut store, vec![add("owned"), set("Device.DeviceInfo.FriendlyName", "by-app")], Some("app:1"))
+            .unwrap();
+        assert_eq!(
+            store.values(&["Device.DeviceInfo.FriendlyName".into()])["Device.DeviceInfo.FriendlyName"].as_deref(),
+            Some("by-app")
+        );
+        assert!(store.has_row("Device.LocalAgent.Subscription.1."));
+        // Revert deletes app row and restores FriendlyName.
+        app_commit(&mut store, vec![Op::RevertOwner { owner: "app:1".into() }], None).unwrap();
+        assert!(!store.has_row("Device.LocalAgent.Subscription.1."));
+        assert_eq!(
+            store.values(&["Device.DeviceInfo.FriendlyName".into()])["Device.DeviceInfo.FriendlyName"].as_deref(),
+            Some("orig")
+        );
+
+        // If a controller overwrites FriendlyName after the app, revert keeps the controller's value.
+        app_commit(&mut store, vec![add("owned2"), set("Device.DeviceInfo.FriendlyName", "by-app-2")], Some("app:2"))
+            .unwrap();
+        app_commit(&mut store, vec![set("Device.DeviceInfo.FriendlyName", "by-ctrl")], None).unwrap();
+        app_commit(&mut store, vec![Op::RevertOwner { owner: "app:2".into() }], None).unwrap();
+        assert!(!store.has_row("Device.LocalAgent.Subscription.2."));
+        assert_eq!(
+            store.values(&["Device.DeviceInfo.FriendlyName".into()])["Device.DeviceInfo.FriendlyName"].as_deref(),
+            Some("by-ctrl")
+        );
+    }
+
+    #[test]
+    fn app_store_budgets_reject_too_many_rows_and_bytes() {
+        let path = directory("app-budget");
+        let mut store = Store::open(&path).unwrap();
+        store.own(vec![
+            Def::config("Device.Row.{i}.Name", Kind::Text { max: 2048 }, ""),
+            Def::config("Device.Row.{i}.Data", Kind::Text { max: 4096 }, ""),
+        ]);
+        let add_row = |n: usize| Op::Add {
+            table: "Device.Row.".into(),
+            number: None,
+            values: [("Name".into(), format!("r{n}"))].into(),
+        };
+        let too_many: Vec<Op> = (0..=MAX_APP_ROWS).map(add_row).collect();
+        let Err(refusal) = store.prepare("broker", too_many, |_| false, Some("app:a")) else { panic!() };
+        assert_eq!(refusal.reason, Reason::TooMany);
+
+        let big_rows: Vec<Op> = (0..20)
+            .map(|n| Op::Add {
+                table: "Device.Row.".into(),
+                number: None,
+                values: [("Name".into(), format!("n{n}")), ("Data".into(), "x".repeat(4000))].into(),
+            })
+            .collect();
+        let Err(refusal) = store.prepare("broker", big_rows, |_| false, Some("app:b")) else { panic!() };
+        assert_eq!(refusal.reason, Reason::TooMany);
     }
 }

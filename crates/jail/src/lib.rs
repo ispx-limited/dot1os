@@ -70,6 +70,7 @@ pub struct ContainerSetup {
     pub argv: Vec<String>,
     pub envp: Vec<String>,
     pub host_mounts: Vec<ContainerMount>,
+    pub usp_socket_dir: Option<PathBuf>,
     pub privileged: bool,
     pub share_parent_network: bool,
     pub network: Option<ContainerNetwork>,
@@ -86,6 +87,7 @@ impl Default for ContainerSetup {
             argv: Vec::new(),
             envp: Vec::new(),
             host_mounts: Vec::new(),
+            usp_socket_dir: None,
             privileged: false,
             share_parent_network: false,
             network: None,
@@ -248,6 +250,16 @@ fn setup_mounts(setup: &ContainerSetup, unpack_rootfs: impl FnOnce(&Path) -> Res
         let rel = safe_mount_dest(&hm.destination)?;
         let dst = ensure_no_symlink_components(&setup.root_dir, &rel)?;
         mount_bind_node(&hm.source, &dst, hm.read_only).map_err(|e| ctx("bind host", e))?;
+    }
+
+    // Per-app USP Broker socket directory mounted at the TR-369 paths apps expect.
+    if let Some(sock_dir) = &setup.usp_socket_dir
+        && sock_dir.is_dir()
+    {
+        for target in ["var/run/usp", "run/usp"] {
+            let dst = ensure_no_symlink_components(&setup.root_dir, Path::new(target))?;
+            mount_bind_node(sock_dir, &dst, false).map_err(|e| ctx("bind usp socket", e))?;
+        }
     }
 
     // Write /etc/resolv.conf pointing at the gateway (or matching host for ShareParentNetwork).

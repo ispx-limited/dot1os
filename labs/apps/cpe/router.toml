@@ -108,3 +108,73 @@ ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
 
 [start."SoftwareModules.ExecutionUnit.3".NetworkConfig]
 ShareParentNetwork = true
+
+[start."LocalAgent.ControllerTrust.Role.1"]
+Alias = "portal"
+Name = "portal"
+Enable = true
+
+[start."LocalAgent.ControllerTrust.Role.1.Permission.1"]
+Alias = "read"
+Enable = true
+Order = 1
+Targets = ["Device.DeviceInfo.", "Device.IP.Interface.", "Device.WiFi.SSID."]
+Param = "r---"
+Obj = "r---"
+InstantiatedObj = "r---"
+
+[start."LocalAgent.Controller.1"]
+Alias = "app-portal"
+Enable = true
+EndpointID = "app::app-portal"
+AssignedRole = ["Device.LocalAgent.ControllerTrust.Role.1"]
+
+[start."LocalAgent.Controller.1.MTP.1"]
+Alias = "uds"
+Enable = true
+Protocol = "UDS"
+
+[start."SoftwareModules.DeploymentUnit.4"]
+UUID = "app-portal"
+Alias = "portal"
+Name = "portal"
+URL = "ghcr.io/cpecontainers/app-sample-portal@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+Version = "0.4.1"
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.ExecutionUnit.4"]
+EUID = "app-portal"
+Alias = "portal"
+Name = "portal"
+AutoStart = true
+RequiredRoles = ["portal"]
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.ExecutionUnit.4".NetworkConfig]
+ShareParentNetwork = false
+X_ISPX-CO_Slot = 3
+
+[start."SoftwareModules.ExecutionUnit.4.EnvVariable.1"]
+Alias = "refresh"
+Key = "PORTAL_REFRESH_SECONDS"
+Value = "5"
+
+[start."IP.Interface.5"]
+Alias = "portal"
+Enable = true
+LowerLayers = "SoftwareModules.ExecutionUnit.4"
+
+[start."IP.Interface.5.IPv4Address.1"]
+Alias = "app"
+Enable = true
+IPAddress = "172.30.0.13"
+SubnetMask = "255.255.255.252"
+
+[start."NAT.PortMapping.3"]
+Alias = "portal-pm-1"
+Enable = true
+Interface = "IP.Interface.2"
+ExternalPort = 8084
+InternalPort = 8080
+Protocol = "TCP"
+InternalClient = "172.30.0.14"
