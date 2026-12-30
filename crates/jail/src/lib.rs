@@ -9,6 +9,7 @@ pub mod cgroup;
 pub mod seccomp;
 
 use cgroup::AppCgroup;
+use dot1os_net::{Netlink, Way};
 use rustix::mount::{
     MountFlags, MountPropagationFlags, UnmountFlags, mount, mount_bind_recursive, mount_change, mount_remount, unmount,
 };
@@ -16,6 +17,7 @@ use rustix::process::{Pid, Signal, WaitOptions, kill_process, waitpid};
 use std::ffi::CString;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::os::fd::FromRawFd;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -49,6 +51,16 @@ pub struct ContainerMount {
     pub read_only: bool,
 }
 
+/// Dedicated point-to-point veth network configured for an isolated container.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerNetwork {
+    pub host_iface: String,
+    pub gw_v4: Ipv4Addr,
+    pub app_v4: Ipv4Addr,
+    pub gw_v6: Ipv6Addr,
+    pub app_v6: Ipv6Addr,
+}
+
 /// Full specification for isolating and executing one app container.
 #[derive(Debug, Clone)]
 pub struct ContainerSetup {
@@ -60,6 +72,7 @@ pub struct ContainerSetup {
     pub host_mounts: Vec<ContainerMount>,
     pub privileged: bool,
     pub share_parent_network: bool,
+    pub network: Option<ContainerNetwork>,
     pub mem_limit_bytes: u64,
     pub uid_outside: u32,
 }
@@ -75,6 +88,7 @@ impl Default for ContainerSetup {
             host_mounts: Vec::new(),
             privileged: false,
             share_parent_network: false,
+            network: None,
             mem_limit_bytes: 8 * 1024 * 1024,
             uid_outside: DEFAULT_OUTSIDE_UID,
         }
@@ -236,6 +250,21 @@ fn setup_mounts(setup: &ContainerSetup, unpack_rootfs: impl FnOnce(&Path) -> Res
         mount_bind_node(&hm.source, &dst, hm.read_only).map_err(|e| ctx("bind host", e))?;
     }
 
+    // Write /etc/resolv.conf pointing at the gateway (or matching host for ShareParentNetwork).
+    let resolv = setup
+        .network
+        .as_ref()
+        .map(|net| format!("nameserver {}\n", net.gw_v4))
+        .or_else(|| if setup.share_parent_network { fs::read_to_string("/etc/resolv.conf").ok() } else { None });
+    if let Some(content) = resolv {
+        let dst = ensure_no_symlink_components(&setup.root_dir, Path::new("etc/resolv.conf"))?;
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| ctx("mkdir etc", e))?;
+        }
+        let _ = fs::remove_file(&dst);
+        fs::write(&dst, content).map_err(|e| ctx("write resolv.conf", e))?;
+    }
+
     let old_root = setup.root_dir.join(".old_root");
     pivot_root(&setup.root_dir, &old_root).map_err(|e| ctx("pivot_root", e))?;
     std::env::set_current_dir("/").map_err(|e| ctx("chdir /", e))?;
@@ -275,6 +304,13 @@ fn exec_in_container(setup: &ContainerSetup) -> io::Error {
 
     caps::close_extra_fds(3);
     if !setup.privileged {
+        // ShareParentNetwork runs without a user namespace; drop from root before removing caps.
+        if setup.share_parent_network {
+            let uid = setup.uid_outside;
+            if unsafe { libc::setresgid(uid, uid, uid) } != 0 || unsafe { libc::setresuid(uid, uid, uid) } != 0 {
+                return io::Error::last_os_error();
+            }
+        }
         if let Err(err) = caps::drop_all() {
             return err;
         }
@@ -308,6 +344,51 @@ fn wait_with_term(child_raw: i32) -> i32 {
             Err(_) => return 1,
         }
     }
+}
+
+#[allow(unsafe_code)]
+fn if_index(name: &str) -> io::Result<u32> {
+    let c = CString::new(name).map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "bad interface name"))?;
+    let idx = unsafe { libc::if_nametoindex(c.as_ptr()) };
+    if idx == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(idx)
+}
+
+fn setup_host_veth(net: &ContainerNetwork, child_pid: u32) -> io::Result<()> {
+    let nl = Netlink::open()?;
+    if let Ok(old) = dot1os_net::number(&net.host_iface) {
+        let _ = nl.remove(old);
+    }
+    nl.add_veth(&net.host_iface, "eth0", child_pid)?;
+    let idx = dot1os_net::number(&net.host_iface)?;
+    nl.up(idx)?;
+    nl.add_address(idx, IpAddr::V4(net.gw_v4), 30)?;
+    let _ = nl.add_address(idx, IpAddr::V6(net.gw_v6), 64);
+    Ok(())
+}
+
+fn cleanup_host_veth(net: &ContainerNetwork) {
+    if let Ok(nl) = Netlink::open()
+        && let Ok(idx) = dot1os_net::number(&net.host_iface)
+    {
+        let _ = nl.remove(idx);
+    }
+}
+
+fn setup_container_net(net: &ContainerNetwork) -> io::Result<()> {
+    let nl = Netlink::open()?;
+    if let Ok(lo) = if_index("lo") {
+        let _ = nl.up(lo);
+    }
+    let eth0 = if_index("eth0")?;
+    nl.up(eth0)?;
+    nl.add_address(eth0, IpAddr::V4(net.app_v4), 30)?;
+    nl.add_way(eth0, &Way { to: Ipv4Addr::UNSPECIFIED, prefix: 0, router: Some(net.gw_v4), order: 100 })?;
+    let _ = nl.add_address(eth0, IpAddr::V6(net.app_v6), 64);
+    let _ = nl.add_way6(eth0, Ipv6Addr::UNSPECIFIED, 0, net.gw_v6, 100);
+    Ok(())
 }
 
 /// Enters isolated namespaces, attaches `cgroup` before unpacking rootfs into `tmpfs`,
@@ -365,6 +446,16 @@ pub fn enter_and_exec(
             let _ = unsafe { libc::setresgid(0, 0, 0) };
             let _ = unsafe { libc::setresuid(0, 0, 0) };
         }
+        if use_net_ns {
+            let range = if use_user_ns { "0 0\n" } else { "0 2147483647\n" };
+            let _ = fs::write("/proc/sys/net/ipv4/ping_group_range", range);
+            if let Some(net) = &setup.network
+                && let Err(err) = setup_container_net(net)
+            {
+                eprintln!("jail: container network setup failed: {err}");
+                unsafe { libc::_exit(126) };
+            }
+        }
 
         // Second fork puts the app at PID 1 inside the new PID namespace.
         let pid1 = unsafe { libc::fork() };
@@ -409,11 +500,25 @@ pub fn enter_and_exec(
         let _ = wait_with_term(child_pid);
         return Err(err);
     }
+    let mut host_net = None;
+    if use_net_ns && let Some(net) = &setup.network {
+        if let Err(err) = setup_host_veth(net, child_pid as u32) {
+            drop(go_w);
+            let _ = kill_process(Pid::from_raw(child_pid).unwrap(), Signal::KILL);
+            let _ = wait_with_term(child_pid);
+            return Err(err);
+        }
+        host_net = Some(net);
+    }
     let _ = go_w.write_all(b"G");
     drop(go_w);
 
     install_term_handler();
-    Ok(wait_with_term(child_pid))
+    let code = wait_with_term(child_pid);
+    if let Some(net) = host_net {
+        cleanup_host_veth(net);
+    }
+    Ok(code)
 }
 
 #[cfg(test)]

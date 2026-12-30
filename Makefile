@@ -28,8 +28,9 @@ MIPS = mips64-unknown-linux-gnuabi64
 # 4400000 was needed for the container runner and OCI unpacker.
 # 4450000 was needed for the local DNS relay, cache, and rebind protection.
 # 4500000 was needed for IPv4 port forwarding and MAC-tracked IPv6 pinholes.
+# 4550000 was needed for per-app veth networking, policies, and port mappings.
 # The smallest room for an image is 6 MB.
-LIMIT = 4500000
+LIMIT = 4550000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)
 ARM = target/armv7-unknown-linux-musleabihf/release/dot1os

@@ -26,6 +26,7 @@ for router in labs/"$lab"/*/router.toml; do
     mkdir -p "target/labs/$lab/$router"
     python3 image/model.py container "labs/$lab/$router" "target/labs/$lab/$router"
 done
+[ ! -f "labs/$lab/prepare.sh" ] || sh "labs/$lab/prepare.sh" "$images"
 clab deploy --reconfigure
 [ "$what" != up ] || { echo "docker exec -it clab-$images-$lab-cpe sh"; exit; }
 

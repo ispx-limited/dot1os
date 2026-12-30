@@ -6,6 +6,7 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub const PORTS: &str = "Device.Ethernet.Interface.";
 pub const PPP: &str = "Device.PPP.Interface.";
+pub const APPS: &str = "Device.SoftwareModules.ExecutionUnit.";
 pub const BRIDGES: &str = "Device.Bridging.Bridge.";
 
 pub type Id = Number<1, 4094>;
@@ -21,7 +22,8 @@ tables!(
     Below = "Device.Ethernet.Interface.",
     "Device.Ethernet.VLANTermination.",
     "Device.Bridging.Bridge.{i}.Port.",
-    "Device.PPP.Interface."
+    "Device.PPP.Interface.",
+    "Device.SoftwareModules.ExecutionUnit."
 );
 tables!(
     /// What can be in a bridge. A name of a radio is a port, for as long as the radio is on the air.
@@ -114,6 +116,12 @@ object! {
 object! {
     /// A socket or a radio's name, as a port of Linux. Empty while it is not there.
     pub view struct Device in "Device.Ethernet.Interface.{i}." { Name: Text<16> }
+}
+object! {
+    /// Host-side veth name exposed by an app execution unit.
+    pub view struct AppNet in "Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig." {
+        Name as "X_ISPX-CO_Interface": Text<16>,
+    }
 }
 object! {
     /// What a provider gave.

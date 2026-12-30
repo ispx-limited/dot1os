@@ -135,6 +135,19 @@ impl Netlink {
         self.change(NEW_LINK, CREATE_NEW, &body)
     }
 
+    /// Creates a veth pair with `host_name` in the caller's namespace and `peer_name` in `peer_pid`'s namespace.
+    pub fn add_veth(&self, host_name: &str, peer_name: &str, peer_pid: u32) -> io::Result<()> {
+        let mut peer = link(0, 0);
+        attribute(&mut peer, 3, &[peer_name.as_bytes(), b"\0"].concat());
+        attribute(&mut peer, 19, &peer_pid.to_ne_bytes());
+        let mut data = Vec::new();
+        attribute(&mut data, 1 | NESTED, &peer);
+        let mut body = link(0, 0);
+        attribute(&mut body, 3, &[host_name.as_bytes(), b"\0"].concat());
+        attribute(&mut body, 18 | NESTED, &kind(b"veth", &data));
+        self.change(NEW_LINK, CREATE_NEW, &body)
+    }
+
     pub fn remove(&self, port: u32) -> io::Result<()> {
         self.change(DELETE_LINK, 0, &link(0, port))
     }

@@ -52,6 +52,7 @@ pub fn run() -> io::Result<()> {
         "Device.PPP.",
         "Device.DHCPv6.",
         "Device.RouterAdvertisement.",
+        "Device.SoftwareModules.",
     ];
     // If the core goes, so do we. The network stays as it is.
     let mut bus = Bus::<PortChanged>::open(defs(), &watched, || {})?;
@@ -232,5 +233,6 @@ fn is_socket(device: &str) -> bool {
     let folder = format!("/sys/class/net/{device}");
     let there = |name: &str| fs::exists(format!("{folder}/{name}")).unwrap_or(false);
     let ethernet = fs::read_to_string(format!("{folder}/type")).is_ok_and(|kind| kind.trim() == "1");
-    ethernet && !ours(device) && !["bridge", "phy80211", "dsa", "tun_flags"].into_iter().any(there)
+    let is_app = device.strip_prefix("app").is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
+    ethernet && !ours(device) && !is_app && !["bridge", "phy80211", "dsa", "tun_flags"].into_iter().any(there)
 }

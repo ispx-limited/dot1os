@@ -9,6 +9,7 @@ echo 0 2>/dev/null >/proc/sys/net/ipv4/ip_unprivileged_port_start || {
     no "the network of this container cannot be changed. Start it with --privileged"
     exit 1
 }
+echo "0 2147483647" 2>/dev/null >/proc/sys/net/ipv4/ping_group_range || true
 # A machine with Docker sends what goes from one port of a switch to another through the firewall. The ports
 # of the home are such a switch, and no router does that.
 for which in iptables ip6tables arptables; do echo 0 2>/dev/null >/proc/sys/net/bridge/bridge-nf-call-$which; done

@@ -4,7 +4,7 @@
 //! Run as root (for example inside `docker run --rm --privileged`).
 
 use dot1os_jail::cgroup::AppCgroup;
-use dot1os_jail::{ContainerMount, ContainerSetup, enter_and_exec};
+use dot1os_jail::{ContainerMount, ContainerNetwork, ContainerSetup, enter_and_exec};
 use std::fs::{self, File};
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -12,9 +12,12 @@ use std::process::Command;
 
 const PROBE_C: &str = r#"
 #define _GNU_SOURCE
+#include <arpa/inet.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/ip_icmp.h>
 #include <sched.h>
 #include <signal.h>
 #include <stdio.h>
@@ -164,6 +167,48 @@ int main(int argc, char **argv) {
         if (status_has("NoNewPrivs:\t1")) return 7;
         return 0;
     }
+    if (strcmp(mode, "net") == 0) {
+        if (!status_has("CapEff:\t0000000000000000")) return fail("net CapEff not zero");
+        int rfd = open("/etc/resolv.conf", O_RDONLY);
+        if (rfd < 0) return fail("open /etc/resolv.conf");
+        char rbuf[256] = {0};
+        ssize_t rn = read(rfd, rbuf, sizeof(rbuf) - 1);
+        close(rfd);
+        if (rn <= 0 || !strstr(rbuf, "nameserver 172.30.1.1")) return fail("bad resolv.conf");
+        int nfd = open("/proc/net/dev", O_RDONLY);
+        if (nfd < 0) return fail("open /proc/net/dev");
+        char nbuf[1024] = {0};
+        ssize_t nn = read(nfd, nbuf, sizeof(nbuf) - 1);
+        close(nfd);
+        if (nn <= 0 || !strstr(nbuf, "eth0:")) return fail("eth0 missing");
+        int ps = socket(AF_INET, SOCK_DGRAM, IPPROTO_ICMP);
+        if (ps < 0) return fail("ping socket failed");
+        struct timeval tv = {2, 0};
+        setsockopt(ps, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        struct sockaddr_in dst = {0};
+        dst.sin_family = AF_INET;
+        inet_pton(AF_INET, "172.30.1.1", &dst.sin_addr);
+        struct icmphdr hdr = {0};
+        hdr.type = ICMP_ECHO;
+        hdr.un.echo.sequence = htons(1);
+        if (sendto(ps, &hdr, sizeof(hdr), 0, (struct sockaddr *)&dst, sizeof(dst)) < 0) {
+            close(ps);
+            return fail("ping sendto failed");
+        }
+        char reply[128];
+        ssize_t pr = recv(ps, reply, sizeof(reply), 0);
+        close(ps);
+        if (pr <= 0) return fail("ping reply missing");
+        return 0;
+    }
+    if (strcmp(mode, "sharenet") == 0) {
+        if (getuid() != 65534) return fail("sharenet not uid 65534");
+        if (!status_has("CapEff:\t0000000000000000")) return fail("sharenet CapEff not zero");
+        if (!status_has("NoNewPrivs:\t1")) return fail("sharenet NoNewPrivs not 1");
+        errno = 0;
+        if (unshare(CLONE_NEWUSER) == 0 || errno != EPERM) return fail("sharenet unshare not EPERM");
+        return 0;
+    }
     return 9;
 }
 "#;
@@ -268,6 +313,32 @@ fn container_closes_all_escapes_and_enforces_limits() {
     };
     let code_priv = enter_and_exec(&setup_priv, None, |root| install_probe(&probe, root)).unwrap();
     assert_eq!(code_priv, 0, "Privileged mode did not lift fence");
+
+    // 6. Isolated veth network configures eth0, resolv.conf, and unprivileged ping socket.
+    let setup_net = ContainerSetup {
+        root_dir: base.join("r-net"),
+        argv: vec!["/probe".into(), "net".into()],
+        network: Some(ContainerNetwork {
+            host_iface: "app99".into(),
+            gw_v4: "172.30.1.1".parse().unwrap(),
+            app_v4: "172.30.1.2".parse().unwrap(),
+            gw_v6: "fd00:d105:0:99::1".parse().unwrap(),
+            app_v6: "fd00:d105:0:99::2".parse().unwrap(),
+        }),
+        ..ContainerSetup::default()
+    };
+    let code_net = enter_and_exec(&setup_net, None, |root| install_probe(&probe, root)).unwrap();
+    assert_eq!(code_net, 0, "Isolated container veth/ping/resolv failed");
+
+    // 7. ShareParentNetwork drops to non-root UID 65534 with zero caps and seccomp.
+    let setup_sn = ContainerSetup {
+        root_dir: base.join("r-sn"),
+        argv: vec!["/probe".into(), "sharenet".into()],
+        share_parent_network: true,
+        ..ContainerSetup::default()
+    };
+    let code_sn = enter_and_exec(&setup_sn, None, |root| install_probe(&probe, root)).unwrap();
+    assert_eq!(code_sn, 0, "ShareParentNetwork did not drop to non-root with fence");
 
     let _ = fs::remove_dir_all(&base);
 }

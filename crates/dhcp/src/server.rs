@@ -60,6 +60,13 @@ object! {
     }
 }
 object! {
+    pub view struct IpIface in "Device.IP.Interface.{i}." {
+        Enable: bool,
+        LowerLayers: Text<128>,
+        Name: Text<16>,
+    }
+}
+object! {
     pub view struct Firewall in "Device.Firewall." { Enable: bool }
 }
 object! {
@@ -121,14 +128,9 @@ pub fn run() -> io::Result<()> {
                         .map(|ip| (std::net::IpAddr::V6(ip), dot1os_dns::ServerType::DHCPv6)),
                 );
                 let home_v4 = servers.home_v4();
-                dns.follow(
-                    &bus.values,
-                    &learned,
-                    &home_v4,
-                    home.home_prefixes(),
-                    &servers.v4_homes(),
-                    &home.v6_ports(),
-                );
+                let mut v4_homes = servers.v4_homes();
+                v4_homes.extend(app_v4_homes(&bus.values));
+                dns.follow(&bus.values, &learned, &home_v4, home.home_prefixes(), &v4_homes, &home.v6_ports());
             }
             Next::Own(From::Four((port, bytes))) => servers.heard(&port, &bytes),
             Next::Own(From::Six(heard)) => home.heard(heard, &bus.values),
@@ -307,6 +309,24 @@ impl Servers {
         }
         picture
     }
+}
+
+fn app_v4_homes(values: &Values) -> Vec<(String, Ipv4Addr)> {
+    let mut out = Vec::new();
+    for (row, iface) in IpIface::all(values) {
+        if !iface.Enable
+            || iface.Name.is_empty()
+            || !iface.LowerLayers.0.starts_with("Device.SoftwareModules.ExecutionUnit.")
+        {
+            continue;
+        }
+        for (_, own) in Own::inside(values, &row).into_iter().filter(|(_, o)| o.Enable) {
+            if let Some(ip) = own.IPAddress {
+                out.push((iface.Name.0.clone(), ip));
+            }
+        }
+    }
+    out
 }
 
 /// What a computer is told about the way to the rest of the world.

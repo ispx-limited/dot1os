@@ -53,6 +53,7 @@ version = "0.0.0"
 dependencies = [
  "dot1os-bus",
  "dot1os-jail",
+ "dot1os-net",
  "dot1os-sdk",
  "dot1os-tls",
  "openssl",
@@ -150,6 +151,7 @@ dependencies = [
 name = "dot1os-jail"
 version = "0.0.0"
 dependencies = [
+ "dot1os-net",
  "libc",
  "rustix",
 ]

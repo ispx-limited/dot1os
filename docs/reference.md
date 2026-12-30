@@ -239,7 +239,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.X_ISPX-CO_PreferredUntil` | large unsigned number | no | - |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.X_ISPX-CO_ValidUntil` | large unsigned number | no | - |
 | `Device.IP.Interface.{i}.IPv6PrefixNumberOfEntries` | unsigned number | no | - |
-| `Device.IP.Interface.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Ethernet.VLANTermination.` or `Device.Bridging.Bridge.{i}.Port.` or `Device.PPP.Interface.` | yes | - |
+| `Device.IP.Interface.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Ethernet.VLANTermination.` or `Device.Bridging.Bridge.{i}.Port.` or `Device.PPP.Interface.` or `Device.SoftwareModules.ExecutionUnit.` | yes | - |
 | `Device.IP.Interface.{i}.Name` | text, up to 16 | no | - |
 | `Device.IP.Interface.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
 | `Device.IP.Interface.{i}.X_ISPX-CO_IPv6Router` | IPv6 address | no | - |
@@ -397,6 +397,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecEnv.{i}.Vendor` | text, up to 64 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.Version` | text, up to 32 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_Allowed` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_NetworkRange` | text, up to 64 | yes | `172.30.0.0/16` |
 | `Device.SoftwareModules.ExecEnvNumberOfEntries` | unsigned number | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AllocatedCPUPercent` | number, -1 to 100 | yes | `-1` |
@@ -420,8 +421,19 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecutionUnit.{i}.HostObjectNumberOfEntries` | unsigned number | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.MemoryInUse` | number, -1 to 4194304 | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.Name` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.AccessInterfaceRefList` | list of 32 at most: text, up to 256 | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.AccessInterfaces` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.PortMapping.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.PortMapping.{i}.ExternalPort` | number, 0 to 65535 | yes | `0` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.PortMapping.{i}.ExternalPortEndRange` | number, 0 to 65535 | yes | `0` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.PortMapping.{i}.Interface` | text, up to 128 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.PortMapping.{i}.InternalPort` | number, 0 to 65535 | yes | `0` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.PortMapping.{i}.Protocol` | text, up to 8 | yes | `TCP` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.PortMappingNumberOfEntries` | unsigned number | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.PortMappingRefList` | list of 32 at most: text, up to 256 | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.ShareParentNetwork` | boolean | yes | `false` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.X_ISPX-CO_Interface` | text, up to 16 | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.X_ISPX-CO_Slot` | unsigned number | yes | `0` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.OptionalRoles` | list of 32 at most: text, up to 256 | yes | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.Privileged` | boolean | yes | `false` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.References` | list of 32 at most: text, up to 256 | no | - |
@@ -590,6 +602,7 @@ of each row.
 | `Device.SoftwareModules.ExecEnv.{i}.` | `Alias` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.` | `EUID` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.HostObject.{i}.` | `Alias` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.PortMapping.{i}.` | `Alias` |
 | `Device.Time.Client.{i}.` | `Alias` |
 | `Device.WiFi.AccessPoint.{i}.` | `Alias`, `SSIDReference` |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.` | `MACAddress` |
