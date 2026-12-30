@@ -1,16 +1,26 @@
 # Routers
 
-What dot1os runs on, and what works there. A router is on this page once dot1os has started on it.
+Supported chipsets and hardware models that dot1os has booted on. A router appears here once dot1os has started on it.
 
-| Router | For | Works | Missing or not tried |
-|---|---|---|---|
-| Linksys WHW03 V2, a Velop | Homes, once 1.0.0 is out | Both ports, several networks on VLANs, NAT, the firewall, IPv6 for the gateway itself, Wi-Fi on all three radios (2.4 GHz and both 5 GHz radios), a channel chosen by the neighbours, moving devices to the better radio, undoing a change that cuts it off, and the way back to the last system that worked | IPv6 for the home, and PPPoE |
-| Cudy WR3000H v1 | 64-bit ARM and 2.5G FTTx | Start in 5.74 s over gzip FIT, `dot1os-stage1`, and hardware `sha256-ce` `dm-verity` read-only SquashFS on ESMT SPI-NAND with MediaTek NMBM; all four MT7531 DSA LAN ports bridged with DHCPv4 server and SSH; Motorcomm YT8821 2.5G WAN PHY probed; bidirectional hardware flow offload (`940 Mbps` upload, `938 Mbps` download, `1.81 Gbps` bidirectional NAT at under 1% CPU on 1 Gbps links); all six signed `mt7915e` Wi-Fi 6 modules and both 2.4 GHz and 5 GHz radios registered; 24.8% RAM used idle compared with 76% on stock firmware | Multi-client 2.5G WAN aggregate throughput, Wi-Fi client traffic, IPv6 PD, PPPoE, and single-slot remote upgrades |
-| Ubiquiti UniFi Security Gateway | The bench only ([0019](decisions/0019-an-old-mips-router-is-on-the-bench.md)) | Start, management, the first LAN port | The second LAN port has not been tried. NAT is on, and nobody has used it |
+## Chipsets
 
-It also runs [in a container](containers.md), for labs.
+| Chip | Arch | Ethernet | Offload | Wi-Fi | Dual-slot | Remaining work |
+|---|---|---|---|---|---|---|
+| `ipq40xx` | 32-bit ARM | IPQ4019 EDMA (4 queues) | Software flowtable | `ath10k` (3 radios, signed) | Yes (UBI) | IPv6 PD, PPPoE |
+| `filogic` | 64-bit ARM | MTK GMAC and MT7531 DSA | HW PPE (bidirectional) | `mt7915e` Wi-Fi 6 (signed) | No (single slot) | 2.5G multi-client, single-slot remote upgrades, LEDs |
+| `econet` | 32-bit BE MIPS | `econet_eth` and MT7530 DSA | Software and RPS (PPE pending) | `mt7915e` Wi-Fi 6 (signed) | Manual (`reservearea`) | PPE offload, in-place dual-slot, LEDs |
+| `octeon` | 64-bit BE MIPS | Cavium Octeon GMAC | None (bench only) | None | No | Bench regression guard only |
 
-How fast each one is, is on [the goals page](goals.md#measured).
+## Routers
+
+| Router | Chip | Boot | Idle RAM | NAT 8-stream (up / down) | Offload | Details |
+|---|---|---|---|---|---|---|
+| [Linksys WHW03 V2](routers/linksys-whw03v2.md) | `ipq40xx` | 8.5 to 9.8 s | 48 to 85 MB / 507 MB | 923 / 922 Mbps | Software | Primary 0.x reference |
+| [Cudy WR3000H v1](routers/cudy-wr3000h-v1.md) | `filogic` | 5.74 s | 24.8% (181.7 MB free) | 940 / 938 Mbps | HW PPE (<1% CPU) | 1.81 Gbps bidir |
+| [Zyxel DX3301-T0](routers/zyxel-dx3301-t0.md) | `econet` | 30 s (with bootloader) | 16.7% (208.7 MB free) | 330 / 380 Mbps (RPS) | Software + RPS | PPE pending |
+| [Ubiquiti UniFi Security Gateway](routers/ubiquiti-usg.md) | `octeon` | 8.6 s | 18 MB | - | None | Bench only |
+
+It also runs [in a container](containers.md), for labs. Targets and emulated router benchmarks are on [the goals page](goals.md#measured).
 
 ## Make an image
 
@@ -22,7 +32,7 @@ The model is a [folder](#describe-a-model), by its path, or by its name if it is
 one lab. It holds `dot1os.conf`, with lines of `NAME=value` from [the reference](reference.md#settings). It may hold `authority.pem`, with the certificates of those who
 may vouch for your broker, if it is not one of the public ones. It may hold a `router.toml` with
 what is different from the model, such as the country, `password`, for the broker, and `authorized_keys`, which adds
-SSH and a shell. Use `make arm64` for 64-bit ARM chips, and `make mips` for the bench router.
+SSH and a shell. Use `make arm64` for 64-bit ARM chips, `make mips` for the 64-bit MIPS bench router, and `make mips32` for 32-bit big-endian MIPS chips (`econet`). Models using `trx = "be"` (such as `zyxel-dx3301-t0`) pack a split `tclinux.trx` image with `image/trx.py` and `mtd:` root backing in `dot1os-stage1`.
 
 Read [how not to break it](plan.md#it-must-not-be-bricked) before you write an image to a router. The way to do it the
 first time on the WHW03 V2 is [in the plan](plan.md#proving-the-way-back). After that, a router with two slots takes a

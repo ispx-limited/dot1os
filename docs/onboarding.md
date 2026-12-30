@@ -55,6 +55,7 @@ python3 image/model.py image/routers/<model> --check
 - **Minimal BusyBox:** only the applets listed in `image/tools/busybox.config` are present (no `tar`, `chmod`, `tr`, `uname`, `lsmod`, `nft`, or fractional `sleep`).
 - **Leftover OpenWrt `rootfs_data`:** migrating from OpenWrt can leave `avail_eraseblocks = 0` on `ubi0`. dot1os does not mount `rootfs_data`; remove it before atomic `UBI_IOCRNVOL` staging.
 - **Stock U-Boot FIT compression:** if stock U-Boot hangs immediately after loading the FIT image, test `FIT_COMP=gzip` in `image/chips/<chip>/chip.conf`.
+- **No-FPU MIPS cores (`CONFIG_MIPS_FP_SUPPORT=y`):** Rust `mips-unknown-linux-gnu` hard-float (`FPXX`) userland binaries emit floating-point instructions, so kernels for no-FPU CPUs such as MIPS 1004Kc must enable `CONFIG_MIPS_FP_SUPPORT=y` or PID 1 exits with `SIGILL` at boot.
 
 ## 5. Verify throughput and hardware offload
 

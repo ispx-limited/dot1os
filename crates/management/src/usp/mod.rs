@@ -26,7 +26,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 use std::sync::mpsc::{Sender, SyncSender, channel};
 use std::thread;
 use std::time::Duration;
@@ -66,7 +66,7 @@ struct Usp {
     /// Which system this is, by when it was made. Nothing once it is saved that a controller heard of it.
     system: String,
     /// The change that has to be proven.
-    latest: Arc<AtomicU64>,
+    latest: Arc<Mutex<u64>>,
 }
 
 pub fn run() -> io::Result<()> {
@@ -79,7 +79,7 @@ pub fn run() -> io::Result<()> {
     let mut bus = Bus::relay(defs(), first, &["Device.", "usp."])?;
     // Nobody waits for what an earlier life of this manager asked.
     bus.gone(REQUESTS)?;
-    let (group, lines, latest) = (Group::default(), BTreeMap::new(), Arc::new(AtomicU64::new(0)));
+    let (group, lines, latest) = (Group::default(), BTreeMap::new(), Arc::new(Mutex::new(0)));
     let system = std::env::var("DOT1OS_BUILT").unwrap_or_default();
     let mut usp = Usp { bus, group, lines, last_line: 0, papers, system, latest };
     // Whether controllers or brokers are others than those that we are connected to.
@@ -128,11 +128,11 @@ impl Usp {
         if let Hear::Prove { id } = &hear {
             // A thread of its own, which ends once the change is proven or is another one.
             let id = *id;
-            self.latest.store(id, Ordering::Relaxed);
+            *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = id;
             let (tell, latest) = (self.bus.teller(), self.latest.clone());
             thread::spawn(move || {
                 thread::sleep(HARM);
-                while latest.load(Ordering::Relaxed) == id && tell((0, mqtt::Event::Time(id))) {
+                while *latest.lock().unwrap_or_else(|e| e.into_inner()) == id && tell((0, mqtt::Event::Time(id))) {
                     thread::sleep(ASK_EVERY);
                 }
             });
@@ -177,7 +177,7 @@ impl Usp {
 
     fn work(&mut self, work: Work) -> io::Result<()> {
         if let Some(id) = work.proved {
-            self.latest.store(0, Ordering::Relaxed);
+            *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = 0;
             self.bus.proved(id)?;
         }
         for (id, ops) in work.commits {

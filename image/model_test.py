@@ -308,4 +308,30 @@ with tempfile.TemporaryDirectory() as folder:
     done = subprocess.run(["openssl", "dgst", "-sha256", "-verify", here / "ours.pem.pub", "-signature", here / "signature", here / "text"], capture_output=True)
     assert b"Verified OK" in done.stdout, done
 
+# TRX image header packing matches tclinux-trx.sh (2RDH, 256-byte header, JAMCRC32, 0xff pad).
+assert "trx must be 'be' or 'le'" in run(GOOD.replace("most_bytes = 6291456", 'most_bytes = 6291456\ntrx = "xx"'))[0]
+assert not run(GOOD.replace("most_bytes = 6291456", 'most_bytes = 6291456\ntrx = "be"'))[0]
+sys.path.insert(0, str(HERE))
+import lzma
+import struct
+import trx
+import zlib
+
+raw_k = b"K" * 100
+sample_k = trx.compress_lzma(raw_k)
+assert sample_k[:5] == bytes.fromhex("6d00008000"), sample_k[:5].hex()
+assert struct.unpack("<Q", sample_k[5:13])[0] == len(raw_k)
+assert lzma.decompress(sample_k, format=lzma.FORMAT_ALONE) == raw_k
+sample_r = b"hsqs" + b"R" * 60
+blob = trx.build_trx(sample_k, sample_r, "1.2.3", endian="be", model="DX3301-T0", loadaddr=0x80020000, rootfs_offset=4096)
+assert len(blob) == 4096 + len(sample_r)
+magic, hdrlen, total, crc = struct.unpack(">4sIII", blob[:16])
+assert (magic, hdrlen, total) == (b"2RDH", 256, len(blob))
+assert crc == (zlib.crc32(blob[256:]) ^ 0xFFFFFFFF)
+klen, rlen, romlen = struct.unpack(">III", blob[80:92])
+assert (klen, rlen, romlen) == (len(sample_k), 4096 - 256 - len(sample_k) + len(sample_r), 0)
+assert blob[124:128] == struct.pack(">I", 0x80020000)
+assert blob[256 + len(sample_k) : 4096] == b"\xff" * (4096 - 256 - len(sample_k))
+assert blob[4096:] == sample_r
+
 print("ok: models, users and firmware")

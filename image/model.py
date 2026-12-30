@@ -49,6 +49,7 @@ KEYS = {
         "most_bytes": (int, "ROOM"),
         "most_system_bytes": (int, "SYSTEM_ROOM"),
         "fit": (str, "FIT"),
+        "trx": (str, "TRX"),
         "load": (int, "LOAD"),
     },
     "flash": {
@@ -189,6 +190,8 @@ def sections(model, known, allowed=KEYS, rows=("ports", "radios", "start")):
                 model.say(f"{key} is {words[kind]}", section, key)
             elif section == "router" and key in SAYS and (why := unfit(known, key, value)):
                 model.say(f"{key} cannot be {value!r}. It is {why}", section, key)
+            elif section == "image" and key == "trx" and value not in ("be", "le"):
+                model.say("trx must be 'be' or 'le'", section, key)
             elif name:
                 between = "," if key == "systems" else " "
                 out[name] = between.join(value) if kind is list else hex(value) if key == "load" else str(value)

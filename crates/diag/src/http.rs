@@ -8,9 +8,55 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(not(target_has_atomic = "64"))]
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
+
+/// 64-bit counter that uses `AtomicU64` where supported and falls back to `Mutex<u64>`
+/// on 32-bit targets without 64-bit atomics (such as 32-bit MIPS).
+struct ByteCount {
+    #[cfg(target_has_atomic = "64")]
+    inner: std::sync::atomic::AtomicU64,
+    #[cfg(not(target_has_atomic = "64"))]
+    inner: Mutex<u64>,
+}
+
+impl ByteCount {
+    fn new(v: u64) -> Self {
+        #[cfg(target_has_atomic = "64")]
+        {
+            Self { inner: std::sync::atomic::AtomicU64::new(v) }
+        }
+        #[cfg(not(target_has_atomic = "64"))]
+        {
+            Self { inner: Mutex::new(v) }
+        }
+    }
+
+    fn fetch_add(&self, n: u64, _order: Ordering) {
+        #[cfg(target_has_atomic = "64")]
+        {
+            self.inner.fetch_add(n, _order);
+        }
+        #[cfg(not(target_has_atomic = "64"))]
+        {
+            *self.inner.lock().unwrap_or_else(|e| e.into_inner()) += n;
+        }
+    }
+
+    fn load(&self, _order: Ordering) -> u64 {
+        #[cfg(target_has_atomic = "64")]
+        {
+            self.inner.load(_order)
+        }
+        #[cfg(not(target_has_atomic = "64"))]
+        {
+            *self.inner.lock().unwrap_or_else(|e| e.into_inner())
+        }
+    }
+}
 
 const SCRATCH: usize = 65_536;
 const MAX_UPLOAD_BYTES: u64 = 512 * 1024 * 1024;
@@ -190,8 +236,8 @@ fn drain_body(
     chunked: bool,
     deadline: Instant,
     stop: &AtomicBool,
-    test_bytes: &AtomicU64,
-    total_rx: &AtomicU64,
+    test_bytes: &ByteCount,
+    total_rx: &ByteCount,
 ) -> io::Result<()> {
     let mut buf = [0u8; SCRATCH];
     if chunked {
@@ -282,9 +328,9 @@ pub fn run_download(req: &SpeedRequest) -> BTreeMap<String, String> {
     let max_dur =
         if req.duration_secs > 0 { Duration::from_secs(u64::from(req.duration_secs.min(60))) } else { SAFETY_CAP };
     let deadline = Instant::now() + max_dur;
-    let test_rx = Arc::new(AtomicU64::new(0));
-    let total_rx = Arc::new(AtomicU64::new(0));
-    let total_tx = Arc::new(AtomicU64::new(0));
+    let test_rx = Arc::new(ByteCount::new(0));
+    let total_rx = Arc::new(ByteCount::new(0));
+    let total_tx = Arc::new(ByteCount::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let tcp_req = rfc3339_now();
     let url = Arc::new(url);
@@ -375,9 +421,9 @@ pub fn run_upload(req: &SpeedRequest) -> BTreeMap<String, String> {
     let max_dur =
         if req.duration_secs > 0 { Duration::from_secs(u64::from(req.duration_secs.min(60))) } else { SAFETY_CAP };
     let deadline = Instant::now() + max_dur;
-    let test_tx = Arc::new(AtomicU64::new(0));
-    let total_tx = Arc::new(AtomicU64::new(0));
-    let total_rx = Arc::new(AtomicU64::new(0));
+    let test_tx = Arc::new(ByteCount::new(0));
+    let total_tx = Arc::new(ByteCount::new(0));
+    let total_rx = Arc::new(ByteCount::new(0));
     let tcp_req = rfc3339_now();
     let url = Arc::new(url);
     let iface = req.interface.clone();

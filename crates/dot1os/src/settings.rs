@@ -65,7 +65,7 @@ pub const SETTINGS: &[Setting] = &[
     setting(
         "DOT1OS_PROOF_SECONDS",
         "init",
-        "How long a start has to be proven good before the router restarts. 300 if not set.",
+        "How long a start has to be proven good before the router restarts when `DOT1OS_PROOF` is set. 300 if not set.",
     ),
     setting("DOT1OS_OUI", "device", "The maker's six hexadecimal digits, the first part of the gateway's name."),
     setting(
