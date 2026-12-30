@@ -248,26 +248,49 @@ for raw in open(os.path.join(work, "files")):
             sh dot1os/scripts/mkits.sh -A '$ARCH' -C "\$fit_c" -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \"\$LINUX\" -D '$MODEL' \
                 -k "\$fit_k" -d \$dtb -o /tmp/its
             mkimage -f /tmp/its /work/kernel > /dev/null
+        elif [ -n '${TRX:-}' ]; then
+            cat "\$PWD/$KERNEL" "\$dtb" > /tmp/kernel.dtb
+            xz --format=lzma -9 --stdout /tmp/kernel.dtb > /work/kernel
         elif [ $KERNEL = vmlinux ]; then
             ${CROSS}objcopy --update-section .appended_dtb=\$dtb /work/kernel
             ${CROSS}strip -R .notes /work/kernel
         fi
         chown $(id -u):$(id -g) /work/kernel /work/system.bin"
-    cp "$work/kernel" "$output"
-    kernel_size=$(wc -c < "$output")
-    system_size=$(wc -c < "$work/system.bin")
-    echo "$output (kernel): $kernel_size bytes of $ROOM"
-    echo "$output (system): $system_size bytes of $SYSTEM_ROOM"
-    test "$kernel_size" -le "$ROOM"
-    test "$system_size" -le "$SYSTEM_ROOM"
-    if [ "${4:-}" = split ] || [ -z "${SLOTS:-}" ]; then
-        cp "$work/system.bin" "$output.system"
-    elif [ -n "${SLOTS:-}" ] && [ -n "${FIT:-}" ]; then
+    if [ -n "${TRX:-}" ]; then
         about() { sed -n "s/^$1=//p" "$work/dot1os.conf" | tail -1; }
         version=$(about DOT1OS_VERSION)
-        python3 "$here/image/sign.py" --label "$made" "${version:-0.0.0}" "$(about DOT1OS_PROVIDER)" --system "$work/system.bin" "$output"
-        [ ! -e "$settings/signing.pem" ] || python3 "$here/image/sign.py" "$output" "$settings/signing.pem"
-        [ "$KEYS" != 0 ] || echo "warning: this image knows no key, so no controller can upgrade a gateway that has it. See docs/profile.md" >&2
+        kernel_size=$((256 + $(wc -c < "$work/kernel")))
+        system_size=$(wc -c < "$work/system.bin")
+        echo "$output (header+kernel): $kernel_size bytes of $ROOM"
+        echo "$output (system): $system_size bytes of $SYSTEM_ROOM"
+        test "$kernel_size" -le "$ROOM"
+        test "$system_size" -le "$SYSTEM_ROOM"
+        python3 "$here/image/trx.py" \
+            --kernel "$work/kernel" \
+            --rootfs "$work/system.bin" \
+            --version "${version:-0.0.0}" \
+            --endian "$TRX" \
+            --model "$MODEL" \
+            --loadaddr "${LOAD:-0x80020000}" \
+            --rootfs-offset "$ROOM" \
+            --output "$output"
+    else
+        cp "$work/kernel" "$output"
+        kernel_size=$(wc -c < "$output")
+        system_size=$(wc -c < "$work/system.bin")
+        echo "$output (kernel): $kernel_size bytes of $ROOM"
+        echo "$output (system): $system_size bytes of $SYSTEM_ROOM"
+        test "$kernel_size" -le "$ROOM"
+        test "$system_size" -le "$SYSTEM_ROOM"
+        if [ "${4:-}" = split ] || [ -z "${SLOTS:-}" ]; then
+            cp "$work/system.bin" "$output.system"
+        elif [ -n "${SLOTS:-}" ] && [ -n "${FIT:-}" ]; then
+            about() { sed -n "s/^$1=//p" "$work/dot1os.conf" | tail -1; }
+            version=$(about DOT1OS_VERSION)
+            python3 "$here/image/sign.py" --label "$made" "${version:-0.0.0}" "$(about DOT1OS_PROVIDER)" --system "$work/system.bin" "$output"
+            [ ! -e "$settings/signing.pem" ] || python3 "$here/image/sign.py" "$output" "$settings/signing.pem"
+            [ "$KEYS" != 0 ] || echo "warning: this image knows no key, so no controller can upgrade a gateway that has it. See docs/profile.md" >&2
+        fi
     fi
 else
 # The kernel is linked again with these inside it. Its build tree is in the image.

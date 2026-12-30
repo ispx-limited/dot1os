@@ -12,11 +12,11 @@
 FROM debian:trixie-slim AS built
 RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
     bc bison bzip2 ca-certificates ccache cpio cryptsetup-bin device-tree-compiler flex \
-    gcc gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu gcc-mips64-linux-gnuabi64 libc6-dev libssl-dev \
+    gcc gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu gcc-mips-linux-gnu gcc-mips64-linux-gnuabi64 libc6-dev libssl-dev \
     make openssl patch python3 squashfs-tools u-boot-tools xz-utils zstd >/dev/null \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /usr/local/ccache-bin \
-    && for cc in gcc arm-linux-gnueabihf-gcc aarch64-linux-gnu-gcc mips64-linux-gnuabi64-gcc; do \
+    && for cc in gcc arm-linux-gnueabihf-gcc aarch64-linux-gnu-gcc mips-linux-gnu-gcc mips64-linux-gnuabi64-gcc; do \
         ln -s /usr/bin/ccache "/usr/local/ccache-bin/$cc"; \
     done
 

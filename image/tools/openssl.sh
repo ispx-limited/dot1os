@@ -30,5 +30,10 @@ try make -s -j"$(nproc)" build_libs
 try make -s install_dev
 cd ..
 rm -rf "openssl-$OPENSSL" "openssl-$OPENSSL.tar.gz"
-# The openssl crate asks for this one on 32-bit ARM, and what is in it is in Rust's own library.
-"$PRE-ar" rc "$to/lib/libatomic.a"
+# On 32-bit MIPS, OpenSSL needs GCC's real libatomic.a for 64-bit atomics.
+# On 32-bit ARM, the openssl crate asks for libatomic.a and Rust provides the symbols.
+if [ "$OPENSSL_FOR" = linux-mips32 ]; then
+    cp "$("$PRE-gcc" -print-file-name=libatomic.a)" "$to/lib/libatomic.a"
+else
+    "$PRE-ar" rc "$to/lib/libatomic.a"
+fi

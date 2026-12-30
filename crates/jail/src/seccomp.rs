@@ -35,6 +35,8 @@ const AUDIT_ARCH: u32 = 0xc000_003e;
 const AUDIT_ARCH: u32 = 0xc000_00b7;
 #[cfg(target_arch = "arm")]
 const AUDIT_ARCH: u32 = 0x4000_0028;
+#[cfg(target_arch = "mips")]
+const AUDIT_ARCH: u32 = 0x0000_0008;
 #[cfg(target_arch = "mips64")]
 const AUDIT_ARCH: u32 = 0x8000_0008;
 

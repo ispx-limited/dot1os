@@ -22,7 +22,7 @@ The model is a [folder](#describe-a-model), by its path, or by its name if it is
 one lab. It holds `dot1os.conf`, with lines of `NAME=value` from [the reference](reference.md#settings). It may hold `authority.pem`, with the certificates of those who
 may vouch for your broker, if it is not one of the public ones. It may hold a `router.toml` with
 what is different from the model, such as the country, `password`, for the broker, and `authorized_keys`, which adds
-SSH and a shell. Use `make arm64` for 64-bit ARM chips, and `make mips` for the bench router.
+SSH and a shell. Use `make arm64` for 64-bit ARM chips, `make mips` for the 64-bit MIPS bench router, and `make mips32` for 32-bit big-endian MIPS chips (`econet`). Models using `trx = "be"` (such as the in-progress `zyxel-dx3301-t0`, not yet booted on hardware) pack a split `tclinux.trx` image with `image/trx.py` and `mtd:` root backing in `dot1os-stage1`.
 
 Read [how not to break it](plan.md#it-must-not-be-bricked) before you write an image to a router. The way to do it the
 first time on the WHW03 V2 is [in the plan](plan.md#proving-the-way-back). After that, a router with two slots takes a

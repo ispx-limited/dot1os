@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help docs lint test arm arm64 mips image-parts image-test router lab labs checks-image advisories coverage fuzz
+.PHONY: help docs lint test arm arm64 mips mips32 image-parts image-test router lab labs checks-image advisories coverage fuzz
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "%-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -20,6 +20,7 @@ test: ## Run every test
 	python3 image/model_test.py
 
 MIPS = mips64-unknown-linux-gnuabi64
+MIPS32 = mips-unknown-linux-gnu
 
 # The largest the program may be on a router, in bytes. See decision 0013. It was 1000000 until the
 # firewall came, 1500000 until Wi-Fi did, 1600000 until PPPoE and IPv6, and 1800000 until TLS. Since then hostapd is in
@@ -78,6 +79,25 @@ mips: ## Build the program for a 64-bit MIPS bench router, and run the unit test
 	    cargo test -q --locked -Zbuild-std=std,panic_abort,test --target $(MIPS) --workspace --lib; \
 	    cargo build -q --locked --release -Zbuild-std=std,panic_abort --target $(MIPS) -p dot1os 2>/dev/null; \
 	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS)/release/dot1os /out/$(MIPS)/release/dot1os'
+
+mips32: ## Build dot1os and stage1 for a 32-bit big-endian MIPS router (EcoNet EN751627)
+	docker build -q -t $(IMAGES)-program:octeon -f image/program/Dockerfile .
+	@image/parts.sh econet
+	@mkdir -p target/$(MIPS32)/release # or Docker makes them, as root
+	docker run --rm -v $(IMAGES)-mips32:/src/target -v $(CURDIR)/target:/out -v $(CURDIR)/target/parts/econet:/parts:ro \
+	    -e HOSTAPD_PARTS=/parts \
+	    -e MIPS_UNKNOWN_LINUX_GNU_OPENSSL_DIR=/parts \
+	    -e MIPS_UNKNOWN_LINUX_GNU_OPENSSL_STATIC=1 \
+	    -e CARGO_TARGET_MIPS_UNKNOWN_LINUX_GNU_LINKER=mips-linux-gnu-gcc \
+	    -e CARGO_TARGET_MIPS_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-latomic" \
+	    -e CC_mips_unknown_linux_gnu=mips-linux-gnu-gcc \
+	    $(IMAGES)-program:octeon sh -euc ' \
+	    cargo build --locked --release -Zbuild-std=std,panic_abort --target $(MIPS32) -p dot1os --features hostapd; \
+	    cargo build --locked --release -Zbuild-std=std,panic_abort --target $(MIPS32) -p dot1os-stage1; \
+	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS32)/release/dot1os /out/$(MIPS32)/release/dot1os; \
+	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS32)/release/dot1os-stage1 /out/$(MIPS32)/release/dot1os-stage1'
+	@echo "$(MIPS32)/dot1os: $$(wc -c < target/$(MIPS32)/release/dot1os) bytes"
+	@echo "$(MIPS32)/dot1os-stage1: $$(wc -c < target/$(MIPS32)/release/dot1os-stage1) bytes"
 
 CHIPS ?= $(notdir $(wildcard image/chips/*))
 

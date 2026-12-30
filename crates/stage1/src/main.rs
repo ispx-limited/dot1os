@@ -131,6 +131,20 @@ fn parse_ubi_store(rest: &str, slot: u8) -> (&str, String) {
     }
 }
 
+fn find_mtd_index(proc_mtd: &str, name: &str) -> Option<u32> {
+    let want = format!("\"{name}\"");
+    for line in proc_mtd.lines().skip(1) {
+        let Some((dev, rest)) = line.split_once(':') else { continue };
+        let Some(idx) = dev.trim().strip_prefix("mtd") else { continue };
+        if rest.trim_end().ends_with(&want)
+            && let Ok(n) = idx.parse::<u32>()
+        {
+            return Some(n);
+        }
+    }
+    None
+}
+
 fn open_backing(store: &str, slot: u8) -> io::Result<PathBuf> {
     if let Some(rest) = store.strip_prefix("ubi:") {
         let (mtd_name, vol_name) = parse_ubi_store(rest, slot);
@@ -139,6 +153,14 @@ fn open_backing(store: &str, slot: u8) -> io::Result<PathBuf> {
             .find(&vol_name)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("missing UBI volume {vol_name}")))?;
         return ubi.create_block(vol_id);
+    }
+    if let Some(mtd_name) = store.strip_prefix("mtd:") {
+        let mtd_table = fs::read_to_string("/proc/mtd")?;
+        let idx = find_mtd_index(&mtd_table, mtd_name)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("missing MTD partition {mtd_name}")))?;
+        let path = PathBuf::from(format!("/dev/mtdblock{idx}"));
+        wait_for_path(&path)?;
+        return Ok(path);
     }
     if let Some(devs) = store.strip_prefix("block:") {
         let mut parts = devs.split(',').filter(|s| !s.is_empty());
@@ -224,6 +246,9 @@ mod tests {
         assert_eq!(parse_ubi_store("system", b'1'), ("system", "system-1".to_string()));
         assert_eq!(parse_ubi_store("system", b'2'), ("system", "system-2".to_string()));
         assert_eq!(parse_ubi_store("ubi:rootfs", b'1'), ("ubi", "rootfs".to_string()));
+        let sample_mtd = "dev:    size   erasesize  name\nmtd0: 00040000 00020000 \"bootloader\"\nmtd4: 02400000 00020000 \"rootfs\"\n";
+        assert_eq!(find_mtd_index(sample_mtd, "rootfs"), Some(4));
+        assert_eq!(find_mtd_index(sample_mtd, "missing"), None);
     }
 
     #[test]

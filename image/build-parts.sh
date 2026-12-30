@@ -94,7 +94,7 @@ build_tools_arch() {
     no_client=""
     with_client=""
     for chip in $chips; do
-        a=$(. "image/chips/$chip/chip.conf"; echo "$ARCH")
+        a=$(. "image/chips/$chip/chip.conf"; echo "${TOOLS_ARCH:-$ARCH}")
         [ "$a" = "$arch" ] || continue
         wc=$(. "image/chips/$chip/chip.conf"; echo "${WIFI_CLIENT:-}")
         if [ -n "$wc" ]; then
@@ -128,7 +128,7 @@ start_job "kernels" build_all_kernels
 
 arches=""
 for chip in $chips; do
-    a=$(. "image/chips/$chip/chip.conf"; echo "$ARCH")
+    a=$(. "image/chips/$chip/chip.conf"; echo "${TOOLS_ARCH:-$ARCH}")
     case " $arches " in
     *" $a "*) ;;
     *) arches="$arches $a" ;;
