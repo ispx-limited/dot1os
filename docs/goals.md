@@ -117,6 +117,15 @@ no hostapd, and it is all there is: 6.5 MB, most of it OpenSSL.
   - Post-test RAM: 180,168 KiB available of 241,688 KiB, with no crashes or reboots.
 - Not yet measured on this board: multi-client 2.5G WAN aggregate throughput (this test linked WAN and LAN at 1 Gbps with one wired client), Wi-Fi client throughput, PPPoE, and IPv6 PD.
 
+**32-bit big-endian MIPS (`mips32`) and EcoNet EN751627 on a real router.** Measured on a Zyxel DX3301-T0 on 30 December 2026:
+
+- `make mips32` binary sizes (`mips-unknown-linux-gnu` with static CRT): `dot1os` 8,175,876 bytes; `dot1os-stage1` 1,058,568 bytes.
+- Split `tclinux.trx` image sizes (with `CONFIG_MIPS_FP_SUPPORT=y` for the no-FPU MIPS 1004Kc core): 9,797,632 bytes total, with 256-byte header plus LZMA kernel 3,206,265 bytes of 4,194,304 and zstd SquashFS plus `dm-verity` system image 5,603,328 bytes of 35,651,584 (SSH, BusyBox, `/bin/diag-capture`, stripped signed `mt76`/`mt7915e` modules, and `mt7915` firmware).
+- Live boot on slot 0 (`mtd4` `tclinux`, with stock Zyxel kept untouched in slot 1 `mtd7` `tclinux_slave`): reboot command to SSH open in 30 s (including stock `zloader`); `dm-verity` SquashFS mounted read-only; factory MAC read over `nvmem-cells` fixed-layout; all five DSA ports (`lan1` to `lan4` bridged on `br1` at `192.168.1.1/24`, `wan`) registered with `lan1` linked at 1 Gbps full duplex; both PCIe links trained and all six signed `mt7915e` Wi-Fi 6 modules plus both 2.4 GHz and 5 GHz radios (`0000:01:00.0`, `0000:01:00.0-2`) registered with factory EEPROM.
+- Memory: 185,588 KiB free and 193,052 KiB available of 250,568 KiB total (about 23% used idle with all 12 managers, SSH, and both Wi-Fi 6 radios loaded).
+- Idle control-plane latency on `192.168.1.1`: `ping` 5/5 received (min 0.493 ms, avg 0.707 ms, max 1.476 ms, 0% loss); `scripts/check-control-plane.sh` SSH 5/5 ok (median 569.4 ms, max 629.5 ms, limit 3000.0 ms).
+- Not yet measured on this board: wired WAN NAT throughput, Wi-Fi client throughput, PPPoE, IPv6 PD, and in-place dual-slot upgrades.
+
 **A container.** Measured on a developer's machine on 29 December 2026 inside a privileged Linux container with `cgroup2`: a fenced container running a static C test probe (13 isolation checks, `tmpfs` rootfs, minimal `/proc` and `/dev`, seccomp allowlist) reached a cgroup `memory.peak` of 1,605,632 bytes (1.53 MiB), with 28,672 bytes left right after exit. That number includes the static glibc probe binary in `tmpfs`; a small static musl app like `cpecontainers/app-sample-portal` (under 0.5 MB) is expected to use less, and router-speed memory has not been measured yet.
 
 **The start of a real router.** A WHW03 V2 with its cables in, in a lab with a DHCP server and a controller of its own network, from the start of the kernel, on 29 December

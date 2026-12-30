@@ -106,7 +106,7 @@ image-parts: ## Build kernels, tools and emulator in parallel. Use CHIPS=virt to
 
 image-gone: ## Take away the images that were built from this tree, such as before a worktree is removed
 	docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^$(IMAGES)-(kernel|tools|emulator|router|checks|program):' | xargs -r docker image rm
-	docker volume rm -f $(IMAGES)-mips >/dev/null
+	docker volume rm -f $(IMAGES)-mips $(IMAGES)-mips32 >/dev/null
 
 image-test: arm ## Start whole images in emulated routers, as fast as real ones
 	cargo test --locked -p dot1os --test image -- --ignored --nocapture
