@@ -478,7 +478,7 @@ article:has(.ispx-home) {
   overflow-wrap: anywhere;
 }
 
-/* Keep the network illustration and its contrast independent of the reader theme. */
+/* Keep the chipset illustration and its contrast independent of the reader theme. */
 .ispx-home {
   position: relative;
   isolation: isolate;
@@ -503,9 +503,7 @@ article:has(.ispx-home) {
     position: absolute;
     inset: 0 -2% 0 54%;
     z-index: -1;
-    background: linear-gradient(105deg, transparent 4%, var(--ispx-primary-500) 34%,
-      color-mix(in srgb, var(--ispx-primary-500), var(--ispx-white) 30%) 61%, var(--ispx-primary-500));
-    mask: url("../images/network.svg") center / contain no-repeat;
+    background: url("../images/chipset.svg") center / contain no-repeat;
   }
 }
 

@@ -1,0 +1,137 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 420">
+  <defs>
+    <radialGradient id="fade">
+      <stop offset=".55" stop-color="#fff"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </radialGradient>
+    <mask id="edge">
+      <ellipse cx="284" cy="210" rx="295" ry="210" fill="url(#fade)"/>
+    </mask>
+    <radialGradient id="light">
+      <stop stop-color="#E53935"/>
+      <stop offset=".52" stop-color="#C62828" stop-opacity=".65"/>
+      <stop offset="1" stop-color="#9B1C1C" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="board" x2=".75" y2="1">
+      <stop stop-color="#333333"/>
+      <stop offset=".58" stop-color="#111111"/>
+      <stop offset="1" stop-color="#9B1C1C"/>
+    </linearGradient>
+    <linearGradient id="metal" x2="1" y2=".45">
+      <stop stop-color="#6B7280"/>
+      <stop offset=".25" stop-color="#E5E7EB"/>
+      <stop offset=".6" stop-color="#6B7280"/>
+      <stop offset="1" stop-color="#333333"/>
+    </linearGradient>
+    <linearGradient id="lid" x1=".05" y1="0" x2=".8" y2="1">
+      <stop stop-color="#6B7280"/>
+      <stop offset=".24" stop-color="#333333"/>
+      <stop offset=".88" stop-color="#111111"/>
+      <stop offset="1" stop-color="#333333"/>
+    </linearGradient>
+    <linearGradient id="rim" x2=".2" y2="1">
+      <stop stop-color="#E5E7EB"/>
+      <stop offset=".32" stop-color="#6B7280"/>
+      <stop offset=".75" stop-color="#333333"/>
+      <stop offset="1" stop-color="#E53935"/>
+    </linearGradient>
+    <linearGradient id="mark" x2=".2" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset=".13" stop-color="#E53935"/>
+      <stop offset="1" stop-color="#C62828"/>
+    </linearGradient>
+    <pattern id="vias" width="16" height="16" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r="1.25" fill="#E53935"/>
+    </pattern>
+    <pattern id="grain" width="3" height="3" patternUnits="userSpaceOnUse">
+      <path d="M0 .5H3" stroke="#E5E7EB" stroke-opacity=".035"/>
+    </pattern>
+    <g id="via">
+      <circle r="4" fill="#111111" stroke="#E53935" stroke-width="2"/>
+      <circle r="1" fill="#E53935"/>
+    </g>
+    <g id="junction">
+      <circle r="18" fill="url(#light)" opacity=".7"/>
+      <circle r="3.2" fill="#E53935"/>
+      <circle r="1.5" fill="#fff"/>
+    </g>
+    <g id="capacitor">
+      <rect x="-8" y="-4" width="16" height="9" rx="1" fill="#111111"/>
+      <rect x="-8" y="-5" width="16" height="8" rx="1" fill="url(#metal)"/>
+      <path d="M-5-5H5V3H-5Z" fill="#333333"/>
+      <path d="M-5-4H5" stroke="#6B7280"/>
+    </g>
+    <g id="bank">
+      <use href="#capacitor" x="-30"/>
+      <use href="#capacitor" x="-10"/>
+      <use href="#capacitor" x="10"/>
+      <use href="#capacitor" x="30"/>
+    </g>
+    <g id="lanes" fill="none" stroke="#E53935" stroke-width="1.25" stroke-linejoin="round">
+      <path d="M-104-110V-155L-183-234V-319M-97-110V-158L-176-237V-330M-90-110V-161L-169-240V-330"/>
+      <path d="M-77-110V-173L-133-229V-281M-70-110V-176L-126-232V-302" opacity=".65"/>
+      <path d="M-57-110V-174L-89-206H-109M-49-110V-203L-97-251V-317"/>
+      <path d="M-33-110V-153L-17-169V-260L-44-287M-25-110V-150L-9-166V-257L-36-284" opacity=".55"/>
+      <path d="M-8-110V-145L27-180V-240M0-110V-142L35-177V-210M8-110V-139L43-174V-192"/>
+      <path d="M28-110V-135L62-169V-215L105-258V-324M36-110V-132L70-166V-212L113-255V-324"/>
+      <path d="M56-110V-137L92-173H140L188-221M64-110V-134L95-165H143L196-218M72-110V-131L98-157H146L211-222" opacity=".55"/>
+      <path d="M92-110V-141H124M108-110V-131H167L195-159"/>
+    </g>
+    <g id="circuit">
+      <use href="#lanes" opacity=".58"/>
+      <use href="#via" x="-109" y="-206"/>
+      <use href="#via" x="35" y="-210"/>
+      <use href="#via" x="43" y="-192"/>
+      <use href="#junction" x="124" y="-141"/>
+      <use href="#junction" x="-57" y="-174"/>
+      <use href="#bank" transform="translate(0 -196) rotate(90) scale(.55)" opacity=".65"/>
+      <use href="#capacitor" transform="translate(115 -193) scale(.8)"/>
+      <use href="#capacitor" transform="translate(115 -204) scale(.8)"/>
+    </g>
+    <g id="package-edge">
+      <use href="#bank" y="-109"/>
+      <path d="M-112-109h60m104 0h60" stroke="#E53935" stroke-opacity=".48" stroke-dasharray="3 2" stroke-width="6"/>
+      <path d="M-114-92V-114H-94M94-114H114V-92" fill="none" stroke="#E5E7EB" stroke-opacity=".45"/>
+    </g>
+  </defs>
+
+  <!-- All components share the board's projection. Height is a vertical offset. -->
+  <g mask="url(#edge)">
+    <g transform="translate(281 235) scale(1 .72) rotate(-31)">
+      <rect x="-390" y="-380" width="780" height="760" fill="url(#vias)" opacity=".23"/>
+      <use href="#circuit"/>
+      <use href="#circuit" transform="rotate(90)"/>
+      <use href="#circuit" transform="rotate(180)"/>
+      <use href="#circuit" transform="rotate(270)"/>
+      <rect x="-175" y="-175" width="350" height="350" fill="url(#light)" opacity=".75"/>
+      <rect x="-125" y="-125" width="250" height="250" rx="7" fill="#111111" stroke="#E53935" stroke-width="2"/>
+    </g>
+  </g>
+  <g transform="translate(281 235) scale(1 .72) rotate(-31)">
+    <rect x="-120" y="-120" width="240" height="240" rx="6" fill="#111111" stroke="#9B1C1C" stroke-width="4"/>
+    <rect x="-120" y="-120" width="240" height="240" rx="5" fill="none" stroke="#E53935" stroke-width="3" stroke-dasharray="4 3.5"/>
+  </g>
+  <g transform="translate(281 228) scale(1 .72) rotate(-31)">
+    <rect x="-122" y="-122" width="244" height="244" rx="5" fill="#111111" stroke="#E53935"/>
+  </g>
+  <g transform="translate(281 221) scale(1 .72) rotate(-31)">
+    <path d="M-122-117v234l5 5h234l-5 8h-234l-5-5v-234Z" fill="#111111" stroke="#C62828"/>
+    <rect x="-122" y="-122" width="244" height="244" rx="5" fill="url(#board)" stroke="#E53935" stroke-width="2"/>
+    <rect x="-118" y="-118" width="236" height="236" rx="4" fill="none" stroke="#E53935" stroke-opacity=".5"/>
+    <use href="#package-edge"/>
+    <use href="#package-edge" transform="rotate(90)"/>
+    <use href="#package-edge" transform="rotate(180)"/>
+    <use href="#package-edge" transform="rotate(270)"/>
+    <rect x="-99" y="-99" width="198" height="198" rx="6" fill="#111111" stroke="#6B7280"/>
+  </g>
+  <g transform="translate(281 201) scale(1 .72) rotate(-31)">
+    <path d="M-96-90V90Q-96 96-90 96L-104 120Q-110 120-110 114V-66Z" fill="#333333"/>
+    <path d="M-90 96H90Q96 96 96 90L82 114Q82 120 76 120H-104Z" fill="#111111"/>
+    <rect x="-96" y="-96" width="192" height="192" rx="6" fill="url(#lid)" stroke="url(#rim)" stroke-width="2.5"/>
+    <rect x="-93" y="-93" width="186" height="186" rx="5" fill="url(#grain)" stroke="#111111" stroke-opacity=".55"/>
+    <circle cx="-77" cy="-77" r="5" fill="#111111" stroke="#6B7280"/>
+    <path d="M-22-32L1-46H19V42H-3V-24L-22-12Z" fill="url(#mark)" stroke="#E53935" stroke-width="1"/>
+    <path d="M-64 65H28M-64 72H-3" stroke="#6B7280" stroke-width="3" stroke-dasharray="3 2 1 2 5 1 2 2"/>
+    <path d="M51 55h8v8h-8zM66 55h8v8h-8zM51 70h8v8h-8zM64 68h4v4h-4zM70 74h5v4h-5zM62 76h3v3h-3z" fill="#6B7280"/>
+  </g>
+</svg>
