@@ -105,6 +105,8 @@ pub fn run() -> ! {
     }
     // A program without rights may then use the ports that DHCP needs.
     let _ = fs::write("/proc/sys/net/ipv4/ip_unprivileged_port_start", "0");
+    // Allow unprivileged ping sockets (used by sandboxed apps with ShareParentNetwork).
+    let _ = fs::write("/proc/sys/net/ipv4/ping_group_range", "0 2147483647");
     let _ = fs::write("/proc/sys/kernel/hostname", "dot1os");
     let console = settings.iter().any(|(name, value)| name == "DOT1OS_CONSOLE" && value == "yes");
     let (mut core, mut shell) = (None, None);

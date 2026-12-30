@@ -1,10 +1,11 @@
 //! Container runner and `dot1os app-run` helper (decision 0039).
 
+use crate::network::ContainerNetworkSpec;
 use crate::registry::{self, Platform};
 use crate::store::{BlobStore, FolderStore, ImageRef, Source};
 use crate::unpack;
 use dot1os_jail::cgroup::AppCgroup;
-use dot1os_jail::{ContainerMount, ContainerSetup};
+use dot1os_jail::{ContainerMount, ContainerNetwork, ContainerSetup};
 use rustix::process::{Pid, Signal, kill_process};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -38,6 +39,7 @@ pub struct ContainerSpec {
     pub image_url: String,
     pub privileged: bool,
     pub share_parent_network: bool,
+    pub network: Option<ContainerNetworkSpec>,
     pub mem_kib: i64,
     pub cpu_pct: i64,
     pub pids_max: u32,
@@ -98,6 +100,15 @@ pub fn run_container() -> io::Result<()> {
         .map(|m| ContainerMount { source: PathBuf::from(m.source), destination: m.destination, read_only: m.read_only })
         .collect();
     let root_dir = PathBuf::from(RUN_DIR_BASE).join(&spec.eu_id).join("rootfs");
+    let network = spec.network.and_then(|n| {
+        Some(ContainerNetwork {
+            host_iface: n.host_iface,
+            gw_v4: n.gw_v4.parse().ok()?,
+            app_v4: n.app_v4.parse().ok()?,
+            gw_v6: n.gw_v6.parse().ok()?,
+            app_v6: n.app_v6.parse().ok()?,
+        })
+    });
     let setup = ContainerSetup {
         root_dir,
         hostname: spec.hostname,
@@ -107,6 +118,7 @@ pub fn run_container() -> io::Result<()> {
         host_mounts,
         privileged: spec.privileged,
         share_parent_network: spec.share_parent_network,
+        network,
         mem_limit_bytes: mem_bytes,
         uid_outside: if spec.uid_outside > 0 { spec.uid_outside } else { DEFAULT_UID_OUTSIDE },
     };

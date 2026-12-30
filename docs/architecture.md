@@ -241,6 +241,13 @@ prerouting, a matching forward accept rule, and a hairpin masquerade rule so dev
 is set, opening only addresses inside active home `Child` prefixes and closing old addresses immediately when the
 provider rotates the prefix. Both report their status and `X_ISPX-CO_Reason`.
 
+**Apps** get isolated point-to-point `veth` links (`app1`, `app2`, ...) allocated from `ExecEnv.{i}.X_ISPX-CO_NetworkRange`
+(default `172.30.0.0/16`) with `/30` IPv4 and ULA `/64` IPv6 pairs. `apps` commits declarative `Device.IP.Interface.`,
+`Device.Firewall.Policy.` (for `AccessInterfaces`), and `Device.NAT.PortMapping.` rows and deletes them on uninstall.
+Two apps cannot reach each other by default. Gateway DNS listens on each app's gateway IP when the relay is enabled,
+and apps can send ICMP echo requests over unprivileged ping sockets. `ShareParentNetwork` stays off unless named in
+`ExecEnv.{i}.X_ISPX-CO_Allowed`, and still drops to non-root with zero capabilities and seccomp.
+
 ## The time
 
 Most routers have no clock that runs without power. `time` asks servers over NTP and sets the clock of the kernel

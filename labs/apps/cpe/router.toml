@@ -1,0 +1,110 @@
+# Three lab apps seeded by labs/apps/prepare.sh (placeholder digests are replaced in first.json).
+[start."SoftwareModules.ExecEnv.1"]
+Alias = "oci"
+Enable = true
+X_ISPX-CO_Allowed = ["ShareParentNetwork"]
+
+[start."SoftwareModules.DeploymentUnit.1"]
+UUID = "app-webout"
+Alias = "webout"
+Name = "webout"
+URL = "registry.test/apps/webout@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+Version = "1.0"
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.ExecutionUnit.1"]
+EUID = "app-webout"
+Alias = "webout"
+Name = "webout"
+AutoStart = true
+AllocatedMemory = 16384
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.ExecutionUnit.1".NetworkConfig]
+ShareParentNetwork = false
+AccessInterfaces = ["Device.IP.Interface.1"]
+X_ISPX-CO_Slot = 1
+
+[start."IP.Interface.3"]
+Alias = "webout"
+Enable = true
+LowerLayers = "SoftwareModules.ExecutionUnit.1"
+
+[start."IP.Interface.3.IPv4Address.1"]
+Alias = "app"
+Enable = true
+IPAddress = "172.30.0.5"
+SubnetMask = "255.255.255.252"
+
+[start."Firewall.Policy.2"]
+Alias = "webout-out-1"
+Enable = true
+SourceInterface = "IP.Interface.3"
+DestinationInterface = "IP.Interface.1"
+TargetChain = "Accept"
+
+[start."NAT.PortMapping.1"]
+Alias = "webout-pm-1"
+Enable = true
+Interface = "IP.Interface.2"
+ExternalPort = 8080
+InternalPort = 8080
+Protocol = "TCP"
+InternalClient = "172.30.0.6"
+
+[start."SoftwareModules.DeploymentUnit.2"]
+UUID = "app-noout"
+Alias = "noout"
+Name = "noout"
+URL = "registry.test/apps/noout@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+Version = "1.0"
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.ExecutionUnit.2"]
+EUID = "app-noout"
+Alias = "noout"
+Name = "noout"
+AutoStart = true
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.ExecutionUnit.2".NetworkConfig]
+ShareParentNetwork = false
+X_ISPX-CO_Slot = 2
+
+[start."IP.Interface.4"]
+Alias = "noout"
+Enable = true
+LowerLayers = "SoftwareModules.ExecutionUnit.2"
+
+[start."IP.Interface.4.IPv4Address.1"]
+Alias = "app"
+Enable = true
+IPAddress = "172.30.0.9"
+SubnetMask = "255.255.255.252"
+
+[start."NAT.PortMapping.2"]
+Alias = "noout-pm-1"
+Enable = true
+Interface = "IP.Interface.2"
+ExternalPort = 8082
+InternalPort = 8080
+Protocol = "TCP"
+InternalClient = "172.30.0.10"
+
+[start."SoftwareModules.DeploymentUnit.3"]
+UUID = "app-hostnet"
+Alias = "hostnet"
+Name = "hostnet"
+URL = "registry.test/apps/hostnet@sha256:2222222222222222222222222222222222222222222222222222222222222222"
+Version = "1.0"
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.ExecutionUnit.3"]
+EUID = "app-hostnet"
+Alias = "hostnet"
+Name = "hostnet"
+AutoStart = true
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.ExecutionUnit.3".NetworkConfig]
+ShareParentNetwork = true

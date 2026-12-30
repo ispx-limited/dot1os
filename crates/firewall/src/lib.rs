@@ -103,6 +103,13 @@ object! {
     }
 }
 object! {
+    pub view struct IpIface in "Device.IP.Interface.{i}." {
+        Enable: bool,
+        LowerLayers: Text<128>,
+        Name: Text<16>,
+    }
+}
+object! {
     pub status struct Firewall in "Device.Firewall." { Enable: bool }
 }
 object! {
@@ -241,6 +248,8 @@ struct Known {
     nat: BTreeSet<String>,
     /// Where the gateway gives out addresses.
     served: BTreeSet<String>,
+    /// Host-side veth ports belonging to sandboxed apps.
+    apps: BTreeSet<String>,
     /// Networks with IPv6 at home, and each /64 that somebody there may send from: that of the network, and
     /// those of routers on it.
     served6: BTreeMap<String, BTreeSet<Ipv6Addr>>,
@@ -341,7 +350,10 @@ fn compile_port_mappings(values: &Values, runtime: &Runtime, known: &mut Known, 
             say_rule(picture, &row, RuleStatus::Error_Misconfigured, "InternalClient is missing");
             continue;
         };
-        let Some(home_port) = find_home_v4(internal_ip, &known.served, runtime).map(str::to_string) else {
+        let Some(home_port) = find_home_v4(internal_ip, &known.served, runtime)
+            .or_else(|| find_home_v4(internal_ip, &known.apps, runtime))
+            .map(str::to_string)
+        else {
             say_rule(picture, &row, RuleStatus::Error_Misconfigured, "InternalClient is not in a home subnet");
             continue;
         };
@@ -367,32 +379,32 @@ fn compile_port_mappings(values: &Values, runtime: &Runtime, known: &mut Known, 
         let wan_ports: Vec<String> = if map.AllInterfaces {
             known.nat.iter().cloned().collect()
         } else if let Some(port) = map.Interface.port(values) {
-            if !known.nat.contains(&port) {
-                say_rule(picture, &row, RuleStatus::Error_Misconfigured, "Interface is not a NAT interface");
-                continue;
-            }
             vec![port]
         } else {
             say_rule(picture, &row, RuleStatus::Error_Misconfigured, "Interface does not work");
             continue;
         };
-        let mut wan_ips = Vec::new();
+        // Only allow the mapping's configured interface (plus home LAN hairpin when targeting a served home port).
+        let mut allowed_in = wan_ports.clone();
+        if known.served.contains(&home_port) && !allowed_in.contains(&home_port) {
+            allowed_in.push(home_port.clone());
+        }
+        let mut wan_seen = Vec::new();
         for wan in &wan_ports {
-            if let Some(addrs) = runtime.ipv4.get(wan) {
-                for (ip, _) in addrs {
-                    if !ip.is_unspecified() && !ip.is_loopback() && !wan_ips.contains(ip) {
-                        wan_ips.push(*ip);
-                    }
+            let Some(addrs) = runtime.ipv4.get(wan) else { continue };
+            for (ip, _) in addrs {
+                if !ip.is_unspecified() && !ip.is_loopback() && !wan_seen.contains(&(wan.clone(), *ip)) {
+                    wan_seen.push((wan.clone(), *ip));
                 }
             }
         }
-        if wan_ips.is_empty() {
+        if wan_seen.is_empty() {
             say_rule(picture, &row, RuleStatus::Inactive, "WAN interface has no IPv4 address");
             continue;
         }
         let proto = if map.Protocol == PortProtocol::UDP { UDP } else { TCP };
         let remote = map.RemoteHost;
-        let overlaps = wan_ips.iter().any(|wan_ip| {
+        let overlaps = wan_seen.iter().any(|(_, wan_ip)| {
             used.iter().any(|(u_ip, u_proto, u_remote, u_lo, u_hi)| {
                 u_ip == wan_ip && *u_proto == proto && *u_remote == remote && ext_lo <= *u_hi && *u_lo <= ext_hi
             })
@@ -401,35 +413,46 @@ fn compile_port_mappings(values: &Values, runtime: &Runtime, known: &mut Known, 
             say_rule(picture, &row, RuleStatus::Error_Misconfigured, "external port range overlaps another mapping");
             continue;
         }
-        for wan_ip in wan_ips {
-            used.push((wan_ip, proto, remote, ext_lo, ext_hi));
-            let mut pre = vec![Match::Ipv4, Match::Dest(IpAddr::V4(wan_ip), 32)];
-            if let Some(r) = remote {
-                pre.push(Match::Sender(IpAddr::V4(r), 32));
+        for (_, wan_ip) in &wan_seen {
+            used.push((*wan_ip, proto, remote, ext_lo, ext_hi));
+            for in_port in &allowed_in {
+                let mut pre = vec![Match::From(in_port.clone()), Match::Ipv4, Match::Dest(IpAddr::V4(*wan_ip), 32)];
+                if let Some(r) = remote {
+                    pre.push(Match::Sender(IpAddr::V4(r), 32));
+                }
+                pre.push(Match::Protocol(proto));
+                pre.push(Match::DestPort(ext_lo, ext_hi));
+                known.prerouting.push(Rule(pre, Then::Dnat(internal_ip, remap)));
             }
-            pre.push(Match::Protocol(proto));
-            pre.push(Match::DestPort(ext_lo, ext_hi));
-            known.prerouting.push(Rule(pre, Then::Dnat(internal_ip, remap)));
         }
-        let mut fwd = vec![Match::To(home_port.clone()), Match::Ipv4, Match::Dest(IpAddr::V4(internal_ip), 32)];
-        if let Some(r) = remote {
-            fwd.push(Match::Sender(IpAddr::V4(r), 32));
-        }
-        fwd.push(Match::Protocol(proto));
-        fwd.push(Match::DestPort(int_lo, int_hi));
-        fwd.push(Match::State(NEW));
-        known.forwards.push(Rule(fwd, Then::Accept));
-        known.hairpin.push(Rule(
-            vec![
-                Match::From(home_port.clone()),
-                Match::To(home_port),
+        for in_port in &allowed_in {
+            let mut fwd = vec![
+                Match::From(in_port.clone()),
+                Match::To(home_port.clone()),
                 Match::Ipv4,
                 Match::Dest(IpAddr::V4(internal_ip), 32),
-                Match::Protocol(proto),
-                Match::DestPort(int_lo, int_hi),
-            ],
-            Then::Masquerade,
-        ));
+            ];
+            if let Some(r) = remote {
+                fwd.push(Match::Sender(IpAddr::V4(r), 32));
+            }
+            fwd.push(Match::Protocol(proto));
+            fwd.push(Match::DestPort(int_lo, int_hi));
+            fwd.push(Match::State(NEW));
+            known.forwards.push(Rule(fwd, Then::Accept));
+        }
+        if known.served.contains(&home_port) {
+            known.hairpin.push(Rule(
+                vec![
+                    Match::From(home_port.clone()),
+                    Match::To(home_port),
+                    Match::Ipv4,
+                    Match::Dest(IpAddr::V4(internal_ip), 32),
+                    Match::Protocol(proto),
+                    Match::DestPort(int_lo, int_hi),
+                ],
+                Then::Masquerade,
+            ));
+        }
         say_rule(picture, &row, RuleStatus::Enabled, "");
     }
 }
@@ -610,6 +633,15 @@ fn read(values: &Values, runtime: &Runtime) -> (Known, Picture) {
     }
     let served = Pool::all(values).into_iter().filter(|(_, pool)| pool.Enable);
     known.served = served.filter_map(|(_, pool)| pool.Interface.port(values)).gather();
+    known.apps = IpIface::all(values)
+        .into_iter()
+        .filter(|(_, iface)| {
+            iface.Enable
+                && iface.LowerLayers.0.starts_with("Device.SoftwareModules.ExecutionUnit.")
+                && !iface.Name.is_empty()
+        })
+        .map(|(_, iface)| iface.Name.0)
+        .gather();
     for (row, one) in Served6::all(values).into_iter().filter(|(_, one)| one.Enable) {
         let (Some(port), Some(network)) = (one.Interface.port(values), &one.Interface.0) else { continue };
         let child = Prefix::inside(values, network).into_iter().find(|(_, prefix)| &*prefix.Origin == "Child");
@@ -707,6 +739,12 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
     for port in &known.served {
         input.push(accept(&[Match::From(port.clone()), Match::Protocol(UDP), to_port(67)]));
         if known.dns {
+            input.push(accept(&[Match::From(port.clone()), Match::Ipv4, Match::Protocol(UDP), to_port(53)]));
+            input.push(accept(&[Match::From(port.clone()), Match::Ipv4, Match::Protocol(TCP), to_port(53)]));
+        }
+    }
+    if known.dns {
+        for port in &known.apps {
             input.push(accept(&[Match::From(port.clone()), Match::Ipv4, Match::Protocol(UDP), to_port(53)]));
             input.push(accept(&[Match::From(port.clone()), Match::Ipv4, Match::Protocol(TCP), to_port(53)]));
         }
@@ -1036,13 +1074,13 @@ mod tests {
         assert_eq!(state.get("Device.NAT.PortMapping.3.Status"), Some("Error_Misconfigured"));
         assert_eq!(state.get("Device.NAT.PortMapping.4.Status"), Some("Error_Misconfigured"));
         assert_eq!(state.get("Device.NAT.PortMapping.5.Status"), Some("Error_Misconfigured"));
-        // 1 DNAT rule for row 1 + 2 DNAT rules (wan + sfp) for row 2.
-        assert_eq!(known.prerouting.len(), 3);
+        // Row 1: wan + hairpin br1 (2 DNAT, 2 forward); Row 2: (wan + sfp) x (wan + sfp + vlan2) (6 DNAT, 3 forward).
+        assert_eq!(known.prerouting.len(), 8);
         assert_eq!(known.prerouting[0].1, Then::Dnat("192.168.1.50".parse().unwrap(), Some(80)));
-        assert_eq!(known.prerouting[1].1, Then::Dnat("10.20.1.25".parse().unwrap(), None));
+        assert_eq!(known.prerouting[2].1, Then::Dnat("10.20.1.25".parse().unwrap(), None));
         assert_eq!(known.hairpin.len(), 2);
         assert_eq!(known.hairpin[0].1, Then::Masquerade);
-        assert_eq!(known.forwards.len(), 2);
+        assert_eq!(known.forwards.len(), 5);
 
         // Missing WAN IP reports Inactive.
         let mut no_wan = runtime_with_wan_and_home();
@@ -1100,5 +1138,54 @@ mod tests {
         assert_eq!(state.get("Device.Firewall.Pinhole.1.Status"), Some("Enabled"));
         assert!(known.forwards.iter().any(|r| r.0.contains(&Match::Dest(IpAddr::V6(new_ip), 128))));
         assert!(known.forwards.iter().all(|r| !r.0.contains(&Match::Dest(IpAddr::V6(old_ip), 128))));
+    }
+
+    #[test]
+    fn apps_get_dns_and_home_port_mapping_but_stay_isolated() {
+        let mut values = values();
+        values.insert("Device.DNS.Relay.Status".into(), "Enabled".into());
+        for (idx, name) in [(5, "app1"), (6, "app2")] {
+            values.insert(format!("Device.IP.Interface.{idx}.Enable"), "true".into());
+            values.insert(
+                format!("Device.IP.Interface.{idx}.LowerLayers"),
+                format!("Device.SoftwareModules.ExecutionUnit.{}", idx - 4),
+            );
+            values.insert(format!("Device.IP.Interface.{idx}.Name"), name.into());
+        }
+        values.insert("Device.NAT.PortMapping.1.Enable".into(), "true".into());
+        values.insert("Device.NAT.PortMapping.1.Interface".into(), "Device.IP.Interface.3".into());
+        values.insert("Device.NAT.PortMapping.1.ExternalPort".into(), "8080".into());
+        values.insert("Device.NAT.PortMapping.1.InternalPort".into(), "8080".into());
+        values.insert("Device.NAT.PortMapping.1.Protocol".into(), "TCP".into());
+        values.insert("Device.NAT.PortMapping.1.InternalClient".into(), "172.30.0.6".into());
+
+        let mut rt = runtime_with_wan_and_home();
+        rt.ipv4.insert("app1".into(), vec![("172.30.0.5".parse().unwrap(), 30)]);
+        rt.ipv4.insert("app2".into(), vec![("172.30.0.9".parse().unwrap(), 30)]);
+
+        let (known, state) = read(&values, &rt);
+        assert_eq!(state.get("Device.NAT.PortMapping.1.Status"), Some("Enabled"));
+        assert_eq!(known.apps, ["app1".to_string(), "app2".into()].into());
+        let chains = rules(&known, false);
+        let input = &chains.iter().find(|c| c.hook == Hook::Input).unwrap().rules;
+        let forward = &chains.iter().find(|c| c.hook == Hook::Forward).unwrap().rules;
+        for app in ["app1", "app2"] {
+            assert!(input.iter().any(|r| r.0.contains(&Match::From(app.into()))
+                && r.0.contains(&Match::Header(2, 53u16.to_be_bytes().to_vec()))));
+        }
+        assert!(known.prerouting.iter().any(|r| r.1 == Then::Dnat("172.30.0.6".parse().unwrap(), None)
+            && r.0.contains(&Match::From("br1".into()))
+            && r.0.contains(&Match::Dest(IpAddr::V4("192.168.1.1".parse().unwrap()), 32))));
+        // Every forward rule to an app must explicitly match its configured source interface (no unconstrained From).
+        for r in forward
+            .iter()
+            .filter(|r| r.0.contains(&Match::To("app1".into())) || r.0.contains(&Match::To("app2".into())))
+        {
+            assert!(r.0.contains(&Match::From("br1".into())), "unexpected forward rule to app: {r:?}");
+        }
+        assert!(!forward.iter().any(|r| r.0.contains(&Match::From("app1".into()))
+            && r.0.contains(&Match::To("app2".into()))
+            && r.1 == Then::Accept));
+        assert!(known.hairpin.is_empty(), "apps do not need hairpin masquerade");
     }
 }

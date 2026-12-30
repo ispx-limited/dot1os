@@ -41,6 +41,8 @@ object! {
         AllocatedCPUPercent: Number<-1, 100> = "50",
         /// Permissions beyond the default fence: ShareParentNetwork, HostObject, Privileged.
         Allowed as "X_ISPX-CO_Allowed": TextList = "",
+        /// IPv4 CIDR reserved for per-app /30 links. Must not overlap any other network.
+        NetworkRange as "X_ISPX-CO_NetworkRange": Text<64> = "172.30.0.0/16",
     }
 }
 
@@ -103,6 +105,28 @@ object! {
     pub config struct ExecutionUnitNetworkConfig in "Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig." {
         ShareParentNetwork: bool = "false",
         AccessInterfaces: TextList = "",
+        Slot as "X_ISPX-CO_Slot": u32 = "0",
+    }
+}
+
+object! {
+    /// Network status published for an execution unit.
+    pub status struct ExecutionUnitNetworkState in "Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig." {
+        Interface as "X_ISPX-CO_Interface": Text<16>,
+        AccessInterfaceRefList: TextList,
+        PortMappingRefList: TextList,
+    }
+}
+
+object! {
+    /// Port mappings persisted on an execution unit.
+    pub config struct ExecutionUnitPortMapping in "Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.PortMapping.{i}." by Alias {
+        Alias: Text<64> = "",
+        Interface: Text<128> = "",
+        ExternalPort: Number<0, 65535> = "0",
+        ExternalPortEndRange: Number<0, 65535> = "0",
+        InternalPort: Number<0, 65535> = "0",
+        Protocol: Text<8> = "TCP",
     }
 }
 
@@ -253,6 +277,8 @@ pub fn defs() -> Vec<Def> {
         DeploymentUnitState::defs(),
         ExecutionUnitConfig::defs(),
         ExecutionUnitNetworkConfig::defs(),
+        ExecutionUnitNetworkState::defs(),
+        ExecutionUnitPortMapping::defs(),
         ExecutionUnitHostObject::defs(),
         ExecutionUnitAutoRestart::defs(),
         ExecutionUnitState::defs(),

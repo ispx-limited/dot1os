@@ -70,7 +70,7 @@ operations outside the gateway.
   3. `Device.SoftwareModules.`: install, update and remove, with states, events and faults (#160). **Done.**
   4. Fetch an OCI image from a registry, by digest (#161). **Done.**
   5. Run it in a container that our program makes, with a test app that tries every way out (#162). **Done.**
-  6. A network for each app (#163). It needs the DNS server (#96) and opened ports (#98).
+  6. A network for each app (#163). It needs the DNS server (#96) and opened ports (#98). **Done.**
   7. The USP Broker socket for clients, with roles for apps. The portal sample serves its page (#164).
   8. The socket for services, so that an app has objects of its own (#165).
   9. What an app keeps, the budget for flash, and a real router (#166).

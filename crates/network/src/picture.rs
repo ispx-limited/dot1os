@@ -5,8 +5,8 @@
 //! make no sense together. It touches nothing, so it can be tested with any gateway.
 
 use crate::objects::{
-    Address, Announced, BRIDGES, Bridge as BridgeRow, Delegated, Device, Holder, Lease, Lease6, Network, PORTS, PPP,
-    Pool6, Port, Ppp, PppAddress, PppAddress6, Source, Termination, Vlan, VlanPort,
+    APPS, Address, Announced, AppNet, BRIDGES, Bridge as BridgeRow, Delegated, Device, Holder, Lease, Lease6, Network,
+    PORTS, PPP, Pool6, Port, Ppp, PppAddress, PppAddress6, Source, Termination, Vlan, VlanPort,
 };
 use dot1os_sdk::{Gather, Object, Values};
 use std::collections::{BTreeMap, BTreeSet};
@@ -282,6 +282,13 @@ impl Drawing<'_> {
             } else if below.starts_with(PPP) && !self.drawn.names.contains_key(&below) {
                 // It is made when it can be, and there is nothing wrong until then.
                 continue;
+            } else if below.starts_with(APPS) {
+                let name = AppNet::read(self.values, &format!("{below}NetworkConfig.")).Name.0;
+                if name.is_empty() {
+                    continue;
+                }
+                self.drawn.picture.sockets.insert(name.clone());
+                Some(name)
             } else {
                 self.drawn.names.get(&below).cloned()
             };
@@ -798,5 +805,32 @@ pub mod tests {
         assert!(!bridge.knows_vlans && bridge.own.is_empty() && bridge.ports["eth1"].is_empty());
         assert!(drawn.wrong.is_empty());
         assert_eq!(draw(&Values::new()), Drawn::default());
+    }
+
+    #[test]
+    fn draws_two_app_veth_interfaces() {
+        let mut values = Values::new();
+        for (idx, gw) in [(1, "172.30.0.5"), (2, "172.30.0.9")] {
+            values.insert(
+                format!("Device.SoftwareModules.ExecutionUnit.{idx}.NetworkConfig.X_ISPX-CO_Interface"),
+                format!("app{idx}"),
+            );
+            values.insert(format!("Device.IP.Interface.{idx}.Enable"), "true".into());
+            values.insert(
+                format!("Device.IP.Interface.{idx}.LowerLayers"),
+                format!("Device.SoftwareModules.ExecutionUnit.{idx}"),
+            );
+            values.insert(format!("Device.IP.Interface.{idx}.IPv4Address.1.Enable"), "true".into());
+            values.insert(format!("Device.IP.Interface.{idx}.IPv4Address.1.IPAddress"), gw.into());
+            values.insert(format!("Device.IP.Interface.{idx}.IPv4Address.1.SubnetMask"), "255.255.255.252".into());
+        }
+        let drawn = draw(&values);
+        assert!(drawn.wrong.is_empty(), "{:?}", drawn.wrong);
+        assert!(drawn.picture.sockets.contains("app1"));
+        assert!(drawn.picture.sockets.contains("app2"));
+        assert_eq!(drawn.names["Device.IP.Interface.1."], "app1");
+        assert_eq!(drawn.names["Device.IP.Interface.2."], "app2");
+        assert!(drawn.picture.addresses["app1"].contains(&("172.30.0.5".parse().unwrap(), 30)));
+        assert!(drawn.picture.addresses["app2"].contains(&("172.30.0.9".parse().unwrap(), 30)));
     }
 }
