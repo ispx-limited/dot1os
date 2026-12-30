@@ -67,68 +67,11 @@ looks for a quiet channel first. The bootloader, and the unpacking of the kernel
 ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), read-only SquashFS with `dm-verity`
 ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)), and signed-only kernel modules from
 [`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux)
-([0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)). For a real WHW03 V2, the split kernel FIT
-(with `dot1os-stage1`, 358 KB, and no early `/lib/firmware`) is 3.10 MB (3,098,600 bytes) of the 6.29 MB kernel slot
-(3.19 MB free), and the zstd SquashFS plus `dm-verity` system image (with stripped signed OpenWrt `backports-6.18.67`
-and `ath10k` modules, 1.4 MB, plus the firmware of all three radios) is 4.28 MB (4,276,224 bytes) of 33.55 MB (29.28 MB free).
-hostapd with its cryptography and TLS are in the program, which is 4.82 MB before it is packed. In a container there is
-no hostapd, and it is all there is: 6.5 MB, most of it OpenSSL.
-
-**Split image and UBI apps on a real router.** Measured on a Linksys WHW03 V2 on 30 December 2026:
-
-- Read-only SquashFS root verified per block with `dm-verity` (`sha256-neon`) and no writable overlay.
-- Boot proven good in 10.50 to 12.16 s from kernel start, with both 2.4 GHz and 5 GHz Wi-Fi radios up, USP over TLS connected, and SSH reachable.
-- Upgrade write and reboot cycle completed in 33 to 35 s (9 to 10 s to write both slots).
-- Memory in use: 48 to 50 MB used of 507 MB (448 to 451 MB available), with early initramfs freed before switching root.
-- `apps` UBI on SLC NAND (83 MiB, 0 bad blocks, max erase count 1 to 2, rated 100,000 cycles, default daily budget 1,127,890 KiB). A 184 KB ARMv7 OCI app installed over verified HTTPS used 1.18 to 1.30 MB of RAM, persisted `ApplicationData` in static `d-*` UBI volumes across restart (`corrupted=0`), stopped periodic saves with `daily flash write budget exceeded` when the budget was lowered to 1 KiB, and left `ubi1` empty after `Uninstall(RetainData=false)`.
-
-**`dot1os-linux` and signed OpenWrt `backports-6.18.67` modules on a real router.** Measured on Slot 1 of a Linksys WHW03 V2 on 30 December 2026 (Slot 2 kept intact as rollback, `system-2: corrupted=0`):
-
-- Kernel FIT: 3,096,720 bytes (3.10 MB) of 6,291,456 (3.19 MB free); `system` SquashFS plus `dm-verity` (`sha256-neon`, with SSH, BusyBox, stripped signed modules, and two radios' firmware): 4,091,904 bytes (4.09 MB) of 33,554,432 (29.46 MB free).
-- Read-only SquashFS root verified per block with no writable overlay.
-- All six signed modules (`compat`, `cfg80211`, `ath`, `mac80211`, `ath10k_core`, `ath10k_pci`) loaded from `backports-6.18.67` at 3.89 s after kernel start.
-- Boot proven good in 14.50 s from kernel start (firewall enabled, SSH listening, USP over TLS connected), with both 2.4 GHz (channel 1, 20 MHz) and 5 GHz (channel 40, 80 MHz) radios `Up`, four WPA3-Personal-Transition SSIDs `Up`, and WAN/home/guest interfaces `Up`.
-- Memory in use: 66,588 KiB (65.0 MB) used of 507,836 KiB (432 MB available).
-- Tampered `ath10k_pci.ko` (one signature byte flipped while preserving the trailer) rejected by `CONFIG_MODULE_SIG_FORCE=y` via `/init modload` (`module: PKCS#7 signature info has unexpected non-zero params`, `Bad message`, exit code 1).
-
-**Third radio (`QCA9888` high 5 GHz) on a real router.** Measured on Slot 2 of a Linksys WHW03 V2 on 30 December 2026 (Slot 1 kept intact as rollback, `system-1: corrupted=0`):
-
-- Kernel FIT (with SSH and BusyBox in SquashFS): 3,096,840 bytes (3.10 MB) of 6,291,456 (3.19 MB free); `system` SquashFS plus `dm-verity` (`sha256-neon`, with SSH, BusyBox, stripped signed modules, and all three radios' firmware): 4,616,192 bytes (4.62 MB) of 33,554,432 (28.94 MB free).
-- Read-only SquashFS root verified per block with no writable overlay. Flash write finished in 5 s.
-- `ath10k_pci 0000:01:00.0` (`qca9888 hw2.0`, firmware `10.4-3.9.0.2-00157`, `board_file api 2 bmi_id 0:23`, `pre-cal-nvmem`) initialized at 4.30 to 6.81 s from kernel start, followed by `a000000.wifi` (7.14 to 8.62 s) and `a800000.wifi` (8.76 to 10.23 s).
-- `Device.WiFi.Radio.3.` (`phy0`, `cpe-0000:01:00.0`) reported `PossibleChannels=144,149,153,157,161,165`, `OperatingStandards=a,n,ac`, and `SupportedOperatingChannelBandwidths=20MHz,40MHz,80MHz` in `GB`.
-- Adding a WPA3-Personal-Transition SSID on Radio 3 brought all three radios `Up` at the same time in 1 s: Radio 1 (2.4 GHz, channel 11, 20 MHz), Radio 2 (low 5 GHz, channel 40, 80 MHz), and Radio 3 (high 5 GHz, channel 149, 80 MHz), with 5 SSIDs `Up` over Herder USP TLS.
-- Memory: 433,084 KiB available of 507,836 KiB before adding the SSID on Radio 3 (73.0 MiB used), and 420,800 KiB available with all three radios and 5 SSIDs `Up` (85.0 MiB used).
-
-**64-bit ARM (`aarch64`) and MediaTek Filogic on a real router.** Measured on a Cudy WR3000H v1 on 30 December 2026:
-
-- `make arm64` binary sizes: `dot1os` 5,970,736 bytes of 6,200,000; `dot1os-stage1` 381,200 bytes of 450,000.
-- Split image sizes: gzip kernel FIT 5,059,248 bytes of 8,388,608; zstd SquashFS plus `dm-verity` system image (with SSH, BusyBox, stripped signed `mt76`/`mt7915e` modules, and `mt7981` firmware) 4,542,464 bytes of 33,554,432.
-- Boot timeline from kernel start: `dm-verity` SquashFS mounted read-only with hardware `sha256-ce` at 2.25 s; all six signed `mt7915e` modules loaded and both Wi-Fi 6 radios (`18000000.wifi` 2.4 GHz, `18000000.wifi-2` 5 GHz) registered by 3.31 s; MT7531 DSA bridge (`br1`, `192.168.1.1/24`), all four LAN ports, and Motorcomm YT8821 2.5G WAN PHY up by 5.74 s. The DHCPv4 server leased an address to the test laptop and Dropbear SSH answered cleanly.
-- Memory: 175,988 KiB free and 181,748 KiB available of 241,688 KiB total (24.8% used idle with all 12 managers, SSH, and both Wi-Fi 6 radios loaded), compared with 76% RAM load idle on stock firmware.
-- Onboarding time (30 December 2026, starting from zero `aarch64` support, no Filogic kernel branch, and no Cudy model): 49 minutes 42 seconds to complete `aarch64` build support, `dot1os-linux` `chip/filogic-6.12`, `nftables` hardware flow offload with software fallback, `cudy-wr3000h-v1`, and green build, tests, images, and labs; 1 hour 50 minutes total including brownfield retail-CPE vendor unlock, read-only MTD backups, TFTP recovery verification, and live hardware boot. Greenfield ODM or integrator builds skip the retail unlock and recovery steps.
-- NAT and firewall throughput with bidirectional hardware flow offload (1 Gbps WAN and LAN links, 10 s per unidirectional run, 15 s bidirectional, `iperf3`, `[HW_OFFLOAD]` confirmed on both PPE0 and PPE1 in the diagnostic run):
-  - 1-stream upload: 907 Mbps sender, 905 Mbps receiver (1 retransmit).
-  - 1-stream download: 917 Mbps sender, 914 Mbps receiver (2 retransmits).
-  - 8-stream upload: 949 Mbps sender, 940 Mbps receiver (248 retransmits), 0.7% router CPU (99.3% idle), 1.6 and 5.6 Ethernet IRQs/s.
-  - 8-stream download: 949 Mbps sender, 938 Mbps receiver (511 retransmits), 0.4% router CPU (99.6% idle), 1.4 and 5.0 Ethernet IRQs/s.
-  - 8-stream bidirectional: 931 Mbps upload and 883 Mbps download receiver (1.81 Gbps combined), 0.9% router CPU (99.1% idle), 1.6 and 5.2 Ethernet IRQs/s.
-  - Before expanding bridge and VLAN interfaces to leaf ports in the flowtable, only the upload direction bound in PPE hardware (9.9% CPU on upload, 37.4% CPU on download, around 4,200 Ethernet IRQs/s). Expanding bridges and VLANs down to leaf ports (stopping at DSA user ports) moved both directions into hardware offload.
-  - Post-test RAM: 180,168 KiB available of 241,688 KiB, with no crashes or reboots.
-- Not yet measured on this board: multi-client 2.5G WAN aggregate throughput (this test linked WAN and LAN at 1 Gbps with one wired client), Wi-Fi client throughput, PPPoE, and IPv6 PD.
-
-**32-bit big-endian MIPS (`mips32`) and EcoNet EN751627 on a real router.** Measured on a Zyxel DX3301-T0 on 30 December 2026:
-
-- `make mips32` binary sizes (`mips-unknown-linux-gnu` with static CRT): `dot1os` 8,175,876 bytes; `dot1os-stage1` 1,058,568 bytes.
-- Split `tclinux.trx` image sizes (with `CONFIG_MIPS_FP_SUPPORT=y` for the no-FPU MIPS 1004Kc core): 9,797,632 bytes total, with 256-byte header plus LZMA kernel 3,206,265 bytes of 4,194,304 and zstd SquashFS plus `dm-verity` system image 5,603,328 bytes of 35,651,584 (SSH, BusyBox, `/bin/diag-capture`, stripped signed `mt76`/`mt7915e` modules, and `mt7915` firmware).
-- Live boot on slot 0 (`mtd4` `tclinux`, with stock Zyxel kept untouched in slot 1 `mtd7` `tclinux_slave`): reboot command to SSH open in 30 s (including stock `zloader`); `dm-verity` SquashFS mounted read-only; factory MAC read over `nvmem-cells` fixed-layout; all five DSA ports (`lan1` to `lan4` bridged on `br1` at `192.168.1.1/24`, `wan`) registered with `lan1` linked at 1 Gbps full duplex; both PCIe links trained and all six signed `mt7915e` Wi-Fi 6 modules plus both 2.4 GHz and 5 GHz radios (`0000:01:00.0`, `0000:01:00.0-2`) registered with factory EEPROM.
-- Memory: 185,588 KiB free and 193,052 KiB available of 250,568 KiB total (about 23% used idle with all 12 managers, SSH, and both Wi-Fi 6 radios loaded).
-- Idle control-plane latency on `192.168.1.1`: `ping` 5/5 received (min 0.493 ms, avg 0.707 ms, max 1.476 ms, 0% loss); `scripts/check-control-plane.sh` SSH 5/5 ok (median 569.4 ms, max 629.5 ms, limit 3000.0 ms).
-- Not yet measured on this board: wired WAN NAT throughput, Wi-Fi client throughput, PPPoE, IPv6 PD, and in-place dual-slot upgrades.
+([0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)). hostapd with its cryptography and TLS are in the program, which is 4.82 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most of it OpenSSL.
 
 **A container.** Measured on a developer's machine on 29 December 2026 inside a privileged Linux container with `cgroup2`: a fenced container running a static C test probe (13 isolation checks, `tmpfs` rootfs, minimal `/proc` and `/dev`, seccomp allowlist) reached a cgroup `memory.peak` of 1,605,632 bytes (1.53 MiB), with 28,672 bytes left right after exit. That number includes the static glibc probe binary in `tmpfs`; a small static musl app like `cpecontainers/app-sample-portal` (under 0.5 MB) is expected to use less, and router-speed memory has not been measured yet.
 
-**The start of a real router.** A WHW03 V2 with its cables in, in a lab with a DHCP server and a controller of its own network, from the start of the kernel, on 29 December
+**The start of a real router.** Reference WHW03 V2 with its cables in, from the start of the kernel, on 29 December
 2026. Five starts with this version, all under 10 seconds. Of the one before there were five, two of which were watched in every step:
 
 | | Before | Now |
@@ -140,22 +83,7 @@ no hostapd, and it is all there is: 6.5 MB, most of it OpenSSL.
 The bootloader is not in it, which takes about as long again and is not ours. The network that it was on let nothing through until two or three seconds after the cable was up. The
 emulated router above has no cable that needs time and no radio whose firmware has to start, so it is much faster, and says only whether our own part got slower.
 
-**On real routers.** On a Ubiquiti USG, two old 500 MHz MIPS cores, as the whole system: 8.6 s from the start of the
-kernel to managed, most of it waiting for the network port, and 18 MB in use. On a WHW03 V2, as the
-whole system: under 9.6 s and 14 MB. A restart took under 22 s from the command to managed, with the bootloader in
-it. That was before NAT, the firewall and Wi-Fi, so it does not show that the target for a restart is met.
-
-**A new image on a router.** On a WHW03 V2, from sending it over the network to a start that is proven good: 24 s,
-in several tries. 3 s of that is the sending and writing. With an image that could never be good, the last good one was
-back 238 s after the restart, after three tries of a minute each, with nobody touching the router.
-
-**An upgrade by a controller.** On a WHW03 V2, from the command to a gateway that is managed again with the new system: 35 s, of which 6 s are to fetch the image over the local network, check it and
-write it. A system that never proved itself was tried three times for a minute each, and the gateway was back on the old one by itself after 3 minutes and 52 seconds, and said so. Both on 29 December 2026.
-
-**A change that cuts the gateway off.** On a WHW03 V2, a controller turned off the network that it was reached by. It was cut off
-after 3 s, and managed again 92 s after the change. 90 s of that is the time that the controller has to answer, which is a setting.
-
-**Through a gateway, with NAT.** A WHW03 V2 with a computer on its LAN port and another on its WAN side, both at 1 Gbps,
+**Through a gateway, with NAT.** Reference WHW03 V2 with a computer on its LAN port and another on its WAN side, both at 1 Gbps,
 measured with `iperf3` for 6 to 8 seconds each. The last column is how it is now:
 
 | | Every packet through the rules | With the flowtable | And a bridge that knows VLANs |
@@ -169,15 +97,12 @@ About 940 is all that a port of 1 Gbps can carry. One connection uses one proces
 the bridge costs shows there. In the first two columns the interrupts of the network chip were spread over the cores by
 hand. The last one is as the router starts.
 
-**Over Wi-Fi.** The same router, and one computer with two antennas that hears it at about -60 dBm, on 28 December
-2026. `iperf3`, four connections, 6 seconds:
+**Per-router measurements.** Detailed image sizes, boot timelines, Wi-Fi runs, upgrade timings, and wired NAT benchmarks for each board live on [the routers page](routers.md):
 
-| | Down | Up |
-|---|---|---|
-| 5 GHz, 80 MHz wide | 377 Mbps | 237 Mbps |
-
-It joins in 0.3 s and has an address 0.1 s later. Both radios are on the air about 14 s after the kernel starts. Where a
-neighbour uses the same channel in 2.4 GHz and the signal is weak, up to one join in four took more than one try.
+- [Linksys WHW03 V2](routers/linksys-whw03v2.md) (`ipq40xx`, split image, UBI apps, 3 radios, signed `backports-6.18.67`).
+- [Cudy WR3000H v1](routers/cudy-wr3000h-v1.md) (`filogic`, 5.74 s boot, 1.81 Gbps bidirectional HW PPE NAT at under 1% CPU, 49m42s onboarding).
+- [Zyxel DX3301-T0](routers/zyxel-dx3301-t0.md) (`econet`, 30 s boot with bootloader, 16.7% idle RAM, 330 / 380 Mbps software NAT with RPS, PPE pending).
+- [Ubiquiti UniFi Security Gateway](routers/ubiquiti-usg.md) (`octeon`, bench only).
 
 **For a developer**, on a 24-core x86-64 machine:
 

@@ -90,10 +90,13 @@ Moving to modern FTTx hardware requires a small set of core and build changes:
 2. **Finish hardware backend boundaries.** `network` and `wifi` already hand work to a back end.
    Move `firewall` and `flash` behind the same boundary ([architecture.md](architecture.md#hardware-interface))
    so chipset-specific offload and flash layouts do not leak into managers.
-3. **Support hardware flow offload for multi-gigabit NAT.** **Code done, throughput measurement next.**
+3. **Support hardware flow offload for multi-gigabit NAT.** **Verified on Filogic 1 Gbps links.**
    `crates/firewall/src/nft.rs` requests `NFT_FLOWTABLE_HW_OFFLOAD` on `nftables` flowtables and
    falls back cleanly to software flowtables when the kernel or NIC returns unsupported (`EOPNOTSUPP`
-   or `EINVAL`). Line-rate 2.5G `iperf3` throughput will be measured on real Filogic hardware.
+   or `EINVAL`). Filogic reached 940 / 938 Mbps (1.81 Gbps bidirectional) at under 1% CPU on 1 Gbps
+   links, and EcoNet runs software flowtable plus automatic RPS at 330 / 380 Mbps while PPE offload
+   is pending ([routers.md](routers.md)).
 4. **Update board profiles.** Add `router.toml` models under `image/routers/` once each board boots
-   and passes `/init parts` ([routers.md](routers.md)). `image/routers/cudy-wr3000h-v1/` matched
-   `/init parts` on live hardware for all five Ethernet ports and both Wi-Fi 6 radios.
+   and passes `/init parts` ([routers.md](routers.md)). Both `image/routers/cudy-wr3000h-v1/` and
+   `image/routers/zyxel-dx3301-t0/` match `/init parts` on live hardware for all five Ethernet ports
+   and both Wi-Fi 6 radios.

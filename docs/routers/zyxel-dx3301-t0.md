@@ -1,0 +1,42 @@
+# Zyxel DX3301-T0
+
+32-bit big-endian MIPS (`econet`, EcoNet EN751627 dual-core MIPS 1004Kc, 4 hardware threads), 256 MB RAM, Winbond SPI-NAND, four MT7530 DSA LAN ports plus WAN, and dual-band Wi-Fi 6 (`mt7915e`).
+
+Back to [routers](../routers.md) and [goals](../goals.md#measured).
+
+## Measured (30 December 2026)
+
+- `make mips32` binary sizes (`mips-unknown-linux-gnu` with static CRT): `dot1os` 8,175,876 bytes; `dot1os-stage1` 1,058,568 bytes.
+- Split `tclinux.trx` image (`dx3301-diag-v3.trx`, with `CONFIG_MIPS_FP_SUPPORT=y` for the no-FPU MIPS 1004Kc core): 9,793,536 bytes total; header plus LZMA kernel 3,206,223 bytes of 4,194,304; zstd SquashFS plus `dm-verity` system image (SSH, BusyBox, `/bin/diag-capture`, stripped signed `mt76`/`mt7915e` modules, and `mt7915` firmware) 5,599,232 bytes of 35,651,584.
+- Live boot on slot 0 (`mtd4` `tclinux`, stock firmware untouched in slot 1 `mtd7` `tclinux_slave`): 30 s from reboot to SSH open (including stock `zloader`); `dm-verity` SquashFS mounted read-only; factory MAC read over `nvmem-cells` fixed-layout; all five MT7530 DSA ports up (`lan1` to `lan4` bridged on `br1`, `wan` at 1 Gbps full duplex); both PCIe links trained and all six signed `mt7915e` modules plus both 2.4 GHz and 5 GHz radios registered with factory EEPROM.
+- Memory: 201,380 KiB free and 208,652 KiB available of 250,568 KiB total (16.7% used idle with all 12 managers, SSH, and both Wi-Fi 6 radios loaded), down from 23% after shrinking `eth0` from 256 soft queues per direction to 1.
+- Driver tuning verified on `econet_eth` (`dot1os-linux` `chip/econet-6.12` at `econet-6.12.122-3`): single TX/RX queue (`fq_codel`), `NETDEV_TX_BUSY` backpressure instead of dropping on `-EBUSY`, 512-descriptor ring 0 with 1024-entry done list, fixed swapped `rxring_size` and `rxring_low` ring 0/ring 1 masks (`rxring_size=00200200`), zero `unexpected fport` messages, and `0` RX packets on unplugged `lan2` to `lan4`.
+- Stability: `dx3301-diag-v3` ran continuously past 11.6 minutes uptime (and `v2` with the same `DOT1OS_PROOF` watchdog fix passed 315 s) with zero reboots and zero kernel warnings.
+
+## Wired NAT throughput (software + RPS, PPE pending)
+
+Measured with `iperf3` on 1 Gbps WAN and LAN links (10 s single-stream, 12 s 8-stream, 15 s bidirectional). PPE hardware offload is not implemented in `econet_eth` yet, so all forwarding runs in software on the CPU.
+
+| Test | Without RPS (`rps=0`) | With RPS (`rps=e`) |
+|---|---|---|
+| 1-stream upload (10 s) | 228 Mbps, 18 retr | - |
+| 1-stream download (10 s) | 287 Mbps, 36 retr | - |
+| 8-stream upload | 178 Mbps, 581 retr (12 s) | 330 Mbps, 237 retr (10 s) |
+| 8-stream download | 213 Mbps, 355 retr (12 s) | 380 Mbps, 483 retr (10 s) |
+| 8-stream bidirectional (15 s) | 153 Mbps RX-C (589 retr), 34.2 Mbps TX-C (1,204 retr) | - |
+
+During the 8-stream `rps=0` tests:
+
+- Router CPU busy: 31.6% to 32.8% (single core pegged, other VPEs mostly idle).
+- `econet_eth-0.0` IRQs/s: 5,862 to 7,106 (down from 16,466 to 17,371 before TX-done coalescing).
+- ICMP loss: 0% across all tests (average 20.1 to 24.5 ms under load; idle 0.707 ms).
+- SSH probes under load: 5/5 ok (median 798 to 922 ms, max 1,167 ms).
+- `eth0` `tx_dropped`: 0 across 2,122,670 TX packets.
+- Post-test RAM: 208,008 KiB available of 250,568 KiB.
+
+## Missing or not tried
+
+- PPE hardware flow offload in `econet_eth` (needed to reach 1 Gbps NAT line rate).
+- Wi-Fi client traffic, IPv6 PD, and PPPoE.
+- In-place dual-slot upgrades (currently switched manually via `reservearea` / Multiboot).
+- Front and rear port LED control.
