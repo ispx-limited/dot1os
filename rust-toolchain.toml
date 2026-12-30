@@ -1,4 +1,4 @@
 [toolchain]
 channel = "1.101"
 components = ["rustfmt", "clippy"]
-targets = ["armv7-unknown-linux-musleabihf"]
+targets = ["armv7-unknown-linux-musleabihf", "aarch64-unknown-linux-musl"]

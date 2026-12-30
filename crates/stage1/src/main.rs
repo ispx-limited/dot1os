@@ -124,11 +124,17 @@ fn wait_for_path(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn parse_ubi_store(rest: &str, slot: u8) -> (&str, String) {
+    match rest.split_once(':') {
+        Some((mtd, vol)) => (mtd, vol.to_string()),
+        None => (rest, format!("system-{}", slot as char)),
+    }
+}
+
 fn open_backing(store: &str, slot: u8) -> io::Result<PathBuf> {
-    let slot_num = slot as char;
-    if let Some(mtd_name) = store.strip_prefix("ubi:") {
+    if let Some(rest) = store.strip_prefix("ubi:") {
+        let (mtd_name, vol_name) = parse_ubi_store(rest, slot);
         let ubi = Ubi::open_mtd(mtd_name)?;
-        let vol_name = format!("system-{slot_num}");
         let (vol_id, _, _) = ubi
             .find(&vol_name)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("missing UBI volume {vol_name}")))?;
@@ -215,6 +221,9 @@ mod tests {
         assert_eq!(cmdline_slot("console=ttyS0 dot1os.slot=9"), None);
         assert_eq!(resolve_slot("dot1os.slot=2", None).unwrap(), b'2');
         assert_eq!(resolve_slot("", None).unwrap(), b'1');
+        assert_eq!(parse_ubi_store("system", b'1'), ("system", "system-1".to_string()));
+        assert_eq!(parse_ubi_store("system", b'2'), ("system", "system-2".to_string()));
+        assert_eq!(parse_ubi_store("ubi:rootfs", b'1'), ("ubi", "rootfs".to_string()));
     }
 
     #[test]

@@ -89,6 +89,10 @@ printf '/bin/sh\n' > "$work/shells"
     echo "dir /etc/dot1os 755 0 0"
     # What a new gateway starts with: of this one, or else of its model.
     [ ! -e "$settings/first.json" ] || cp "$settings/first.json" "$work/first.json"
+    if grep -q '"Device\.SSH\.Server\."' "$work/first.json" 2>/dev/null && ! grep -q '^DOT1OS_SSH=yes$' "$work/dot1os.conf"; then
+        echo "pack.sh: first.json defines Device.SSH.Server. rows, but DOT1OS_SSH=yes is not set in dot1os.conf" >&2
+        exit 1
+    fi
     # There may be passwords in it. The core is root, and nobody else needs it.
     echo "file /etc/dot1os/first.json /work/first.json 600 0 0"
     if [ -d "$settings/managers" ]; then
@@ -118,6 +122,18 @@ printf '/bin/sh\n' > "$work/shells"
                 [ -e "$ko" ] || continue
                 name=$(basename "$ko")
                 echo "file /lib/modules/$name /work/modules/$name 644 0 0"
+            done
+        fi
+        # Copy wireless firmware bundled in the kernel image (e.g. mt76 firmware for Filogic).
+        if docker run --rm "$images-kernel:$CHIP" test -d /build/firmware; then
+            mkdir -p "$work/chip-firmware"
+            docker run --rm "$images-kernel:$CHIP" tar -C /build/firmware -cf - . | tar -C "$work/chip-firmware" -xf -
+            find "$work/chip-firmware" -mindepth 1 -type d | sort | while read -r dir; do
+                echo "dir /lib/firmware/${dir#"$work/chip-firmware/"} 755 0 0"
+            done
+            find "$work/chip-firmware" -type f | sort | while read -r fw; do
+                rel=${fw#"$work/chip-firmware/"}
+                echo "file /lib/firmware/$rel /work/chip-firmware/$rel 644 0 0"
             done
         fi
     fi
@@ -209,8 +225,13 @@ for raw in open(os.path.join(work, "files")):
         fi
         if [ -n '${FIT:-}' ]; then
             . dot1os/VERSIONS
-            sh dot1os/scripts/mkits.sh -A arm -C none -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \"\$LINUX\" -D '$MODEL' \
-                -k \$PWD/$KERNEL -d \$dtb -o /tmp/its
+            fit_k="\$PWD/$KERNEL"
+            fit_c="${FIT_COMP:-none}"
+            case "\$fit_c" in
+                gzip) gzip -9 -c "\$fit_k" > /tmp/kernel.gz; fit_k=/tmp/kernel.gz ;;
+            esac
+            sh dot1os/scripts/mkits.sh -A '$ARCH' -C "\$fit_c" -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \"\$LINUX\" -D '$MODEL' \
+                -k "\$fit_k" -d \$dtb -o /tmp/its
             mkimage -f /tmp/its /work/kernel > /dev/null
         elif [ $KERNEL = vmlinux ]; then
             ${CROSS}objcopy --update-section .appended_dtb=\$dtb /work/kernel
@@ -224,7 +245,7 @@ for raw in open(os.path.join(work, "files")):
     echo "$output (system): $system_size bytes of $SYSTEM_ROOM"
     test "$kernel_size" -le "$ROOM"
     test "$system_size" -le "$SYSTEM_ROOM"
-    if [ "${4:-}" = split ]; then
+    if [ "${4:-}" = split ] || [ -z "${SLOTS:-}" ]; then
         cp "$work/system.bin" "$output.system"
     elif [ -n "${SLOTS:-}" ] && [ -n "${FIT:-}" ]; then
         about() { sed -n "s/^$1=//p" "$work/dot1os.conf" | tail -1; }
@@ -253,8 +274,13 @@ docker run --rm -v "$work:/work" -u 0 -e ARCH="$ARCH" -e CROSS_COMPILE="$CROSS" 
     fi
     if [ -n '${FIT:-}' ]; then
         . dot1os/VERSIONS
-        sh dot1os/scripts/mkits.sh -A arm -C none -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \"\$LINUX\" -D '$MODEL' \
-            -k \$PWD/$KERNEL -d \$dtb -o /tmp/its
+        fit_k="\$PWD/$KERNEL"
+        fit_c="${FIT_COMP:-none}"
+        case "\$fit_c" in
+            gzip) gzip -9 -c "\$fit_k" > /tmp/kernel.gz; fit_k=/tmp/kernel.gz ;;
+        esac
+        sh dot1os/scripts/mkits.sh -A '$ARCH' -C "\$fit_c" -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \"\$LINUX\" -D '$MODEL' \
+            -k "\$fit_k" -d \$dtb -o /tmp/its
         mkimage -f /tmp/its /work/kernel > /dev/null
     elif [ $KERNEL = vmlinux ]; then
         # The bootloader takes the bare program, without the notes that old ones trip over.
@@ -282,6 +308,9 @@ fi
         sed -n "s/.*[ ]$part=\\([0-9.]*\\) .*/$(echo $part | tr A-Z a-z) \\1/p" "$here/image/tools/Dockerfile"; done
     [ ! -d "$work/firmware" ] || python3 -c 'import json, sys
 for one in json.load(open(sys.argv[1])): print("firmware", one["file"], one["from"], one["sha256"])' "$work/firmware.json"
+    [ ! -d "$work/chip-firmware" ] || (cd "$work/chip-firmware" && find . -type f | sort | while read -r f; do
+        printf 'firmware-mt76 %s %s\n' "${f#./}" "$(sha256sum "$f" | awk '{print $1}')"
+    done)
     [ ! -e "$work/dropbear" ] || sed -n 's/.*\(DROPBEAR\)=\([0-9.]*\) .*/dropbear \2/p; s/.*\(BUSYBOX\)=\([0-9.]*\) .*/busybox \2/p' "$here/image/tools/Dockerfile"
     awk -F'"' '/^name/ { name = $2 } /^version/ { print name, $2 }' "$here/Cargo.lock"
 } > "$output.contents"

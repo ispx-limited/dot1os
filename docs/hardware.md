@@ -81,13 +81,19 @@ If you want one more unit later for a clean off-the-shelf retail demo, add a GL.
 
 Moving to modern FTTx hardware requires a small set of core and build changes:
 
-1. **Add `aarch64` support and `image/chips/filogic/`.** Build `aarch64-unknown-linux-musl`
-   alongside `arm` and keep both passing `make lint test` and `make image-test`.
+1. **Add `aarch64` support and `image/chips/filogic/`.** **Done and verified on hardware.** `make arm64`
+   builds `aarch64-unknown-linux-musl` with static OpenSSL and `hostapd`, and `image/chips/filogic/`
+   builds the `chip/filogic-6.12` kernel with signed `mt76` / `mt7915e` Wi-Fi 6 modules and bundled
+   `mt7981` firmware alongside `arm` and `image-test`. Live boot on the Cudy WR3000H v1 reached full
+   bridge, LAN, WAN PHY, and dual Wi-Fi 6 radios in 5.74 s using 24.8% RAM idle ([routers.md](routers.md),
+   [goals.md#measured](goals.md#measured)).
 2. **Finish hardware backend boundaries.** `network` and `wifi` already hand work to a back end.
    Move `firewall` and `flash` behind the same boundary ([architecture.md](architecture.md#hardware-interface))
    so chipset-specific offload and flash layouts do not leak into managers.
-3. **Support hardware flow offload for multi-gigabit NAT.** Extend the existing `nftables`
-   flowtable rules to use kernel hardware offload (PPE) on Filogic-class boards so 2.5G ports run at
-   line rate without pinning a CPU core.
+3. **Support hardware flow offload for multi-gigabit NAT.** **Code done, throughput measurement next.**
+   `crates/firewall/src/nft.rs` requests `NFT_FLOWTABLE_HW_OFFLOAD` on `nftables` flowtables and
+   falls back cleanly to software flowtables when the kernel or NIC returns unsupported (`EOPNOTSUPP`
+   or `EINVAL`). Line-rate 2.5G `iperf3` throughput will be measured on real Filogic hardware.
 4. **Update board profiles.** Add `router.toml` models under `image/routers/` once each board boots
-   and passes `/init parts` ([routers.md](routers.md)).
+   and passes `/init parts` ([routers.md](routers.md)). `image/routers/cudy-wr3000h-v1/` matched
+   `/init parts` on live hardware for all five Ethernet ports and both Wi-Fi 6 radios.

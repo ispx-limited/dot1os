@@ -198,7 +198,6 @@ fn allowed_syscalls() -> Vec<u32> {
         libc::SYS_gettid,
         libc::SYS_getpgid,
         libc::SYS_setpgid,
-        libc::SYS_getpgrp,
         libc::SYS_getsid,
         libc::SYS_setsid,
         libc::SYS_getuid,
@@ -269,6 +268,9 @@ fn allowed_syscalls() -> Vec<u32> {
 
     #[cfg(target_arch = "aarch64")]
     s.extend([libc::SYS_newfstatat, libc::SYS_mmap]);
+
+    #[cfg(not(target_arch = "aarch64"))]
+    s.push(libc::SYS_getpgrp);
 
     #[cfg(target_arch = "arm")]
     s.extend([

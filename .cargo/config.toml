@@ -4,3 +4,7 @@ linker = "rust-lld"
 # The program ends when something panics, so nobody reads the tables for unwinding. They were 8 KB.
 # The second lets texts share their ends, which is 4 KB.
 rustflags = ["-C", "force-unwind-tables=no", "-C", "link-arg=-O2"]
+
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "force-unwind-tables=no", "-C", "link-arg=-O2"]

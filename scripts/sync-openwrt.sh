@@ -38,6 +38,7 @@ git -C "$WORK/openwrt" sparse-checkout set \
     LICENSES \
     target/linux/generic \
     target/linux/ipq40xx \
+    target/linux/mediatek \
     target/linux/octeon \
     target/linux/armsr \
     package/kernel/mac80211 \
@@ -316,6 +317,7 @@ SPDX tag, copyright notice, and author attribution.
 
 - \`linux-${PATCH_SERIES}\`: Linux ${LINUX_VER} plus OpenWrt generic ${PATCH_SERIES} files and patches, patched OpenWrt \`mac80211\` backports (\`${BACKPORTS_VER}\`) under \`dot1os/wifi/backports/\`, patched OpenWrt \`mt76\` (\`${MT76_REV:0:12}\`) under \`dot1os/wifi/mt76/\`, and \`dot1os/scripts/mkits.sh\`.
 - \`chip/ipq40xx-${PATCH_SERIES}\`: \`linux-${PATCH_SERIES}\` plus OpenWrt \`ipq40xx\` files, patches, and chip config.
+- \`chip/filogic-${PATCH_SERIES}\`: \`linux-${PATCH_SERIES}\` plus OpenWrt \`mediatek\` files, DTS, patches, and filogic chip config.
 - \`chip/octeon-${PATCH_SERIES}\`: \`linux-${PATCH_SERIES}\` plus OpenWrt \`octeon\` files, patches, and chip config.
 - \`chip/virt-${PATCH_SERIES}\`: \`linux-${PATCH_SERIES}\` plus OpenWrt \`armsr\` files, patches, and armv7 chip config.
 
@@ -388,9 +390,21 @@ build_chip() {
     shift 2
     echo "Building chip branch chip/${chip}-${PATCH_SERIES}..."
     git -C "$DEST" checkout -q -B "chip/${chip}-${PATCH_SERIES}" "linux-${PATCH_SERIES}"
+    if [ -d "$OW/target/linux/$ow_target/dts" ] && [ "$ow_target" = mediatek ]; then
+        cp -a "$OW/target/linux/$ow_target/dts/"*.dts "$OW/target/linux/$ow_target/dts/"*.dtsi "$DEST/arch/arm64/boot/dts/mediatek/"
+    fi
     local chip_patch_list="$WORK/patches-${chip}.txt"
     : > "$chip_patch_list"
     apply_openwrt_patches "$ow_target" "$chip_patch_list"
+    if [ "$ow_target" = mediatek ] && ! grep -q 'mt7981b-cudy-wr3000h-v1.dtb' "$DEST/arch/arm64/boot/dts/mediatek/Makefile"; then
+        printf '\ndtb-$(CONFIG_ARCH_MEDIATEK) += mt7981b-cudy-wr3000h-v1.dtb\n' >> "$DEST/arch/arm64/boot/dts/mediatek/Makefile"
+    fi
+    if [ "$ow_target" = mediatek ]; then
+        git -C "$DEST" add -f dot1os/wifi/mt76/firmware/mt7981_rom_patch.bin \
+            dot1os/wifi/mt76/firmware/mt7981_wa.bin \
+            dot1os/wifi/mt76/firmware/mt7981_wm.bin \
+            dot1os/wifi/mt76/firmware/mt7981_wo.bin
+    fi
     if [ -s "$chip_patch_list" ]; then
         printf '\n[%s]\n' "$ow_target" >> "$DEST/dot1os/PATCHES.txt"
         cat "$chip_patch_list" >> "$DEST/dot1os/PATCHES.txt"
@@ -409,12 +423,13 @@ Applied patch list: dot1os/PATCHES.txt"
 }
 
 build_chip ipq40xx ipq40xx "ipq40xx/config-${PATCH_SERIES}"
+build_chip filogic mediatek "mediatek/filogic/config-${PATCH_SERIES}"
 build_chip octeon octeon "octeon/config-${PATCH_SERIES}"
 build_chip virt armsr "armsr/config-${PATCH_SERIES}" "armsr/armv7/config-${PATCH_SERIES}"
 
 git -C "$DEST" checkout -q "linux-${PATCH_SERIES}"
 
 echo "=== RESULT ==="
-for b in "linux-${PATCH_SERIES}" "chip/ipq40xx-${PATCH_SERIES}" "chip/octeon-${PATCH_SERIES}" "chip/virt-${PATCH_SERIES}"; do
+for b in "linux-${PATCH_SERIES}" "chip/ipq40xx-${PATCH_SERIES}" "chip/filogic-${PATCH_SERIES}" "chip/octeon-${PATCH_SERIES}" "chip/virt-${PATCH_SERIES}"; do
     printf '%s %s\n' "$b" "$(git -C "$DEST" rev-parse "$b")"
 done

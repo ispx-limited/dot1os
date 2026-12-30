@@ -100,6 +100,15 @@ no hostapd, and it is all there is: 6.5 MB, most of it OpenSSL.
 - Adding a WPA3-Personal-Transition SSID on Radio 3 brought all three radios `Up` at the same time in 1 s: Radio 1 (2.4 GHz, channel 11, 20 MHz), Radio 2 (low 5 GHz, channel 40, 80 MHz), and Radio 3 (high 5 GHz, channel 149, 80 MHz), with 5 SSIDs `Up` over Herder USP TLS.
 - Memory: 433,084 KiB available of 507,836 KiB before adding the SSID on Radio 3 (73.0 MiB used), and 420,800 KiB available with all three radios and 5 SSIDs `Up` (85.0 MiB used).
 
+**64-bit ARM (`aarch64`) and MediaTek Filogic on a real router.** Measured on a Cudy WR3000H v1 on 30 December 2026:
+
+- `make arm64` binary sizes: `dot1os` 5,969,264 bytes of 6,200,000; `dot1os-stage1` 381,200 bytes of 450,000.
+- Split image sizes: gzip kernel FIT 5,059,260 bytes of 8,388,608; zstd SquashFS plus `dm-verity` system image (with SSH, BusyBox, stripped signed `mt76`/`mt7915e` modules, and `mt7981` firmware) 4,542,464 bytes of 33,554,432.
+- Boot timeline from kernel start: `dm-verity` SquashFS mounted read-only with hardware `sha256-ce` at 2.25 s; all six signed `mt7915e` modules loaded and both Wi-Fi 6 radios (`18000000.wifi` 2.4 GHz, `18000000.wifi-2` 5 GHz) registered by 3.31 s; MT7531 DSA bridge (`br1`, `192.168.1.1/24`), all four LAN ports, and Motorcomm YT8821 2.5G WAN PHY up by 5.74 s. The DHCPv4 server leased an address to the test laptop and Dropbear SSH answered cleanly.
+- Memory: 175,988 KiB free and 181,748 KiB available of 241,688 KiB total (24.8% used idle with all 12 managers, SSH, and both Wi-Fi 6 radios loaded), compared with 76% RAM load idle on stock firmware.
+- Onboarding time (30 December 2026, starting from zero `aarch64` support, no Filogic kernel branch, and no Cudy model): 49 minutes 42 seconds to complete `aarch64` build support, `dot1os-linux` `chip/filogic-6.12`, `nftables` hardware flow offload with software fallback, `cudy-wr3000h-v1`, and green build, tests, images, and labs; 1 hour 50 minutes total including brownfield retail-CPE vendor unlock, read-only MTD backups, TFTP recovery verification, and live hardware boot. Greenfield ODM or integrator builds skip the retail unlock and recovery steps.
+- Not yet measured on this board: 2.5G WAN `iperf3` throughput with hardware flow offload, Wi-Fi client throughput, PPPoE, and IPv6 PD.
+
 **A container.** Measured on a developer's machine on 29 December 2026 inside a privileged Linux container with `cgroup2`: a fenced container running a static C test probe (13 isolation checks, `tmpfs` rootfs, minimal `/proc` and `/dev`, seccomp allowlist) reached a cgroup `memory.peak` of 1,605,632 bytes (1.53 MiB), with 28,672 bytes left right after exit. That number includes the static glibc probe binary in `tmpfs`; a small static musl app like `cpecontainers/app-sample-portal` (under 0.5 MB) is expected to use less, and router-speed memory has not been measured yet.
 
 **The start of a real router.** A WHW03 V2 with its cables in, in a lab with a DHCP server and a controller of its own network, from the start of the kernel, on 29 December

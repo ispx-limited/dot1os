@@ -2,9 +2,9 @@
 # without them is the same in every other way.
 FROM debian:trixie-slim AS build
 ARG CHIP=virt
-RUN dpkg --add-architecture armhf && apt-get update -qq && apt-get install -qqy --no-install-recommends \
-    bzip2 ca-certificates curl gcc gcc-arm-linux-gnueabihf gcc-mips64-linux-gnuabi64 libc6-dev libc6-dev-mips64-cross \
-    linux-libc-dev-armhf-cross make musl-dev:armhf >/dev/null
+RUN dpkg --add-architecture armhf && dpkg --add-architecture arm64 && apt-get update -qq && apt-get install -qqy --no-install-recommends \
+    bzip2 ca-certificates curl gcc gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu gcc-mips64-linux-gnuabi64 libc6-dev libc6-dev-mips64-cross \
+    linux-libc-dev-armhf-cross linux-libc-dev-arm64-cross make musl-dev:armhf musl-dev:arm64 >/dev/null
 WORKDIR /build
 # musl, so that a static program is small and needs nothing beside it.
 RUN lib=/usr/lib/arm-linux-musleabihf inc=/usr/include/arm-linux-musleabihf && ls $lib/libc.a $inc/stdio.h \
@@ -17,12 +17,23 @@ RUN lib=/usr/lib/arm-linux-musleabihf inc=/usr/include/arm-linux-musleabihf && l
        "[ -z \"\$link\" ] || set -- -static -nostdlib $lib/crt1.o $lib/crti.o $gcc/crtbeginT.o \"\$@\" -L$lib -Wl,--start-group -lc -lgcc -lgcc_eh -Wl,--end-group $gcc/crtend.o $lib/crtn.o" \
        'exec arm-linux-gnueabihf-gcc -Os "$@"' > /usr/local/bin/arm-musl-gcc && chmod +x /usr/local/bin/arm-musl-gcc \
     && for tool in ar strip ranlib nm objcopy; do ln -s "$(command -v arm-linux-gnueabihf-$tool)" "/usr/local/bin/arm-musl-$tool"; done
+RUN lib=/usr/lib/aarch64-linux-musl inc=/usr/include/aarch64-linux-musl && ls $lib/libc.a $inc/stdio.h \
+    && ln -s /usr/aarch64-linux-gnu/include/linux /usr/aarch64-linux-gnu/include/asm \
+             /usr/aarch64-linux-gnu/include/asm-generic /usr/aarch64-linux-gnu/include/mtd $inc/ \
+    && gcc=$(dirname "$(aarch64-linux-gnu-gcc -print-libgcc-file-name)") \
+    && printf '%s\n' '#!/bin/sh' \
+       'case " $* " in *" -c "*|*" -E "*|*" -S "*|*" -r "*|*" -nostdlib "*) link= ;; *) link=yes ;; esac' \
+       "set -- -nostdinc -isystem $inc -isystem $gcc/include \"\$@\"" \
+       "[ -z \"\$link\" ] || set -- -static -nostdlib $lib/crt1.o $lib/crti.o $gcc/crtbeginT.o \"\$@\" -L$lib -Wl,--start-group -lc -lgcc -lgcc_eh -Wl,--end-group $gcc/crtend.o $lib/crtn.o" \
+       'exec aarch64-linux-gnu-gcc -Os "$@"' > /usr/local/bin/aarch64-musl-gcc && chmod +x /usr/local/bin/aarch64-musl-gcc \
+    && for tool in ar strip ranlib nm objcopy; do ln -s "$(command -v aarch64-linux-gnu-$tool)" "/usr/local/bin/aarch64-musl-$tool"; done
 # On 64-bit MIPS there is no such musl package, so it is the C library that Debian has.
 RUN printf '%s\n' '#!/bin/sh' 'exec mips64-linux-gnuabi64-gcc -static -Os "$@"' > /usr/local/bin/mips-static-gcc \
     && chmod +x /usr/local/bin/mips-static-gcc \
     && for tool in ar strip ranlib nm objcopy; do ln -s "$(command -v mips64-linux-gnuabi64-$tool)" "/usr/local/bin/mips-static-$tool"; done
 COPY chips /chips
 RUN . "/chips/$CHIP/chip.conf" && case "$ARCH" in arm) echo "PRE=arm-musl HOST=arm-linux-musleabihf OPENSSL_FOR=linux-armv4" ;; \
+    arm64) echo "PRE=aarch64-musl HOST=aarch64-linux-musl OPENSSL_FOR=linux-aarch64" ;; \
     mips) echo "PRE=mips-static HOST=mips64-linux-gnuabi64 OPENSSL_FOR=linux64-mips64" ;; esac > /pre
 ENV DROPBEAR=2026.95 DROPBEAR_SHA256=931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36 \
     BUSYBOX=1.37.0 BUSYBOX_SHA256=3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4

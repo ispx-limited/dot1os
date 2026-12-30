@@ -9,7 +9,7 @@
 FROM debian:trixie-slim AS built
 RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
     bc bison bzip2 ca-certificates cpio cryptsetup-bin device-tree-compiler flex \
-    gcc gcc-arm-linux-gnueabihf gcc-mips64-linux-gnuabi64 libc6-dev libssl-dev \
+    gcc gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu gcc-mips64-linux-gnuabi64 libc6-dev libssl-dev \
     make openssl patch python3 squashfs-tools u-boot-tools xz-utils zstd >/dev/null \
     && rm -rf /var/lib/apt/lists/*
 
@@ -45,6 +45,21 @@ RUN set -eu; \
             KLIB=/build/modules EXTRA_CFLAGS="-I$bp/include" MODPROBE=true \
             KBUILD_LDFLAGS_MODULE_PREREQ= CPTCFG_CFG80211_EXTRA_REGDB_KEYDIR= modules; \
         find "$bp" -name '*.ko' -exec cp {} /build/modules/ \; ; \
+        if [ -n "${MT76:-}" ]; then \
+            mt=/build/linux/dot1os/wifi/mt76; \
+            bp_ver=$(cat "$bp/compat_version"); \
+            make -C /build/linux -j"$(nproc)" ARCH="$ARCH" CROSS_COMPILE="$CROSS" \
+                M="$mt" KBUILD_EXTRA_SYMBOLS="$bp/Module.symvers" \
+                NOSTDINC_FLAGS="-I$mt -I$bp/backport-include/uapi -I$bp/backport-include -I$bp/include/uapi -I$bp/include -include $bp/backport-include/backport/autoconf.h -include $bp/backport-include/backport/backport.h -DBACKPORTS_GIT_TRACKED=\\\"$bp_ver\\\" -DCONFIG_MT76_LEDS ${MT76_CFLAGS:-}" \
+                $MT76 modules; \
+            find "$mt" -name '*.ko' -exec cp {} /build/modules/ \; ; \
+        fi; \
+        if [ -n "${MT76_FIRMWARE:-}" ]; then \
+            mkdir -p /build/firmware/mediatek; \
+            for fw in $MT76_FIRMWARE; do \
+                cp "/build/linux/dot1os/wifi/mt76/firmware/$fw" /build/firmware/mediatek/; \
+            done; \
+        fi; \
         for ko in /build/modules/*.ko; do \
             "${CROSS}strip" --strip-debug "$ko"; \
             /build/linux/scripts/sign-file sha256 \

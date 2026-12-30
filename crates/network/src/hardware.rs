@@ -51,6 +51,15 @@ impl Linux {
         let kernel = Netlink::open()?;
         // Programs on the gateway talk to each other through this one.
         kernel.up(number("lo")?)?;
+        // Linux DSA user ports require their conduit interface (e.g. eth0 on mt7531) to be up.
+        for conduit in dsa_conduits(std::path::Path::new("/sys/class/net")) {
+            let _ = speak_six(&conduit, false);
+            if let Ok(index) = number(&conduit)
+                && let Err(error) = kernel.up(index)
+            {
+                eprintln!("network: dsa conduit {conduit} cannot be turned on: {error}");
+            }
+        }
         Ok(Linux {
             kernel,
             members: BTreeMap::new(),
@@ -423,6 +432,22 @@ fn ways(text: &str) -> BTreeSet<Way> {
     text.lines().skip(1).filter_map(way).gather()
 }
 
+/// Finds Linux DSA conduit interfaces (entries containing a `dsa` directory).
+fn dsa_conduits(sys_net: &std::path::Path) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(entries) = fs::read_dir(sys_net) {
+        for entry in entries.flatten() {
+            if entry.path().join("dsa").exists()
+                && let Some(name) = entry.file_name().to_str()
+            {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,6 +484,17 @@ mod tests {
     fn only_what_was_made_here_is_taken_away() {
         assert!(ours("br1") && ours("wan.20") && ours("br1.4094"));
         assert!(!["br", ".20", "bridge0", "brx", "eth0", "wan.1a", "wlan0"].into_iter().any(ours));
+    }
+
+    #[test]
+    fn finds_only_dsa_conduits() {
+        let dir = std::env::temp_dir().join(format!("dot1os-dsa-conduits-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("eth0/dsa")).unwrap();
+        fs::create_dir_all(dir.join("lan1")).unwrap();
+        fs::create_dir_all(dir.join("lo")).unwrap();
+        assert_eq!(dsa_conduits(&dir), vec!["eth0".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
