@@ -30,21 +30,26 @@ docker rm -f "$ecid" >/dev/null
 ecid=
 trap - EXIT
 
-# Cache unmodified cpecontainers sample binaries locally.
+# Cache unmodified cpecontainers sample binaries across worktrees.
+cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/dot1os/labs/apps"
+mkdir -p "$cache_dir"
 fetch_bin() {
     img="$1"
     src="$2"
-    dst="$3"
-    if [ ! -f "$dst" ]; then
+    name="$3"
+    cached="$cache_dir/$name"
+    dst="$work/$name"
+    if [ ! -f "$cached" ]; then
         docker pull "$img" >/dev/null
         tcid=$(docker create "$img")
-        docker cp "$tcid:$src" "$dst"
+        docker cp "$tcid:$src" "$cached"
         docker rm -f "$tcid" >/dev/null
     fi
+    cp "$cached" "$dst"
 }
-fetch_bin "ghcr.io/cpecontainers/app-sample-portal@sha256:459e58e69ffd64e90871fdb0246521873d41fa0c18065e81b44ee93b33bd999a" /usr/bin/portal "$work/portal-bin"
-fetch_bin "ghcr.io/cpecontainers/app-sample-usp-metrics@sha256:68aeefc9138565260fe8c4c873e9615207c15c5bf1cd1d14861f2129468c855a" /usr/bin/usp-metrics "$work/usp-metrics-bin"
-fetch_bin "ghcr.io/cpecontainers/app-sample-lmap@sha256:eff9483e0d2d5fc82862948c4664adab67638155597936b7a73d22ba0cebd66e" /usr/bin/lmap "$work/lmap-bin"
+fetch_bin "ghcr.io/cpecontainers/app-sample-portal@sha256:459e58e69ffd64e90871fdb0246521873d41fa0c18065e81b44ee93b33bd999a" /usr/bin/portal "portal-bin"
+fetch_bin "ghcr.io/cpecontainers/app-sample-usp-metrics@sha256:68aeefc9138565260fe8c4c873e9615207c15c5bf1cd1d14861f2129468c855a" /usr/bin/usp-metrics "usp-metrics-bin"
+fetch_bin "ghcr.io/cpecontainers/app-sample-lmap@sha256:eff9483e0d2d5fc82862948c4664adab67638155597936b7a73d22ba0cebd66e" /usr/bin/lmap "lmap-bin"
 
 python3 - "$work" <<'PY'
 import gzip, hashlib, io, json, os, pathlib, platform, sys, tarfile

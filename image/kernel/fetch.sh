@@ -15,6 +15,20 @@ dest="$2"
 here=$(cd "$(dirname "$0")/../.." && pwd)
 . "$here/image/chips/$chip/chip.conf"
 
+cache="${DOT1OS_LINUX_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/dot1os-linux}"
+archives="$cache/archives"
+archived="$archives/${KERNEL_COMMIT}.tar.zst"
+
+# Fast path: reuse cached compressed archive across rebuilds and worktrees.
+case "$dest" in
+    *.zst)
+        if [ -f "$archived" ]; then
+            ln -f "$archived" "$dest" 2>/dev/null || cp "$archived" "$dest"
+            exit 0
+        fi
+        ;;
+esac
+
 if [ -n "${DOT1OS_LINUX_DIR:-}" ]; then
     repo="$DOT1OS_LINUX_DIR"
     if ! git -C "$repo" cat-file -e "${KERNEL_COMMIT}^{commit}" 2>/dev/null; then
@@ -22,7 +36,6 @@ if [ -n "${DOT1OS_LINUX_DIR:-}" ]; then
         exit 1
     fi
 else
-    cache="${DOT1OS_LINUX_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/dot1os-linux}"
     if [ ! -d "$cache" ]; then
         mkdir -p "$(dirname "$cache")"
         git init --bare -q "$cache"
@@ -51,6 +64,12 @@ if [ "$actual" != "$KERNEL_COMMIT" ]; then
 fi
 
 case "$dest" in
-    *.zst) git -C "$repo" archive --format=tar "$KERNEL_COMMIT" | zstd -1 -T0 -q > "$dest" ;;
+    *.zst)
+        mkdir -p "$archives"
+        tmp="$archived.tmp.$$"
+        git -C "$repo" archive --format=tar "$KERNEL_COMMIT" | zstd -1 -T0 -q > "$tmp"
+        mv -f "$tmp" "$archived"
+        ln -f "$archived" "$dest" 2>/dev/null || cp "$archived" "$dest"
+        ;;
     *) git -C "$repo" archive --format=tar "$KERNEL_COMMIT" > "$dest" ;;
 esac

@@ -81,18 +81,8 @@ mips: ## Build the program for a 64-bit MIPS bench router, and run the unit test
 
 CHIPS ?= $(notdir $(wildcard image/chips/*))
 
-image-parts: ## Build kernels, tools and emulator. Use CHIPS=virt to rebuild one chip
-	for chip in $(CHIPS); do \
-	    ctx=$$(mktemp -d); \
-	    trap 'rm -rf "$$ctx"' EXIT; \
-	    image/kernel/fetch.sh $$chip "$$ctx/linux.tar.zst" || exit 1; \
-	    cp image/kernel/common.config image/kernel/small.config image/kernel/wifi-kernel.config image/kernel/check.sh \
-	       image/kernel/order.py image/chips/$$chip/chip.conf image/chips/$$chip/kernel.config "$$ctx/"; \
-	    [ ! -e image/chips/$$chip/wifi.config ] || cp image/chips/$$chip/wifi.config "$$ctx/"; \
-	    docker build -q -t $(IMAGES)-kernel:$$chip -f image/kernel/Dockerfile "$$ctx" || exit 1; \
-	    rm -rf "$$ctx"; \
-	    docker build -q --build-arg CHIP=$$chip -t $(IMAGES)-tools:$$chip -f image/tools/Dockerfile image || exit 1; done
-	docker build -q -t $(IMAGES)-emulator image/emulator
+image-parts: ## Build kernels, tools and emulator in parallel. Use CHIPS=virt to rebuild one chip
+	@image/build-parts.sh $(CHIPS)
 
 image-gone: ## Take away the images that were built from this tree, such as before a worktree is removed
 	docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^$(IMAGES)-(kernel|tools|emulator|router|checks|program):' | xargs -r docker image rm
@@ -109,8 +99,8 @@ LAB = pppoe
 lab: router ## Start a provider, a router and a home in containerlab: LAB=dhcp or LAB=pppoe
 	scripts/lab.sh $(LAB) up
 
-labs: router ## Try what a home does in each lab
-	for lab in $(notdir $(wildcard labs/*)); do scripts/lab.sh $$lab check || exit 1; done
+labs: router ## Try what a home does in each lab (in parallel)
+	@scripts/labs.sh
 
 # In a container that has the tools, as whoever runs this.
 CHECKS = docker run --rm --init -u $(shell id -u):$(shell id -g) -v $(CURDIR):/work $(IMAGES)-checks

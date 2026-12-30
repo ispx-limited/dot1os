@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1
 # The control plane as a static binary. There are two images of it:
 #
 #   docker build -t dot1os .                          the control plane alone, with nothing beside it
@@ -19,8 +20,13 @@ WORKDIR /src
 # The compiler is the one rust-toolchain.toml names, whatever the image holds.
 COPY rust-toolchain.toml .
 RUN rustup target add "$(uname -m)-unknown-linux-musl"
-COPY . .
-RUN cargo build --locked --release --target "$(uname -m)-unknown-linux-musl" \
+COPY Cargo.toml Cargo.lock ./
+COPY .cargo .cargo
+COPY crates crates
+RUN --mount=type=cache,id=dot1os-cargo-reg,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=dot1os-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=cache,id=dot1os-router-target,target=/src/target \
+    cargo build --locked --release --target "$(uname -m)-unknown-linux-musl" \
     && mkdir -p /out/state && cp "target/$(uname -m)-unknown-linux-musl/release/dot1os" /out/
 
 # What a new router starts with, checked. Settings of your own go in the folder MINE, as for a real one, and the profile

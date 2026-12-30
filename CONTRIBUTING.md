@@ -35,10 +35,10 @@ starts with `Readme-unchanged:`.
 If you changed something that reads from the network, run `make fuzz` too. Something new that does gets a file in
 `fuzz/targets`. With a new or newer dependency, run `make advisories`. Both need Docker.
 
-If you changed something between a provider and a home, `make labs` tries it in containerlab ([how](docs/containers.md)).
+If you changed something between a provider and a home, `make labs` tries all five labs in parallel in containerlab ([how](docs/containers.md)).
 
 If your change goes into an image, run `make image-test` too. It needs Docker, and `make image-parts` once. In a git worktree in
-`.worktrees` that is once for each worktree, because its images are its own. What did not change comes from Docker's cache. `make image-gone` takes them away again. Two worktrees can run `make image-test` at the same time: each router of a test takes a free port.
+`.worktrees`, `make image-parts` tags shared content-hashed `dot1os-cache-kernel` and `dot1os-cache-tools` images in seconds when kernels and tools have not changed. Kernel source archives are cached under `~/.cache/dot1os-linux/archives`, tools are layered by architecture so chips of the same `ARCH` share Dropbear, BusyBox, OpenSSL, and hostapd, and `image/kernel/Dockerfile` and `Dockerfile` mount BuildKit `ccache` and Cargo caches. `make image-gone` removes only the worktree's own tags and leaves the shared cache images intact. Two worktrees can run `make image-test` at the same time: each router of a test takes a free port.
 
 You need Rust from [rustup](https://rustup.rs/), which fetches the version this project uses, and the headers of OpenSSL (`libssl-dev` and `pkg-config` on
 Debian and Ubuntu). The program for a router needs `make image-parts` once. The
