@@ -152,7 +152,7 @@ apps = "ubi:apps"          # UBI static volumes on this MTD partition (or a fold
 erase_cycles = 100000      # Rated erase cycles, used to derive the daily flash write budget
 ```
 
-When `system` is set, `pack.sh` builds a split image: a small kernel FIT (with `dot1os-stage1` and the `dm-verity` root hash) and a zstd SquashFS plus `dm-verity` hash tree capped by `[image]` `most_system_bytes` (default 32 MiB). On the Linksys WHW03 V2, the 155 MiB `alt_rootfs` partition is split in the kernel device tree into a 64 MiB `system` partition, an 83 MiB `apps` partition, and an 8 MiB `alt_rootfs` partition at the end, keeping the configuration log at the exact same physical offset.
+When `system` is set, `pack.sh` builds a split image: a small kernel FIT (with `dot1os-stage1` and the `dm-verity` root hash) and a zstd SquashFS plus `dm-verity` hash tree capped by `[image]` `most_system_bytes` (default 32 MiB). For split images with built-in drivers (`CONFIG_MODULES=n`), `/lib/firmware` is also included in the stage-1 initramfs for early driver probe and freed before switching to the read-only SquashFS root. On the Linksys WHW03 V2, the 155 MiB `alt_rootfs` partition is split in the kernel device tree into a 64 MiB `system` partition, an 83 MiB `apps` partition, and an 8 MiB `config` partition at the end, keeping the configuration log at the exact same physical offset. The kernel enforces `CONFIG_CMDLINE_FORCE=y` so stock bootloader `ubi.mtd=...` arguments cannot auto-attach `config` or factory partitions.
 
 **What a radio can do is not in the file**, because the radio says it. Any setting of a socket or a radio can be beside `at`, in the
 names of TR-181.

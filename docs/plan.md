@@ -73,7 +73,7 @@ operations outside the gateway.
   6. A network for each app (#163). It needs the DNS server (#96) and opened ports (#98). **Done.**
   7. The USP Broker socket for clients, with roles for apps. The portal sample serves its page (#164). **Done.**
   8. The socket for services, so that an app has objects of its own (#165). **Done.**
-  9. What an app keeps, the budget for flash, and a real router (#166). Implemented and verified in emulation and labs; real router check awaiting approval.
+  9. What an app keeps, the budget for flash, and a real router (#166). **Done** (verified on emulation, labs, and real WHW03 V2 SLC NAND).
 - Provider interoperability: optional BNG lab (#100), real-router PPPoE and IPv6 PD (#101), prefix
   persistence via a shared runtime-state API on `core` (#102), and a day with a phone (#103).
 - Remote diagnostics and bounded structured fault records (#99): dedicated unprivileged `diag` manager (`packets` right only).
@@ -127,7 +127,7 @@ A short checklist of core architecture work that should land before 1.0.0:
 4. **Add structured causal fault records and bounded logs** (#99) with no secrets or subscriber
    activity.
 5. **Resolve secret storage on flash** (#93). **Done** ([0041](decisions/0041-secrets-on-flash-are-per-unit.md)).
-6. **Split kernel and read-only SquashFS with `dm-verity` (no writable overlay)** ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)). **Done** in emulation (real router flash awaiting approval).
+6. **Split kernel and read-only SquashFS with `dm-verity` (no writable overlay)** ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)). **Done** (verified in emulation and on both slots of a real WHW03 V2).
 
 ## It must not be bricked
 
@@ -181,9 +181,10 @@ Passed means that it came back with nobody touching it.
 
 - The device definition in OpenWrt allows a kernel of 6 MB. With split images
   ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)), the WHW03 V2 kernel FIT
-  is 3.42 MB of 6.29 MB (2.87 MB free) and the zstd SquashFS plus `dm-verity` system image is 3.16 MB of
-  33.55 MB (with the firmware of two of its three radios; the third radio now fits once added). The
-  bootloader's own settings say that it loads 13 MB, and dot1os does not use the rest of its slot.
+  (including `dot1os-stage1` and early `/lib/firmware`) is 3.88 MB of 6.29 MB (2.41 MB free) and the zstd
+  SquashFS plus `dm-verity` system image is 3.51 MB of 33.55 MB (with the firmware of two of its three radios;
+  the third radio now fits once added). The bootloader's own settings say that it loads 13 MB, and dot1os
+  does not use the rest of its slot.
 - The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart.
   OpenWrt's fix is in commit
   [25a9767](https://github.com/openwrt/openwrt/commit/25a9767749316d2b037d950b4675a0cc969cd558).

@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::ffi::CString;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -151,6 +152,7 @@ fn switch_to_root(new_root: &str) -> io::Result<()> {
     for mount_pt in ["/proc", "/sys", "/dev"] {
         let _ = unmount(mount_pt, UnmountFlags::DETACH);
     }
+    clean_initramfs(Path::new("/"));
     std::env::set_current_dir(new_root)?;
     rustix::mount::mount_move(".", "/").map_err(|err| io::Error::other(format!("MS_MOVE failed: {err}")))?;
     let dot = CString::new(".").unwrap();
@@ -165,6 +167,29 @@ fn switch_to_root(new_root: &str) -> io::Result<()> {
     // SAFETY: `init` and `argv` are valid NUL-terminated C strings; execv replaces PID 1.
     unsafe { libc::execv(init.as_ptr(), argv.as_ptr()) };
     Err(io::Error::last_os_error())
+}
+
+/// Frees initramfs contents (including early `/lib/firmware`) on the same device before `MS_MOVE`.
+fn clean_initramfs(root: &Path) {
+    let Ok(meta) = fs::metadata(root) else { return };
+    clean_dir_same_dev(root, meta.dev());
+}
+
+fn clean_dir_same_dev(dir: &Path, root_dev: u64) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+        if meta.dev() != root_dev {
+            continue;
+        }
+        if meta.is_dir() {
+            clean_dir_same_dev(&path, root_dev);
+            let _ = fs::remove_dir(&path);
+        } else {
+            let _ = fs::remove_file(&path);
+        }
+    }
 }
 
 fn fail(why: &str) -> ! {
@@ -190,5 +215,19 @@ mod tests {
         assert_eq!(cmdline_slot("console=ttyS0 dot1os.slot=9"), None);
         assert_eq!(resolve_slot("dot1os.slot=2", None).unwrap(), b'2');
         assert_eq!(resolve_slot("", None).unwrap(), b'1');
+    }
+
+    #[test]
+    fn cleans_initramfs_nested_entries() {
+        let dir = std::env::temp_dir().join(format!("dot1os-stage1-clean-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let fw = dir.join("lib/firmware/radio");
+        fs::create_dir_all(&fw).unwrap();
+        fs::write(fw.join("firmware-5.bin"), b"fw").unwrap();
+        fs::write(dir.join("init"), b"bin").unwrap();
+        clean_initramfs(&dir);
+        assert!(dir.exists());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

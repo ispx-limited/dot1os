@@ -713,6 +713,13 @@ fn start_eu(bus: &Bus<Event>, state: &mut State, store: &AppStore, eu_row: &str)
     Ok(())
 }
 
+fn is_uninstalling(state: &State, du_row: &str, eu_row: &str) -> bool {
+    state
+        .pending
+        .iter()
+        .any(|p| matches!(&p.action, Action::Uninstall { du_row: d, eu_row: e, .. } if d == du_row || e == eu_row))
+}
+
 fn maybe_autostart(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) {
     let dus = live_dus(&bus.values);
     for (eu_row, eu) in live_eus(&bus.values) {
@@ -720,7 +727,10 @@ fn maybe_autostart(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) {
             continue;
         }
         let Some((du_row, du)) = dus.iter().find(|(_, du)| du.UUID.0 == eu.EUID.0) else { continue };
-        if state.reconciling.contains(du_row) || state.fetching_du.contains(du_row) {
+        if state.reconciling.contains(du_row)
+            || state.fetching_du.contains(du_row)
+            || is_uninstalling(state, du_row, &eu_row)
+        {
             continue;
         }
         let Ok(image) = ImageRef::parse(&du.URL.0) else { continue };
@@ -1705,7 +1715,6 @@ fn handle_uninstall(
         .unwrap_or_default();
 
     state.restarts.remove(&eu_row);
-    state.auto_started.remove(&eu_row);
     state.eu_faults.remove(&eu_row);
     if let Some(app) = state.running.remove(&eu_row) {
         app.request_stop();
@@ -1983,6 +1992,12 @@ fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) ->
             }
             Action::Uninstall { du_row, eu_row, data_rows, uuid, version } => {
                 uninstalled = true;
+                state.auto_started.remove(&eu_row);
+                state.restarts.remove(&eu_row);
+                if let Some(app) = state.running.remove(&eu_row) {
+                    app.request_stop();
+                }
+                finalize_eu_data(&bus.values, state, store, &eu_row, false);
                 bus.gone(&du_row)?;
                 if !eu_row.is_empty() {
                     bus.gone(&eu_row)?;
@@ -2184,5 +2199,42 @@ mod tests {
         let (vols2, _) = prepare_eu_data_in(&run_base, &values, &store, &euid, 65534).unwrap();
         assert_eq!(fs::read(vols2[0].host_dir.join("state.txt")).unwrap(), b"persisted-v1");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skips_autostart_while_uninstall_is_pending() {
+        let mut state = State::default();
+        assert!(!is_uninstalling(
+            &state,
+            "Device.SoftwareModules.DeploymentUnit.1.",
+            "Device.SoftwareModules.ExecutionUnit.1."
+        ));
+        state.pending.push(Pending {
+            id: 1,
+            started: Time(None),
+            deadline: Instant::now() + Duration::from_secs(10),
+            action: Action::Uninstall {
+                du_row: "Device.SoftwareModules.DeploymentUnit.1.".into(),
+                eu_row: "Device.SoftwareModules.ExecutionUnit.1.".into(),
+                data_rows: Vec::new(),
+                uuid: "u-1".into(),
+                version: "1.0".into(),
+            },
+        });
+        assert!(is_uninstalling(
+            &state,
+            "Device.SoftwareModules.DeploymentUnit.1.",
+            "Device.SoftwareModules.ExecutionUnit.9."
+        ));
+        assert!(is_uninstalling(
+            &state,
+            "Device.SoftwareModules.DeploymentUnit.9.",
+            "Device.SoftwareModules.ExecutionUnit.1."
+        ));
+        assert!(!is_uninstalling(
+            &state,
+            "Device.SoftwareModules.DeploymentUnit.2.",
+            "Device.SoftwareModules.ExecutionUnit.2."
+        ));
     }
 }

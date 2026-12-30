@@ -177,6 +177,8 @@ for raw in open(os.path.join(work, "files")):
             echo 'nod /dev/console 600 0 0 c 5 1'
             echo 'file /init /work/stage1 755 0 0'
             echo 'file /etc/dot1os.verity /work/verity.conf 644 0 0'
+            # Include /lib/firmware so built-in drivers (CONFIG_MODULES=n) load firmware during initcalls; stage1 frees it before switch_root.
+            grep -E '^(dir|file) /lib( |/firmware)' /work/files || true
         } > /work/stage1.files
         cd linux
         sed -i 's|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE=\"/work/stage1.files\"\nCONFIG_INITRAMFS_COMPRESSION_ZSTD=y|' .config

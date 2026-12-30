@@ -64,10 +64,19 @@ looks for a quiet channel first. The bootloader, and the unpacking of the kernel
 **Size.** The whole system, with SSH and a shell, is 4.6 MB for the emulated router. Its kernel has what apps are fenced in with
 ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) and read-only SquashFS with `dm-verity`
 ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)). For a WHW03 V2, the split kernel FIT
-(with `dot1os-stage1`, 354 KB) is 3.42 MB of the 6.29 MB kernel slot, and the zstd SquashFS plus `dm-verity` system
-image (with the firmware of two radios) is 3.16 MB of 33.55 MB. hostapd with its cryptography and TLS are in the
+(with `dot1os-stage1`, 358 KB, plus early `/lib/firmware` for built-in driver probe, freed before switching root) is
+3.88 MB of the 6.29 MB kernel slot (2.41 MB free), and the zstd SquashFS plus `dm-verity` system image (with the
+firmware of two radios) is 3.51 MB of 33.55 MB (30.05 MB free). hostapd with its cryptography and TLS are in the
 program, which is 4.82 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most
 of it OpenSSL.
+
+**Split image and UBI apps on a real router.** Measured on a Linksys WHW03 V2 on 30 December 2026:
+
+- Read-only SquashFS root verified per block with `dm-verity` (`sha256-neon`) and no writable overlay.
+- Boot proven good in 10.50 to 12.16 s from kernel start, with both 2.4 GHz and 5 GHz Wi-Fi radios up, USP over TLS connected, and SSH reachable.
+- Upgrade write and reboot cycle completed in 33 to 35 s (9 to 10 s to write both slots).
+- Memory in use: 48 to 50 MB used of 507 MB (448 to 451 MB available), with early initramfs freed before switching root.
+- `apps` UBI on SLC NAND (83 MiB, 0 bad blocks, max erase count 1 to 2, rated 100,000 cycles, default daily budget 1,127,890 KiB). A 184 KB ARMv7 OCI app installed over verified HTTPS used 1.18 to 1.30 MB of RAM, persisted `ApplicationData` in static `d-*` UBI volumes across restart (`corrupted=0`), stopped periodic saves with `daily flash write budget exceeded` when the budget was lowered to 1 KiB, and left `ubi1` empty after `Uninstall(RetainData=false)`.
 
 **A container.** Measured on a developer's machine on 29 December 2026 inside a privileged Linux container with `cgroup2`: a fenced container running a static C test probe (13 isolation checks, `tmpfs` rootfs, minimal `/proc` and `/dev`, seccomp allowlist) reached a cgroup `memory.peak` of 1,605,632 bytes (1.53 MiB), with 28,672 bytes left right after exit. That number includes the static glibc probe binary in `tmpfs`; a small static musl app like `cpecontainers/app-sample-portal` (under 0.5 MB) is expected to use less, and router-speed memory has not been measured yet.
 

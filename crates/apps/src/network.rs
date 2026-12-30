@@ -268,9 +268,12 @@ pub fn build_rule_ops(
 /// Finds the `Device.IP.Interface.{i}.` row bound to an execution unit row.
 pub fn find_ip_iface(values: &Values, eu_row: &str) -> Option<String> {
     let trimmed = eu_row.trim_end_matches('.');
-    rows::rows(values, IP_IFACES)
-        .into_iter()
-        .find(|row| values.get(&format!("{row}LowerLayers")).is_some_and(|l| l.trim_end_matches('.') == trimmed))
+    let with_dot = format!("{trimmed}.");
+    rows::rows(values, IP_IFACES).into_iter().find(|row| {
+        values.get(&format!("{row}LowerLayers")).is_some_and(|l| {
+            l.trim_end_matches('.') == trimmed || rows::follow(values, l).as_deref() == Some(with_dot.as_str())
+        })
+    })
 }
 
 /// Finds policy and port-mapping rows owned by an app.
@@ -289,8 +292,12 @@ pub fn find_app_refs(
         .into_iter()
         .filter(|row| {
             let alias = values.get(&format!("{row}Alias")).map(String::as_str).unwrap_or("");
-            let src = values.get(&format!("{row}SourceInterface")).map(|s| s.trim_end_matches('.')).unwrap_or("");
-            alias.starts_with(&out_prefix) || ip_trimmed.is_some_and(|ip| src == ip)
+            let src = values.get(&format!("{row}SourceInterface")).map(String::as_str).unwrap_or("");
+            let src_matches = ip_trimmed.is_some_and(|ip| {
+                let ip_with_dot = format!("{ip}.");
+                src.trim_end_matches('.') == ip || rows::follow(values, src).as_deref() == Some(ip_with_dot.as_str())
+            });
+            alias.starts_with(&out_prefix) || src_matches
         })
         .collect();
     let app_ip_s = app_v4.map(|ip| ip.to_string());
@@ -381,6 +388,31 @@ mod tests {
                 Op::Delete { path: "Device.Firewall.Policy.9.".into() },
                 Op::Delete { path: "Device.NAT.PortMapping.4.".into() },
                 Op::Delete { path: "Device.IP.Interface.5.".into() },
+            ]
+        );
+    }
+
+    #[test]
+    fn finds_app_ip_interface_and_policies_by_unique_key_ref() {
+        let mut values = Values::new();
+        values.insert("Device.SoftwareModules.ExecutionUnit.1.EUID".into(), "u-hw-1".into());
+        values.insert("Device.IP.Interface.4.Alias".into(), "ubiapp".into());
+        values.insert(
+            "Device.IP.Interface.4.LowerLayers".into(),
+            r#"Device.SoftwareModules.ExecutionUnit.[EUID=="u-hw-1"]"#.into(),
+        );
+        values.insert("Device.Firewall.Policy.7.Alias".into(), "custom-rule".into());
+        values.insert(
+            "Device.Firewall.Policy.7.SourceInterface".into(),
+            r#"Device.IP.Interface.[Alias=="ubiapp"]"#.into(),
+        );
+
+        let del = build_cleanup_ops(&values, "Device.SoftwareModules.ExecutionUnit.1.", "ubiapp", None, true);
+        assert_eq!(
+            del,
+            vec![
+                Op::Delete { path: "Device.Firewall.Policy.7.".into() },
+                Op::Delete { path: "Device.IP.Interface.4.".into() },
             ]
         );
     }

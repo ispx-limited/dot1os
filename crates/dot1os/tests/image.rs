@@ -2675,6 +2675,10 @@ fn a_split_signed_upgrade_writes_ubi_system_and_kernel_slots() {
     ssh("printf 1 >/run/dot1os/slot");
     ssh(BOOTLOADER_SETTINGS);
     ssh(&format!("/init slot 1; {again}"));
+    // Simulate stale non-UBI / incompatible UBI# headers left on mtd6 from an earlier layout.
+    ssh(
+        "(printf 'UBI#stale-factory-header-garbage'; dd if=/dev/zero bs=2016 count=1) >/tmp/stale 2>/dev/null && dd if=/tmp/stale of=/dev/mtd6 bs=2048 count=1 2>/dev/null",
+    );
 
     let _ = controller.add(&[(
         "DeviceInfo.X_ISPX-CO_ImageKey.".into(),
