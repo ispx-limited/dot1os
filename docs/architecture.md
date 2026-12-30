@@ -26,8 +26,7 @@ This is what runs on a router today. `init`, the core and each manager around it
 - **`init` is the first program.** It starts the core, and watches whether the start is good. A small manager that is
   not in the picture, `proof`, helps it.
 
-Decided and not there yet: a local API, apps, and [a layer](#hardware-interface) between the managers and Linux. Of apps, the kernel has its part
-([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)): namespaces, limits, a link and UBI. No manager uses them yet.
+Decided and not there yet: a local API, and [a layer](#hardware-interface) between the managers and Linux. Apps use the kernel's namespaces, limits, veth links and UBI static volumes ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)).
 
 ## Configuration and commits
 
@@ -258,6 +257,20 @@ removes the app's rows and restores parameters nobody changed since, while link-
 only be proved by an external controller. Roles with `X_ISPX-CO_InspectsHome`, `ShareParentNetwork`, `Privileged`,
 or `HostObject` mounts mark the app in `ExecutionUnit.{i}.X_ISPX-CO_Marked` and `ExecEnv.{i}.X_ISPX-CO_MarkedApps`.
 Install and update parameters in `EnvVariable.{i}.` are passed into the container environment.
+
+**Persistent app data and flash wear.** Each `ExecEnv.{i}.ApplicationData.{i}.` row gives an app a memory-backed
+`tmpfs` mount capped at `Capacity` MiB (no direct flash writes by the app). `apps` packs the folder into one
+deterministic POSIX ustar tar archive and writes it atomically through the store: either debounced after a change or
+once when the app stops. On routers with raw NAND, `apps` stores OCI layers (`b-<sha256>`) and saved app archives
+(`d-<key>`) in `UBI_STATIC_VOLUME` volumes so exact byte lengths and per-block CRC-32 checksums are enforced by the
+kernel. Updates write to a `~<name>` staging volume and swap atomically with `UBI_IOCRNVOL`, leaving the previous
+copy intact on a power cut. A daily flash write budget derived from partition size, rated `erase_cycles`, and
+`X_ISPX-CO_FlashLifeYears` (or overridden by `X_ISPX-CO_DailyFlashBudgetKiB`) is split evenly across installed apps;
+both data saves and app configuration commits (`Hear::AppCommit`) count against it, and exceeding the share sets
+`X_ISPX-CO_FlashBudgetExceeded` so `core` and `broker` refuse further commits from that app until the next day.
+`ExecEnv.{i}.` reports `AvailableDiskSpace`, `X_ISPX-CO_FlashMaxEraseCount`, `X_ISPX-CO_FlashEraseCycles`,
+`X_ISPX-CO_FlashWearPercent`, `X_ISPX-CO_FlashBadBlocks`, `X_ISPX-CO_FlashDailyBudgetKiB`, and
+`X_ISPX-CO_FlashWrittenTodayKiB`.
 
 ## The time
 

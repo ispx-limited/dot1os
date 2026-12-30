@@ -34,4 +34,4 @@ if [ -n "${FACTORY:-}" ]; then
 fi
 docker run -d --network host --name "$name" -v "$folder:/lab" "$("$(dirname "$0")/../name.sh")-emulator" qemu-system-arm -M virt -cpu cortex-a7 \
     -m "$MEMORY" -icount "shift=$SPEED,sleep=on" -rtc base=1970-01-01 -nographic -no-reboot -kernel "/lab/$(basename "$image")" \
-    -append "numcores rootdelay=1 nandsim.id_bytes=0x20,0xa2,0x00,0x15 nandsim.parts=2,4,64,64,64 mac80211_hwsim.radios=${RADIOS:-0} $factory" "$@"
+    -append "numcores rootdelay=1 nandsim.id_bytes=0x20,0xa2,0x00,0x15 nandsim.parts=2,4,64,64,64,64 mac80211_hwsim.radios=${RADIOS:-0} $factory" "$@"

@@ -52,6 +52,8 @@ name = "dot1os-apps"
 version = "0.0.0"
 dependencies = [
  "dot1os-bus",
+ "dot1os-clock",
+ "dot1os-flash",
  "dot1os-jail",
  "dot1os-net",
  "dot1os-sdk",

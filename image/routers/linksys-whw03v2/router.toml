@@ -77,6 +77,10 @@ bootloader_settings = "u_env"
 bootloader_slot = "boot_part"
 # Where the configuration is kept. Its last 8 MB are used, far behind the image in that slot.
 settings = "alt_rootfs"
+# Where apps and their saved data are kept as UBI volumes, in alt_rootfs before the configuration.
+apps = "ubi:apps"
+# SLC NAND rated erase cycles, for the daily flash write budget of apps.
+erase_cycles = 100000
 # Where the factory wrote about this one unit, and what it calls the serial number there. The addresses of the sockets and
 # radios are in the same place, and the kernel reads them.
 factory = "devinfo"

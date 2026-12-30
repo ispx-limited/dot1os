@@ -148,8 +148,17 @@ impl ImageRef {
     }
 }
 
-/// Content-addressed store for app manifests, configs, and layers.
-/// Designed so UBI storage can implement the same interface later.
+/// Space and wear counters for the backing app store (UBI or folder).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FlashStats {
+    pub total_bytes: u64,
+    pub avail_bytes: u64,
+    pub max_ec: u32,
+    pub bad_blocks: u32,
+    pub is_ubi: bool,
+}
+
+/// Content-addressed store for app manifests, configs, layers, and saved `ApplicationData`.
 pub trait BlobStore: Send + Sync {
     fn verify_blob(&self, digest: &str) -> Result<u64, String>;
     fn read_blob(&self, digest: &str, max_bytes: usize) -> Result<Vec<u8>, String>;
@@ -158,6 +167,12 @@ pub trait BlobStore: Send + Sync {
     fn remove_blob(&self, digest: &str) -> io::Result<()>;
     fn clean_temps(&self) -> io::Result<()>;
     fn verify_local(&self, image: &ImageRef) -> Result<u64, String>;
+    fn put_data(&self, key: &str, bytes: &[u8]) -> Result<(), String>;
+    fn read_data(&self, key: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, String>;
+    fn remove_data(&self, key: &str) -> io::Result<()>;
+    #[cfg(test)]
+    fn list_data(&self) -> io::Result<Vec<String>>;
+    fn flash_stats(&self) -> FlashStats;
 }
 
 /// Local directory store rooted at `DOT1OS_APPS`.
@@ -318,16 +333,18 @@ impl BlobStore for FolderStore {
     }
 
     fn clean_temps(&self) -> io::Result<()> {
-        let entries = match fs::read_dir(&self.root) {
-            Ok(e) => e,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(err),
-        };
-        for entry in entries.flatten() {
-            if let Some(name) = entry.file_name().to_str()
-                && name.starts_with(".tmp-")
-            {
-                let _ = fs::remove_file(entry.path());
+        for dir in [self.root.clone(), self.root.join(".data")] {
+            let entries = match fs::read_dir(&dir) {
+                Ok(e) => e,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(err),
+            };
+            for entry in entries.flatten() {
+                if let Some(name) = entry.file_name().to_str()
+                    && name.starts_with(".tmp-")
+                {
+                    let _ = fs::remove_file(entry.path());
+                }
             }
         }
         Ok(())
@@ -336,6 +353,362 @@ impl BlobStore for FolderStore {
     fn verify_local(&self, image: &ImageRef) -> Result<u64, String> {
         let path = self.candidate_local(image)?;
         verify_file(&path, &image.digest)
+    }
+
+    fn put_data(&self, key: &str, bytes: &[u8]) -> Result<(), String> {
+        let dir = self.root.join(".data");
+        fs::create_dir_all(&dir).map_err(|err| format!("cannot create data folder: {err}"))?;
+        let dest = dir.join(format!("{key}.tar"));
+        let tmp = dir.join(format!(".tmp-{key}-{:08x}", random().unwrap_or(0)));
+        let res = (|| -> Result<(), String> {
+            let mut file = File::create(&tmp).map_err(|err| format!("cannot create temp data: {err}"))?;
+            file.write_all(bytes).map_err(|err| format!("cannot write temp data: {err}"))?;
+            file.sync_all().map_err(|err| format!("cannot sync temp data: {err}"))?;
+            drop(file);
+            fs::rename(&tmp, &dest).map_err(|err| format!("cannot commit data: {err}"))?;
+            Ok(())
+        })();
+        if res.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        res
+    }
+
+    fn read_data(&self, key: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, String> {
+        let path = self.root.join(".data").join(format!("{key}.tar"));
+        let file = match File::open(&path) {
+            Ok(f) => f,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(format!("cannot open data {key}: {err}")),
+        };
+        let mut out = Vec::new();
+        file.take((max_bytes as u64).saturating_add(1))
+            .read_to_end(&mut out)
+            .map_err(|err| format!("cannot read data {key}: {err}"))?;
+        if out.len() > max_bytes {
+            return Err(format!("data {key} exceeds {max_bytes} bytes"));
+        }
+        Ok(Some(out))
+    }
+
+    fn remove_data(&self, key: &str) -> io::Result<()> {
+        let path = self.root.join(".data").join(format!("{key}.tar"));
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(err),
+        }
+    }
+
+    #[cfg(test)]
+    fn list_data(&self) -> io::Result<Vec<String>> {
+        let dir = self.root.join(".data");
+        let entries = match fs::read_dir(&dir) {
+            Ok(e) => e,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err),
+        };
+        let mut out = Vec::new();
+        for entry in entries.flatten() {
+            if let Ok(ft) = entry.file_type()
+                && ft.is_file()
+                && let Some(name) = entry.file_name().to_str()
+                && let Some(key) = name.strip_suffix(".tar")
+                && !key.starts_with(".tmp-")
+            {
+                out.push(key.to_string());
+            }
+        }
+        Ok(out)
+    }
+
+    fn flash_stats(&self) -> FlashStats {
+        let used = self.list_blobs().unwrap_or_default().into_iter().fold(0u64, |acc, d| {
+            let sz = fs::metadata(self.root.join(d)).map(|m| m.len()).unwrap_or(0);
+            acc.saturating_add(sz)
+        });
+        let total = crate::data::DEFAULT_FOLDER_PART_BYTES;
+        FlashStats {
+            total_bytes: total,
+            avail_bytes: total.saturating_sub(used),
+            max_ec: 0,
+            bad_blocks: 0,
+            is_ubi: false,
+        }
+    }
+}
+
+/// UBI-backed store mapping blobs to `b-<sha256>` volumes and app data to `d-<key>` volumes.
+pub struct UbiStore {
+    ubi: dot1os_flash::ubi::Ubi,
+    spec: String,
+}
+
+impl UbiStore {
+    pub fn open(part_name: &str) -> io::Result<UbiStore> {
+        let ubi = dot1os_flash::ubi::Ubi::open_mtd(part_name)?;
+        Ok(UbiStore { ubi, spec: format!("ubi:{part_name}") })
+    }
+
+    fn blob_vol(digest: &str) -> Result<String, String> {
+        let d = digest.to_ascii_lowercase();
+        if !is_sha256_hex(&d) {
+            return Err("invalid SHA-256 digest".into());
+        }
+        Ok(format!("b-{d}"))
+    }
+
+    fn data_vol(key: &str) -> String {
+        let full = format!("d-{key}");
+        if full.len() <= dot1os_flash::ubi::MAX_NAME_LEN {
+            return full;
+        }
+        let h = sha256_hex(key.as_bytes());
+        format!("{}-{}", &full[..dot1os_flash::ubi::MAX_NAME_LEN - 17], &h[..16])
+    }
+}
+
+impl BlobStore for UbiStore {
+    fn verify_blob(&self, digest: &str) -> Result<u64, String> {
+        let expected = digest.to_ascii_lowercase();
+        let vol = Self::blob_vol(&expected)?;
+        let data = self
+            .ubi
+            .read_volume(&vol, 64 * 1024 * 1024)
+            .map_err(|err| format!("cannot read UBI blob {expected}: {err}"))?
+            .ok_or_else(|| format!("blob {expected} not found"))?;
+        let got = sha256_hex(&data);
+        if got != expected {
+            return Err(format!("blob digest mismatch: expected {expected}, got {got}"));
+        }
+        Ok(data.len() as u64)
+    }
+
+    fn read_blob(&self, digest: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+        let expected = digest.to_ascii_lowercase();
+        let vol = Self::blob_vol(&expected)?;
+        let data = self
+            .ubi
+            .read_volume(&vol, max_bytes)
+            .map_err(|err| format!("cannot read UBI blob {expected}: {err}"))?
+            .ok_or_else(|| format!("blob {expected} not readable"))?;
+        let got = sha256_hex(&data);
+        if got != expected {
+            return Err(format!("blob digest mismatch: expected {expected}, got {got}"));
+        }
+        Ok(data)
+    }
+
+    fn put_blob(&self, digest: &str, reader: &mut dyn Read, max_bytes: u64) -> Result<u64, String> {
+        let expected = digest.to_ascii_lowercase();
+        let vol = Self::blob_vol(&expected)?;
+        // Avoid wearing flash if the exact verified blob is already stored.
+        if let Ok(len) = self.verify_blob(&expected) {
+            return Ok(len);
+        }
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 16 * 1024];
+        let mut total = 0u64;
+        loop {
+            let n = reader.read(&mut chunk).map_err(|err| format!("download failed: {err}"))?;
+            if n == 0 {
+                break;
+            }
+            total = total.saturating_add(n as u64);
+            if total > max_bytes {
+                return Err(format!("blob {expected} exceeds {max_bytes} bytes"));
+            }
+            buf.extend_from_slice(&chunk[..n]);
+        }
+        let got = sha256_hex(&buf);
+        if got != expected {
+            return Err(format!("image digest mismatch: expected {expected}, got {got}"));
+        }
+        self.ubi.write_atomic(&vol, &buf).map_err(|err| format!("cannot write UBI blob {expected}: {err}"))?;
+        Ok(total)
+    }
+
+    fn list_blobs(&self) -> io::Result<Vec<String>> {
+        let mut out = Vec::new();
+        for (_, name, _) in self.ubi.list()? {
+            if let Some(d) = name.strip_prefix("b-")
+                && is_sha256_hex(d)
+                && d == d.to_ascii_lowercase()
+            {
+                out.push(d.to_string());
+            }
+        }
+        Ok(out)
+    }
+
+    fn remove_blob(&self, digest: &str) -> io::Result<()> {
+        let Ok(vol) = Self::blob_vol(digest) else { return Ok(()) };
+        self.ubi.remove(&vol)
+    }
+
+    fn clean_temps(&self) -> io::Result<()> {
+        self.ubi.clean_temps()
+    }
+
+    fn verify_local(&self, image: &ImageRef) -> Result<u64, String> {
+        self.verify_blob(&image.digest)
+    }
+
+    fn put_data(&self, key: &str, bytes: &[u8]) -> Result<(), String> {
+        let vol = Self::data_vol(key);
+        self.ubi.write_atomic(&vol, bytes).map_err(|err| format!("cannot write UBI data {key}: {err}"))
+    }
+
+    fn read_data(&self, key: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, String> {
+        let vol = Self::data_vol(key);
+        self.ubi.read_volume(&vol, max_bytes).map_err(|err| format!("cannot read UBI data {key}: {err}"))
+    }
+
+    fn remove_data(&self, key: &str) -> io::Result<()> {
+        self.ubi.remove(&Self::data_vol(key))
+    }
+
+    #[cfg(test)]
+    fn list_data(&self) -> io::Result<Vec<String>> {
+        let mut out = Vec::new();
+        for (_, name, _) in self.ubi.list()? {
+            if let Some(key) = name.strip_prefix("d-") {
+                out.push(key.to_string());
+            }
+        }
+        Ok(out)
+    }
+
+    fn flash_stats(&self) -> FlashStats {
+        let s = self.ubi.stats().unwrap_or_default();
+        FlashStats {
+            total_bytes: s.total_bytes,
+            avail_bytes: s.avail_bytes,
+            max_ec: s.max_ec,
+            bad_blocks: s.bad_blocks,
+            is_ubi: true,
+        }
+    }
+}
+
+/// Active store chosen from `DOT1OS_APPS` (`ubi:<mtd-name>` or folder path).
+pub enum AppStore {
+    Folder(FolderStore),
+    Ubi(UbiStore),
+}
+
+impl AppStore {
+    pub fn open(spec: &str) -> io::Result<AppStore> {
+        if let Some(part) = spec.strip_prefix("ubi:") {
+            Ok(AppStore::Ubi(UbiStore::open(part)?))
+        } else {
+            Ok(AppStore::Folder(FolderStore::new(PathBuf::from(spec))))
+        }
+    }
+
+    pub fn spec(&self) -> &str {
+        match self {
+            AppStore::Folder(f) => f.root().to_str().unwrap_or("/var/lib/dot1os/apps"),
+            AppStore::Ubi(u) => &u.spec,
+        }
+    }
+
+    pub fn broker_dir(&self) -> PathBuf {
+        let run_dir = PathBuf::from("/run/managers/broker");
+        if run_dir.exists() {
+            return run_dir;
+        }
+        match self {
+            AppStore::Folder(f) => f.root().join(".broker"),
+            AppStore::Ubi(_) => PathBuf::from("/run/dot1os/broker"),
+        }
+    }
+}
+
+impl BlobStore for AppStore {
+    fn verify_blob(&self, digest: &str) -> Result<u64, String> {
+        match self {
+            AppStore::Folder(s) => s.verify_blob(digest),
+            AppStore::Ubi(s) => s.verify_blob(digest),
+        }
+    }
+
+    fn read_blob(&self, digest: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+        match self {
+            AppStore::Folder(s) => s.read_blob(digest, max_bytes),
+            AppStore::Ubi(s) => s.read_blob(digest, max_bytes),
+        }
+    }
+
+    fn put_blob(&self, digest: &str, reader: &mut dyn Read, max_bytes: u64) -> Result<u64, String> {
+        match self {
+            AppStore::Folder(s) => s.put_blob(digest, reader, max_bytes),
+            AppStore::Ubi(s) => s.put_blob(digest, reader, max_bytes),
+        }
+    }
+
+    fn list_blobs(&self) -> io::Result<Vec<String>> {
+        match self {
+            AppStore::Folder(s) => s.list_blobs(),
+            AppStore::Ubi(s) => s.list_blobs(),
+        }
+    }
+
+    fn remove_blob(&self, digest: &str) -> io::Result<()> {
+        match self {
+            AppStore::Folder(s) => s.remove_blob(digest),
+            AppStore::Ubi(s) => s.remove_blob(digest),
+        }
+    }
+
+    fn clean_temps(&self) -> io::Result<()> {
+        match self {
+            AppStore::Folder(s) => s.clean_temps(),
+            AppStore::Ubi(s) => s.clean_temps(),
+        }
+    }
+
+    fn verify_local(&self, image: &ImageRef) -> Result<u64, String> {
+        match self {
+            AppStore::Folder(s) => s.verify_local(image),
+            AppStore::Ubi(s) => s.verify_local(image),
+        }
+    }
+
+    fn put_data(&self, key: &str, bytes: &[u8]) -> Result<(), String> {
+        match self {
+            AppStore::Folder(s) => s.put_data(key, bytes),
+            AppStore::Ubi(s) => s.put_data(key, bytes),
+        }
+    }
+
+    fn read_data(&self, key: &str, max_bytes: usize) -> Result<Option<Vec<u8>>, String> {
+        match self {
+            AppStore::Folder(s) => s.read_data(key, max_bytes),
+            AppStore::Ubi(s) => s.read_data(key, max_bytes),
+        }
+    }
+
+    fn remove_data(&self, key: &str) -> io::Result<()> {
+        match self {
+            AppStore::Folder(s) => s.remove_data(key),
+            AppStore::Ubi(s) => s.remove_data(key),
+        }
+    }
+
+    #[cfg(test)]
+    fn list_data(&self) -> io::Result<Vec<String>> {
+        match self {
+            AppStore::Folder(s) => s.list_data(),
+            AppStore::Ubi(s) => s.list_data(),
+        }
+    }
+
+    fn flash_stats(&self) -> FlashStats {
+        match self {
+            AppStore::Folder(s) => s.flash_stats(),
+            AppStore::Ubi(s) => s.flash_stats(),
+        }
     }
 }
 
@@ -425,6 +798,14 @@ mod tests {
 
         store.remove_blob(&digest).unwrap();
         assert!(store.list_blobs().unwrap().is_empty());
+
+        store.put_data("eu1-state", b"saved-v1").unwrap();
+        assert_eq!(store.read_data("eu1-state", 1024).unwrap().as_deref(), Some(&b"saved-v1"[..]));
+        store.put_data("eu1-state", b"saved-v2").unwrap();
+        assert_eq!(store.read_data("eu1-state", 1024).unwrap().as_deref(), Some(&b"saved-v2"[..]));
+        assert_eq!(store.list_data().unwrap(), vec!["eu1-state".to_string()]);
+        store.remove_data("eu1-state").unwrap();
+        assert_eq!(store.read_data("eu1-state", 1024).unwrap(), None);
         let _ = fs::remove_dir_all(&dir);
     }
 }

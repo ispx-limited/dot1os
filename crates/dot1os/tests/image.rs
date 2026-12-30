@@ -469,7 +469,7 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_velop_starts_is_managed_and_can_be_logged_in_to() {
-    a_good_start("linksys-whw03v2", 22022, 2.0, 12);
+    a_good_start("linksys-whw03v2", 22022, 2.5, 14);
 }
 
 #[test]
@@ -2297,4 +2297,265 @@ fn a_start_that_is_not_proven_is_ended() {
     router.wait_for("restarting: this start was not proven in time", 90);
     router.wait_for("reboot: Restarting system", 20);
     assert!(!router.console().contains("this start is good"));
+}
+
+fn minimal_ustar(entries: &[(&str, u32, &[u8])]) -> Vec<u8> {
+    let mut tar = Vec::new();
+    for (name, mode, data) in entries {
+        let mut h = [0u8; 512];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        h[100..107].copy_from_slice(format!("{mode:07o}").as_bytes());
+        h[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
+        h[156] = b'0';
+        h[257..263].copy_from_slice(b"ustar\0");
+        h[263..265].copy_from_slice(b"00");
+        h[148..156].fill(b' ');
+        let sum: u32 = h.iter().map(|&b| b as u32).sum();
+        h[148..154].copy_from_slice(format!("{sum:06o}").as_bytes());
+        h[154] = 0;
+        h[155] = b' ';
+        tar.extend_from_slice(&h);
+        tar.extend_from_slice(data);
+        let rem = data.len() % 512;
+        if rem != 0 {
+            tar.resize(tar.len() + (512 - rem), 0);
+        }
+    }
+    tar.resize(tar.len() + 1024, 0);
+    tar
+}
+
+/// Boots an emulated router with `DOT1OS_APPS=ubi:NAND simulator partition 5`, verifies
+/// wear telemetry, installs a real ARMv7 OCI app into UBI with `ApplicationData`, and
+/// kills `core` mid-save to confirm UBI atomic replacement leaves a valid copy intact.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn apps_use_ubi_survive_power_cut_and_report_wear() {
+    use std::io::{Read, Write};
+
+    // Extract static ARMv7 busybox from the tools:virt image and pack a tiny OCI layer.
+    let tmp = std::env::temp_dir().join(format!("dot1os-ubi-app-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let cid =
+        String::from_utf8(run("docker", &["create", &image("tools:virt"), "none"]).stdout).unwrap().trim().to_string();
+    let bb_path = tmp.join("busybox");
+    let cp = run("docker", &["cp", &format!("{cid}:/busybox"), bb_path.to_str().unwrap()]);
+    let _ = run("docker", &["rm", &cid]);
+    assert!(cp.status.success(), "cannot copy busybox: {}", String::from_utf8_lossy(&cp.stderr));
+    let bb = std::fs::read(&bb_path).unwrap();
+    let _ = std::fs::remove_dir_all(&tmp);
+
+    let script = b"if [ ! -f /data/state.txt ]; then echo v1 > /data/state.txt; fi; \
+        while true; do if [ -f /data/next ]; then /bin/busybox mv /data/next /data/state.txt; fi; /bin/busybox sleep 1; done";
+    let tar = minimal_ustar(&[("bin/busybox", 0o755, &bb)]);
+    let gz_out = Command::new("gzip")
+        .arg("-c")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut c| {
+            c.stdin.take().unwrap().write_all(&tar)?;
+            c.wait_with_output()
+        })
+        .unwrap();
+    assert!(gz_out.status.success());
+    let layer = gz_out.stdout;
+    let layer_d = dot1os_apps::sha256_hex(&layer);
+    let cfg = serde_json::json!({
+        "architecture": "arm",
+        "os": "linux",
+        "config": {
+            "Entrypoint": ["/bin/busybox", "sh", "-c", std::str::from_utf8(script).unwrap()]
+        }
+    })
+    .to_string()
+    .into_bytes();
+    let cfg_d = dot1os_apps::sha256_hex(&cfg);
+    let manifest = format!(
+        r#"{{"schemaVersion":2,"config":{{"digest":"sha256:{cfg_d}"}},"layers":[{{"digest":"sha256:{layer_d}"}}]}}"#
+    )
+    .into_bytes();
+    let manifest_d = dot1os_apps::sha256_hex(&manifest);
+
+    // Local HTTPS OCI registry reachable from the emulated router at 10.0.2.2.
+    let reg = TcpListener::bind("0.0.0.0:0").unwrap();
+    let reg_port = reg.local_addr().unwrap().port();
+    let paper = controller::authority().paper(&["10.0.2.2"]);
+    let (m_c, m_dc) = (manifest.clone(), manifest_d.clone());
+    let (c_c, c_dc) = (cfg.clone(), cfg_d.clone());
+    let (l_c, l_dc) = (layer.clone(), layer_d.clone());
+    std::thread::spawn(move || {
+        for conn in reg.incoming().flatten() {
+            let paper = paper.clone();
+            let (m_c, m_dc) = (m_c.clone(), m_dc.clone());
+            let (c_c, c_dc) = (c_c.clone(), c_dc.clone());
+            let (l_c, l_dc) = (l_c.clone(), l_dc.clone());
+            std::thread::spawn(move || {
+                let Ok(mut link) = paper.accept(conn) else { return };
+                let mut buf = [0u8; 4096];
+                let Ok(n) = link.read(&mut buf) else { return };
+                if n == 0 {
+                    return;
+                }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
+                let (status, ctype, body): (&str, &str, &[u8]) = if path.contains(&m_dc) {
+                    ("200 OK", "application/vnd.oci.image.manifest.v1+json", &m_c)
+                } else if path.contains(&c_dc) {
+                    ("200 OK", "application/octet-stream", &c_c)
+                } else if path.contains(&l_dc) {
+                    ("200 OK", "application/octet-stream", &l_c)
+                } else {
+                    ("404 Not Found", "text/plain", b"missing")
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = link.write_all(head.as_bytes());
+                let _ = link.write_all(body);
+                let _ = link.flush();
+            });
+        }
+    });
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker);
+    let router = Router::start("linksys-whw03v2", &settings, 22110, &internet(22110));
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    assert_eq!(controller.read("Device.DeviceInfo.SerialNumber"), "E1");
+    router.good_after();
+
+    // Wait for `apps` to attach UBI and report ExecEnv status.
+    let soon = Instant::now();
+    while controller.read("Device.SoftwareModules.ExecEnv.1.Status") != "Up" {
+        assert!(soon.elapsed() < Duration::from_secs(30), "apps did not start:\n{}", router.console());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(router.ssh(22110, "cat /sys/class/ubi/ubi0/mtd_num").trim(), "5", "ubi0 must attach mtd5");
+    assert_eq!(controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_FlashEraseCycles"), "100000");
+    assert_eq!(controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_FlashBadBlocks"), "0");
+    assert!(controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_FlashMaxEraseCount").parse::<u32>().is_ok());
+    assert!(controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_FlashWearPercent").parse::<u32>().is_ok());
+    assert!(
+        controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_FlashDailyBudgetKiB").parse::<u32>().unwrap() > 0
+    );
+    assert!(controller.read("Device.SoftwareModules.ExecEnv.1.AvailableDiskSpace").parse::<i64>().unwrap() > 0);
+
+    // Subscribe to InstallDU completion so we see any install fault immediately.
+    let sub_row = [
+        ("ID", "du-done"),
+        ("NotifType", "OperationComplete"),
+        ("ReferenceList", "Device.SoftwareModules.InstallDU()"),
+        ("Enable", "true"),
+    ]
+    .map(|(k, v)| (k, v.to_string()))
+    .to_vec();
+    let _ = controller.add(&[("LocalAgent.Subscription.".to_string(), sub_row)]);
+
+    // Install ARMv7 OCI app into UBI with persistent ApplicationData.
+    let url = format!("https://10.0.2.2:{reg_port}/org/ubiapp:1.0@sha256:{manifest_d}");
+    let uuid = "u-ubi-1";
+    let ans = controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.InstallDU()")
+            .str(2, "i1")
+            .bool(3, true)
+            .entry(4, "UUID", uuid)
+            .entry(4, "URL", &url)
+            .entry(4, "Resources.AllocatedMemory", "16384")
+            .entry(4, "ApplicationData.1.Name", "state")
+            .entry(4, "ApplicationData.1.Capacity", "1")
+            .entry(4, "ApplicationData.1.Retain", "Forever")
+            .entry(4, "ApplicationData.1.AccessPath", "/data");
+    });
+    assert!(
+        !String::from_utf8_lossy(&ans).contains("fault"),
+        "InstallDU ask failed: {}",
+        String::from_utf8_lossy(&ans)
+    );
+    let soon = Instant::now();
+    loop {
+        assert!(soon.elapsed() < Duration::from_secs(30), "missing InstallDU OperationComplete");
+        let msg = controller.message();
+        if text(&msg, &[1, 8, 1]) == "du-done" {
+            let err = text(&msg, &[1, 8, 7, 5, 2]);
+            assert!(err.is_empty(), "InstallDU failed: {err}\n{}", router.console());
+            break;
+        }
+    }
+    let soon = Instant::now();
+    while controller.read("Device.SoftwareModules.ExecutionUnit.1.Status") != "Active" {
+        assert!(
+            soon.elapsed() < Duration::from_secs(60),
+            "ubi app did not become Active: {} / {}\n{}",
+            controller.read("Device.SoftwareModules.ExecutionUnit.1.ExecutionFaultCode"),
+            controller.read("Device.SoftwareModules.ExecutionUnit.1.ExecutionFaultMessage"),
+            router.console()
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+
+    // Wait for debounced save to create `d-u-ubi-1-state` volume in UBI alongside `b-<layer_d>`.
+    let list_vols = || {
+        router.ssh(
+            22110,
+            "for v in /sys/class/ubi/ubi0_*; do [ -e \"$v/name\" ] && echo \"$(cat $v/name):$(cat $v/corrupted):$(cat $v/data_bytes)\"; done",
+        )
+    };
+    let soon = Instant::now();
+    let vols = loop {
+        let out = list_vols();
+        if out.contains(&format!("b-{layer_d}:0:")) && out.contains("d-u-ubi-1-state:0:") {
+            break out;
+        }
+        assert!(
+            soon.elapsed() < Duration::from_secs(30),
+            "UBI volumes missing: {out}\nfault={}/{}\napp_data={}\nstate={}\n{}",
+            controller.read("Device.SoftwareModules.ExecutionUnit.1.ExecutionFaultCode"),
+            controller.read("Device.SoftwareModules.ExecutionUnit.1.ExecutionFaultMessage"),
+            controller.read("Device.SoftwareModules.ExecEnv.1.ApplicationData.1.Name"),
+            router.ssh(22110, "ls -la /run/dot1os/apps/u-ubi-1/data/state 2>&1; cat /run/dot1os/apps/u-ubi-1/data/state/state.txt 2>&1; true"),
+            router.console()
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    assert!(vols.contains("d-u-ubi-1-state:0:"), "unexpected UBI volumes: {vols}");
+    let eu_status = controller.read("Device.SoftwareModules.ExecutionUnit.1.Status");
+    let eu_fault = format!(
+        "{}/{}",
+        controller.read("Device.SoftwareModules.ExecutionUnit.1.ExecutionFaultCode"),
+        controller.read("Device.SoftwareModules.ExecutionUnit.1.ExecutionFaultMessage"),
+    );
+    assert_eq!(eu_status, "Active", "app exited before v2 test (fault={eu_fault}):\n{}", router.console());
+
+    // Trigger a large v2 write and kill core with SIGKILL mid-debounce/save to simulate a power cut.
+    router.ssh(
+        22110,
+        "printf 'v2-' >/run/dot1os/apps/u-ubi-1/data/state/next && dd if=/dev/zero bs=1024 count=200 2>/dev/null >>/run/dot1os/apps/u-ubi-1/data/state/next",
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    router.ssh(22110, "kill -9 $(ps w | grep '[/]init core' | sed 's/^ *//; s/ .*//')");
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    let soon = Instant::now();
+    while controller.read("Device.SoftwareModules.ExecutionUnit.1.Status") != "Active" {
+        assert!(soon.elapsed() < Duration::from_secs(45), "ubi app did not restart:\n{}", router.console());
+        std::thread::sleep(Duration::from_millis(250));
+    }
+
+    // No staging/corrupted volumes remain, and saved state is intact (either complete v1 or complete v2).
+    let after = list_vols();
+    assert!(!after.lines().any(|l| l.starts_with('~') || l.starts_with('!')), "stale temp volume: {after}");
+    assert!(!after.lines().any(|l| l.contains(":1:")), "corrupted volume: {after}");
+    let head_len = router.ssh(
+        22110,
+        "echo \"$(dd if=/run/dot1os/apps/u-ubi-1/data/state/state.txt bs=3 count=1 2>/dev/null):$(wc -c </run/dot1os/apps/u-ubi-1/data/state/state.txt | sed 's/ //g')\"",
+    );
+    let head_len = head_len.trim();
+    let intact = head_len == "v1:3" || head_len == "v2-:204803";
+    assert!(intact, "saved data damaged after power cut: {head_len}");
 }

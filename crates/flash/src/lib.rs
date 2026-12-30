@@ -1,6 +1,8 @@
 //! Raw flash, as the kernel shows it. A part of it is read freely, written one
 //! page at a time, and written again only after it was erased.
 
+pub mod ubi;
+
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::FileExt;

@@ -120,6 +120,11 @@ pub const SETTINGS: &[Setting] = &[
     setting(
         "DOT1OS_APPS",
         "apps, broker",
-        "A folder with app images verified by SHA-256 digest. Enables `Device.SoftwareModules.` and the USP Broker when set.",
+        "Where app images and saved data are kept: a folder, or `ubi:` and a part of the flash. Enables `Device.SoftwareModules.` and the USP Broker when set.",
+    ),
+    setting(
+        "DOT1OS_FLASH_CYCLES",
+        "apps",
+        "Rated erase cycles of the apps flash part, used to compute the shared daily flash write budget. Defaults to 100000 on UBI and 10000 on a folder.",
     ),
 ];

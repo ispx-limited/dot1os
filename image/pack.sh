@@ -31,6 +31,7 @@ if [ -n "${4:-}" ]; then
     CHIP=virt FIT= DEVICE_TREE= START_COUNT="NAND simulator partition 0" SLOT_SETTING="NAND simulator partition 1 boot_part"
     SLOTS="NAND simulator partition 2,NAND simulator partition 3"
     STATE="NAND simulator partition 4"
+    [ -z "${APPS:-}" ] || APPS="ubi:NAND simulator partition 5"
 fi
 . "$here/image/chips/$CHIP/chip.conf"
 images=$("$here/image/name.sh")
@@ -44,6 +45,7 @@ made=${SOURCE_DATE_EPOCH:-$(date +%s)}
 [ -z "${START_COUNT:-}" ] || printf '\nDOT1OS_START_COUNT=%s\n' "$START_COUNT" >> "$work/dot1os.conf"
 [ -z "${SLOT_SETTING:-}" ] || printf 'DOT1OS_SLOT_SETTING=%s\n' "$SLOT_SETTING" >> "$work/dot1os.conf"
 [ -z "${STATE:-}" ] || printf 'DOT1OS_STATE=flash:%s\n' "$STATE" >> "$work/dot1os.conf"
+[ -z "${APPS:-}" ] || printf 'DOT1OS_APPS=%s\n' "$APPS" >> "$work/dot1os.conf"
 [ -z "${SLOTS:-}" ] || printf 'DOT1OS_SLOTS=%s\n' "$SLOTS" >> "$work/dot1os.conf"
 python3 "$here/image/users.py" "$here/crates/dot1os/managers" "$settings/managers" > "$work/passwd"
 # The user and group of a manager. One that is not listed is root.

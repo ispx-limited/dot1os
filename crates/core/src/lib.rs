@@ -253,6 +253,8 @@ struct Saving {
     /// since, and rows that a new gateway starts with were asked for by nobody.
     asker: Option<(usize, u64)>,
     made: Option<Prepared>,
+    owner: Option<String>,
+    bytes: u64,
 }
 
 /// A commit that its owners are asked about.
@@ -261,6 +263,7 @@ struct Checking {
     asker: (usize, u64),
     made: Prepared,
     waiting: BTreeSet<usize>,
+    owner: Option<String>,
 }
 
 /// A change that may have cut the gateway off, until the controller answers.
@@ -402,6 +405,18 @@ pub fn run(
     Ok(())
 }
 
+fn app_flash_budget_exceeded(store: &Store, owner: Option<&str>) -> bool {
+    let Some(euid) = owner.and_then(|o| o.strip_prefix("app:")) else { return false };
+    let vals = store.values(&["Device.SoftwareModules.ExecutionUnit.".into()]);
+    vals.iter().any(|(k, v)| {
+        k.ends_with(".EUID")
+            && v.as_deref() == Some(euid)
+            && k.strip_suffix("EUID").is_some_and(|row| {
+                vals.get(&format!("{row}X_ISPX-CO_FlashBudgetExceeded")).and_then(|b| b.as_deref()) == Some("true")
+            })
+    })
+}
+
 /// Returns true when `path` belongs solely to an app's own `app::` USP Controller row.
 fn is_app_controller_path(path: &str, old: &Changes, changes: &Changes) -> bool {
     const PREFIX: &str = "Device.LocalAgent.Controller.";
@@ -462,8 +477,18 @@ impl Core {
                             && managers.iter().any(|manager| manager.is_link(path))
                     })
                 };
+                if app_flash_budget_exceeded(&self.store, asked.owner.as_deref()) {
+                    let refusal = Refusal {
+                        op: 0,
+                        path: String::new(),
+                        reason: Reason::TooMany,
+                        why: "daily flash write budget exceeded".into(),
+                    };
+                    self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) });
+                    continue;
+                }
                 match self.store.prepare(&managers[asked.by].name, asked.ops, may_cut_off, asked.owner.as_deref()) {
-                    Ok(made) => self.check((asked.by, asked.id), made),
+                    Ok(made) => self.check((asked.by, asked.id), made, asked.owner),
                     Err(refusal) => self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) }),
                 }
             } else if let Some(bytes) = self.store.unsaved() {
@@ -477,7 +502,7 @@ impl Core {
 
     /// Asks each owner that wants to be asked about its part of a commit. Nothing waits for
     /// the answers but the commits behind it.
-    fn check(&mut self, asker: (usize, u64), made: Prepared) {
+    fn check(&mut self, asker: (usize, u64), made: Prepared, owner: Option<String>) {
         self.checks += 1;
         let number = self.checks;
         let mut waiting = BTreeSet::new();
@@ -494,7 +519,7 @@ impl Core {
             }
         }
         let asked = !waiting.is_empty();
-        self.checking = Some(Checking { number, asker, made, waiting });
+        self.checking = Some(Checking { number, asker, made, waiting, owner });
         if asked {
             let events = self.events.clone();
             thread::spawn(move || {
@@ -509,7 +534,13 @@ impl Core {
     fn checked(&mut self) {
         if let Some(mut checking) = self.checking.take_if(|checking| checking.waiting.is_empty()) {
             let bytes = std::mem::take(&mut checking.made.bytes);
-            self.saving = Some(Saving { asker: Some(checking.asker), made: Some(checking.made) });
+            let byte_len = bytes.len() as u64;
+            self.saving = Some(Saving {
+                asker: Some(checking.asker),
+                made: Some(checking.made),
+                owner: checking.owner,
+                bytes: byte_len,
+            });
             let _ = self.disk.send(bytes);
         }
     }
@@ -528,6 +559,13 @@ impl Core {
         let Some(made) = done.made else { return };
         if ok {
             self.store.changed(&made.changes);
+            if let Some(owner) = done.owner.filter(|o| o.starts_with("app:")) {
+                for index in 0..self.managers.len() {
+                    if self.managers[index].owns.iter().any(|p| p == "Device.SoftwareModules.") {
+                        self.tell(index, Hear::AppCommit { owner: owner.clone(), bytes: done.bytes });
+                    }
+                }
+            }
         }
         // The change goes out first, so whoever asked for it has seen it when
         // the answer arrives.
@@ -1649,6 +1687,51 @@ mod tests {
         core.handle(Event::Gone(1));
         assert!(core.services.is_empty());
         assert!(one.try_iter().any(|h| matches!(h, Hear::ServiceGone { prefix } if prefix == "Device.X_SVC.")));
+    }
+
+    #[test]
+    fn app_commits_notify_apps_manager_and_respect_budget_flag() {
+        let (mut core, [one, two], _written) = on_trial("app-budget");
+        core.managers[1].owns = vec!["Device.SoftwareModules.".into()];
+        let eu_defs = [
+            Def::config("Device.SoftwareModules.ExecutionUnit.{i}.EUID", Kind::Text { max: 64 }, ""),
+            Def::status("Device.SoftwareModules.ExecutionUnit.{i}.X_ISPX-CO_FlashBudgetExceeded", Kind::Bool),
+        ];
+        core.handle(Event::Said(1, Say::Own { defs: eu_defs.into(), first_rows: vec![] }));
+        let add_eu = Op::Add {
+            table: "Device.SoftwareModules.ExecutionUnit.".into(),
+            number: None,
+            values: [("EUID".into(), "u1".into())].into(),
+        };
+        core.handle(Event::Said(1, Say::Commit { id: 1, ops: vec![add_eu], owner: None }));
+        core.handle(Event::Saved(true));
+        two.try_iter().for_each(drop);
+
+        // App commit succeeds and sends Hear::AppCommit with non-zero byte count to apps manager.
+        let op = Op::Set { path: "Device.Wan.Name".into(), value: "app-set".into() };
+        core.handle(Event::Said(1, Say::Commit { id: 2, ops: vec![op.clone()], owner: Some("app:u1".into()) }));
+        core.handle(Event::Saved(true));
+        let noted =
+            two.try_iter().any(|h| matches!(h, Hear::AppCommit { owner, bytes } if owner == "app:u1" && bytes > 0));
+        assert!(noted, "apps manager should receive AppCommit");
+
+        // Once ExecutionUnit publishes X_ISPX-CO_FlashBudgetExceeded=true, app commits are refused.
+        let flag =
+            [("Device.SoftwareModules.ExecutionUnit.1.X_ISPX-CO_FlashBudgetExceeded".into(), "true".into())].into();
+        core.handle(Event::Said(1, Say::Publish { values: flag }));
+        two.try_iter().for_each(drop);
+        core.handle(Event::Said(1, Say::Commit { id: 3, ops: vec![op], owner: Some("app:u1".into()) }));
+        let got: Vec<_> = two.try_iter().collect();
+        let refused = got.iter().any(|h| {
+            matches!(h, Hear::Committed { id: 3, result: Err(r) } if r.reason == Reason::TooMany && r.why.contains("budget"))
+        });
+        let _ = one;
+        assert!(
+            refused,
+            "budget-exceeded app commit must be refused: vals={:?} got={:?}",
+            core.store.values(&["Device.SoftwareModules.ExecutionUnit.".into()]),
+            got
+        );
     }
 
     #[test]

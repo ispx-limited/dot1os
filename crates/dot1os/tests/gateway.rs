@@ -624,7 +624,9 @@ fn apps_install_update_persist_and_uninstall() {
     controller.message();
     controller.message();
     let soon = Instant::now();
-    while controller.read("Device.SoftwareModules.DeploymentUnit.2.Status") != "Installed" {
+    while controller.read("Device.SoftwareModules.ExecEnv.1.Status") != "Up"
+        || controller.read("Device.SoftwareModules.DeploymentUnit.2.Status") != "Installed"
+    {
         assert!(soon.elapsed() < Duration::from_secs(5), "apps did not restore after restart");
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -927,7 +929,8 @@ fn apps_fetch_from_registry_reconcile_and_gc() {
     controller.message();
     controller.message();
     let soon = Instant::now();
-    while !apps_dir.join(&layer_d).is_file()
+    while controller.read("Device.SoftwareModules.ExecEnv.1.Status") != "Up"
+        || !apps_dir.join(&layer_d).is_file()
         || std::fs::read(apps_dir.join(&cfg_d)).ok().as_deref() != Some(cfg.as_slice())
         || apps_dir.join(&stale_d).exists()
     {
@@ -1768,5 +1771,296 @@ fn apps_service_registers_serves_events_tables_and_cleans_up() {
         std::thread::sleep(Duration::from_millis(50));
     }
     drop(svc_thread);
+    let _ = gateway.0.kill();
+}
+
+#[test]
+fn apps_application_data_persists_across_restart_and_update() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("apps-data");
+    let apps_dir = state.join("apps");
+    std::fs::create_dir_all(&apps_dir).unwrap();
+    let b1 = b"fake-data-app-v1";
+    let d1 = dot1os_apps::sha256_hex(b1);
+    let b2 = b"fake-data-app-v2";
+    let d2 = dot1os_apps::sha256_hex(b2);
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+
+    let expect_op = |controller: &mut Controller, want: &str| {
+        for _ in 0..10 {
+            let msg = controller.message();
+            if text(&msg, &[1, 8, 1]) == want {
+                assert!(text(&msg, &[1, 8, 7, 5, 2]).is_empty(), "{want}: {}", text(&msg, &[1, 8, 7, 5, 2]));
+                return;
+            }
+        }
+        panic!("missing {want}");
+    };
+
+    let start_gw = || {
+        let gateway = Gateway(
+            command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority)
+                .env("DOT1OS_APPS", &apps_dir)
+                .spawn()
+                .unwrap(),
+        );
+        let mut controller = Controller::accept(&broker, "os::02D105-T1");
+        controller.message();
+        controller.message();
+        let soon = Instant::now();
+        while controller.read("Device.SoftwareModules.ExecEnv.1.Status") != "Up" {
+            assert!(soon.elapsed() < Duration::from_secs(5), "apps manager did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (gateway, controller)
+    };
+
+    let (mut gateway, mut controller) = start_gw();
+    for (id, kind, about) in [
+        ("du-done", "OperationComplete", "Device.SoftwareModules.InstallDU()"),
+        ("du-upd", "OperationComplete", "Device.SoftwareModules.DeploymentUnit.*.Update()"),
+        ("du-del", "OperationComplete", "Device.SoftwareModules.DeploymentUnit.*.Uninstall()"),
+    ] {
+        let row = [("ID", id), ("NotifType", kind), ("ReferenceList", about), ("Enable", "true")]
+            .map(|(k, v)| (k, v.to_string()))
+            .to_vec();
+        let _ = controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+    }
+
+    // Seed fixtures after startup GC.
+    std::fs::write(apps_dir.join(&d1), b1).unwrap();
+    std::fs::write(apps_dir.join(&d2), b2).unwrap();
+    let url1 = format!("file://dataapp:1.0@sha256:{d1}");
+    let url2 = format!("file://dataapp:2.0@sha256:{d2}");
+
+    controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.InstallDU()")
+            .str(2, "i1")
+            .bool(3, true)
+            .entry(4, "UUID", "u-data")
+            .entry(4, "URL", &url1)
+            .entry(4, "ApplicationData.1.Name", "state")
+            .entry(4, "ApplicationData.1.Capacity", "1")
+            .entry(4, "ApplicationData.1.Retain", "Forever")
+            .entry(4, "ApplicationData.1.AccessPath", "/data");
+    });
+    expect_op(&mut controller, "du-done");
+
+    assert_eq!(controller.read("Device.SoftwareModules.ExecEnv.1.ApplicationData.1.Name"), "state");
+    assert_eq!(controller.read("Device.SoftwareModules.ExecEnv.1.ApplicationData.1.AccessPath"), "/data");
+    assert!(
+        controller
+            .read("Device.SoftwareModules.ExecutionUnit.1.ApplicationDataList")
+            .contains("ExecEnv.1.ApplicationData.1")
+    );
+    assert!(controller.read("Device.SoftwareModules.ExecEnv.1.AvailableDiskSpace").parse::<i64>().unwrap() > 0);
+
+    // Seed a saved archive in `.data/` (mimicking a saved container volume) and verify it survives
+    // gateway restart and Update(RetainData=true).
+    let data_file = apps_dir.join(".data/u-data-state.tar");
+    std::fs::create_dir_all(data_file.parent().unwrap()).unwrap();
+    std::fs::write(&data_file, b"saved-archive-marker").unwrap();
+
+    drop(controller);
+    let _ = gateway.0.kill();
+    let _ = gateway.0.wait();
+
+    let (mut gateway, mut controller) = start_gw();
+    assert_eq!(controller.read("Device.SoftwareModules.ExecEnv.1.ApplicationData.1.Name"), "state");
+    assert!(data_file.exists(), "saved archive must survive restart");
+
+    // Update with RetainData=true keeps ApplicationData row and saved archive.
+    std::fs::write(apps_dir.join(&d2), b2).unwrap();
+    controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.DeploymentUnit.1.Update()")
+            .str(2, "u1")
+            .bool(3, true)
+            .entry(4, "URL", &url2)
+            .entry(4, "RetainData", "true");
+    });
+    expect_op(&mut controller, "du-upd");
+    assert_eq!(controller.read("Device.SoftwareModules.ExecEnv.1.ApplicationData.1.Name"), "state");
+    assert_eq!(std::fs::read(&data_file).unwrap(), b"saved-archive-marker");
+
+    // Uninstall with RetainData=false removes row and archive.
+    controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.DeploymentUnit.1.Uninstall()").str(2, "d1").bool(3, true).entry(
+            4,
+            "RetainData",
+            "false",
+        );
+    });
+    expect_op(&mut controller, "du-del");
+    assert!(!data_file.exists(), "saved archive must be deleted on uninstall without RetainData");
+    assert_eq!(
+        controller.read("Device.SoftwareModules.ExecEnv.1.ApplicationDataNumberOfEntries"),
+        "0",
+        "name={}",
+        controller.read("Device.SoftwareModules.ExecEnv.1.ApplicationData.1.Name")
+    );
+    let _ = gateway.0.kill();
+}
+
+#[test]
+fn apps_flash_budget_stops_runaway_commits() {
+    use dot1os_management::usp::pb::Writer;
+    use dot1os_management::usp::uds;
+    use std::os::unix::net::UnixStream;
+
+    fn uds_connect(sock: &Path, endpoint: &str) -> UnixStream {
+        let mut s = UnixStream::connect(sock).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        uds::send(&mut s, &[(uds::HANDSHAKE, endpoint.as_bytes())]).unwrap();
+        let tlvs = uds::recv(&mut s).unwrap();
+        assert!(tlvs.iter().any(|(t, _)| *t == uds::HANDSHAKE), "missing broker handshake");
+        s
+    }
+
+    fn uds_req(
+        s: &mut UnixStream,
+        from: &str,
+        to: &str,
+        id: &str,
+        kind: u64,
+        build: impl FnOnce(&mut Writer),
+    ) -> Vec<u8> {
+        let mut msg = Writer::default();
+        msg.msg(1, |w| {
+            w.str(1, id).uint(2, kind);
+        });
+        msg.msg(2, |w| {
+            w.msg(1, |w| {
+                w.msg(kind as u32, build);
+            });
+        });
+        let mut rec = Writer::default();
+        rec.str(1, "1.3").str(2, to).str(3, from).msg(7, |w| {
+            w.bytes(2, &msg.buf);
+        });
+        uds::send(s, &[(uds::RECORD, &rec.buf)]).unwrap();
+        loop {
+            let tlvs = uds::recv(s).unwrap();
+            for (t, v) in tlvs {
+                if t == uds::RECORD && String::from_utf8_lossy(&v).contains(id) {
+                    return v;
+                }
+            }
+        }
+    }
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("apps-flash-budget");
+    let apps_dir = state.join("apps");
+    std::fs::create_dir_all(&apps_dir).unwrap();
+    let blob = b"fake-writer-app";
+    let d1 = dot1os_apps::sha256_hex(blob);
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+
+    let mut gateway = Gateway(
+        command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority)
+            .env("DOT1OS_APPS", &apps_dir)
+            .spawn()
+            .unwrap(),
+    );
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+    let soon = Instant::now();
+    while controller.read("Device.SoftwareModules.ExecEnv.1.Status") != "Up" {
+        assert!(soon.elapsed() < Duration::from_secs(5), "apps manager did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Set a tight 4 KiB/day budget shared across apps.
+    controller.set_in("Device.SoftwareModules.ExecEnv.1.", "X_ISPX-CO_DailyFlashBudgetKiB", "4");
+    let soon = Instant::now();
+    while controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_FlashDailyBudgetKiB") != "4" {
+        assert!(soon.elapsed() < Duration::from_secs(5), "budget status did not update");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Add write role for FriendlyName.
+    let ans = controller.add(&[(
+        "LocalAgent.ControllerTrust.Role.".into(),
+        vec![("Alias", "writer".into()), ("Name", "writer".into()), ("Enable", "true".into())],
+    )]);
+    assert!(dig(&ans, &[3]).is_empty());
+    let ans = controller.add(&[(
+        "LocalAgent.ControllerTrust.Role.[Alias==\"writer\"].Permission.".into(),
+        vec![
+            ("Alias", "p1".into()),
+            ("Enable", "true".into()),
+            ("Order", "1".into()),
+            ("Targets", "Device.DeviceInfo.FriendlyName".into()),
+            ("Param", "rwxn".into()),
+        ],
+    )]);
+    assert!(dig(&ans, &[3]).is_empty());
+
+    let row = [
+        ("ID", "du-done"),
+        ("NotifType", "OperationComplete"),
+        ("ReferenceList", "Device.SoftwareModules.InstallDU()"),
+        ("Enable", "true"),
+    ]
+    .map(|(k, v)| (k, v.to_string()))
+    .to_vec();
+    let _ = controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+
+    std::fs::write(apps_dir.join(&d1), blob).unwrap();
+    let url = format!("file://writer:1.0@sha256:{d1}");
+    controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.InstallDU()")
+            .str(2, "i1")
+            .bool(3, true)
+            .entry(4, "UUID", "u-writer")
+            .entry(4, "URL", &url)
+            .entry(4, "RequiredRoles", "writer");
+    });
+    for _ in 0..10 {
+        let msg = controller.message();
+        if text(&msg, &[1, 8, 1]) == "du-done" {
+            break;
+        }
+    }
+
+    let sock = apps_dir.join(".broker/u-writer/broker_agent_path");
+    let soon = Instant::now();
+    while !sock.exists() {
+        assert!(soon.elapsed() < Duration::from_secs(5), "broker socket did not appear");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Commits exceed 4 KiB quickly because each commit serializes the full config JSON.
+    let mut c = uds_connect(&sock, "os::writer");
+    let mut hit_budget = false;
+    for i in 0..10 {
+        let r = uds_req(&mut c, "os::writer", "os::02D105-T1", &format!("w{i}"), 4, |w| {
+            w.msg(2, |w| {
+                w.str(1, "Device.DeviceInfo.").msg(2, |w| {
+                    w.str(1, "FriendlyName").str(2, &format!("runaway-{i}"));
+                });
+            });
+        });
+        if String::from_utf8_lossy(&r).contains("budget") {
+            hit_budget = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(hit_budget, "runaway committing app must hit daily flash budget");
+    assert_eq!(controller.read("Device.SoftwareModules.ExecutionUnit.1.X_ISPX-CO_FlashBudgetExceeded"), "true");
+    assert_eq!(controller.read("Device.SoftwareModules.ExecutionUnit.1.ExecutionFaultCode"), "FailureWhileActive");
+    assert!(controller.read("Device.SoftwareModules.ExecutionUnit.1.ExecutionFaultMessage").contains("budget"));
+    assert!(
+        controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_FlashWrittenTodayKiB").parse::<u32>().unwrap() >= 4
+    );
+
+    // The provider's controller is unaffected and can still commit.
+    controller.set("FriendlyName", "provider-ok");
+    assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "provider-ok");
     let _ = gateway.0.kill();
 }
