@@ -181,6 +181,15 @@ mod tests {
     }
 
     #[test]
+    fn a_high_five_ghz_radio_avoids_radar_and_picks_an_80_mhz_block() {
+        let high = band([100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 149, 153, 157, 161, 165], false);
+        let quick = choices(&high, |_| true);
+        assert_eq!(quick, [149, 153, 157, 161, 165]);
+        assert_eq!(choose(&high, &quick, 80, &Heard::default(), 0), Some(149));
+        assert_eq!(choose(&high, &quick, 80, &heard(&[(149, 149, -50)]), 0), Some(153));
+    }
+
+    #[test]
     fn a_channel_that_is_busy_with_something_else_counts_too() {
         let two = band(1..=13, true);
         let busy = Heard { busy: [(1, 70), (6, 20), (11, 40)].into(), ..Heard::default() };
