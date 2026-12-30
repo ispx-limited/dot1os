@@ -1,1 +1,36 @@
 # What is different from image/routers/container, which has DHCP towards the provider already.
+[start."DHCPv4.Server.Pool.1"]
+MinAddress = "192.168.1.150"
+MaxAddress = "192.168.1.150"
+
+[start."NAT.PortMapping.1"]
+Alias = "web"
+Interface = "IP.Interface.1"
+ExternalPort = 8080
+InternalPort = 8080
+Protocol = "TCP"
+InternalClient = "192.168.1.150"
+
+[start."NAT.PortMapping.2"]
+Alias = "range"
+Interface = "IP.Interface.1"
+ExternalPort = 8090
+ExternalPortEndRange = 8091
+InternalPort = 0
+Protocol = "TCP"
+InternalClient = "192.168.1.150"
+
+[start."Firewall.Pinhole.1"]
+Alias = "web6"
+Interface = "IP.Interface.1"
+DestMACAddress = "02:d1:05:00:00:98"
+DestPort = 8080
+Protocol = [6]
+
+[start."Firewall.Pinhole.2"]
+Alias = "range6"
+Interface = "IP.Interface.1"
+DestMACAddress = "02:d1:05:00:00:98"
+DestPort = 8090
+DestPortRangeMax = 8091
+Protocol = [6]

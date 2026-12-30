@@ -19,8 +19,8 @@ topology:
       binds: ["../../target/labs/dhcp/cpe/first.json:/etc/dot1os/first.json:ro"]
     home:
       kind: linux
-      # Its internet is through the router, and not through the network of the lab.
-      exec: ["ip route del default"]
+      # Fixed MAC for IPv6 pinhole check. Its internet is through the router, not the lab network.
+      exec: ["ip link set eth1 down", "ip link set eth1 address 02:d1:05:00:00:98", "ip link set eth1 up", "ip route del default"]
   links:
     - endpoints: ["isp:eth1", "cpe:eth1"]
     - endpoints: ["cpe:eth2", "home:eth1"]

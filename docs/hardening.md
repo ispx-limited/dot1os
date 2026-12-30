@@ -29,6 +29,8 @@ For providers and makers. dot1os does not lock you out of your own gateways
 | An app mounting gateway files | `HostObject` in `ExecEnv.{i}.X_ISPX-CO_Allowed` | Lets an app bind-mount files or directories from the gateway ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) | Leave it out of `X_ISPX-CO_Allowed` |
 | An app without container isolation | `Privileged` in `ExecEnv.{i}.X_ISPX-CO_Allowed` | Removes user namespace, capability drops, read-only root and seccomp for that app ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) | Leave it out of `X_ISPX-CO_Allowed` |
 | Private or home IPs in upstream DNS | `Device.DNS.RebindProtection.` (`Enable`, `IPExceptions`, `DomainExceptions`) | Lets upstream DNS responses return private or home addresses (DNS rebinding) | Keep `Enable` true and list only needed exceptions |
+| Incoming IPv4 ports to a home device | `Device.NAT.PortMapping.{i}.` | Forwards WAN TCP/UDP port or range to a LAN IPv4 host (with hairpin NAT) | Leave the table empty or set `Enable` false |
+| Incoming IPv6 ports to a home device | `Device.Firewall.Pinhole.{i}.` | Opens inbound IPv6 traffic to a home host by `DestMACAddress` or `DestIP` | Leave the table empty or set `Enable` false |
 
 A provider's [profile](profile.md) is where most of these are set, so it is the file to read before an image goes to homes.
 

@@ -30,10 +30,11 @@ hardware (see [routers.md](routers.md) and [goals.md#measured](goals.md#measured
   minimal rights, atomic commits, crash restarts, flash-backed settings, and 90-second automatic
   rollback when a change cuts off the controller.
 - **Networking and standards:** declarative multi-network VLAN/bridge tables, NAT with `nftables`
-  flowtable, default-closed firewall, custom RFC-documented DHCPv4, DHCPv6 (addresses, prefix
-  delegation, RFC 9818 downstream routers), DNS relay (UDP/TCP over IPv4 and IPv6, bounded cache,
-  DHCP option 12 local names under `.lan`, rebinding protection, failover), PPPoE (VLAN, 1500-byte MTU,
-  IPv4 and IPv6), and NTPv4.
+  flowtable, default-closed firewall, IPv4 port forwarding (`Device.NAT.PortMapping.`) with hairpin NAT,
+  MAC-tracked IPv6 pinholes (`Device.Firewall.Pinhole.`), custom RFC-documented DHCPv4, DHCPv6
+  (addresses, prefix delegation, RFC 9818 downstream routers), DNS relay (UDP/TCP over IPv4 and IPv6,
+  bounded cache, DHCP option 12 local names under `.lan`, rebinding protection, failover), PPPoE
+  (VLAN, 1500-byte MTU, IPv4 and IPv6), and NTPv4.
 - **Wi-Fi:** hardware-reported capabilities, WPA3, multiple radios and SSIDs, neighbor scanning,
   automatic channel selection, band steering with `SteeringHistory` and join-refusal events.
 - **Management and security:** multiple USP controllers and MQTT brokers with TLS 1.2/1.3,
@@ -60,7 +61,7 @@ Everything an ordinary home needs, an app ecosystem compatible with `cpecontaine
 operations outside the gateway.
 
 - Local DNS server (#96): bounded in-memory cache plus DHCP option 12 local names (default `.lan`), failover, and rebind protection. **Done.**
-- Port forwarding / opening a port to a device at home (#98): `Device.NAT.PortMapping.` for IPv4, MAC-tracked `Device.Firewall.Pinhole.` for IPv6, UPnP/PCP deferred.
+- Port forwarding / opening a port to a device at home (#98): `Device.NAT.PortMapping.` for IPv4 (with hairpin NAT), MAC-tracked `Device.Firewall.Pinhole.` for IPv6, UPnP/PCP deferred. **Done.**
 - Subscriber configuration layer (#97): settled in [0042](decisions/0042-subscriber-settings-are-a-usp-role-layer.md) (provider and subscriber controller roles over USP; local UI as an OCI app over the Broker socket).
 - Sandboxed OCI apps manager `apps` (#116, [0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), in this order.
   Each step is shown in a lab with the `cpecontainers` samples before the next begins:

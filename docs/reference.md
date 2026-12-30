@@ -199,6 +199,21 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Ethernet.VLANTermination.{i}.VLANID` | number, 1 to 4094 | yes | `1` |
 | `Device.Ethernet.VLANTerminationNumberOfEntries` | unsigned number | no | - |
 | `Device.Firewall.Enable` | boolean | no | - |
+| `Device.Firewall.Pinhole.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Firewall.Pinhole.{i}.Description` | text, up to 64 | yes | - |
+| `Device.Firewall.Pinhole.{i}.DestIP` | IPv6 address | yes | - |
+| `Device.Firewall.Pinhole.{i}.DestMACAddress` | MAC address | yes | - |
+| `Device.Firewall.Pinhole.{i}.DestPort` | number, -1 to 65535 | yes | `-1` |
+| `Device.Firewall.Pinhole.{i}.DestPortRangeMax` | number, -1 to 65535 | yes | `-1` |
+| `Device.Firewall.Pinhole.{i}.Enable` | boolean | yes | `true` |
+| `Device.Firewall.Pinhole.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.Firewall.Pinhole.{i}.Protocol` | list of 8 at most: number, -1 to 255 | yes | `-1` |
+| `Device.Firewall.Pinhole.{i}.SourcePort` | number, -1 to 65535 | yes | `-1` |
+| `Device.Firewall.Pinhole.{i}.SourcePortRangeMax` | number, -1 to 65535 | yes | `-1` |
+| `Device.Firewall.Pinhole.{i}.SourcePrefixes` | list of 16 at most: text, up to 43 | yes | - |
+| `Device.Firewall.Pinhole.{i}.Status` | one of `Disabled`, `Enabled`, `Inactive`, `Error_Misconfigured`, `Error` | no | - |
+| `Device.Firewall.Pinhole.{i}.X_ISPX-CO_Reason` | text, up to 64 | no | - |
+| `Device.Firewall.PinholeNumberOfEntries` | unsigned number | no | - |
 | `Device.Firewall.Policy.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Firewall.Policy.{i}.DestinationInterface` | row of `Device.IP.Interface.` | yes | - |
 | `Device.Firewall.Policy.{i}.Enable` | boolean | yes | `true` |
@@ -286,6 +301,20 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.NAT.InterfaceSetting.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
 | `Device.NAT.InterfaceSetting.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.NAT.InterfaceSettingNumberOfEntries` | unsigned number | no | - |
+| `Device.NAT.PortMapping.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.NAT.PortMapping.{i}.AllInterfaces` | boolean | yes | `false` |
+| `Device.NAT.PortMapping.{i}.Description` | text, up to 64 | yes | - |
+| `Device.NAT.PortMapping.{i}.Enable` | boolean | yes | `true` |
+| `Device.NAT.PortMapping.{i}.ExternalPort` | number, 0 to 65535 | yes | `0` |
+| `Device.NAT.PortMapping.{i}.ExternalPortEndRange` | number, 0 to 65535 | yes | `0` |
+| `Device.NAT.PortMapping.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.NAT.PortMapping.{i}.InternalClient` | IPv4 address | yes | - |
+| `Device.NAT.PortMapping.{i}.InternalPort` | number, 0 to 65535 | yes | `0` |
+| `Device.NAT.PortMapping.{i}.Protocol` | one of `TCP`, `UDP` | yes | `TCP` |
+| `Device.NAT.PortMapping.{i}.RemoteHost` | IPv4 address | yes | - |
+| `Device.NAT.PortMapping.{i}.Status` | one of `Disabled`, `Enabled`, `Inactive`, `Error_Misconfigured`, `Error` | no | - |
+| `Device.NAT.PortMapping.{i}.X_ISPX-CO_Reason` | text, up to 64 | no | - |
+| `Device.NAT.PortMappingNumberOfEntries` | unsigned number | no | - |
 | `Device.PPP.Interface.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.PPP.Interface.{i}.AuthenticationProtocol` | one of `None`, `PAP`, `CHAP` | no | - |
 | `Device.PPP.Interface.{i}.ConnectionStatus` | one of `Unconfigured`, `Connecting`, `Authenticating`, `Connected`, `Disconnecting`, `Disconnected` | no | - |
@@ -539,6 +568,7 @@ of each row.
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.` | `Key` |
 | `Device.Ethernet.Interface.{i}.` | `Alias`, `Name` |
 | `Device.Ethernet.VLANTermination.{i}.` | `Alias`, `Name` |
+| `Device.Firewall.Pinhole.{i}.` | `Alias` |
 | `Device.Firewall.Policy.{i}.` | `Alias` |
 | `Device.IP.Interface.{i}.` | `Alias`, `Name` |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.` | `Alias`, `IPAddress`, `SubnetMask` |
@@ -552,6 +582,7 @@ of each row.
 | `Device.LocalAgent.Subscription.{i}.` | `Alias`, `ID`, `Recipient` |
 | `Device.MQTT.Client.{i}.` | `Alias` |
 | `Device.NAT.InterfaceSetting.{i}.` | `Alias`, `Interface` |
+| `Device.NAT.PortMapping.{i}.` | `Alias` |
 | `Device.PPP.Interface.{i}.` | `Alias`, `Name` |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.` | `Alias`, `Interface` |
 | `Device.SSH.Server.{i}.` | `Alias` |

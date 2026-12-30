@@ -235,6 +235,12 @@ The first packets of a connection go through the rules. After that it is in the 
 straight from one network to the other, with NAT. A new set of rules empties the table, so connections that are open are
 looked at again.
 
+**Incoming ports** stay closed unless a row opens them. `Device.NAT.PortMapping.{i}.` handles IPv4 with DNAT in
+prerouting, a matching forward accept rule, and a hairpin masquerade rule so devices at home can reach the WAN address.
+`Device.Firewall.Pinhole.{i}.` handles IPv6 using live kernel neighbor entries (`RTM_GETNEIGH`) when `DestMACAddress`
+is set, opening only addresses inside active home `Child` prefixes and closing old addresses immediately when the
+provider rotates the prefix. Both report their status and `X_ISPX-CO_Reason`.
+
 ## The time
 
 Most routers have no clock that runs without power. `time` asks servers over NTP and sets the clock of the kernel
