@@ -54,6 +54,7 @@ nav:
   - Guides:
       - Architecture: architecture.md
       - Routers: routers.md
+      - Onboarding: onboarding.md
       - Containers: containers.md
       - Write a manager: managers.md
       - Provider profile: profile.md
