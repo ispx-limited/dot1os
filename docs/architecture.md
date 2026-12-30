@@ -26,7 +26,7 @@ This is what runs on a router today. `init`, the core and each manager around it
 - **`init` is the first program.** It starts the core, and watches whether the start is good. A small manager that is
   not in the picture, `proof`, helps it.
 
-Decided and not there yet: a local API, and [a layer](#hardware-interface) between the managers and Linux. Apps use the kernel's namespaces, limits, veth links and UBI static volumes ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)).
+Decided and not there yet: a local API, split kernel and read-only SquashFS with `dm-verity` (no writable overlay) ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)), and [a layer](#hardware-interface) between the managers and Linux. Apps use the kernel's namespaces, limits, veth links and UBI static volumes ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)).
 
 ## Configuration and commits
 
