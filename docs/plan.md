@@ -185,7 +185,7 @@ Passed means that it came back with nobody touching it.
   ([0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)), the real WHW03 V2 kernel FIT
   (including `dot1os-stage1`, no early `/lib/firmware`) is 3.10 MB (3,098,600 bytes) of 6.29 MB (3.19 MB free), and
   the zstd SquashFS plus `dm-verity` system image (with stripped signed `backports-6.18.67` and `ath10k` modules,
-  1.4 MB, plus the firmware of all three radios) is 4.28 MB (4,276,224 bytes) of 33.55 MB (29.28 MB free). The
+  1.4 MB, plus the firmware of all three radios) is 4.28 MB (4,276,224 bytes) of 33.55 MB (29.28 MB free), or 4.62 MB (4,616,192 bytes) with SSH and BusyBox. All three radios are verified on hardware. The
   bootloader's own settings say that it loads 13 MB, and dot1os does not use the rest of its slot.
 - The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart.
   OpenWrt's fix is in commit

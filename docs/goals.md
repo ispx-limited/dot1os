@@ -91,6 +91,15 @@ no hostapd, and it is all there is: 6.5 MB, most of it OpenSSL.
 - Memory in use: 66,588 KiB (65.0 MB) used of 507,836 KiB (432 MB available).
 - Tampered `ath10k_pci.ko` (one signature byte flipped while preserving the trailer) rejected by `CONFIG_MODULE_SIG_FORCE=y` via `/init modload` (`module: PKCS#7 signature info has unexpected non-zero params`, `Bad message`, exit code 1).
 
+**Third radio (`QCA9888` high 5 GHz) on a real router.** Measured on Slot 2 of a Linksys WHW03 V2 on 30 December 2026 (Slot 1 kept intact as rollback, `system-1: corrupted=0`):
+
+- Kernel FIT (with SSH and BusyBox in SquashFS): 3,096,840 bytes (3.10 MB) of 6,291,456 (3.19 MB free); `system` SquashFS plus `dm-verity` (`sha256-neon`, with SSH, BusyBox, stripped signed modules, and all three radios' firmware): 4,616,192 bytes (4.62 MB) of 33,554,432 (28.94 MB free).
+- Read-only SquashFS root verified per block with no writable overlay. Flash write finished in 5 s.
+- `ath10k_pci 0000:01:00.0` (`qca9888 hw2.0`, firmware `10.4-3.9.0.2-00157`, `board_file api 2 bmi_id 0:23`, `pre-cal-nvmem`) initialized at 4.30 to 6.81 s from kernel start, followed by `a000000.wifi` (7.14 to 8.62 s) and `a800000.wifi` (8.76 to 10.23 s).
+- `Device.WiFi.Radio.3.` (`phy0`, `cpe-0000:01:00.0`) reported `PossibleChannels=144,149,153,157,161,165`, `OperatingStandards=a,n,ac`, and `SupportedOperatingChannelBandwidths=20MHz,40MHz,80MHz` in `GB`.
+- Adding a WPA3-Personal-Transition SSID on Radio 3 brought all three radios `Up` at the same time in 1 s: Radio 1 (2.4 GHz, channel 11, 20 MHz), Radio 2 (low 5 GHz, channel 40, 80 MHz), and Radio 3 (high 5 GHz, channel 149, 80 MHz), with 5 SSIDs `Up` over Herder USP TLS.
+- Memory: 433,084 KiB available of 507,836 KiB before adding the SSID on Radio 3 (73.0 MiB used), and 420,800 KiB available with all three radios and 5 SSIDs `Up` (85.0 MiB used).
+
 **A container.** Measured on a developer's machine on 29 December 2026 inside a privileged Linux container with `cgroup2`: a fenced container running a static C test probe (13 isolation checks, `tmpfs` rootfs, minimal `/proc` and `/dev`, seccomp allowlist) reached a cgroup `memory.peak` of 1,605,632 bytes (1.53 MiB), with 28,672 bytes left right after exit. That number includes the static glibc probe binary in `tmpfs`; a small static musl app like `cpecontainers/app-sample-portal` (under 0.5 MB) is expected to use less, and router-speed memory has not been measured yet.
 
 **The start of a real router.** A WHW03 V2 with its cables in, in a lab with a DHCP server and a controller of its own network, from the start of the kernel, on 29 December
