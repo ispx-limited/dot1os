@@ -116,3 +116,44 @@ static SUMS: [u32; 256] = {
 fn read(folder: &Path, file: &str) -> io::Result<String> {
     Ok(fs::read_to_string(folder.join(file))?.trim().to_string())
 }
+
+/// Reads the slot digit (`b'1'` or `b'2'`) from a CRC-32 U-Boot environment partition.
+pub fn read_uboot_slot(part_name: &str, key: &str) -> io::Result<u8> {
+    let part = Part::open_to_read(part_name)?;
+    let mut bytes = vec![0u8; 16384.min(part.size as usize)];
+    part.read(0, &mut bytes)?;
+    parse_uboot_slot(&bytes, key)
+}
+
+/// Parses `key=1` or `key=2` from a U-Boot environment blob whose first 4 bytes are CRC-32.
+/// Does not require the full partition size so stage-1 boot stays fast.
+pub fn parse_uboot_slot(bytes: &[u8], key: &str) -> io::Result<u8> {
+    let texts = bytes.get(4..).ok_or_else(|| io::Error::other("bootloader settings too short"))?;
+    for text in texts.split(|&b| b == 0).take_while(|t| !t.is_empty()) {
+        if let Some(value) = text.strip_prefix(key.as_bytes()).and_then(|rest| rest.strip_prefix(b"=")) {
+            return match value {
+                b"1" => Ok(b'1'),
+                b"2" => Ok(b'2'),
+                _ => Err(io::Error::other("bootloader slot is neither 1 nor 2")),
+            };
+        }
+    }
+    Err(io::Error::other("bootloader has no setting for the slot"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_uboot_slot_setting() {
+        let mut buf = vec![0u8; 128];
+        let body = b"boot_part_ready=3\0boot_part=2\0baudrate=115200\0";
+        buf[4..4 + body.len()].copy_from_slice(body);
+        assert_eq!(parse_uboot_slot(&buf, "boot_part").unwrap(), b'2');
+        assert!(parse_uboot_slot(&buf, "missing").is_err());
+        let mut bad = vec![0u8; 64];
+        bad[4..15].copy_from_slice(b"boot_part=3");
+        assert!(parse_uboot_slot(&bad, "boot_part").is_err());
+    }
+}

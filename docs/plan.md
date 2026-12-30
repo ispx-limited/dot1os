@@ -127,7 +127,7 @@ A short checklist of core architecture work that should land before 1.0.0:
 4. **Add structured causal fault records and bounded logs** (#99) with no secrets or subscriber
    activity.
 5. **Resolve secret storage on flash** (#93). **Done** ([0041](decisions/0041-secrets-on-flash-are-per-unit.md)).
-6. **Split kernel and read-only SquashFS with `dm-verity` (no writable overlay)** ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)). Decided, not built yet.
+6. **Split kernel and read-only SquashFS with `dm-verity` (no writable overlay)** ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)). **Done** in emulation (real router flash awaiting approval).
 
 ## It must not be bricked
 
@@ -179,12 +179,11 @@ Passed means that it came back with nobody touching it.
 
 ### Known about the WHW03 V2
 
-- The device definition in OpenWrt allows a kernel of 6 MB. Our image is 6.09 MB with Wi-Fi and the
-  firmware of two of its three radios, fitting under 6 MB without `SMALL=yes`. The bootloader's own settings say that it loads 13 MB, and
-  dot1os does not use the rest of its slot. Whether a larger image starts has not been tried.
-  Decision [0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md) settles
-  moving userspace and radio firmware into read-only SquashFS with `dm-verity` (no writable overlay)
-  so the kernel slot holds only Linux, the device tree, and the root hash (not built yet).
+- The device definition in OpenWrt allows a kernel of 6 MB. With split images
+  ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)), the WHW03 V2 kernel FIT
+  is 3.42 MB of 6.29 MB (2.87 MB free) and the zstd SquashFS plus `dm-verity` system image is 3.16 MB of
+  33.55 MB (with the firmware of two of its three radios; the third radio now fits once added). The
+  bootloader's own settings say that it loads 13 MB, and dot1os does not use the rest of its slot.
 - The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart.
   OpenWrt's fix is in commit
   [25a9767](https://github.com/openwrt/openwrt/commit/25a9767749316d2b037d950b4675a0cc969cd558).

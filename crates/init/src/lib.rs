@@ -156,6 +156,7 @@ fn mounts() {
         ("cgroup2", "/sys/fs/cgroup", quiet, None),
         ("tmpfs", "/run", quiet, Some(c"mode=755")),
         ("tmpfs", "/tmp", quiet, None),
+        ("tmpfs", "/var/lib", quiet, Some(c"mode=755")),
     ] {
         let _ = fs::create_dir_all(place);
         if let Err(error) = mount(kind, place, kind, flags, data) {
@@ -164,6 +165,26 @@ fn mounts() {
     }
     for place in ["/run/dot1os", "/var/lib/dot1os"] {
         let _ = fs::create_dir_all(place);
+    }
+    let _ = fs::create_dir_all("/run/dropbear");
+    let _ = fs::set_permissions("/run/dropbear", fs::Permissions::from_mode(0o700));
+    let resolv = "/run/dot1os/resolv.conf";
+    if !Path::new(resolv).exists() {
+        let _ = fs::write(resolv, "");
+        let _ = fs::set_permissions(resolv, fs::Permissions::from_mode(0o644));
+    }
+    if let Ok(passwd) = fs::read_to_string("/etc/passwd")
+        && let Some((uid, gid)) = passwd.lines().find_map(|line| {
+            let mut parts = line.split(':');
+            if parts.next()? == "network" {
+                let _ = parts.next();
+                Some((parts.next()?.parse::<u32>().ok()?, parts.next()?.parse::<u32>().ok()?))
+            } else {
+                None
+            }
+        })
+    {
+        let _ = std::os::unix::fs::chown(resolv, Some(uid), Some(gid));
     }
 }
 

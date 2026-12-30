@@ -26,7 +26,7 @@ This is what runs on a router today. `init`, the core and each manager around it
 - **`init` is the first program.** It starts the core, and watches whether the start is good. A small manager that is
   not in the picture, `proof`, helps it.
 
-Decided and not there yet: a local API, split kernel and read-only SquashFS with `dm-verity` (no writable overlay) ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)), and [a layer](#hardware-interface) between the managers and Linux. Apps use the kernel's namespaces, limits, veth links and UBI static volumes ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)).
+Decided and not there yet: a local API, and [a layer](#hardware-interface) between the managers and Linux. Apps use the kernel's namespaces, limits, veth links and UBI static volumes ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), and split-image routers use a small kernel FIT with `dot1os-stage1` and read-only SquashFS verified by `dm-verity` ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)).
 
 ## Configuration and commits
 
@@ -356,6 +356,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `pppox` | The kernel's side of PPPoE: frames to find a provider with, and a session that the kernel carries traffic over. It has unsafe code, for calls that Rust has no safe form of |
 | `sdk` | What a manager is made with: objects of the data model described once, and a bus that says only what is new |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
+| `stage1` | Stage-1 init for split images: exposes ubiblock or block slot, verifies dm-verity, mounts read-only SquashFS and execs /init. It has unsafe code for dm-ioctl, chroot and execv |
 | `time` | The time manager: asks servers what time it is over NTP, and sets the clock. That is its only right |
 | `tls` | An encrypted connection to somebody whom the provider's authority vouches for. Everything that calls out uses this one, by the same rules |
 | `wifi` | The Wi-Fi manager: what each radio can do, the networks on it, and who is connected. It runs hostapd |
@@ -382,7 +383,14 @@ The settings and the data model are in [the reference](reference.md).
 
 ## How a router starts
 
-1. The kernel starts `init`, which is dot1os. It mounts what programs expect and starts the hardware
+On a split-image router ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)), the kernel
+starts `dot1os-stage1` first. It opens the active slot's backing device (`ubiblock` over `UBI_STATIC_VOLUME`
+`system-1` or `system-2` on raw NAND, or a plain block partition on eMMC/NVMe), wraps it in read-only `dm-verity`
+(`restart_on_corruption`) using the root hash embedded inside the signed kernel FIT, mounts the SquashFS image
+read-only with no writable overlay, and executes `/init`. Mutable runtime files (`/run`, `/tmp`, `/var/lib`,
+`/etc/resolv.conf`, `/etc/dropbear`) live in `tmpfs`.
+
+1. The kernel (or `dot1os-stage1`) starts `init`, which is dot1os. It mounts what programs expect and starts the hardware
    watchdog's clock.
 2. `init` starts the core, and the core starts the managers.
 3. The network manager finds the sockets and makes the networks. The DHCP clients, which have no rights, ask for

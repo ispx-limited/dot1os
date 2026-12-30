@@ -144,14 +144,15 @@ factory_serial = "serial_number"  # What it is called there
 Nothing else in there is kept, because there are often passwords beside it. The addresses of the sockets and radios come from the kernel, whose device tree says where they are. A
 `DOT1OS_SERIAL` in the settings folder takes the place of the serial number. If there is none to be read, the router starts, says so on its console, and is number 0.
 
-**Where apps and saved data live** is also configured in `[flash]`:
+**Where the read-only system, apps, and saved data live** is also configured in `[flash]`:
 
 ```toml
+system = "ubi:system"      # UBI static volumes (system-1, system-2) or block:<slot1>,<slot2> (decision 0043)
 apps = "ubi:apps"          # UBI static volumes on this MTD partition (or a folder path on containers)
 erase_cycles = 100000      # Rated erase cycles, used to derive the daily flash write budget
 ```
 
-On the Linksys WHW03 V2, the 155 MiB `alt_rootfs` partition is split in the kernel device tree into a 147 MiB `apps` partition and an 8 MiB `alt_rootfs` partition at the end, keeping the configuration log at the exact same physical offset.
+When `system` is set, `pack.sh` builds a split image: a small kernel FIT (with `dot1os-stage1` and the `dm-verity` root hash) and a zstd SquashFS plus `dm-verity` hash tree capped by `[image]` `most_system_bytes` (default 32 MiB). On the Linksys WHW03 V2, the 155 MiB `alt_rootfs` partition is split in the kernel device tree into a 64 MiB `system` partition, an 83 MiB `apps` partition, and an 8 MiB `alt_rootfs` partition at the end, keeping the configuration log at the exact same physical offset.
 
 **What a radio can do is not in the file**, because the radio says it. Any setting of a socket or a radio can be beside `at`, in the
 names of TR-181.

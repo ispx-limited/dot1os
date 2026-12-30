@@ -219,6 +219,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dot1os-stage1"
+version = "0.0.0"
+dependencies = [
+ "dot1os-flash",
+ "libc",
+ "rustix",
+]
+
+[[package]]
 name = "dot1os-time"
 version = "0.0.0"
 dependencies = [

@@ -45,9 +45,15 @@ KEYS = {
         "country": (str, None),
     },
     "wifi": {"firmware": (list, None)},
-    "image": {"most_bytes": (int, "ROOM"), "fit": (str, "FIT"), "load": (int, "LOAD")},
+    "image": {
+        "most_bytes": (int, "ROOM"),
+        "most_system_bytes": (int, "SYSTEM_ROOM"),
+        "fit": (str, "FIT"),
+        "load": (int, "LOAD"),
+    },
     "flash": {
         "systems": (list, "SLOTS"),
+        "system": (str, "SYSTEM"),
         "settings": (str, "STATE"),
         "apps": (str, "APPS"),
         "erase_cycles": (int, "DOT1OS_FLASH_CYCLES"),
