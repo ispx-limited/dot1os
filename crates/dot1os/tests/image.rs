@@ -446,7 +446,10 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
     }
     let open = router.ssh(ssh, "netstat -ltn; ls -ld / /run /etc/dot1os.conf; free");
     let listening = open.lines().filter(|line| line.contains("LISTEN")).collect::<Vec<_>>();
-    assert!(listening.iter().all(|line| line.contains(":22 ")), "something else listens: {listening:?}");
+    assert!(
+        listening.iter().all(|line| line.contains(":22 ") || line.contains("192.168.1.1:53 ")),
+        "something else listens: {listening:?}"
+    );
     assert!(open.contains("drwxr-xr-x") && !open.contains("drwxrwxrwt"), "{open}");
     let memory = open.lines().find(|line| line.starts_with("Mem:")).unwrap();
     // The kernel keeps some free pages at hand for each processor, and `free` takes them for used. How many differs from
@@ -491,7 +494,7 @@ fn a_computer_at_home_gets_an_address_and_can_log_in() {
     assert!(address.contains("inet 192.168.1.") && address.contains("/24"), "{address}");
     let (_, route) = computer.run("ip route show default");
     assert!(route.contains("via 192.168.1.1"), "{route}");
-    assert_eq!(computer.run("cat /etc/resolv.conf").1, "nameserver 10.0.2.3\n", "the one that the provider named");
+    assert_eq!(computer.run("cat /etc/resolv.conf").1, "domain lan\nnameserver 192.168.1.1\n", "the local DNS relay");
     // Something on the internet: a page on this machine, which is 10.0.2.2 from in there.
     let page = TcpListener::bind("127.0.0.1:0").unwrap();
     let place = page.local_addr().unwrap().port();
@@ -1640,7 +1643,7 @@ fn a_home_has_ipv6_and_hears_when_the_prefix_changes() {
     // Who asks for a DNS server over DHCPv6 gets one, and who listens has it in what the router says.
     home.start_command("tcpdump --immediate-mode -lnvi eth0 icmp6 >/tmp/icmp 2>&1");
     let (_, said) = home.run("timeout 20 dhclient -6 -S -d -v -sf /usr/bin/env eth0 2>&1");
-    assert!(said.contains("new_dhcp6_name_servers=2001:db8:53::1"), "{said}");
+    assert!(said.contains("new_dhcp6_name_servers=2001:db8:100:2::1"), "{said}");
 
     // In does not work, and what nobody at home has is refused by the gateway and does not go round.
     let address = home.run("ip -6 -o address show eth0 scope global | grep -o '2001:[^/]*'").1.trim().to_string();
@@ -1967,7 +1970,7 @@ fn an_app_runs_in_a_container_and_cannot_escape() {
     for limit in ["cpu", "memory", "pids"] {
         assert!(controllers.split_whitespace().any(|word| word == limit), "missing cgroup controller {limit}");
     }
-    let usage = router.ssh(22061, "/dot1os app-run </dev/null 2>&1 || true");
+    let usage = router.ssh(22061, "/init app-run </dev/null 2>&1 || true");
     assert!(usage.contains("bad container spec"), "app-run helper missing: {usage}");
 }
 
