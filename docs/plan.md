@@ -91,7 +91,7 @@ Move beyond a single legacy 6 MB board to affordable 64-bit ARM, 2.5G FTTx hardw
 
 - `aarch64-unknown-linux-musl` build target (`make arm64`) and `image/chips/filogic/` kernel profile with signed `mt76`/`mt7915e` Wi-Fi 6 modules and `cudy-wr3000h-v1` model. **Done on real hardware** (5.74 s boot, 24.8% RAM used idle vs 76% stock; #156).
 - Finish hardware backend boundaries in `firewall` and `flash` (matching `network` and `wifi`).
-- Hardware flow offload (`NFT_FLOWTABLE_HW_OFFLOAD`) in `nftables` with automatic fallback to software flowtables. **Code done** (2.5G `iperf3` throughput measurement on real Filogic hardware next, #156).
+- Hardware flow offload (`NFT_FLOWTABLE_HW_OFFLOAD`) in `nftables` with automatic fallback to software flowtables and leaf-port expansion for bridges, VLANs, and DSA ports. **Done on real hardware** (940 Mbps upload, 938 Mbps download, and 1.81 Gbps bidirectional NAT at under 1% CPU on 1 Gbps links; multi-client 2.5G WAN test pending, #156).
 - Multi-AP Mesh (#104 to #109): extender architecture decision, joining and trust, wireless
   backhaul, client steering across APs, and tests on matching dual-unit hardware.
 
@@ -121,7 +121,7 @@ A short checklist of core architecture work that should land before 1.0.0:
 
 1. **Finish the hardware backend interface** in `firewall` and `flash`, so chipset specifics never
    leak into managers.
-2. **Add the `aarch64` target and hardware flow offload** for modern 2.5G FTTx hardware. **Done on hardware** (2.5G `iperf3` measurement next, #156).
+2. **Add the `aarch64` target and hardware flow offload** for modern 2.5G FTTx hardware. **Done on real hardware** (bidirectional hardware flow offload measured at under 1% CPU on 1 Gbps links, #156).
 3. **Add preflight dry-run commit checks** in `core` and `usp` (runs schema checks and manager
    `Check` hooks without applying or saving).
 4. **Add structured causal fault records and bounded logs** (#99) with no secrets or subscriber

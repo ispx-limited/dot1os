@@ -102,12 +102,20 @@ no hostapd, and it is all there is: 6.5 MB, most of it OpenSSL.
 
 **64-bit ARM (`aarch64`) and MediaTek Filogic on a real router.** Measured on a Cudy WR3000H v1 on 30 December 2026:
 
-- `make arm64` binary sizes: `dot1os` 5,969,264 bytes of 6,200,000; `dot1os-stage1` 381,200 bytes of 450,000.
-- Split image sizes: gzip kernel FIT 5,059,260 bytes of 8,388,608; zstd SquashFS plus `dm-verity` system image (with SSH, BusyBox, stripped signed `mt76`/`mt7915e` modules, and `mt7981` firmware) 4,542,464 bytes of 33,554,432.
+- `make arm64` binary sizes: `dot1os` 5,970,736 bytes of 6,200,000; `dot1os-stage1` 381,200 bytes of 450,000.
+- Split image sizes: gzip kernel FIT 5,059,248 bytes of 8,388,608; zstd SquashFS plus `dm-verity` system image (with SSH, BusyBox, stripped signed `mt76`/`mt7915e` modules, and `mt7981` firmware) 4,542,464 bytes of 33,554,432.
 - Boot timeline from kernel start: `dm-verity` SquashFS mounted read-only with hardware `sha256-ce` at 2.25 s; all six signed `mt7915e` modules loaded and both Wi-Fi 6 radios (`18000000.wifi` 2.4 GHz, `18000000.wifi-2` 5 GHz) registered by 3.31 s; MT7531 DSA bridge (`br1`, `192.168.1.1/24`), all four LAN ports, and Motorcomm YT8821 2.5G WAN PHY up by 5.74 s. The DHCPv4 server leased an address to the test laptop and Dropbear SSH answered cleanly.
 - Memory: 175,988 KiB free and 181,748 KiB available of 241,688 KiB total (24.8% used idle with all 12 managers, SSH, and both Wi-Fi 6 radios loaded), compared with 76% RAM load idle on stock firmware.
 - Onboarding time (30 December 2026, starting from zero `aarch64` support, no Filogic kernel branch, and no Cudy model): 49 minutes 42 seconds to complete `aarch64` build support, `dot1os-linux` `chip/filogic-6.12`, `nftables` hardware flow offload with software fallback, `cudy-wr3000h-v1`, and green build, tests, images, and labs; 1 hour 50 minutes total including brownfield retail-CPE vendor unlock, read-only MTD backups, TFTP recovery verification, and live hardware boot. Greenfield ODM or integrator builds skip the retail unlock and recovery steps.
-- Not yet measured on this board: 2.5G WAN `iperf3` throughput with hardware flow offload, Wi-Fi client throughput, PPPoE, and IPv6 PD.
+- NAT and firewall throughput with bidirectional hardware flow offload (1 Gbps WAN and LAN links, 10 s per unidirectional run, 15 s bidirectional, `iperf3`, `[HW_OFFLOAD]` confirmed on both PPE0 and PPE1 in the diagnostic run):
+  - 1-stream upload: 907 Mbps sender, 905 Mbps receiver (1 retransmit).
+  - 1-stream download: 917 Mbps sender, 914 Mbps receiver (2 retransmits).
+  - 8-stream upload: 949 Mbps sender, 940 Mbps receiver (248 retransmits), 0.7% router CPU (99.3% idle), 1.6 and 5.6 Ethernet IRQs/s.
+  - 8-stream download: 949 Mbps sender, 938 Mbps receiver (511 retransmits), 0.4% router CPU (99.6% idle), 1.4 and 5.0 Ethernet IRQs/s.
+  - 8-stream bidirectional: 931 Mbps upload and 883 Mbps download receiver (1.81 Gbps combined), 0.9% router CPU (99.1% idle), 1.6 and 5.2 Ethernet IRQs/s.
+  - Before expanding bridge and VLAN interfaces to leaf ports in the flowtable, only the upload direction bound in PPE hardware (9.9% CPU on upload, 37.4% CPU on download, around 4,200 Ethernet IRQs/s). Expanding bridges and VLANs down to leaf ports (stopping at DSA user ports) moved both directions into hardware offload.
+  - Post-test RAM: 180,168 KiB available of 241,688 KiB, with no crashes or reboots.
+- Not yet measured on this board: multi-client 2.5G WAN aggregate throughput (this test linked WAN and LAN at 1 Gbps with one wired client), Wi-Fi client throughput, PPPoE, and IPv6 PD.
 
 **A container.** Measured on a developer's machine on 29 December 2026 inside a privileged Linux container with `cgroup2`: a fenced container running a static C test probe (13 isolation checks, `tmpfs` rootfs, minimal `/proc` and `/dev`, seccomp allowlist) reached a cgroup `memory.peak` of 1,605,632 bytes (1.53 MiB), with 28,672 bytes left right after exit. That number includes the static glibc probe binary in `tmpfs`; a small static musl app like `cpecontainers/app-sample-portal` (under 0.5 MB) is expected to use less, and router-speed memory has not been measured yet.
 

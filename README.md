@@ -18,7 +18,7 @@ dot1os is the whole software stack inside an ISP home router, from Linux up, wri
 
 | Metric | Measured | Details |
 |---|---|---|
-| Throughput | [922 Mbps](docs/goals.md#measured) | NAT and firewall on, VLAN-aware bridge, 8 streams |
+| Throughput | [922 Mbps](docs/goals.md#measured) | NAT and firewall on, VLAN-aware bridge, 8 streams (940 Mbps up, 938 Mbps down, 1.81 Gbps bidirectional at under 1% CPU with hardware flow offload) |
 | Boot to managed and Wi-Fi | **Online in under 10 seconds.** | Real home router, kernel start to TLS USP and Wi-Fi |
 | Image size | one file of 4.6 MB | Linux, Rust control plane, Wi-Fi, SSH, and shell |
 | Memory in use | runs in 15 MB | Kernel included, measured at router speed |
@@ -158,7 +158,7 @@ Managers never talk to each other. They share state through `core`, and packet f
 | Works now | Split kernel FIT and `dm-verity` read-only SquashFS system slots (no writable overlay), multi-network VLANs, NAT, firewall, IPv4 port forwarding with hairpin NAT, MAC-tracked IPv6 pinholes, DHCPv4/v6 (RFC 9818), DNS relay (UDP/TCP, cache, `.lan` names, rebind protection, failover), PPPoE, NTPv4, WPA3 Wi-Fi with channel choice and steering, multi-controller USP over TLS with roles, signed A/B upgrades, 90 s auto-rollback, 8 MB containerlab router |
 | 0.1.0 | Secrets on flash, flaw reporting, CI checks, public release readiness |
 | 0.2.0 | Subscriber layer (`0042`), OCI apps (`0039`; verified on real NAND hardware with `Device.SoftwareModules.`, HTTPS OCI registry fetch, isolated container runner, per-app networking, unprivileged USP Broker client and service sockets, persistent `ApplicationData`, UBI app storage, daily flash write budget, and flash wear reporting), remote diagnostics, AI-first AIOps primitives ([0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md)) |
-| 0.3.0 | 64-bit ARM (`aarch64-unknown-linux-musl`), signed Wi-Fi 6 modules, and `nftables` hardware flow offload with software fallback verified on real hardware (5.74 s boot, 24.8% RAM used idle vs 76% stock; 2.5G throughput measurement next, [hardware](docs/hardware.md)), Mesh across multiple APs |
+| 0.3.0 | 64-bit ARM (`aarch64-unknown-linux-musl`), signed Wi-Fi 6 modules, and bidirectional `nftables` hardware flow offload with software fallback verified on real hardware (5.74 s boot, 940 Mbps up, 938 Mbps down, 1.81 Gbps bidirectional NAT at under 1% CPU on 1 Gbps links, 24.8% RAM used idle vs 76% stock, [hardware](docs/hardware.md)), Mesh across multiple APs |
 | 1.0.0 | 20 restarts with power cuts, second hardware model, 30-day multi-home soak |
 | After 1.0 | 10G FTTx, Wi-Fi 7 MLO, per-gateway certificates, isolated managers for integrated PON gateways |
 
