@@ -3,8 +3,11 @@
 set -e
 # Something to reach: a page, and it answers pings.
 ip link add web type dummy && ip link set web up
-ip address add 198.51.100.80/32 dev web && ip address add 2001:db8:80::80/128 dev web nodad
+ip address add 198.51.100.80/32 dev web && ip address add 198.51.100.81/32 dev web && ip address add 2001:db8:80::80/128 dev web nodad
 mkdir -p /www && echo online >/www/index.html && busybox httpd -h /www -p 80
+python3 /isp/dns.py 198.51.100.80 >/tmp/dns1.log 2>&1 & echo $! >/tmp/dns1.pid
+python3 /isp/dns.py 198.51.100.81 >/tmp/dns2.log 2>&1 & echo $! >/tmp/dns2.pid
+python3 /isp/dns.py 2001:db8:80::80 >/tmp/dns6.log 2>&1 & echo $! >/tmp/dns6.pid
 
 ip address add 203.0.113.1/24 dev eth1 && ip address add 2001:db8:f::1/64 dev eth1 nodad
 # Kea listens only where a port has an address on the link, and Linux makes sure for a second that nobody else has it.

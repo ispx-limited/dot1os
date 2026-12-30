@@ -308,6 +308,8 @@ pub struct Home {
     leases: Leases,
     /// The leases as they are in the file.
     written: String,
+    learned_dns: Vec<Ipv6Addr>,
+    home_prefixes: Vec<(Ipv6Addr, u8)>,
 }
 
 /// In memory. It is there as long as the gateway is on.
@@ -325,6 +327,8 @@ impl Home {
             offers: BTreeMap::new(),
             leases: Leases::read(&std::fs::read_to_string(LEASES).unwrap_or_default()),
             written: String::new(),
+            learned_dns: Vec::new(),
+            home_prefixes: Vec::new(),
         }
     }
 
@@ -332,10 +336,39 @@ impl Home {
         self.announcing.values().map(|one| one.announcer.due()).min()
     }
 
+    pub fn v6_ports(&self) -> BTreeSet<String> {
+        self.serving
+            .values()
+            .map(|e| e.port.clone())
+            .chain(self.announcing.values().map(|a| a.ear.port.clone()))
+            .collect()
+    }
+
+    pub fn learned_dns(&self) -> &[Ipv6Addr] {
+        &self.learned_dns
+    }
+
+    pub fn home_prefixes(&self) -> &[(Ipv6Addr, u8)] {
+        &self.home_prefixes
+    }
+
     /// Makes everything as the rows say.
-    pub fn follow(&mut self, values: &Values, tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static)) {
-        let dns =
+    pub fn follow(
+        &mut self,
+        values: &Values,
+        dns_relay: bool,
+        tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static),
+    ) {
+        self.learned_dns = Dns::all(values).into_iter().flat_map(|(_, dns)| dns.Servers.0).collect();
+        let upstream_dns =
             Dns::all(values).into_iter().map(|(_, dns)| dns.Servers.0).find(|dns| !dns.is_empty()).unwrap_or_default();
+        let home_dns = |own: Option<&Until>| {
+            if dns_relay && let Some(prefix) = own {
+                vec![Ipv6Addr::from(u128::from(prefix.address) | 1)]
+            } else {
+                upstream_dns.clone()
+            }
+        };
         self.state.clear();
         let hear = |row: &String| {
             let (row, tell) = (row.clone(), tell.clone());
@@ -357,6 +390,7 @@ impl Home {
             let found = prefixes.iter().filter(move |(row, from, ..)| from == origin && row.starts_with(above));
             found.map(|(_, _, until, _)| until.clone()).collect::<Vec<_>>()
         };
+        self.home_prefixes = of("Child", "").into_iter().map(|u| (u.address, u.length)).collect();
 
         self.offers.clear();
         let mut serving = BTreeMap::new();
@@ -370,12 +404,13 @@ impl Home {
             let kept = prefixes.iter().filter_map(|(.., kept)| kept.split_once('/')?.0.parse().ok());
             let taken = of("Child", "").into_iter().map(|child| child.address);
             let taken = taken.chain(kept.map(|kept| network(kept, 64))).gather::<BTreeSet<_>>();
+            let dns_for = home_dns(own.as_ref());
             let offer = Offer {
                 own,
                 addresses: served.IANAEnable,
                 given: given.filter(|_| served.IAPDEnable),
                 taken,
-                dns: dns.clone(),
+                dns: dns_for,
             };
             self.offers.insert(row.clone(), offer);
             let port = port(&served.Interface).filter(|_| served.Enable);
@@ -411,12 +446,14 @@ impl Home {
                             .iter()
                             .any(|(row, served)| served.Interface == asked.Interface && self.serving.contains_key(row));
                         let address = std::fs::read_to_string(format!("/sys/class/net/{port}/address"));
+                        let prefix = of("Child", &network).pop();
+                        let dns_for = home_dns(prefix.as_ref());
                         let news = News {
                             mac: dot1os_sdk::Mac::parse(&address.unwrap_or_default()).map(|mac| mac.0),
-                            prefix: of("Child", &network).pop(),
+                            prefix,
                             given: of("PrefixDelegation", ""),
                             router,
-                            dns: dns.clone(),
+                            dns: dns_for,
                             addresses: Served::all(values).iter().any(|(_, served)| {
                                 served.Enable && served.IANAEnable && served.Interface == asked.Interface
                             }),
@@ -639,5 +676,24 @@ mod tests {
             announcer.asks(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, number + 1), &question, now);
         }
         assert_eq!(announcer.time(announcer.due()), [EVERYBODY]);
+    }
+
+    #[test]
+    fn advertises_gateway_dns_when_relay_is_on() {
+        let mut values = Values::new();
+        values.insert("Device.DHCPv6.Client.1.X_ISPX-CO_DNSServers".into(), "2001:db8:80::80".into());
+        values.insert("Device.IP.Interface.3.Status".into(), "Up".into());
+        values.insert("Device.IP.Interface.3.Name".into(), "lo".into());
+        values.insert("Device.IP.Interface.3.IPv6Prefix.1.Prefix".into(), "2001:db8:1:3::/64".into());
+        values.insert("Device.IP.Interface.3.IPv6Prefix.1.Origin".into(), "Child".into());
+        values.insert("Device.IP.Interface.3.IPv6Prefix.1.X_ISPX-CO_PreferredUntil".into(), "1000".into());
+        values.insert("Device.IP.Interface.3.IPv6Prefix.1.X_ISPX-CO_ValidUntil".into(), "2000".into());
+        values.insert("Device.DHCPv6.Server.Pool.1.Enable".into(), "false".into());
+        values.insert("Device.DHCPv6.Server.Pool.1.Interface".into(), "Device.IP.Interface.3".into());
+        let mut home = Home::new();
+        home.follow(&values, true, &|_| true);
+        assert_eq!(home.offers["Device.DHCPv6.Server.Pool.1."].dns, ["2001:db8:1:3::1".parse::<Ipv6Addr>().unwrap()]);
+        home.follow(&values, false, &|_| true);
+        assert_eq!(home.offers["Device.DHCPv6.Server.Pool.1."].dns, ["2001:db8:80::80".parse::<Ipv6Addr>().unwrap()]);
     }
 }

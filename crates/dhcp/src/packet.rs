@@ -196,6 +196,8 @@ pub struct Request {
     pub named: bool,
     pub wanted: Option<Ipv4Addr>,
     pub server: Option<Ipv4Addr>,
+    /// Option 12 hostname, sanitized to a single DNS label.
+    pub hostname: Option<String>,
 }
 
 /// What a server says back.
@@ -227,9 +229,11 @@ pub fn read_request(bytes: &[u8]) -> Option<Request> {
         named: false,
         wanted: None,
         server: None,
+        hostname: None,
     };
     for (code, value) in options(bytes)? {
         match code {
+            12 => request.hostname = clean_hostname(&value),
             53 => request.kind = *value.first()?,
             50 => request.wanted = Some(address(&value)?),
             54 => request.server = Some(address(&value)?),
@@ -262,6 +266,13 @@ pub fn write_answer(request: &Request, answer: &Answer) -> Vec<u8> {
                     out.extend(addresses.iter().flat_map(Ipv4Addr::octets));
                 }
             }
+            if let Some(domain) = &way.domain
+                && !domain.is_empty()
+                && domain.len() <= 255
+            {
+                out.extend([15, domain.len() as u8]);
+                out.extend(domain.as_bytes());
+            }
         }
     }
     if request.named {
@@ -271,6 +282,20 @@ pub fn write_answer(request: &Request, answer: &Answer) -> Vec<u8> {
     out.push(255);
     out.resize(out.len().max(300), 0);
     out
+}
+
+/// Sanitizes DHCP option 12 into a single lowercase DNS label (1..=63 bytes).
+fn clean_hostname(bytes: &[u8]) -> Option<String> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let first = text.trim().split('.').next()?;
+    let label = first
+        .to_ascii_lowercase()
+        .bytes()
+        .filter(|b| b.is_ascii_alphanumeric() || *b == b'-')
+        .map(char::from)
+        .collect::<String>();
+    let label = label.trim_matches('-');
+    (!label.is_empty() && label.len() <= 63).then(|| label.to_string())
 }
 
 fn address(bytes: &[u8]) -> Option<Ipv4Addr> {
@@ -447,7 +472,10 @@ pub mod tests {
         let reply = read(&write_answer(&request, &answer), 7, MAC, None).unwrap();
         assert_eq!((reply.kind, reply.address, reply.server, reply.seconds), (ACK, nine, Some(one), 60));
         assert_eq!((reply.mask, reply.routers.len(), reply.dns.len()), (MASK, 0, 0), "not a router yet");
-        let answer = Answer { online: Some(Way { routers: vec![one], dns: vec![nine, one] }), ..answer };
+        let answer = Answer {
+            online: Some(Way { routers: vec![one], dns: vec![nine, one], domain: Some("lan".into()) }),
+            ..answer
+        };
         let reply = read(&write_answer(&request, &answer), 7, MAC, None).unwrap();
         assert_eq!((reply.routers, reply.dns), (vec![one], vec![nine, one]));
     }
@@ -462,6 +490,13 @@ pub mod tests {
         assert!(write_answer(&request, &answer).windows(5).any(|part| part == [61, 3, 9, 8, 7]));
         bytes[24] = 10;
         assert_eq!(read_request(&bytes), None, "a relay");
+    }
+
+    #[test]
+    fn sanitizes_option_12_hostname() {
+        assert_eq!(clean_hostname(b"My-Laptop.home.local"), Some("my-laptop".into()));
+        assert_eq!(clean_hostname(b"---bad_name!---"), Some("badname".into()));
+        assert_eq!(clean_hostname(b"---"), None);
     }
 
     #[test]
@@ -493,7 +528,7 @@ pub mod tests {
                     server: MASK,
                     mask: MASK,
                     seconds: 1,
-                    online: Some(Way { routers: vec![MASK; 4], dns: vec![MASK; 4] }),
+                    online: Some(Way { routers: vec![MASK; 4], dns: vec![MASK; 4], domain: None }),
                 };
                 assert!(write_answer(&request, &answer).len() <= 548, "the most a client must take");
             }

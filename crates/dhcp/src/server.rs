@@ -37,6 +37,8 @@ object! {
         /// Empty is the gateway itself, and the servers that the provider named.
         IPRouters: List<Ipv4Addr, 4> = "",
         DNSServers: List<Ipv4Addr, 4> = "",
+        /// Domain name advertised via DHCP option 15 and served locally by DNS.
+        DomainName: Text<64> = "lan",
     }
 }
 object! {
@@ -70,7 +72,7 @@ object! {
 
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
-    [Range::defs(), RangeState::defs(), Holder::defs(), Held::defs(), home6::defs()].concat()
+    [Range::defs(), RangeState::defs(), Holder::defs(), Held::defs(), home6::defs(), dot1os_dns::defs()].concat()
 }
 
 /// What came from home, for one of the two halves.
@@ -78,6 +80,7 @@ pub fn defs() -> Vec<Def> {
 enum From {
     Four(Heard),
     Six(home6::Heard),
+    Dns,
 }
 
 pub fn run() -> io::Result<()> {
@@ -85,6 +88,7 @@ pub fn run() -> io::Result<()> {
         "Device.DHCPv4.",
         "Device.DHCPv6.",
         "Device.RouterAdvertisement.",
+        "Device.DNS.",
         "Device.IP.",
         "Device.Ethernet.",
         "Device.PPP.",
@@ -92,26 +96,55 @@ pub fn run() -> io::Result<()> {
     ];
     let mut bus = Bus::<From>::open(defs(), &watched, || {})?;
     let tell = bus.teller();
-    let (four, six) = (tell.clone(), tell);
+    let (four, six, dns_tell) = (tell.clone(), tell.clone(), tell);
     let (four, six) = (move |heard| four(From::Four(heard)), move |heard| six(From::Six(heard)));
     let mut servers = Servers::default();
     let mut home = Home::new();
+    let dns = dot1os_dns::DnsServer::new(move || {
+        dns_tell(From::Dns);
+    });
+    let mut dns = dns;
+    let mut last_hosts = dot1os_dns::LocalHosts::default();
     loop {
         // Leases end without anybody saying so.
         let wait = home.due().map_or(Duration::MAX, |due| due.saturating_duration_since(Instant::now()));
         match bus.next(wait.min(Duration::from_secs(30)))? {
             Next::Changed => {
-                servers.follow(&bus.values, &four);
-                home.follow(&bus.values, &six);
+                let dns_on = dot1os_dns::relay_enabled(&bus.values);
+                servers.follow(&bus.values, dns_on, &four);
+                home.follow(&bus.values, dns_on, &six);
+                let mut learned = servers.learned_dns.clone();
+                learned.extend(
+                    home.learned_dns()
+                        .iter()
+                        .copied()
+                        .map(|ip| (std::net::IpAddr::V6(ip), dot1os_dns::ServerType::DHCPv6)),
+                );
+                let home_v4 = servers.home_v4();
+                dns.follow(
+                    &bus.values,
+                    &learned,
+                    &home_v4,
+                    home.home_prefixes(),
+                    &servers.v4_homes(),
+                    &home.v6_ports(),
+                );
             }
             Next::Own(From::Four((port, bytes))) => servers.heard(&port, &bytes),
             Next::Own(From::Six(heard)) => home.heard(heard, &bus.values),
+            Next::Own(From::Dns) => {}
             _ => {}
         }
         let now = Instant::now();
         home.time(now);
+        let hosts = servers.local_hosts(now);
+        if hosts != last_hosts {
+            dns.set_hosts(hosts.clone());
+            last_hosts = hosts;
+        }
         let mut said = servers.state(now);
         home.say(&mut said);
+        dns.say(&mut said);
         bus.show(said)?;
     }
 }
@@ -148,16 +181,25 @@ struct Servers {
     /// By the number of the row, so that they are asked in that order.
     pools: BTreeMap<(usize, String), Pool>,
     state: BTreeMap<String, Enabled>,
+    learned_dns: Vec<(std::net::IpAddr, dot1os_dns::ServerType)>,
 }
 
 impl Servers {
     /// Makes the servers as the rows say. A range that did not change keeps its leases.
-    fn follow(&mut self, values: &Values, tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static)) {
-        let leases = Got::all(values).into_iter().map(|(_, got)| (got.IPAddress, got.DNSServers.0));
-        let lines = OverPpp::all(values).into_iter().map(|(_, got)| (got.LocalIPAddress, got.DNSServers.0));
-        let bound = leases.chain(lines).filter(|(address, _)| address.is_some()).collect::<Vec<_>>();
+    fn follow(&mut self, values: &Values, dns_relay: bool, tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static)) {
+        let leases = Got::all(values)
+            .into_iter()
+            .map(|(_, got)| (got.IPAddress, got.DNSServers.0, dot1os_dns::ServerType::DHCPv4));
+        let lines = OverPpp::all(values)
+            .into_iter()
+            .map(|(_, got)| (got.LocalIPAddress, got.DNSServers.0, dot1os_dns::ServerType::IPCP));
+        let bound = leases.chain(lines).filter(|(address, ..)| address.is_some()).collect::<Vec<_>>();
         let online = !bound.is_empty() && Firewall::read(values, "Device.Firewall.").Enable;
-        let mut theirs = bound.into_iter().flat_map(|(_, dns)| dns).collect::<Vec<_>>();
+        self.learned_dns = bound
+            .iter()
+            .flat_map(|(_, dns, kind)| dns.iter().copied().map(move |ip| (std::net::IpAddr::V4(ip), *kind)))
+            .collect();
+        let mut theirs = bound.into_iter().flat_map(|(_, dns, _)| dns).collect::<Vec<_>>();
         theirs.dedup();
         theirs.truncate(4);
 
@@ -180,9 +222,18 @@ impl Servers {
             self.state.insert(row.clone(), Enabled::of(range.Enable, pool.is_ok()));
             if let Ok(Some(mut pool)) = pool {
                 let (routers, dns) = (range.IPRouters.0, range.DNSServers.0);
+                let domain = dot1os_dns::clean_domain(&range.DomainName.0);
+                pool.domain = domain.clone();
                 pool.online = online.then(|| Way {
                     routers: if routers.is_empty() { vec![pool.wanted.server] } else { routers },
-                    dns: if dns.is_empty() { theirs.clone() } else { dns },
+                    dns: if !dns.is_empty() {
+                        dns
+                    } else if dns_relay {
+                        vec![pool.wanted.server]
+                    } else {
+                        theirs.clone()
+                    },
+                    domain: (!domain.is_empty()).then_some(domain),
                 });
                 self.pools.insert((row.len(), row), pool);
             }
@@ -217,6 +268,30 @@ impl Servers {
         }
     }
 
+    fn v4_homes(&self) -> Vec<(String, Ipv4Addr)> {
+        self.pools.values().map(|pool| (pool.wanted.port.clone(), pool.wanted.server)).collect()
+    }
+
+    fn home_v4(&self) -> Vec<(Ipv4Addr, u8)> {
+        self.pools.values().map(|pool| (pool.wanted.server, u32::from(pool.wanted.mask).leading_ones() as u8)).collect()
+    }
+
+    fn local_hosts(&self, now: Instant) -> dot1os_dns::LocalHosts {
+        let mut hosts = dot1os_dns::LocalHosts::default();
+        for pool in self.pools.values() {
+            if pool.domain.is_empty() {
+                continue;
+            }
+            hosts.add_domain(&pool.domain);
+            for (address, lease) in pool.leases.iter().filter(|(_, lease)| lease.taken && lease.until > now) {
+                if let Some(name) = &lease.hostname {
+                    hosts.insert(&pool.domain, name, std::net::IpAddr::V4(*address));
+                }
+            }
+        }
+        hosts
+    }
+
     /// The state of each row, and who has an address of it.
     fn state(&self, now: Instant) -> Picture {
         let mut picture = Picture::default();
@@ -239,6 +314,7 @@ impl Servers {
 pub struct Way {
     pub routers: Vec<Ipv4Addr>,
     pub dns: Vec<Ipv4Addr>,
+    pub domain: Option<String>,
 }
 
 struct Lease {
@@ -248,12 +324,14 @@ struct Lease {
     until: Instant,
     /// It was taken, and not only offered.
     taken: bool,
+    hostname: Option<String>,
 }
 
 /// A range of addresses, and who has them. They are not saved: after a restart a client
 /// that asks for the address it had is given it.
 struct Pool {
     wanted: Wanted,
+    domain: String,
     leases: BTreeMap<Ipv4Addr, Lease>,
     /// While there is a way to a provider.
     online: Option<Way>,
@@ -270,7 +348,7 @@ impl Pool {
         if first > last || !inside(first) || !inside(last) || (first..=last).contains(&server) {
             return Err("its range does not fit in its network, or holds the gateway");
         }
-        Ok(Pool { wanted, leases: BTreeMap::new(), online: None })
+        Ok(Pool { wanted, domain: "lan".into(), leases: BTreeMap::new(), online: None })
     }
 
     fn holds(&self, address: Ipv4Addr) -> bool {
@@ -297,7 +375,10 @@ impl Pool {
                 let until = held.unwrap_or(now).max(now + OFFERED);
                 let taken = self.leases.get(&address).is_some_and(|lease| lease.client == client && lease.taken);
                 let answer = answer(OFFER, address);
-                self.leases.insert(address, Lease { client: client.into(), mac: request.mac, until, taken });
+                let hostname = request.hostname.clone().or_else(|| {
+                    self.leases.get(&address).filter(|l| l.client == client).and_then(|l| l.hostname.clone())
+                });
+                self.leases.insert(address, Lease { client: client.into(), mac: request.mac, until, taken, hostname });
                 answer
             }
             // It took the offer of another server.
@@ -312,16 +393,20 @@ impl Pool {
                     return answer(NAK, Ipv4Addr::UNSPECIFIED);
                 }
                 let answer = answer(ACK, address);
+                let hostname = request
+                    .hostname
+                    .clone()
+                    .or_else(|| self.leases.values().find(|l| l.client == client).and_then(|l| l.hostname.clone()));
                 self.leases.retain(|_, lease| lease.client != client);
                 self.leases.insert(
                     address,
-                    Lease { client: client.into(), mac: request.mac, until: now + lease, taken: true },
+                    Lease { client: client.into(), mac: request.mac, until: now + lease, taken: true, hostname },
                 );
                 answer
             }
             DECLINE if ours => {
                 let lease = self.leases.get_mut(&request.wanted?).filter(|lease| lease.client == client)?;
-                *lease = Lease { client: Vec::new(), mac: [0; 6], until: now + USED, taken: false };
+                *lease = Lease { client: Vec::new(), mac: [0; 6], until: now + USED, taken: false, hostname: None };
                 None
             }
             RELEASE if ours => {
@@ -395,12 +480,21 @@ mod tests {
         let mut servers = Servers::default();
         let events = |_: Heard| true;
         let mut values = values();
-        servers.follow(&values, &events);
+        servers.follow(&values, true, &events);
         let pools = servers.pools.values().collect::<Vec<_>>();
         assert_eq!(pools.iter().map(|pool| pool.wanted.port.as_str()).collect::<Vec<_>>(), ["br1", "br1", "vlan2"]);
         assert_eq!(pools[2].online.as_ref().unwrap().dns, [Ipv4Addr::new(198, 51, 100, 7)], "its own");
-        assert_eq!(pools[0].online.as_ref().unwrap().dns.len(), 2, "those of the provider");
+        assert_eq!(
+            pools[0].online.as_ref().unwrap().dns,
+            [Ipv4Addr::new(192, 168, 1, 1)],
+            "the gateway when relay is on"
+        );
         assert_eq!(pools[2].online.as_ref().unwrap().routers, [Ipv4Addr::new(10, 20, 0, 1)]);
+
+        servers.follow(&values, false, &events);
+        let pools = servers.pools.values().collect::<Vec<_>>();
+        assert_eq!(pools[0].online.as_ref().unwrap().dns.len(), 2, "those of the provider when relay is off");
+        servers.follow(&values, true, &events);
 
         // Four computers in two ranges of one network that hold three.
         for client in 1..=4 {
@@ -425,7 +519,7 @@ mod tests {
         // A change to one of them leaves the leases of the others.
         values.insert("Device.DHCPv4.Server.Pool.2.MaxAddress".into(), "192.168.1.201".into());
         values.insert("Device.DHCPv4.Server.Pool.3.MinAddress".into(), "10.30.0.1".into());
-        servers.follow(&values, &events);
+        servers.follow(&values, true, &events);
         assert_eq!(servers.pools.values().map(|pool| pool.leases.len()).collect::<Vec<_>>(), [2, 0]);
         assert_eq!(servers.state[&format!("{POOLS}3.")], Enabled::Error);
     }
@@ -461,6 +555,7 @@ mod tests {
             named: false,
             wanted: None,
             server: None,
+            hostname: None,
         }
     }
 
@@ -493,13 +588,13 @@ mod tests {
         let events = |_: Heard| true;
         for (path, without) in [("Device.DHCPv4.Client.1.IPAddress", ""), ("Device.Firewall.Enable", "false")] {
             let with = values.insert(path.into(), without.into()).unwrap();
-            servers.follow(&values, &events);
+            servers.follow(&values, true, &events);
             let offer =
                 servers.pools.values_mut().next().unwrap().answer(&request(DISCOVER, 5), Instant::now()).unwrap();
             assert_eq!((offer.seconds, offer.online), (60, None), "ask again soon");
             values.insert(path.into(), with);
         }
-        servers.follow(&values, &events);
+        servers.follow(&values, true, &events);
         let offer = servers.pools.values_mut().next().unwrap().answer(&request(DISCOVER, 5), Instant::now()).unwrap();
         assert_eq!((offer.seconds, offer.online.unwrap().routers), (3600, vec![SERVER]));
     }

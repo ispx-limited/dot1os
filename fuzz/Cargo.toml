@@ -11,6 +11,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 dot1os-dhcp = { path = "../crates/dhcp" }
+dot1os-dns = { path = "../crates/dns" }
 dot1os-management = { path = "../crates/management" }
 dot1os-ppp = { path = "../crates/ppp" }
 dot1os-time = { path = "../crates/time" }
@@ -61,6 +62,13 @@ bench = false
 [[bin]]
 name = "time"
 path = "targets/time.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns"
+path = "targets/dns.rs"
 test = false
 doc = false
 bench = false

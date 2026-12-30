@@ -31,7 +31,9 @@ hardware (see [routers.md](routers.md) and [goals.md#measured](goals.md#measured
   rollback when a change cuts off the controller.
 - **Networking and standards:** declarative multi-network VLAN/bridge tables, NAT with `nftables`
   flowtable, default-closed firewall, custom RFC-documented DHCPv4, DHCPv6 (addresses, prefix
-  delegation, RFC 9818 downstream routers), PPPoE (VLAN, 1500-byte MTU, IPv4 and IPv6), and NTPv4.
+  delegation, RFC 9818 downstream routers), DNS relay (UDP/TCP over IPv4 and IPv6, bounded cache,
+  DHCP option 12 local names under `.lan`, rebinding protection, failover), PPPoE (VLAN, 1500-byte MTU,
+  IPv4 and IPv6), and NTPv4.
 - **Wi-Fi:** hardware-reported capabilities, WPA3, multiple radios and SSIDs, neighbor scanning,
   automatic channel selection, band steering with `SteeringHistory` and join-refusal events.
 - **Management and security:** multiple USP controllers and MQTT brokers with TLS 1.2/1.3,
@@ -57,7 +59,7 @@ Safe to publish, build, and manage over the open internet.
 Everything an ordinary home needs, an app ecosystem compatible with `cpecontainers`, and safe AI
 operations outside the gateway.
 
-- Local DNS server (#96): bounded in-memory cache plus DHCP option 12 local names (default `.lan`).
+- Local DNS server (#96): bounded in-memory cache plus DHCP option 12 local names (default `.lan`), failover, and rebind protection. **Done.**
 - Port forwarding / opening a port to a device at home (#98): `Device.NAT.PortMapping.` for IPv4, MAC-tracked `Device.Firewall.Pinhole.` for IPv6, UPnP/PCP deferred.
 - Subscriber configuration layer (#97): settled in [0042](decisions/0042-subscriber-settings-are-a-usp-role-layer.md) (provider and subscriber controller roles over USP; local UI as an OCI app over the Broker socket).
 - Sandboxed OCI apps manager `apps` (#116, [0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), in this order.
