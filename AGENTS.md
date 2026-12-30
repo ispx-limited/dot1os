@@ -42,6 +42,11 @@ describe a feature as working unless a test shows it.
 - Work in a git worktree of your own, `.worktrees/<name>`, made from `origin/main` after `git fetch origin`, one for each branch, and take it away after the merge.
   Others work in this repository at the same time. The images of a worktree and the ports of its tests are its own
   ([CONTRIBUTING.md](CONTRIBUTING.md)). When touching images, run `make image-parts` once in the worktree and `make image-gone` before removing it.
+- **Kernel changes happen in `dot1os-linux`, merged to every chip branch** ([0044](docs/decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)).
+  `ispx-limited/dot1os-linux` keeps a shared `linux-6.12` base branch plus one `chip/<chip>-6.12` branch per chip family.
+  Put shared fixes on `linux-6.12` first, propagate them with `scripts/merge-linux-to-chips.sh` (`git merge linux-6.12`, never rebase or force-push on shared branches), push without `--force`, and update `KERNEL_COMMIT` in `image/chips/<chip>/chip.conf`.
+  `make lint` runs `scripts/check-kernel.sh` to catch any chip branch or pin that fell behind `linux-6.12`; set `KERNEL_HOLD_REASON="..."` in a chip's `chip.conf` only while that chip waits on hardware proof.
+  For fast single-chip kernel iteration, run `make image-parts CHIPS=<chip>`.
 - Run `make lint test` before you finish, and `make image-test` when anything that goes in an image changed. While automated PR checks are paused, paste the exact local check results and anything not tested in the PR body. A fix
   comes with a test that fails without it.
 - **Everything is made with the SDK** ([0026](docs/decisions/0026-everything-is-built-with-the-sdk.md)). Describe an object

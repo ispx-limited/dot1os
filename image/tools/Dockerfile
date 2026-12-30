@@ -55,7 +55,7 @@ ENV HOSTAPD=2.12 HOSTAPD_SHA256=f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e
 RUN apt-get install -qqy --no-install-recommends bison flex perl pkg-config xz-utils >/dev/null
 COPY tools/wifi.sh /build/
 RUN sh wifi.sh libraries && if [ -d nl ]; then cp -R /parts/. nl/; fi
-COPY tools/hostapd.config tools/client.config /build/
+COPY tools/hostapd.config tools/client.config tools/add-vif.c /build/
 RUN sh wifi.sh
 
 FROM scratch

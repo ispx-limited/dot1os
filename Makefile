@@ -8,8 +8,9 @@ docs: ## Write the generated parts of the documents
 	@UPDATE_DOCS=1 cargo test -q --locked -p dot1os --test docs >/dev/null
 	@python3 scripts/check.py --write
 
-lint: ## Check the documents, the format and the code
+lint: ## Check the documents, kernel branch parity, the format and the code
 	@python3 scripts/check.py
+	@sh scripts/check-kernel.sh
 	cargo fmt --check
 	cargo clippy --locked --all-targets -- -D warnings
 
@@ -62,9 +63,18 @@ mips: ## Build the program for a 64-bit MIPS bench router, and run the unit test
 	    cargo build -q --locked --release -Zbuild-std=std,panic_abort --target $(MIPS) -p dot1os 2>/dev/null; \
 	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS)/release/dot1os /out/$(MIPS)/release/dot1os'
 
-image-parts: ## Build the kernels, the tools and the emulator. Once, and then only when they change
-	for chip in $(notdir $(wildcard image/chips/*)); do \
-	    docker build -q --build-arg CHIP=$$chip -t $(IMAGES)-kernel:$$chip -f image/kernel/Dockerfile image || exit 1; \
+CHIPS ?= $(notdir $(wildcard image/chips/*))
+
+image-parts: ## Build kernels, tools and emulator. Use CHIPS=virt to rebuild one chip
+	for chip in $(CHIPS); do \
+	    ctx=$$(mktemp -d); \
+	    trap 'rm -rf "$$ctx"' EXIT; \
+	    image/kernel/fetch.sh $$chip "$$ctx/linux.tar.zst" || exit 1; \
+	    cp image/kernel/common.config image/kernel/small.config image/kernel/wifi-kernel.config image/kernel/check.sh \
+	       image/kernel/order.py image/chips/$$chip/chip.conf image/chips/$$chip/kernel.config "$$ctx/"; \
+	    [ ! -e image/chips/$$chip/wifi.config ] || cp image/chips/$$chip/wifi.config "$$ctx/"; \
+	    docker build -q -t $(IMAGES)-kernel:$$chip -f image/kernel/Dockerfile "$$ctx" || exit 1; \
+	    rm -rf "$$ctx"; \
 	    docker build -q --build-arg CHIP=$$chip -t $(IMAGES)-tools:$$chip -f image/tools/Dockerfile image || exit 1; done
 	docker build -q -t $(IMAGES)-emulator image/emulator
 

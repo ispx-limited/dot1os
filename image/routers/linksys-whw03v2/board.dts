@@ -1,0 +1,33 @@
+/dts-v1/;
+#include "qcom-ipq4019-whw03v2.dts"
+
+/ {
+	chosen {
+		/delete-property/ bootargs-append;
+	};
+};
+
+// Split the former 155 MiB alt_rootfs partition into read-only SquashFS system slots (0043),
+// apps UBI (0039), and the 8 MiB configuration log at the exact same physical offset.
+&nand {
+	nand@0 {
+		partitions {
+			/delete-node/ partition@ae00000;
+
+			partition@ae00000 {
+				label = "system";
+				reg = <0xae00000 0x4000000>;
+			};
+
+			partition@ee00000 {
+				label = "apps";
+				reg = <0xee00000 0x5300000>;
+			};
+
+			partition@14100000 {
+				label = "config";
+				reg = <0x14100000 0x800000>;
+			};
+		};
+	};
+};

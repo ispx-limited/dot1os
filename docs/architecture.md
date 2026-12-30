@@ -347,7 +347,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `firewall` | The firewall manager: what may pass, NAT, and forwarding, which it turns on last |
 | `flash` | Reads, writes and erases raw flash. It has unsafe code, for the call that erases |
 | `hostapd` | hostapd, as a part of the program, so that both have one copy of OpenSSL. It has unsafe code, for the one call that starts it |
-| `init` | The first program: mounts, the watchdog, and the proof of a good start |
+| `init` | The first program: mounts, signed kernel modules, the watchdog, and the proof of a good start |
 | `jail` | Linux container isolation: namespaces, mounts, cgroup v2, capabilities and seccomp. It has unsafe code for kernel calls that Rust has no safe form of |
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
 | `net` | How to talk to the kernel, the calls that change ports, bridges, VLANs, addresses and routes, and the state of a port |
@@ -364,18 +364,35 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 
 `image/` holds the rest of the system
 ([0015](decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md),
-[0016](decisions/0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md)):
+[0016](decisions/0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md),
+[0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)):
 
 | Folder | What it holds |
 |---|---|
-| `chips` | One folder for each chip family, with the configuration of its kernel |
-| `routers` | A folder for each [model](routers.md#describe-a-model): its parts, its flash, and what it starts with |
-| `kernel` | How a kernel is built, and what every one of them has |
+| `chips` | One folder for each chip family: its pinned `dot1os-linux` commit, kernel config, and optional `wifi.config` |
+| `routers` | A folder for each [model](routers.md#describe-a-model): its parts, its flash, optional `board.dts` override, and what it starts with |
+| `kernel` | How a kernel is fetched (`fetch.sh`), built, verified (`check.sh`, `order.py`), and signed with an ephemeral key |
 | `tools` | OpenSSL and hostapd, to be linked into the program. SSH and a shell, for images made to find faults with |
 | `container` | How dot1os starts [in a container](containers.md) |
 | `emulator` | An emulated router that is as fast as a real one |
 
-`pack.sh` puts it all in one file for one router.
+**Kernel and wireless drivers (`dot1os-linux`).** The kernel and wireless stack live in
+[`ispx-limited/dot1os-linux`](https://github.com/ispx-limited/dot1os-linux) (GPL-2.0), crediting and
+preserving original licenses from [Linux](https://kernel.org/), [OpenWrt](https://openwrt.org/)
+([`openwrt/openwrt`](https://github.com/openwrt/openwrt)), OpenWrt's
+[`mac80211` backports](https://github.com/openwrt/backports), and
+[`mt76`](https://github.com/openwrt/mt76). It uses a common `linux-6.12` base branch plus one
+`chip/<chip>-6.12` branch per chip family. That layout is built for AI coding agents and security
+audits: every line of compiled C for each chip sits directly in git (no stacked `.patch` files),
+shared fixes land once on `linux-6.12` and propagate via `git merge linux-6.12` (never rebase or
+force-push on shared branches) so every pinned `KERNEL_COMMIT` stays permanently reachable, and each
+chip takes security updates and hardware proof independently. Boot-path and wired drivers stay built
+in; wireless drivers build as signed `.ko` modules (`CONFIG_MODULE_SIG_FORCE=y`, SHA-256) signed with
+an ephemeral per-build key that is deleted before committing the kernel image. `dot1os-init` loads
+`/lib/modules/modules.order` via Linux `finit_module` with `/proc/cmdline` parameters, without
+bundling `kmod`.
+
+`pack.sh` puts it all in one file (or a split kernel FIT plus SquashFS/`dm-verity` image) for one router.
 
 The settings and the data model are in [the reference](reference.md).
 
