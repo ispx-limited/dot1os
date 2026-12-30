@@ -64,17 +64,17 @@ Your team can correct the rule remotely, without asking the subscriber to reset 
 
 <div class="ispx-card-grid" markdown>
 
-<div class="ispx-card dot1os-wifi" markdown>
+<div class="ispx-card" markdown>
 ### Wi-Fi support that knows why
 A TV won't connect. Was the password wrong or was the network full? dot1os gives AI support tools the [reason the device couldn't join](architecture.md#wi-fi).
 </div>
 
-<div class="ispx-card dot1os-fleet" markdown>
+<div class="ispx-card" markdown>
 ### One profile across router models
 Keep the same [provider profile](profile.md) when you switch hardware. Your network and controller settings stay the same, even when the ports and radios change.
 </div>
 
-<div class="ispx-card dot1os-apps" markdown>
+<div class="ispx-card" markdown>
 ### Turn gateways into app platforms
 Run a subscriber portal in its own [isolated container](plan.md#020-home-ready-oci-apps-and-ai-first-operations). Update the app without replacing the firmware on every router.
 </div>

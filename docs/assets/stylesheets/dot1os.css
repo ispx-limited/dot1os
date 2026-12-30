@@ -88,17 +88,3 @@ article .typography :is(p, li, dd) code:not(pre code) {
 #recovery {
   scroll-margin-top: calc(var(--header-height) + 1rem);
 }
-
-/* Each third of the strip illustrates one use case. */
-.ispx-card h3::before {
-  content: "";
-  display: block;
-  width: min(100%, 21rem);
-  aspect-ratio: 300 / 108;
-  margin: 0 auto 1.25rem;
-  background: url("../images/use-cases.svg") var(--scene) center / 300% auto no-repeat;
-}
-
-.dot1os-wifi { --scene: left; }
-.dot1os-fleet { --scene: center; }
-.dot1os-apps { --scene: right; }
