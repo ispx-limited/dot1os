@@ -232,6 +232,7 @@ struct Asked {
     by: usize,
     id: u64,
     ops: Vec<Op>,
+    owner: Option<String>,
 }
 
 /// What is on its way to the disk.
@@ -254,8 +255,10 @@ struct Checking {
 /// A change that may have cut the gateway off, until the controller answers.
 struct Trial {
     number: u64,
-    /// The manager that speaks with the controller.
+    /// The manager that speaks with the external controller (never an app).
     by: usize,
+    /// The manager that made the change, so it also hears when undone.
+    maker: usize,
     /// How long the controller has.
     time: Duration,
     paths: Vec<String>,
@@ -365,6 +368,28 @@ pub fn run(
     Ok(())
 }
 
+/// Returns true when `path` belongs solely to an app's own `app::` USP Controller row.
+fn is_app_controller_path(path: &str, old: &Changes, changes: &Changes) -> bool {
+    const PREFIX: &str = "Device.LocalAgent.Controller.";
+    let Some(rest) = path.strip_prefix(PREFIX) else { return false };
+    let Some((num, _)) = rest.split_once('.') else { return false };
+    if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let ep_key = format!("{PREFIX}{num}.EndpointID");
+    let old_ep = old.get(&ep_key).and_then(|v| v.as_deref());
+    let new_ep = changes.get(&ep_key);
+    match old_ep {
+        None => matches!(new_ep, Some(Some(e)) if e.starts_with("app::")),
+        Some(old_e) if old_e.starts_with("app::") => match new_ep {
+            None => true,
+            Some(Some(e)) => e.starts_with("app::"),
+            Some(None) => true,
+        },
+        Some(_) => false,
+    }
+}
+
 impl Core {
     fn handle(&mut self, event: Event) {
         match event {
@@ -387,14 +412,20 @@ impl Core {
     fn save_next(&mut self) {
         while self.saving.is_none() && self.checking.is_none() {
             if let Some(asked) = self.asked.pop_front() {
-                // Whoever asks for something was reached by the controller, so what is in use is good.
-                if self.store.is_back() {
+                // Only an external controller (or the sole commit manager in tests without `usp`) proves a rollback.
+                let has_usp = self.managers.iter().any(|m| m.name == "usp");
+                if self.store.is_back() && (!has_usp || self.managers[asked.by].name == "usp") {
                     self.proved();
                 }
+                let old_controllers = self.store.values(&["Device.LocalAgent.Controller.".into()]);
                 let managers = &self.managers;
-                let may_cut_off =
-                    |changes: &Changes| managers.iter().any(|manager| changes.keys().any(|path| manager.is_link(path)));
-                match self.store.prepare(&managers[asked.by].name, asked.ops, may_cut_off) {
+                let may_cut_off = |changes: &Changes| {
+                    changes.keys().any(|path| {
+                        !is_app_controller_path(path, &old_controllers, changes)
+                            && managers.iter().any(|manager| manager.is_link(path))
+                    })
+                };
+                match self.store.prepare(&managers[asked.by].name, asked.ops, may_cut_off, asked.owner.as_deref()) {
                     Ok(made) => self.check((asked.by, asked.id), made),
                     Err(refusal) => self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) }),
                 }
@@ -474,16 +505,17 @@ impl Core {
             if ok && self.store.on_trial() {
                 let mut paths = self.trial.take().map(|trial| trial.paths).unwrap_or_default();
                 paths.extend(made.changes.into_keys());
-                self.try_out(by, paths, self.undo);
+                let prover = self.managers.iter().position(|m| m.name == "usp").unwrap_or(by);
+                self.try_out(prover, by, paths, self.undo);
             }
         }
     }
 
     /// Has it shown that the controller can be reached with this configuration.
-    fn try_out(&mut self, by: usize, paths: Vec<String>, time: Duration) {
+    fn try_out(&mut self, by: usize, maker: usize, paths: Vec<String>, time: Duration) {
         self.trials += 1;
         let number = self.trials;
-        self.trial = Some(Trial { number, by, time, paths });
+        self.trial = Some(Trial { number, by, maker, time, paths });
         self.tell(by, Hear::Prove { id: number });
         let events = self.events.clone();
         thread::spawn(move || {
@@ -498,14 +530,14 @@ impl Core {
         let Some(trial) = self.trial.take_if(|trial| trial.number == number) else { return };
         if self.saving.is_some() || self.checking.is_some() {
             // Something is on its way to the disk. After it there is a trial of its own, or this one goes on.
-            return self.try_out(trial.by, trial.paths, Duration::from_secs(1));
+            return self.try_out(trial.by, trial.maker, trial.paths, Duration::from_secs(1));
         }
         let changes = self.store.swap();
         let which = if self.store.is_back() { "undone" } else { "tried again" };
         eprintln!("core: the controller does not answer, so the last change is {which}");
         self.spread(&changes);
         let time = if self.store.is_back() { trial.time } else { (trial.time * 2).min(LONGEST_TRY.max(self.undo)) };
-        self.try_out(trial.by, trial.paths, time.max(self.undo));
+        self.try_out(trial.by, trial.maker, trial.paths, time.max(self.undo));
     }
 
     /// The controller answered.
@@ -513,7 +545,10 @@ impl Core {
         let undone = self.store.is_back();
         self.store.prove();
         if let Some(trial) = self.trial.take().filter(|_| undone) {
-            self.tell(trial.by, Hear::Undone { paths: trial.paths });
+            self.tell(trial.by, Hear::Undone { paths: trial.paths.clone() });
+            if trial.maker != trial.by {
+                self.tell(trial.maker, Hear::Undone { paths: trial.paths });
+            }
         }
     }
 
@@ -694,12 +729,12 @@ impl Core {
                     }
                 }
             }
-            Say::Commit { id, ops } => {
+            Say::Commit { id, ops, owner } => {
                 if !manager.commits {
                     eprintln!("core: {name} may not commit");
                     return self.cut(index);
                 }
-                self.asked.push_back(Asked { by: index, id, ops });
+                self.asked.push_back(Asked { by: index, id, ops, owner });
             }
             Say::Run { id, path, values } => {
                 if !manager.commits {
@@ -976,7 +1011,7 @@ mod tests {
         values(&two);
         let set = |id, value: &str| {
             let ops = vec![Op::Set { path: "Device.Name".into(), value: value.into() }];
-            Event::Said(0, Say::Commit { id, ops })
+            Event::Said(0, Say::Commit { id, ops, owner: None })
         };
         core.handle(set(1, "b"));
         core.handle(set(2, "c"));
@@ -1055,7 +1090,7 @@ mod tests {
         core.handle(Event::Said(1, own));
         let set = |id, value: &str| {
             let ops = vec![Op::Set { path: "Device.Speed".into(), value: value.into() }];
-            Event::Said(0, Say::Commit { id, ops })
+            Event::Said(0, Say::Commit { id, ops, owner: None })
         };
         let asked = |heard: &Receiver<Hear>| {
             heard
@@ -1108,7 +1143,7 @@ mod tests {
         core.handle(Event::Said(0, Say::Own { defs, first_rows: vec![] }));
         let set = |id, path: &str, value: &str| {
             let ops = vec![Op::Set { path: path.into(), value: value.into() }];
-            Event::Said(0, Say::Commit { id, ops })
+            Event::Said(0, Say::Commit { id, ops, owner: None })
         };
         core.handle(set(1, "Device.Password", "correct horse"));
         core.handle(Event::Saved(true));
@@ -1176,7 +1211,7 @@ mod tests {
         core.handle(Event::Saved(true));
         core.handle(Event::Said(
             0,
-            Say::Commit { id: 1, ops: vec![person("me"), Op::Delete { path: "Device.Person.1.".into() }] },
+            Say::Commit { id: 1, ops: vec![person("me"), Op::Delete { path: "Device.Person.1.".into() }], owner: None },
         ));
         assert_eq!(rows(&two), [], "nothing before it is saved");
         core.handle(Event::Saved(true));
@@ -1249,7 +1284,7 @@ mod tests {
 
     fn vlan(core: &mut Core, id: u64, value: &str) {
         let op = Op::Set { path: "Device.Wan.Vlan".into(), value: value.into() };
-        core.handle(Event::Said(1, Say::Commit { id, ops: vec![op] }));
+        core.handle(Event::Said(1, Say::Commit { id, ops: vec![op], owner: None }));
         core.handle(Event::Saved(true));
     }
 

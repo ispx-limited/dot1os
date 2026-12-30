@@ -29,6 +29,15 @@ docker rm -f "$ecid" >/dev/null
 ecid=
 trap - EXIT
 
+# Ensure the unmodified cpecontainers portal sample binary is cached locally.
+PORTAL_IMG="ghcr.io/cpecontainers/app-sample-portal@sha256:459e58e69ffd64e90871fdb0246521873d41fa0c18065e81b44ee93b33bd999a"
+if [ ! -f "$work/portal-bin" ]; then
+    docker pull "$PORTAL_IMG" >/dev/null
+    pcid=$(docker create "$PORTAL_IMG")
+    docker cp "$pcid:/usr/bin/portal" "$work/portal-bin"
+    docker rm -f "$pcid" >/dev/null
+fi
+
 python3 - "$work" <<'PY'
 import gzip, hashlib, io, json, os, pathlib, sys, tarfile
 
@@ -36,6 +45,7 @@ work = pathlib.Path(sys.argv[1])
 store = work / "store"
 busybox = (work / "busybox").read_bytes()
 ping_root = work / "ping-root"
+portal_bin = (work / "portal-bin").read_bytes()
 
 # One shared OCI layer containing /bin/busybox.
 def pack_layer(add_files):
@@ -72,17 +82,22 @@ def add_ping(tf):
 bb_diff, bb_hex, bb_size = pack_layer(add_busybox)
 ping_diff, ping_hex, ping_size = pack_layer(add_ping)
 
+def add_portal(tf):
+    info = tarfile.TarInfo("usr/bin/portal")
+    info.size = len(portal_bin)
+    info.mode = 0o755
+    tf.addfile(info, io.BytesIO(portal_bin))
+
+portal_diff, portal_hex, portal_size = pack_layer(add_portal)
+
 import platform
 arch = "arm64" if platform.machine() in ("aarch64", "arm64") else "amd64"
 
-def write_app(script, with_ping=False):
-    layers = [(bb_diff, bb_hex, bb_size)]
-    if with_ping:
-        layers.append((ping_diff, ping_hex, ping_size))
+def write_bin_app(entrypoint, layers):
     cfg = {
         "architecture": arch,
         "os": "linux",
-        "config": {"Entrypoint": ["/bin/busybox", "sh", "-c", script]},
+        "config": {"Entrypoint": entrypoint},
         "rootfs": {"type": "layers", "diff_ids": [d for d, _, _ in layers]},
     }
     cfg_bytes = json.dumps(cfg, sort_keys=True).encode()
@@ -106,6 +121,12 @@ def write_app(script, with_ping=False):
     man_hex = hashlib.sha256(man_bytes).hexdigest()
     (store / man_hex).write_bytes(man_bytes)
     return man_hex
+
+def write_app(script, with_ping=False):
+    layers = [(bb_diff, bb_hex, bb_size)]
+    if with_ping:
+        layers.append((ping_diff, ping_hex, ping_size))
+    return write_bin_app(["/bin/busybox", "sh", "-c", script], layers)
 
 webout_script = """
 /bin/busybox mkdir -p /tmp/www
@@ -151,6 +172,7 @@ digests = {
     "0" * 64: write_app(webout_script, with_ping=True),
     "1" * 64: write_app(noout_script),
     "2" * 64: write_app(hostnet_script),
+    "3" * 64: write_bin_app(["/usr/bin/portal"], [(portal_diff, portal_hex, portal_size)]),
 }
 
 first_path = work / "cpe" / "first.json"

@@ -939,3 +939,304 @@ fn apps_fetch_from_registry_reconcile_and_gc() {
     assert_eq!(controller.read("Device.SoftwareModules.DeploymentUnit.1.Resolved"), "true");
     assert!(!apps_dir.join(&stale_d).exists());
 }
+
+#[test]
+fn apps_broker_enforces_roles_budgets_revert_and_rollback() {
+    use dot1os_management::usp::{pb::Writer, uds};
+    use std::os::unix::net::UnixStream;
+
+    fn uds_connect(sock: &Path, endpoint: &str) -> UnixStream {
+        let mut s = UnixStream::connect(sock).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        uds::send(&mut s, &[(uds::HANDSHAKE, endpoint.as_bytes())]).unwrap();
+        let tlvs = uds::recv(&mut s).unwrap();
+        assert!(tlvs.iter().any(|(t, _)| *t == uds::HANDSHAKE), "missing broker handshake");
+        s
+    }
+
+    fn uds_req(
+        s: &mut UnixStream,
+        from: &str,
+        to: &str,
+        id: &str,
+        kind: u64,
+        build: impl FnOnce(&mut Writer),
+    ) -> Vec<u8> {
+        let mut msg = Writer::default();
+        msg.msg(1, |w| {
+            w.str(1, id).uint(2, kind);
+        });
+        msg.msg(2, |w| {
+            w.msg(1, |w| {
+                w.msg(kind as u32, build);
+            });
+        });
+        let mut rec = Writer::default();
+        rec.str(1, "1.3").str(2, to).str(3, from).msg(7, |w| {
+            w.bytes(2, &msg.buf);
+        });
+        uds::send(s, &[(uds::RECORD, &rec.buf)]).unwrap();
+        loop {
+            let tlvs = uds::recv(s).unwrap();
+            for (t, v) in tlvs {
+                if t == uds::RECORD && String::from_utf8_lossy(&v).contains(id) {
+                    return v;
+                }
+            }
+        }
+    }
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("apps-broker");
+    let apps_dir = state.join("apps");
+    std::fs::create_dir_all(&apps_dir).unwrap();
+    let blob = b"fake-local-app";
+    let d1 = dot1os_apps::sha256_hex(blob);
+    let blob2 = b"fake-local-app-2";
+    let d2 = dot1os_apps::sha256_hex(blob2);
+
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+    let mut gateway = Gateway(
+        command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority)
+            .env("DOT1OS_APPS", &apps_dir)
+            .env("DOT1OS_UNDO_SECONDS", "5")
+            .spawn()
+            .unwrap(),
+    );
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+    let soon = Instant::now();
+    while controller.read("Device.SoftwareModules.ExecEnv.1.Status") != "Up" {
+        assert!(soon.elapsed() < Duration::from_secs(5), "apps manager did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Save initial FriendlyName.
+    controller.set("FriendlyName", "orig-name");
+    assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "orig-name");
+
+    // Create two roles: info-ro (read DeviceInfo only) and app-rw (rw FriendlyName + Subscription, InspectsHome).
+    let ans = controller.add(&[
+        (
+            "LocalAgent.ControllerTrust.Role.".into(),
+            vec![("Alias", "info-ro".into()), ("Name", "info-ro".into()), ("Enable", "true".into())],
+        ),
+        (
+            "LocalAgent.ControllerTrust.Role.".into(),
+            vec![
+                ("Alias", "app-rw".into()),
+                ("Name", "app-rw".into()),
+                ("Enable", "true".into()),
+                ("X_ISPX-CO_InspectsHome", "true".into()),
+            ],
+        ),
+    ]);
+    assert!(dig(&ans, &[3]).is_empty(), "add roles failed: {}", String::from_utf8_lossy(&ans));
+    let ans = controller.add(&[
+        (
+            "LocalAgent.ControllerTrust.Role.[Alias==\"info-ro\"].Permission.".into(),
+            vec![
+                ("Alias", "p1".into()),
+                ("Enable", "true".into()),
+                ("Order", "1".into()),
+                ("Targets", "Device.DeviceInfo.".into()),
+                ("Param", "r---".into()),
+                ("Obj", "r---".into()),
+            ],
+        ),
+        (
+            "LocalAgent.ControllerTrust.Role.[Alias==\"app-rw\"].Permission.".into(),
+            vec![
+                ("Alias", "p1".into()),
+                ("Enable", "true".into()),
+                ("Order", "1".into()),
+                ("Targets", "Device.DeviceInfo.FriendlyName,Device.LocalAgent.Subscription.".into()),
+                ("Param", "rwxn".into()),
+                ("Obj", "rwxn".into()),
+                ("InstantiatedObj", "rwxn".into()),
+            ],
+        ),
+    ]);
+    assert!(dig(&ans, &[3]).is_empty(), "add perms failed: {}", String::from_utf8_lossy(&ans));
+
+    // Subscribe to InstallDU / Uninstall completion.
+    for (id, kind, about) in [
+        ("du-done", "OperationComplete", "Device.SoftwareModules.InstallDU()"),
+        ("du-del", "OperationComplete", "Device.SoftwareModules.DeploymentUnit.*.Uninstall()"),
+        ("du-state", "Event", "Device.SoftwareModules.DUStateChange!"),
+    ] {
+        let row = [("ID", id), ("NotifType", kind), ("ReferenceList", about), ("Enable", "true")]
+            .map(|(k, v)| (k, v.to_string()))
+            .to_vec();
+        let _ = controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+    }
+    let expect_op = |controller: &mut Controller, want: &str| {
+        for _ in 0..10 {
+            let msg = controller.message();
+            if text(&msg, &[1, 8, 1]) == want {
+                assert!(text(&msg, &[1, 8, 7, 5, 2]).is_empty(), "{want}: {}", text(&msg, &[1, 8, 7, 5, 2]));
+                return;
+            }
+        }
+        panic!("missing {want}");
+    };
+
+    // Install app1 (info-ro) and app2 (app-rw, marked InspectsHome).
+    std::fs::write(apps_dir.join(&d1), blob).unwrap();
+    std::fs::write(apps_dir.join(&d2), blob2).unwrap();
+    let url1 = format!("file://one:1.0@sha256:{d1}");
+    let url2 = format!("file://two:1.0@sha256:{d2}");
+    controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.InstallDU()")
+            .str(2, "i1")
+            .bool(3, true)
+            .entry(4, "UUID", "u-one")
+            .entry(4, "URL", &url1)
+            .entry(4, "RequiredRoles", "info-ro");
+    });
+    expect_op(&mut controller, "du-done");
+    controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.InstallDU()")
+            .str(2, "i2")
+            .bool(3, true)
+            .entry(4, "UUID", "u-two")
+            .entry(4, "URL", &url2)
+            .entry(4, "RequiredRoles", "app-rw");
+    });
+    expect_op(&mut controller, "du-done");
+
+    // Verify marked app reporting on EU and ExecEnv.
+    assert_eq!(controller.read("Device.SoftwareModules.ExecutionUnit.1.X_ISPX-CO_Marked"), "false");
+    assert_eq!(controller.read("Device.SoftwareModules.ExecutionUnit.2.X_ISPX-CO_Marked"), "true");
+    assert!(controller.read("Device.SoftwareModules.ExecutionUnit.2.X_ISPX-CO_MarkedReasons").contains("InspectsHome"));
+    assert!(controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_MarkedApps").contains("ExecutionUnit.2"));
+
+    // Wait for broker to create both per-app sockets.
+    let sock1 = apps_dir.join(".broker/u-one/broker_agent_path");
+    let sock2 = apps_dir.join(".broker/u-two/broker_agent_path");
+    let soon = Instant::now();
+    while !sock1.exists() || !sock2.exists() {
+        assert!(soon.elapsed() < Duration::from_secs(5), "broker sockets did not appear");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // App 1 connects claiming app 2's identity: still bound to info-ro!
+    let mut c1 = uds_connect(&sock1, "app::u-two");
+    let r = uds_req(&mut c1, "app::u-two", "os::02D105-T1", "g1", 1, |w| {
+        w.str(1, "Device.DeviceInfo.ModelName").str(1, "Device.LocalAgent.Subscription.");
+    });
+    let txt = String::from_utf8_lossy(&r);
+    assert!(txt.contains("container"), "app1 should read ModelName: {txt}");
+    assert!(txt.contains("not in the data model"), "app1 must not see unpermitted table: {txt}");
+
+    // App 2 sets FriendlyName and adds a Subscription row; external controller sees both.
+    let mut c2 = uds_connect(&sock2, "os::app2");
+    let r = uds_req(&mut c2, "os::app2", "os::02D105-T1", "s1", 4, |w| {
+        w.msg(2, |w| {
+            w.str(1, "Device.DeviceInfo.").msg(2, |w| {
+                w.str(1, "FriendlyName").str(2, "by-app2");
+            });
+        });
+    });
+    assert!(!String::from_utf8_lossy(&r).contains("not permitted"), "{}", String::from_utf8_lossy(&r));
+    assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "by-app2");
+
+    let sub_before = controller.read("Device.LocalAgent.SubscriptionNumberOfEntries");
+    let _ = uds_req(&mut c2, "os::app2", "os::02D105-T1", "a1", 5, |w| {
+        w.msg(2, |w| {
+            w.str(1, "Device.LocalAgent.Subscription.").msg(2, |w| {
+                w.str(1, "Alias").str(2, "app2-sub");
+            });
+        });
+    });
+    let sub_after = controller.read("Device.LocalAgent.SubscriptionNumberOfEntries");
+    assert_ne!(sub_before, sub_after, "app2 subscription row was not created");
+
+    // App 1 floods beyond burst (40); hits 7003 while app 2 still succeeds immediately.
+    let mut hit_limit = false;
+    for i in 0..55 {
+        let r = uds_req(&mut c1, "app::u-two", "os::02D105-T1", &format!("f{i}"), 1, |w| {
+            w.str(1, "Device.DeviceInfo.ModelName");
+        });
+        if String::from_utf8_lossy(&r).contains("rate limit exceeded") {
+            hit_limit = true;
+            break;
+        }
+    }
+    assert!(hit_limit, "flooding app should hit rate limit");
+    let r2 = uds_req(&mut c2, "os::app2", "os::02D105-T1", "ok2", 1, |w| {
+        w.str(1, "Device.DeviceInfo.FriendlyName");
+    });
+    assert!(String::from_utf8_lossy(&r2).contains("by-app2"), "app2 must stay unaffected");
+
+    // Uninstall app 2: its Subscription row goes and FriendlyName reverts to orig-name.
+    controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.DeploymentUnit.2.Uninstall()").str(2, "d2").bool(3, true);
+    });
+    expect_op(&mut controller, "du-del");
+    assert_eq!(controller.read("Device.LocalAgent.SubscriptionNumberOfEntries"), sub_before);
+    assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "orig-name");
+
+    // Clean shutdown of app sockets on uninstall.
+    let soon = Instant::now();
+    while sock2.exists() {
+        assert!(soon.elapsed() < Duration::from_secs(3), "app2 socket not removed on uninstall");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Verify link-affecting change by an app is undone if the external controller does not answer.
+    let ans = controller.add(&[(
+        "LocalAgent.ControllerTrust.Role.".into(),
+        vec![("Alias", "link-rw".into()), ("Name", "link-rw".into()), ("Enable", "true".into())],
+    )]);
+    assert!(dig(&ans, &[3]).is_empty());
+    let ans = controller.add(&[(
+        "LocalAgent.ControllerTrust.Role.[Alias==\"link-rw\"].Permission.".into(),
+        vec![
+            ("Alias", "p1".into()),
+            ("Enable", "true".into()),
+            ("Order", "1".into()),
+            ("Targets", "Device.LocalAgent.Controller.1.".into()),
+            ("Param", "rwxn".into()),
+            ("Obj", "rwxn".into()),
+        ],
+    )]);
+    assert!(dig(&ans, &[3]).is_empty());
+    let blob3 = b"fake-local-app-3";
+    let d3 = dot1os_apps::sha256_hex(blob3);
+    std::fs::write(apps_dir.join(&d3), blob3).unwrap();
+    let url3 = format!("file://three:1.0@sha256:{d3}");
+    controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.InstallDU()")
+            .str(2, "i3")
+            .bool(3, true)
+            .entry(4, "UUID", "u-three")
+            .entry(4, "URL", &url3)
+            .entry(4, "RequiredRoles", "link-rw");
+    });
+    expect_op(&mut controller, "du-done");
+    let sock3 = apps_dir.join(".broker/u-three/broker_agent_path");
+    let soon = Instant::now();
+    while !sock3.exists() {
+        assert!(soon.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut c3 = uds_connect(&sock3, "os::app3");
+    // Let the earlier Role addition trial be proven before testing the app's destructive change.
+    std::thread::sleep(Duration::from_secs(4));
+    let _ = uds_req(&mut c3, "os::app3", "os::02D105-T1", "cut1", 4, |w| {
+        w.msg(2, |w| {
+            w.str(1, "Device.LocalAgent.Controller.1.").msg(2, |w| {
+                w.str(1, "Enable").str(2, "false");
+            });
+        });
+    });
+    // Drop the controller so nothing answers AreYouThere!; core rolls Controller.1.Enable back to true.
+    drop(controller);
+    let mut controller2 = Controller::accept_within(&broker, "os::02D105-T1", Duration::from_secs(15));
+    assert_eq!(controller2.read("Device.LocalAgent.Controller.1.Enable"), "true");
+    let _ = gateway.0.kill();
+}

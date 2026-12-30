@@ -286,7 +286,12 @@ impl Line {
     /// Asks for a change of the configuration, which only a manager may whose file says so. It is
     /// answered by a `Committed` with this number.
     pub fn commit(&mut self, id: u64, ops: Vec<Op>) -> io::Result<()> {
-        self.send(&Say::Commit { id, ops })
+        self.send(&Say::Commit { id, ops, owner: None })
+    }
+
+    /// Asks for a change attributed to a specific app owner so its writes can be budgeted and reverted.
+    pub fn commit_as(&mut self, id: u64, ops: Vec<Op>, owner: String) -> io::Result<()> {
+        self.send(&Say::Commit { id, ops, owner: Some(owner) })
     }
 
     /// Says what came of a command, or why it could not be done.

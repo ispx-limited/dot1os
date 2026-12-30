@@ -119,7 +119,7 @@ pub const SETTINGS: &[Setting] = &[
     ),
     setting(
         "DOT1OS_APPS",
-        "apps",
-        "A folder with app images verified by SHA-256 digest. Enables `Device.SoftwareModules.` when set.",
+        "apps, broker",
+        "A folder with app images verified by SHA-256 digest. Enables `Device.SoftwareModules.` and the USP Broker when set.",
     ),
 ];

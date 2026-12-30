@@ -72,3 +72,10 @@ path = "targets/dns.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "broker"
+path = "targets/broker.rs"
+test = false
+doc = false
+bench = false

@@ -37,7 +37,7 @@ that reads it.
 | `DOT1OS_USP_PASSWORD_FILE` | core | A file with the password for that broker. The user name is the gateway's name. |
 | `DOT1OS_USP_AUTHORITY` | usp, proof, apps | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
 | `DOT1OS_USP_CERTIFICATE` | usp | For TLS: a file with the gateway's own certificate and its key, to show to the broker. None is shown if not set. |
-| `DOT1OS_APPS` | apps | A folder with app images verified by SHA-256 digest. Enables `Device.SoftwareModules.` when set. |
+| `DOT1OS_APPS` | apps, broker | A folder with app images verified by SHA-256 digest. Enables `Device.SoftwareModules.` and the USP Broker when set. |
 
 ## Data model
 
@@ -252,7 +252,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.Enable` | boolean | yes | `true` |
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.MQTT.Reference` | row of `Device.MQTT.Client.` | yes | - |
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.MQTT.Topic` | text, up to 256 | yes | - |
-| `Device.LocalAgent.Controller.{i}.MTP.{i}.Protocol` | one of `MQTT` | yes | `MQTT` |
+| `Device.LocalAgent.Controller.{i}.MTP.{i}.Protocol` | one of `MQTT`, `UDS` | yes | `MQTT` |
 | `Device.LocalAgent.Controller.{i}.MTPNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.ControllerNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.ControllerTrust.Role.{i}.Alias` | text, up to 64 | yes | - |
@@ -267,6 +267,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.Param` | text, up to 4 | yes | `----` |
 | `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.Targets` | list of 32 at most: text, up to 256 | yes | - |
 | `Device.LocalAgent.ControllerTrust.Role.{i}.PermissionNumberOfEntries` | unsigned number | no | - |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.X_ISPX-CO_InspectsHome` | boolean | yes | `false` |
 | `Device.LocalAgent.ControllerTrust.RoleNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.EndpointID` | text, up to 64 | no | - |
 | `Device.LocalAgent.Request.{i}.Alias` | text, up to 64 | no | - |
@@ -382,7 +383,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.DeploymentUnit.{i}.URL` | text, up to 2048 | yes | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.UUID` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.Uninstall()` | command that takes `RetainData` and gives nothing | no | - |
-| `Device.SoftwareModules.DeploymentUnit.{i}.Update()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `RetainData`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options` and gives nothing | no | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.Update()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `RetainData`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options`, `EnvVariable.{i}.Key`, `EnvVariable.{i}.Value` and gives nothing | no | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.Version` | text, up to 32 | yes | - |
 | `Device.SoftwareModules.DeploymentUnitNumberOfEntries` | unsigned number | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.Alias` | text, up to 64 | yes | - |
@@ -397,6 +398,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecEnv.{i}.Vendor` | text, up to 64 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.Version` | text, up to 32 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_Allowed` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_MarkedApps` | list of 32 at most: text, up to 256 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_NetworkRange` | text, up to 64 | yes | `172.30.0.0/16` |
 | `Device.SoftwareModules.ExecEnvNumberOfEntries` | unsigned number | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.Alias` | text, up to 64 | yes | - |
@@ -411,6 +413,10 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart.RetryMinimumWaitInterval` | unsigned number | yes | `5` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AutoStart` | boolean | yes | `true` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.EUID` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.EnvVariable.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.EnvVariable.{i}.Key` | text, up to 128 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.EnvVariable.{i}.Value` | text, up to 512 | yes | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.EnvVariableNumberOfEntries` | unsigned number | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.ExecutionEnvRef` | text, up to 128 | yes | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.ExecutionFaultCode` | one of `NoFault`, `FailureOnStart`, `FailureOnAutoStart`, `FailureOnStop`, `FailureWhileActive`, `DependencyFailure`, `UnStartable` | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.ExecutionFaultMessage` | text, up to 256 | no | - |
@@ -442,8 +448,10 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecutionUnit.{i}.SetRequestedState()` | command that takes `RequestedState` and gives nothing | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.Status` | one of `Idle`, `Starting`, `Active`, `Stopping`, `Restarting` | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.Version` | text, up to 32 | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.X_ISPX-CO_Marked` | boolean | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.X_ISPX-CO_MarkedReasons` | list of 32 at most: text, up to 256 | no | - |
 | `Device.SoftwareModules.ExecutionUnitNumberOfEntries` | unsigned number | no | - |
-| `Device.SoftwareModules.InstallDU()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `UUID`, `ExecutionEnvRef`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options` and gives `UUID`, `Version`, `ExecEnvRef` | no | - |
+| `Device.SoftwareModules.InstallDU()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `UUID`, `ExecutionEnvRef`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options`, `EnvVariable.{i}.Key`, `EnvVariable.{i}.Value` and gives `UUID`, `Version`, `ExecEnvRef` | no | - |
 | `Device.Time.Client.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Time.Client.{i}.Enable` | boolean | yes | `true` |
 | `Device.Time.Client.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
@@ -601,6 +609,7 @@ of each row.
 | `Device.SoftwareModules.DeploymentUnit.{i}.` | `UUID` |
 | `Device.SoftwareModules.ExecEnv.{i}.` | `Alias` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.` | `EUID` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.EnvVariable.{i}.` | `Alias` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.HostObject.{i}.` | `Alias` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig.PortMapping.{i}.` | `Alias` |
 | `Device.Time.Client.{i}.` | `Alias` |

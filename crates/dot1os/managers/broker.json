@@ -1,0 +1,9 @@
+{
+  "name": "broker",
+  "when": "DOT1OS_APPS",
+  "user": 111,
+  "owns": [],
+  "reads": ["Device.", "usp."],
+  "commits": true,
+  "settings": ["DOT1OS_APPS"]
+}

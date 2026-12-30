@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 pub const SUBSCRIPTIONS: &str = "Device.LocalAgent.Subscription.";
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Model {
     pub defs: BTreeMap<String, Def>,
     pub values: BTreeMap<String, String>,

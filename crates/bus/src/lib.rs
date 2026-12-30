@@ -190,6 +190,10 @@ pub enum Op {
     Delete {
         path: String,
     },
+    /// Removes all rows owned by `owner` and restores parameters nobody changed since.
+    RevertOwner {
+        owner: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -259,6 +263,8 @@ pub enum Say {
     Commit {
         id: u64,
         ops: Vec<Op>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        owner: Option<String>,
     },
     /// Has the owner of a command do it. For a manager that may commit. The answer is a `Ran`
     /// with this id, whenever it is done.
@@ -405,7 +411,7 @@ mod tests {
 
     #[test]
     fn a_message_survives_the_trip() {
-        let said = Say::Commit { id: 7, ops: vec![Op::Delete { path: "Device.X.1.".into() }] };
+        let said = Say::Commit { id: 7, ops: vec![Op::Delete { path: "Device.X.1.".into() }], owner: None };
         let mut wire = Vec::new();
         send(&mut wire, &said).unwrap();
         assert_eq!(receive::<Say>(&mut wire.as_slice()).unwrap(), said);

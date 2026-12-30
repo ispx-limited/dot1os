@@ -17,3 +17,6 @@ docker logs "clab-$images-$lab-cpe" 2>&1 | grep -q "HOSTNET=ok UID=65534 CAPEFF=
     echo "NO: ShareParentNetwork app did not report expected state" >&2
     exit 1
 }
+until_so home 'busybox wget -q -T 2 -O - http://192.168.1.1:8084/ | grep -q "My connection"' "cpecontainers portal sample serves its page to home"
+until_so home 'busybox wget -q -T 2 -O - http://192.168.1.1:8084/status.json | grep -q "Container"' "portal reads gateway ModelName over USP Broker"
+until_so home 'busybox wget -q -T 2 -O - http://192.168.1.1:8084/status.json | grep -q "eth1"' "portal reads gateway interfaces over USP Broker"

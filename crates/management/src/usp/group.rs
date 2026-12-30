@@ -106,6 +106,7 @@ impl Group {
             eprintln!("usp: with this change nobody may change the roles any more, so it is not kept");
         } else if let Some(id) = out.proved {
             self.was_managed = self.is_managed;
+            self.maker = None;
             work.proved = Some(id);
             self.each.iter_mut().for_each(|each| each.agent.is_proven(id));
         }
@@ -185,7 +186,12 @@ impl Group {
                 continue;
             }
             let (mut brokers, mut topic) = (Vec::new(), String::new());
+            let mut has_uds = false;
             for (mtp, about) in Mtp::inside(values, &row).into_iter().filter(|(_, mtp)| mtp.Enable) {
+                if about.Protocol == super::Protocol::UDS {
+                    has_uds = true;
+                    continue;
+                }
                 let mqtt = MtpMqtt::read(values, &format!("{mtp}MQTT."));
                 let Some(client) = mqtt.Reference.0.filter(|_| about.Protocol == super::Protocol::MQTT) else {
                     continue;
@@ -197,6 +203,9 @@ impl Group {
                 if topic.is_empty() {
                     topic = mqtt.Topic.0;
                 }
+            }
+            if has_uds && brokers.is_empty() {
+                continue;
             }
             if topic.is_empty() {
                 topic = format!("usp/v1/controller/{}", self.endpoint);

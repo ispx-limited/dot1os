@@ -16,10 +16,11 @@ mod unpack;
 pub use objects::defs;
 use objects::{
     ALLOWED_NAMES, DEPLOYMENT_UNITS, DU_STATE_CHANGE, DeploymentUnitConfig, DeploymentUnitState, DuStatus, EXEC_ENVS,
-    EXECUTION_UNITS, EuStatus, ExecEnvConfig, ExecEnvRunStatus, ExecEnvState, ExecutionUnitAutoRestart,
-    ExecutionUnitConfig, ExecutionUnitHostObject, ExecutionUnitNetworkConfig, ExecutionUnitNetworkState,
-    ExecutionUnitState, FaultCode, HostObjectInput, InstallOnly, InstallOutput, NetworkInput, ROOT, RequestedState,
-    RequestedStateInput, ResourcesInput, StateChange, TextList, TrustRole, UninstallInput, UnitInput, UpdateOnly,
+    EXECUTION_UNITS, EnvVarInput, EuStatus, ExecEnvConfig, ExecEnvRunStatus, ExecEnvState, ExecutionUnitAutoRestart,
+    ExecutionUnitConfig, ExecutionUnitEnvVar, ExecutionUnitHostObject, ExecutionUnitNetworkConfig,
+    ExecutionUnitNetworkState, ExecutionUnitState, FaultCode, HostObjectInput, InstallOnly, InstallOutput,
+    NetworkInput, ROOT, RequestedState, RequestedStateInput, ResourcesInput, StateChange, TextList, TrustRole,
+    UninstallInput, UnitInput, UpdateOnly,
 };
 use registry::{DEFAULT_TIMEOUT, Platform};
 pub use runner::run_container;
@@ -31,7 +32,9 @@ use dot1os_bus::{Gather, Op, rows};
 use dot1os_sdk::{Bus, List, Next, Object, Picture, Time, Values, Wrong, random};
 use dot1os_tls::Authorities;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::io;
+use std::os::unix::fs::{PermissionsExt, chown};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
@@ -41,6 +44,8 @@ const WAIT: Duration = Duration::from_secs(1);
 const COMMIT_TIMEOUT: Duration = Duration::from_secs(10);
 const FAULT_INVALID: u32 = 7004;
 const DEFAULT_PIDS_MAX: u32 = 64;
+const BROKER_UID: u32 = 111;
+const CONTROLLERS: &str = "Device.LocalAgent.Controller.";
 
 #[derive(Debug, Clone, PartialEq)]
 struct PendingUnitCfg {
@@ -56,6 +61,7 @@ struct PendingUnitCfg {
     access_ifaces: TextList,
     port_mappings: Vec<network::PortMappingSpec>,
     host_mounts: Vec<HostMountSpec>,
+    env_vars: Vec<(String, String)>,
 }
 
 impl PendingUnitCfg {
@@ -65,6 +71,7 @@ impl PendingUnitCfg {
         net: &NetworkInput,
         port_mappings: Vec<network::PortMappingSpec>,
         host_objects: &[(String, HostObjectInput)],
+        env_inputs: &[(String, EnvVarInput)],
     ) -> PendingUnitCfg {
         let host_mounts = host_objects
             .iter()
@@ -73,6 +80,11 @@ impl PendingUnitCfg {
                 destination: h.Destination.0.clone(),
                 read_only: h.Options.0.split(',').any(|o| o.trim() == "ro"),
             })
+            .collect();
+        let env_vars = env_inputs
+            .iter()
+            .filter(|(_, e)| !e.Key.0.is_empty())
+            .map(|(_, e)| (e.Key.0.clone(), e.Value.0.clone()))
             .collect();
         PendingUnitCfg {
             auto_start: !unit.DisableAutoStart,
@@ -87,6 +99,7 @@ impl PendingUnitCfg {
             access_ifaces: net.AccessInterfaces.clone(),
             port_mappings,
             host_mounts,
+            env_vars,
         }
     }
 }
@@ -206,7 +219,7 @@ pub fn run() -> io::Result<()> {
     let authorities = Arc::new(load_authorities());
     let mut bus = Bus::<Event>::open(
         defs(),
-        &[objects::ROOT, objects::ROLES, "Device.IP.", "Device.Firewall.", "Device.NAT."],
+        &[objects::ROOT, "Device.LocalAgent.", "Device.IP.", "Device.Firewall.", "Device.NAT."],
         || {},
     )?;
     let mut state = State::default();
@@ -321,6 +334,29 @@ fn maybe_gc(state: &State, store: &dyn BlobStore, values: &Values) {
     }
 }
 
+fn broker_socket_base(store: &FolderStore) -> PathBuf {
+    let run_dir = PathBuf::from("/run/managers/broker");
+    if run_dir.exists() {
+        return run_dir;
+    }
+    store.root().join(".broker")
+}
+
+fn ensure_usp_socket_dir(store: &FolderStore, euid: &str) -> Option<String> {
+    let base = broker_socket_base(store);
+    let dir = base.join(euid);
+    if fs::create_dir_all(&dir).is_err() {
+        return None;
+    }
+    let _ = fs::set_permissions(&base, fs::Permissions::from_mode(0o711));
+    let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o755));
+    if fs::metadata("/proc/self").is_ok_and(|m| std::os::unix::fs::MetadataExt::uid(&m) == 0) {
+        let _ = chown(&base, Some(BROKER_UID), Some(BROKER_UID));
+        let _ = chown(&dir, Some(BROKER_UID), Some(BROKER_UID));
+    }
+    Some(dir.to_string_lossy().into_owned())
+}
+
 fn build_spec(
     values: &Values,
     store: &FolderStore,
@@ -348,6 +384,12 @@ fn build_spec(
             read_only: h.Options.0.split(',').any(|o| o.trim() == "ro"),
         })
         .collect();
+    let env_vars = ExecutionUnitEnvVar::inside(values, eu_row)
+        .into_iter()
+        .filter(|(_, e)| !e.Key.0.is_empty())
+        .map(|(_, e)| (e.Key.0, e.Value.0))
+        .collect();
+    let usp_socket_dir = ensure_usp_socket_dir(store, &eu.EUID.0);
     ContainerSpec {
         store_root: store.root().to_string_lossy().to_string(),
         eu_id: eu.EUID.0.clone(),
@@ -360,6 +402,8 @@ fn build_spec(
         cpu_pct: eu.AllocatedCPUPercent.0,
         pids_max: DEFAULT_PIDS_MAX,
         host_mounts,
+        usp_socket_dir,
+        env_vars,
         uid_outside: 65534,
     }
 }
@@ -489,11 +533,13 @@ fn say_eu(
     fault: Option<&EuFault>,
     version: &str,
     mem_kib: i64,
+    marked_reasons: Vec<String>,
 ) -> io::Result<()> {
     let (code, msg) = match fault {
         Some(f) => (f.code, f.message.as_str()),
         None => (FaultCode::NoFault, ""),
     };
+    let marked = !marked_reasons.is_empty();
     bus.say(
         row,
         &ExecutionUnitState {
@@ -503,6 +549,8 @@ fn say_eu(
             Version: version.into(),
             MemoryInUse: dot1os_sdk::Number(mem_kib),
             References: List::default(),
+            Marked: marked,
+            MarkedReasons: marked_reasons.into_iter().collect(),
         },
     )
 }
@@ -536,14 +584,81 @@ fn emit_change(
     )
 }
 
+fn resolve_role_refs(values: &Values, req: &TextList, opt: &TextList) -> Vec<String> {
+    let available = TrustRole::all(values);
+    let mut out = Vec::new();
+    for role in req.0.iter().chain(&opt.0) {
+        let want = role.0.trim();
+        let norm = format!("{}.", want.trim_end_matches('.'));
+        if let Some((row, _)) = available
+            .iter()
+            .find(|(r, entry)| entry.Enable && (*r == norm || entry.Alias.0 == want || entry.Name.0 == want))
+        {
+            let trimmed = row.trim_end_matches('.').to_string();
+            if !out.contains(&trimmed) {
+                out.push(trimmed);
+            }
+        }
+    }
+    out
+}
+
+fn find_app_controller(values: &Values, uuid: &str) -> Option<String> {
+    let want = format!("app::{uuid}");
+    rows::rows(values, CONTROLLERS)
+        .into_iter()
+        .find(|row| values.get(&format!("{row}EndpointID")).is_some_and(|v| v == &want))
+}
+
+fn marked_reasons_for(values: &Values, eu_row: &str, eu: &ExecutionUnitConfig) -> Vec<String> {
+    let mut reasons = Vec::new();
+    if eu.Privileged {
+        reasons.push("Privileged".into());
+    }
+    let net = ExecutionUnitNetworkConfig::read(values, &format!("{eu_row}NetworkConfig."));
+    if net.ShareParentNetwork {
+        reasons.push("ShareParentNetwork".into());
+    }
+    if !ExecutionUnitHostObject::inside(values, eu_row).is_empty() {
+        reasons.push("HostObject".into());
+    }
+    let available = TrustRole::all(values);
+    let assigned = resolve_role_refs(values, &eu.RequiredRoles, &eu.OptionalRoles);
+    for role_ref in assigned {
+        let row = format!("{role_ref}.");
+        if available.iter().any(|(r, entry)| *r == row && entry.InspectsHome) {
+            reasons.push("InspectsHome".into());
+            break;
+        }
+    }
+    reasons
+}
+
 fn publish_steady(bus: &mut Bus<Event>, state: &State) -> io::Result<()> {
     let roles = TrustRole::all(&bus.values)
         .into_iter()
         .filter(|(_, role)| role.Enable)
         .map(|(row, _)| row.trim_end_matches('.').to_string())
         .gather::<Vec<_>>();
+    let dus = live_dus(&bus.values);
+    let eus = live_eus(&bus.values);
+    let mut marked_apps: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut eu_reasons: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (eu_row, eu) in &eus {
+        let reasons = marked_reasons_for(&bus.values, eu_row, eu);
+        if !reasons.is_empty() {
+            let env_key = if eu.ExecutionEnvRef.0.is_empty() {
+                format!("{EXEC_ENVS}1.")
+            } else {
+                format!("{}.", eu.ExecutionEnvRef.0.trim_end_matches('.'))
+            };
+            marked_apps.entry(env_key).or_default().push(eu_row.trim_end_matches('.').to_string());
+        }
+        eu_reasons.insert(eu_row.clone(), reasons);
+    }
     for (row, env) in ExecEnvConfig::all(&bus.values) {
         let status = if env.Enable { ExecEnvRunStatus::Up } else { ExecEnvRunStatus::Disabled };
+        let marked = marked_apps.remove(&row).unwrap_or_default();
         let shown = ExecEnvState {
             Name: env.Alias,
             Status: status,
@@ -551,6 +666,7 @@ fn publish_steady(bus: &mut Bus<Event>, state: &State) -> io::Result<()> {
             Vendor: "dot1os".into(),
             Version: env!("CARGO_PKG_VERSION").into(),
             AvailableRoles: roles.iter().cloned().collect(),
+            MarkedApps: marked.into_iter().collect(),
         };
         bus.say(&row, &shown)?;
     }
@@ -566,8 +682,6 @@ fn publish_steady(bus: &mut Bus<Event>, state: &State) -> io::Result<()> {
         .chain(state.fetching_du.iter().cloned())
         .gather();
 
-    let dus = live_dus(&bus.values);
-    let eus = live_eus(&bus.values);
     for (du_row, du) in &dus {
         if busy_du.contains(du_row) {
             continue;
@@ -584,7 +698,8 @@ fn publish_steady(bus: &mut Bus<Event>, state: &State) -> io::Result<()> {
         } else {
             (EuStatus::Idle, -1)
         };
-        say_eu(bus, &eu_row, status, state.eu_faults.get(&eu_row), version, mem_kib)?;
+        let reasons = eu_reasons.remove(&eu_row).unwrap_or_default();
+        say_eu(bus, &eu_row, status, state.eu_faults.get(&eu_row), version, mem_kib, reasons)?;
         let net = ExecutionUnitNetworkConfig::read(&bus.values, &format!("{eu_row}NetworkConfig."));
         let iface_name =
             if !net.ShareParentNetwork && net.Slot > 0 { format!("app{}", net.Slot) } else { String::new() };
@@ -805,6 +920,7 @@ fn commit_install(
         Version: version.as_str().into(),
         ExecutionEnvRef: env_ref.into(),
     };
+    let role_refs = resolve_role_refs(&bus.values, &cfg.req_roles, &cfg.opt_roles);
     let eu = ExecutionUnitConfig {
         EUID: uuid.as_str().into(),
         Alias: eu_alias.as_str().into(),
@@ -837,6 +953,24 @@ fn commit_install(
         }
     }
     let mut ops = vec![du_op, eu_op];
+    if bus.values.keys().any(|k| k.starts_with("Device.LocalAgent.")) {
+        let ctrl_alias = unique_alias(&bus.values, CONTROLLERS, &format!("app-{eu_alias}"), &uuid);
+        let mut ctrl_vals = BTreeMap::new();
+        ctrl_vals.insert("Enable".into(), "true".into());
+        ctrl_vals.insert("Alias".into(), ctrl_alias.clone());
+        ctrl_vals.insert("EndpointID".into(), format!("app::{uuid}"));
+        ctrl_vals.insert("AssignedRole".into(), role_refs.join(","));
+        ops.push(Op::Add { table: CONTROLLERS.into(), number: None, values: ctrl_vals });
+        let mut mtp_vals = BTreeMap::new();
+        mtp_vals.insert("Enable".into(), "true".into());
+        mtp_vals.insert("Alias".into(), "uds".into());
+        mtp_vals.insert("Protocol".into(), "UDS".into());
+        ops.push(Op::Add {
+            table: format!("{CONTROLLERS}[Alias==\"{ctrl_alias}\"].MTP."),
+            number: None,
+            values: mtp_vals,
+        });
+    }
     if let Some(addrs) = &net_addrs {
         ops.extend(network::build_install_ops(&uuid, &eu_alias, addrs, &cfg.access_ifaces, &cfg.port_mappings));
     }
@@ -847,6 +981,13 @@ fn commit_install(
         values.insert("Destination".into(), hm.destination.clone());
         values.insert("Options".into(), if hm.read_only { "ro".into() } else { "rw".into() });
         ops.push(Op::Add { table: format!("{EXECUTION_UNITS}[EUID=={uuid}].HostObject."), number: None, values });
+    }
+    for (idx, (k, v)) in cfg.env_vars.iter().enumerate() {
+        let mut values = BTreeMap::new();
+        values.insert("Alias".into(), format!("env-{}", idx + 1));
+        values.insert("Key".into(), k.clone());
+        values.insert("Value".into(), v.clone());
+        ops.push(Op::Add { table: format!("{EXECUTION_UNITS}[EUID=={uuid}].EnvVariable."), number: None, values });
     }
 
     state.next_commit += 1;
@@ -901,6 +1042,20 @@ fn commit_update(
         let range = ExecEnvConfig::read(&bus.values, &env_row).NetworkRange.0;
         let app_v4 =
             if net_cfg.Slot > 0 { network::slot_addrs(&range, net_cfg.Slot).ok().map(|s| s.app_v4) } else { None };
+        let role_refs = resolve_role_refs(&bus.values, &cfg.req_roles, &cfg.opt_roles);
+        if let Some(ctrl_row) = find_app_controller(&bus.values, &uuid) {
+            ops.push(Op::Set { path: format!("{ctrl_row}AssignedRole"), value: role_refs.join(",") });
+        }
+        for (old_row, _) in ExecutionUnitEnvVar::inside(&bus.values, &eu_row) {
+            ops.push(Op::Delete { path: old_row });
+        }
+        for (idx, (k, v)) in cfg.env_vars.iter().enumerate() {
+            let mut values = BTreeMap::new();
+            values.insert("Alias".into(), format!("env-{}", idx + 1));
+            values.insert("Key".into(), k.clone());
+            values.insert("Value".into(), v.clone());
+            ops.push(Op::Add { table: format!("{eu_row}EnvVariable."), number: None, values });
+        }
         ops.extend(network::build_cleanup_ops(&bus.values, &eu_row, &eu_cfg.Alias.0, app_v4, false));
         if !cfg.share_parent_net
             && let (Some(ip_row), Some(v4)) = (network::find_ip_iface(&bus.values, &eu_row), app_v4)
@@ -939,6 +1094,7 @@ fn handle_install(
     let resources = ResourcesInput::read(given, "");
     let network = NetworkInput::read(given, "");
     let host_objects = HostObjectInput::all(given);
+    let env_inputs = EnvVarInput::all(given);
     let uuid = if only.UUID.0.trim().is_empty() { new_uuid() } else { only.UUID.0.trim().to_string() };
 
     let validated = if live_dus(&bus.values).iter().any(|(_, du)| du.UUID.0 == uuid) {
@@ -954,7 +1110,7 @@ fn handle_install(
         Ok(ok) => ok,
         Err(why) => return fail_op(bus, id, (&uuid, "", &unit.ModuleVersion.0, "Install"), started, why),
     };
-    let cfg = PendingUnitCfg::from_inputs(&unit, &resources, &network, port_mappings, &host_objects);
+    let cfg = PendingUnitCfg::from_inputs(&unit, &resources, &network, port_mappings, &host_objects, &env_inputs);
     let name = image.short_name();
     let creds = creds_of(&unit);
     let commit = UnitCommit { uuid, name, url: unit.URL.0, version, cfg };
@@ -1010,6 +1166,7 @@ fn handle_update(
     let resources = ResourcesInput::read(given, "");
     let network = NetworkInput::read(given, "");
     let host_objects = HostObjectInput::all(given);
+    let env_inputs = EnvVarInput::all(given);
 
     let (image, _, version) =
         match validate_meta(&bus.values, &current.ExecutionEnvRef.0, &unit, &network, !host_objects.is_empty()) {
@@ -1027,7 +1184,7 @@ fn handle_update(
         .find(|(_, eu)| eu.EUID.0 == current.UUID.0)
         .map(|(r, _)| r)
         .unwrap_or_default();
-    let cfg = PendingUnitCfg::from_inputs(&unit, &resources, &network, port_mappings, &host_objects);
+    let cfg = PendingUnitCfg::from_inputs(&unit, &resources, &network, port_mappings, &host_objects, &env_inputs);
     let name = image.short_name();
     let creds = creds_of(&unit);
     let commit = UnitCommit { uuid: current.UUID.0, name, url: unit.URL.0, version, cfg };
@@ -1093,7 +1250,10 @@ fn handle_uninstall(
 
     say_du(bus, du_row, &current.UUID.0, DuStatus::Uninstalling, true, &eu_row, Time(None), Time(None))?;
 
-    let mut ops = Vec::new();
+    let mut ops = vec![Op::RevertOwner { owner: format!("app:{}", current.UUID.0) }];
+    if let Some(ctrl_row) = find_app_controller(&bus.values, &current.UUID.0) {
+        ops.push(Op::Delete { path: ctrl_row });
+    }
     if !eu_row.is_empty() {
         let eu_cfg = ExecutionUnitConfig::read(&bus.values, &eu_row);
         let net_cfg = ExecutionUnitNetworkConfig::read(&bus.values, &format!("{eu_row}NetworkConfig."));
@@ -1269,7 +1429,9 @@ fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &FolderStore)
                 }
                 say_du(bus, &du_row, &uuid, DuStatus::Installed, true, &eu_row, now, now)?;
                 if !eu_row.is_empty() {
-                    say_eu(bus, &eu_row, EuStatus::Idle, None, &version, -1)?;
+                    let eu_cfg = ExecutionUnitConfig::read(&bus.values, &eu_row);
+                    let reasons = marked_reasons_for(&bus.values, &eu_row, &eu_cfg);
+                    say_eu(bus, &eu_row, EuStatus::Idle, None, &version, -1, reasons)?;
                 }
                 emit_change(
                     bus,
@@ -1293,7 +1455,9 @@ fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &FolderStore)
             Action::Update { du_row, eu_row, uuid, version, .. } => {
                 say_du(bus, &du_row, &uuid, DuStatus::Installed, true, &eu_row, Time(None), now)?;
                 if !eu_row.is_empty() {
-                    say_eu(bus, &eu_row, EuStatus::Idle, None, &version, -1)?;
+                    let eu_cfg = ExecutionUnitConfig::read(&bus.values, &eu_row);
+                    let reasons = marked_reasons_for(&bus.values, &eu_row, &eu_cfg);
+                    say_eu(bus, &eu_row, EuStatus::Idle, None, &version, -1, reasons)?;
                 }
                 if state.restart_after_update.remove(&eu_row)
                     && let Err(why) = start_eu(bus, state, store, &eu_row)
@@ -1359,7 +1523,7 @@ fn expire_pending(bus: &mut Bus<Event>, state: &mut State) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::objects::ROLES;
+    const ROLES: &str = "Device.LocalAgent.ControllerTrust.Role.";
     use super::*;
     use store::{MemoryStore, sha256_hex};
 
