@@ -17,6 +17,7 @@ const DELETE_ADDRESS: u16 = 21;
 const GET_ADDRESS: u16 = 22;
 const NEW_ROUTE: u16 = 24;
 const DELETE_ROUTE: u16 = 25;
+const GET_NEIGH: u16 = 30;
 const CREATE_OR_REPLACE: u16 = 0x400 | 0x100;
 const CREATE_NEW: u16 = 0x400 | 0x200;
 const ON_LINK: u32 = 4;
@@ -25,6 +26,10 @@ const IPV6: u8 = 10;
 const BRIDGE: u8 = 7;
 /// The group that hears of every change to a port.
 const LINKS: u32 = 1;
+/// Neighbor entries (MAC to IPv6 address), for pinholes that follow prefix changes.
+const NEIGHBORS: u32 = 0x04;
+/// IPv4 address changes, for port forwarding when a WAN address comes or goes.
+const ADDRESSES4: u32 = 0x10;
 /// And of every address and route of IPv6, because Linux takes some from routers by itself.
 const ADDRESSES6: u32 = 0x100;
 const ROUTES6: u32 = 0x400;
@@ -192,6 +197,41 @@ impl Netlink {
         Ok(answers.iter().filter_map(one).collect())
     }
 
+    /// Global IPv6 neighbors with a known hardware address: `(ifindex, mac, address)`.
+    pub fn neighbors6(&self) -> io::Result<Vec<(u32, [u8; 6], Ipv6Addr)>> {
+        let answers = self.talk.ask(GET_NEIGH, ALL, &[IPV6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])?;
+        let one = |body: &Vec<u8>| {
+            if body.len() < 12 {
+                return None;
+            }
+            let port = u32::from_ne_bytes(body[4..8].try_into().ok()?);
+            let state = u16::from_ne_bytes(body[8..10].try_into().ok()?);
+            // REACHABLE | STALE | DELAY | PROBE | PERMANENT.
+            if state & (0x02 | 0x04 | 0x08 | 0x10 | 0x80) == 0 {
+                return None;
+            }
+            let mut dst = None;
+            let mut mac = None;
+            for (kind, value) in attributes(&body[12..]) {
+                match kind {
+                    1 => dst = <[u8; 16]>::try_from(value).ok().map(Ipv6Addr::from),
+                    2 => mac = <[u8; 6]>::try_from(value).ok(),
+                    _ => {}
+                }
+            }
+            let address = dst?;
+            if address.is_unspecified()
+                || address.is_loopback()
+                || address.is_multicast()
+                || address.is_unicast_link_local()
+            {
+                return None;
+            }
+            Some((port, mac?, address))
+        };
+        Ok(answers.iter().filter_map(one).collect())
+    }
+
     /// Says no to whatever goes to these addresses and to no network of ours. Otherwise it would go back to
     /// the provider, who sends it here again.
     pub fn refuse(&self, to: Ipv6Addr, prefix: u8, order: u32) -> io::Result<()> {
@@ -240,8 +280,17 @@ pub struct Changes {
 
 impl Changes {
     pub fn open() -> io::Result<Changes> {
+        Changes::open_groups(LINKS | ADDRESSES6 | ROUTES6)
+    }
+
+    /// Hears of link, IPv4 address, and neighbor changes that affect firewall and NAT rules.
+    pub fn firewall() -> io::Result<Changes> {
+        Changes::open_groups(LINKS | ADDRESSES4 | NEIGHBORS)
+    }
+
+    fn open_groups(groups: u32) -> io::Result<Changes> {
         let socket = socket(AddressFamily::NETLINK, SocketType::RAW, None)?;
-        bind(&socket, &netlink::SocketAddrNetlink::new(0, LINKS | ADDRESSES6 | ROUTES6))?;
+        bind(&socket, &netlink::SocketAddrNetlink::new(0, groups))?;
         Ok(Changes { socket })
     }
 
@@ -356,5 +405,10 @@ mod tests {
         let found = Netlink::open().unwrap().addresses().unwrap();
         let own = (number("lo").unwrap(), Ipv4Addr::LOCALHOST, 8);
         assert!(found.contains(&own), "{found:?}");
+    }
+
+    #[test]
+    fn the_kernel_lists_its_neighbors6() {
+        let _ = Netlink::open().unwrap().neighbors6().unwrap();
     }
 }

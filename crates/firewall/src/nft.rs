@@ -3,7 +3,7 @@
 
 use dot1os_net::{ANSWERED, NESTED, NETFILTER, Talk, attribute, message};
 use std::io;
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 const TABLE: &[u8] = b"dot1os\0";
 const FLOWS: &[u8] = b"flows\0";
@@ -21,6 +21,7 @@ const CREATE: u16 = 0x400;
 const APPEND: u16 = 0x800;
 const VERDICT: u32 = 0;
 const REGISTER: u32 = 1;
+const REGISTER_2: u32 = 2;
 
 pub const ESTABLISHED: u32 = 2;
 pub const RELATED: u32 = 4;
@@ -29,6 +30,8 @@ pub const NEW: u32 = 8;
 /// Where in the kernel a chain looks at packets.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Hook {
+    /// Before routing, where incoming NAT (port forwarding) happens.
+    Prerouting = 0,
     /// For the gateway itself.
     Input = 1,
     /// From one port to another.
@@ -51,6 +54,12 @@ pub enum Match {
     FromTheLink,
     /// A sender whose address begins with as many bits of this one.
     Sender(IpAddr, u8),
+    /// A destination whose address begins with as many bits of this one.
+    Dest(IpAddr, u8),
+    /// Source port range (inclusive).
+    SourcePort(u16, u16),
+    /// Destination port range (inclusive).
+    DestPort(u16, u16),
     /// An IPv6 sender outside of this /64.
     NotFrom(Ipv6Addr),
     /// The number of the protocol above IP.
@@ -69,6 +78,8 @@ pub enum Then {
     WrongSender,
     /// Send it on with the address of the port it leaves by.
     Masquerade,
+    /// Rewrite the destination address, and optionally the destination port.
+    Dnat(Ipv4Addr, Option<u16>),
     /// Say that the sender has no address, and go on to the next rule.
     Unaddressed,
     /// Have TCP send no larger pieces than fit through the port it leaves by, and go on to the next
@@ -119,10 +130,11 @@ fn batch(short: &[String], chains: &[Chain]) -> (Vec<u8>, usize) {
     }
     for chain in chains {
         let name = [b'0' + chain.hook as u8, 0];
-        let nat = chain.hook == Hook::Leaving;
-        // Before connections are known is -300, and NAT is at 100. The kernel has these numbers.
+        let nat = matches!(chain.hook, Hook::Prerouting | Hook::Leaving);
+        // Before connections are known is -300, DNAT is -100, and SNAT is 100. The kernel has these numbers.
         let (order, open) = match chain.hook {
             Hook::Own => (-300i32, true),
+            Hook::Prerouting => (-100, true),
             Hook::Leaving => (100, true),
             Hook::Input | Hook::Forward => (0, false),
         };
@@ -180,23 +192,41 @@ fn steps(rule: &Rule) -> Vec<u8> {
                 step(b"cmp\0", &compare(0, &[255]));
                 continue;
             }
-            Match::Sender(address, length) => {
-                // Where the sender is in the head of the packet.
+            Match::Sender(address, length) | Match::Dest(address, length) => {
+                let is_dest = matches!(part, Match::Dest(..));
                 let (at, bytes) = match address {
-                    IpAddr::V4(address) => (12, address.octets().to_vec()),
-                    IpAddr::V6(address) => (8, address.octets().to_vec()),
+                    IpAddr::V4(address) => (if is_dest { 16 } else { 12 }, address.octets().to_vec()),
+                    IpAddr::V6(address) => (if is_dest { 24 } else { 8 }, address.octets().to_vec()),
                 };
-                let mask = (0..bytes.len()).map(|index| {
-                    let bits = usize::from(*length).saturating_sub(8 * index).min(8);
-                    !(0xffu16 >> bits) as u8
-                });
-                let mask = mask.collect::<Vec<_>>();
-                let wanted = bytes.iter().zip(&mask).map(|(byte, mask)| byte & mask).collect::<Vec<_>>();
+                let full = if address.is_ipv4() { 32 } else { 128 };
                 let size = bytes.len() as u32;
                 step(b"payload\0", &[number(1, REGISTER), number(2, 1), number(3, at), number(4, size)]);
-                let (mask, flip) = (value(4, &mask), value(5, &vec![0; bytes.len()]));
-                step(b"bitwise\0", &[number(1, REGISTER), number(2, REGISTER), number(3, size), mask, flip]);
-                step(b"cmp\0", &compare(0, &wanted));
+                if *length >= full {
+                    step(b"cmp\0", &compare(0, &bytes));
+                } else {
+                    let mask = (0..bytes.len())
+                        .map(|index| {
+                            let bits = usize::from(*length).saturating_sub(8 * index).min(8);
+                            !(0xffu16 >> bits) as u8
+                        })
+                        .collect::<Vec<_>>();
+                    let wanted = bytes.iter().zip(&mask).map(|(byte, mask)| byte & mask).collect::<Vec<_>>();
+                    let (mask, flip) = (value(4, &mask), value(5, &vec![0; bytes.len()]));
+                    step(b"bitwise\0", &[number(1, REGISTER), number(2, REGISTER), number(3, size), mask, flip]);
+                    step(b"cmp\0", &compare(0, &wanted));
+                }
+                continue;
+            }
+            Match::SourcePort(lo, hi) | Match::DestPort(lo, hi) => {
+                let at = if matches!(part, Match::DestPort(..)) { 2 } else { 0 };
+                step(b"payload\0", &[number(1, REGISTER), number(2, 2), number(3, at), number(4, 2)]);
+                if lo == hi {
+                    step(b"cmp\0", &compare(0, &lo.to_be_bytes()));
+                } else {
+                    // NFT_CMP_GTE = 5, NFT_CMP_LTE = 3.
+                    step(b"cmp\0", &compare(5, &lo.to_be_bytes()));
+                    step(b"cmp\0", &compare(3, &hi.to_be_bytes()));
+                }
                 continue;
             }
             Match::NotFrom(network) => {
@@ -221,6 +251,17 @@ fn steps(rule: &Rule) -> Vec<u8> {
         // Nobody is there, because the sender is against the rules, which is 5 of ICMPv6.
         Then::WrongSender => step(b"reject\0", &[number(1, 0), of(2, &[5])]),
         Then::Masquerade => step(b"masq\0", &[]),
+        Then::Dnat(ip, port) => {
+            step(b"immediate\0", &[number(1, REGISTER), value(2, &ip.octets())]);
+            // NFTA_NAT_TYPE=1 (DNAT=1), NFTA_NAT_FAMILY=2 (AF_INET=2), NFTA_NAT_REG_ADDR_MIN=3.
+            let mut nat = vec![number(1, 1), number(2, 2), number(3, REGISTER)];
+            if let Some(port) = port {
+                step(b"immediate\0", &[number(1, REGISTER_2), value(2, &port.to_be_bytes())]);
+                // NFTA_NAT_REG_PROTO_MIN=5.
+                nat.push(number(5, REGISTER_2));
+            }
+            step(b"nat\0", &nat);
+        }
         Then::Unaddressed => {
             step(b"immediate\0", &[number(1, REGISTER), value(2, &[0; 4])]);
             // Four bytes at 12 of the IP header. Its sum is at 10, and the one of UDP counts them too.

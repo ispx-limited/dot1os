@@ -17,3 +17,13 @@ never isp 'dig +short +time=1 +tries=1 @203.0.113.9 web.test A | grep -q "^198.5
 on isp 'kill $(cat /tmp/dns1.pid) && rm -f /tmp/dns1.pid'
 until_so home 'dig +short +time=3 +tries=1 @192.168.1.1 failover.test A | grep -q "^198.51.100.80$"' "failover answers when first upstream stops"
 until_so home 'dig +short +time=1 +tries=1 @192.168.1.1 second.test A | grep -q "^198.51.100.80$"' "second fresh name uses healthy upstream without waiting twice"
+
+# Port forwarding (IPv4 DNAT + hairpin) and MAC-tracked IPv6 pinholes.
+on home 'busybox httpd -h /etc -p 8080; busybox httpd -h /etc -p 8091' >/dev/null
+until_so isp 'busybox wget -q -T 2 -O /dev/null http://203.0.113.9:8080/hostname' "IPv4 single port mapping reaches home"
+until_so isp 'busybox wget -q -T 2 -O /dev/null http://203.0.113.9:8091/hostname' "IPv4 port range mapping reaches home"
+never isp 'busybox wget -q -T 2 -O /dev/null http://203.0.113.9:80/hostname' "unmapped IPv4 port stays closed"
+until_so home 'busybox wget -q -T 2 -O /dev/null http://203.0.113.9:8080/hostname' "hairpin NAT works from home using WAN address"
+until_so isp "busybox wget -q -T 2 -O /dev/null 'http://[$address]:8080/hostname'" "IPv6 MAC-tracked pinhole reaches home"
+until_so isp "busybox wget -q -T 2 -O /dev/null 'http://[$address]:8091/hostname'" "IPv6 MAC-tracked pinhole port range reaches home"
+never isp "busybox wget -q -T 2 -O /dev/null 'http://[$address]:80/hostname'" "unmapped IPv6 port stays closed"
