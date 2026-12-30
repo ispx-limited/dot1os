@@ -50,8 +50,10 @@ CommandEvent = "rwxn"
 
 Make an image of a model with it, or check it first:
 
-    python3 image/model.py linksys-whw03v2 --check isp.toml
-    PPPOE_PASSWORD=... image/pack.sh --profile isp.toml linksys-whw03v2 <settings folder> <output file>
+```bash
+python3 image/model.py linksys-whw03v2 --check isp.toml
+PPPOE_PASSWORD=... image/pack.sh --profile isp.toml linksys-whw03v2 <settings folder> <output file>
+```
 
 **What counts when several say something**, the last one first: the settings folder of one gateway, the profile, the model, and what dot1os does by itself
 ([the reference](reference.md#data-model) has that). A row is put together from all of them, field by field.
@@ -68,7 +70,9 @@ warned.
 
 **For a router in a container**, with the variables in a file of `NAME=value`:
 
-    docker build -t my-router --target router --build-arg PROFILE=<folder in this repository> --secret id=profile,src=<file> .
+```bash
+docker build -t my-router --target router --build-arg PROFILE=<folder in this repository> --secret id=profile,src=<file> .
+```
 
 **On gateways in use**, a new image brings its new defaults where nobody changed anything
 ([0033](decisions/0033-a-setting-that-nobody-changed-follows-the-image.md)). What a controller set stays, and rows that you took out of the profile go. If a gateway cannot

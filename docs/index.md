@@ -4,44 +4,83 @@ hide:
 ---
 
 <section class="ispx-home" markdown>
-<div class="ispx-home__copy" markdown>
 
-<h1 class="ispx-sr-only">dot1os</h1>
+<div class="ispx-intro" markdown>
 
-<p class="ispx-kicker">The first AI-native operating system for broadband gateways, written in Rust from the kernel up.</p>
+<p class="ispx-eyebrow">Gateway OS documentation</p>
 
-<div class="ispx-actions" markdown>
-[AI-first guide](ai.md){ .ispx-btn .ispx-btn--primary }
-[Roadmap to 1.0.0](plan.md){ .ispx-btn .ispx-btn--ghost }
-</div>
+<h1 id="dot1os"><img src="assets/dot1os-dark.svg" alt="dot1os"></h1>
 
-<div class="ispx-signal__chips">
-  <span class="ispx-chip">4.6 MB OS</span>
-  <span class="ispx-chip">Under 10 s boot</span>
-  <span class="ispx-chip">Native TR-181 and USP</span>
-  <span class="ispx-chip">AI-native ops and dev</span>
+<p class="ispx-kicker">The first AI-native operating system for broadband gateways.</p>
+
+<p class="dot1os-summary">AI agents can diagnose Wi-Fi problems over USP without running a language model on the router. The gateway enforces what each agent can read or change.</p>
+
+<div class="ispx-actions" markdown="span">
+[See how it recovers](#recovery)
+[AI operations](ai.md)
 </div>
 
 </div>
 </section>
 
-## Built for reliable broadband gateways
+<div class="dot1os-metrics" markdown="span">
+[**4.6 <span>MB</span>** OS image with Linux and Wi-Fi](goals.md#measured)
+[**12 <span>MB</span>** Memory including the kernel](goals.md#measured)
+[**8 <span>MB</span>** A complete router in a container](containers.md)
+</div>
+
+<div class="ispx-overview" markdown>
+
+<section class="ispx-directory" markdown>
+
+## Explore dot1os
+
+<div class="ispx-guides" markdown="span">
+[**Gateway architecture** How Linux, the Rust control plane and USP fit together.](architecture.md){ data-icon="activity" }
+[**Developer SDK** Define a TR-181 object in Rust and get validation, storage and reference docs.](managers.md#in-rust){ data-icon="code" }
+[**Tested routers** Compare Ethernet, VLAN and Wi-Fi support by model.](routers.md){ data-icon="tower" }
+[**Roadmap to 1.0** Follow the milestones from lab testing to home trials.](plan.md){ data-icon="route" }
+</div>
+
+</section>
+
+<section class="ispx-example" id="recovery" markdown>
+
+## Recovery without a site visit
+
+If a network change cuts off remote access, dot1os restores the last working settings on the router. We [tested this on a Linksys WHW03 V2](goals.md#measured).
+
+<dl class="dot1os-trial">
+  <dt>0 s</dt><dd>Our controller disabled the network it used to reach the router.</dd>
+  <dt>3 s</dt><dd>The controller lost contact.</dd>
+  <dt>92 s</dt><dd>We could manage the router again. Nobody touched it.</dd>
+</dl>
+
+[How rollback works](architecture.md#configuration-and-commits)
+
+</section>
+
+</div>
+
+## Running a fleet
 
 <div class="ispx-card-grid" markdown>
 
 <div class="ispx-card" markdown>
-### Built for AIOps
-External agents inspect typed TR-181 state over USP instead of scraping shell logs. Scoped controller roles, proposed preflight checks, and 8 MB containerlab digital twins keep every change safe. See [AI-first guide](ai.md).
+### Why a device can't join Wi-Fi
+When a subscriber's TV fails to connect, support can [see the reason](architecture.md#wi-fi). The gateway distinguishes a wrong password from a full access point.
 </div>
 
 <div class="ispx-card" markdown>
-### Self-healing FTTx core
-One file of 4.6 MB running in 12 MB of memory. Atomic TR-181 commits, 90-second self-undo when controller reachability breaks, and signed A/B upgrades with three-boot rollback. See [architecture](architecture.md) and [goals](goals.md).
+### One profile across router models
+Keep the same [provider profile](profile.md) when you switch hardware. Your network and controller settings stay the same, even when the ports and radios change.
 </div>
 
 <div class="ispx-card" markdown>
-### Open broadband standards
-Linux with OpenWrt hardware patches, native TR-181 over USP alongside prplOS and RDK-B controllers, and standard cpecontainers OCI apps. Starts with separate-ONT FTTx CPE, ready for integrated PON later. See [hardware plan](hardware.md).
+### Update apps separately
+Run your subscriber portal in a [container on the gateway](plan.md#020-home-ready-oci-apps-and-ai-first-operations). You can release a new version without waiting for the next firmware update.
 </div>
 
 </div>
+
+**Early 0.x release.** Use dot1os in a lab. Per-gateway certificates and a 30-day trial across multiple homes are still on the [roadmap](plan.md).

@@ -1,10 +1,5 @@
-/**
- * Per-code-block copy button.
- *
- * The shadcn theme ships a "Copy Page" button (whole-markdown-source) but
- * not a per-block copy. Inject one onto every <pre> block so users can
- * grab snippets without selection gymnastics.
- */
+/* Keep one copy control per block, including in HTTP previews where the
+   Clipboard API may be unavailable. */
 (function () {
   if (typeof window === "undefined") return;
 
@@ -22,13 +17,15 @@
     if (pre.dataset.copyAttached) return;
     pre.dataset.copyAttached = "1";
 
-    const btn = document.createElement("button");
+    // shadcn already adds a button with an onclick handler to highlighted blocks.
+    const btn = pre.parentElement.querySelector(":scope.codehilite > button") ||
+      document.createElement("button");
     btn.type = "button";
     btn.className = "ispx-copy-btn";
     btn.setAttribute("aria-label", "Copy code to clipboard");
     btn.innerHTML = ICON_COPY + "<span>Copy</span>";
 
-    btn.addEventListener("click", async () => {
+    btn.onclick = async () => {
       // Use the <code> child if present so we don't grab line-number prefixes
       // or other chrome from highlighters.
       const codeEl = pre.querySelector("code") || pre;
@@ -40,8 +37,12 @@
         ta.value = text;
         document.body.appendChild(ta);
         ta.select();
-        try { document.execCommand("copy"); } catch (_) {}
-        document.body.removeChild(ta);
+        try {
+          if (!document.execCommand("copy")) return;
+        } finally {
+          ta.remove();
+          btn.focus({ preventScroll: true });
+        }
       }
       btn.dataset.state = "copied";
       btn.innerHTML = ICON_OK + "<span>Copied</span>";
@@ -49,9 +50,21 @@
         delete btn.dataset.state;
         btn.innerHTML = ICON_COPY + "<span>Copy</span>";
       }, 1600);
-    });
+    };
 
-    pre.appendChild(btn);
+    const block = pre.closest(".codehilite");
+    if (!block) {
+      pre.appendChild(btn);
+      return;
+    }
+
+    // Keep the language and copy control outside the scrolling source.
+    const language = Array.from(block.classList).find((name) => name.startsWith("language-"));
+    const bar = document.createElement("div");
+    bar.className = "ispx-code-bar";
+    bar.textContent = language ? language.slice("language-".length) : "";
+    bar.appendChild(btn);
+    block.prepend(bar);
   }
 
   function init() {
