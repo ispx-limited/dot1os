@@ -163,6 +163,10 @@ Managers never talk to each other. They share state through `core`, and packet f
 
 Full details: [roadmap](docs/plan.md), [goals](docs/goals.md), and [standards](docs/standards.md).
 
+## Commercial support
+
+dot1os is open source and works with any Broadband Forum USP controller. For ISPs and hardware makers that want signed LTS builds with security SLAs and compliance artifacts, hardware bring-up and certification, certified or custom OCI apps, priority interop fixes, or brownfield migration images, ispx offers optional commercial support. See [commercial support](docs/support.md) or write to [hello@ispx.co](mailto:hello@ispx.co).
+
 ## Open by design
 
 Subscribers can see any service that inspects their traffic ([0011](docs/decisions/0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md)), and root needs no vendor key ([0010](docs/decisions/0010-root-is-not-locked-behind-a-vendor.md)). Read [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
