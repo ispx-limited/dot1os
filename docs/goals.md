@@ -68,9 +68,9 @@ looks for a quiet channel first. The bootloader, and the unpacking of the kernel
 ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)), and signed-only kernel modules from
 [`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux)
 ([0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)). For a real WHW03 V2, the split kernel FIT
-(with `dot1os-stage1`, 358 KB, and no early `/lib/firmware`) is 3.10 MB (3,096,952 bytes) of the 6.29 MB kernel slot
+(with `dot1os-stage1`, 358 KB, and no early `/lib/firmware`) is 3.10 MB (3,098,600 bytes) of the 6.29 MB kernel slot
 (3.19 MB free), and the zstd SquashFS plus `dm-verity` system image (with stripped signed OpenWrt `backports-6.18.67`
-and `ath10k` modules, 1.4 MB, plus the firmware of two radios) is 3.75 MB (3,751,936 bytes) of 33.55 MB (29.80 MB free).
+and `ath10k` modules, 1.4 MB, plus the firmware of all three radios) is 4.28 MB (4,276,224 bytes) of 33.55 MB (29.28 MB free).
 hostapd with its cryptography and TLS are in the program, which is 4.82 MB before it is packed. In a container there is
 no hostapd, and it is all there is: 6.5 MB, most of it OpenSSL.
 

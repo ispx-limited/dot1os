@@ -183,9 +183,9 @@ Passed means that it came back with nobody touching it.
   ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)) and signed OpenWrt wireless modules from
   [`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux)
   ([0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)), the real WHW03 V2 kernel FIT
-  (including `dot1os-stage1`, no early `/lib/firmware`) is 3.10 MB (3,096,952 bytes) of 6.29 MB (3.19 MB free), and
+  (including `dot1os-stage1`, no early `/lib/firmware`) is 3.10 MB (3,098,600 bytes) of 6.29 MB (3.19 MB free), and
   the zstd SquashFS plus `dm-verity` system image (with stripped signed `backports-6.18.67` and `ath10k` modules,
-  1.4 MB, plus the firmware of two of its three radios) is 3.75 MB (3,751,936 bytes) of 33.55 MB (29.80 MB free). The
+  1.4 MB, plus the firmware of all three radios) is 4.28 MB (4,276,224 bytes) of 33.55 MB (29.28 MB free). The
   bootloader's own settings say that it loads 13 MB, and dot1os does not use the rest of its slot.
 - The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart.
   OpenWrt's fix is in commit

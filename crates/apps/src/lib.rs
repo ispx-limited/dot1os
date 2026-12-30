@@ -280,10 +280,7 @@ pub fn run() -> io::Result<()> {
             Next::Changed => {
                 ensure_exec_env(&mut bus, &mut state)?;
                 reconcile_startup(&mut bus, &mut state, &store, &authorities)?;
-                let uninstalled = resolve_pending(&mut bus, &mut state, store.as_ref())?;
-                if uninstalled {
-                    maybe_gc(&state, store.as_ref(), &bus.values);
-                }
+                resolve_pending(&mut bus, &mut state, store.as_ref())?;
                 maybe_autostart(&mut bus, &mut state, store.as_ref());
             }
             Next::Check(id, wanted) => {
@@ -1879,7 +1876,7 @@ fn handle_event(bus: &mut Bus<Event>, state: &mut State, store: &AppStore, event
     }
 }
 
-fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) -> io::Result<bool> {
+fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) -> io::Result<()> {
     let mut done = Vec::new();
     let mut keep = Vec::new();
     for pending in std::mem::take(&mut state.pending) {
@@ -1902,7 +1899,6 @@ fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) ->
     }
     state.pending = keep;
 
-    let mut uninstalled = false;
     for pending in done {
         let now = Time::now();
         match pending.action {
@@ -1991,7 +1987,6 @@ fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) ->
                 bus.ran(pending.id, Ok(Picture::default()))?;
             }
             Action::Uninstall { du_row, eu_row, data_rows, uuid, version } => {
-                uninstalled = true;
                 state.auto_started.remove(&eu_row);
                 state.restarts.remove(&eu_row);
                 if let Some(app) = state.running.remove(&eu_row) {
@@ -2005,6 +2000,7 @@ fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) ->
                 for data_row in data_rows {
                     bus.gone(&data_row)?;
                 }
+                maybe_gc(state, store, &bus.values);
                 emit_change(
                     bus,
                     (&uuid, &du_row, &version, "Uninstalled", "Uninstall"),
@@ -2017,7 +2013,7 @@ fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) ->
             }
         }
     }
-    Ok(uninstalled)
+    Ok(())
 }
 
 fn expire_pending(bus: &mut Bus<Event>, state: &mut State) -> io::Result<()> {

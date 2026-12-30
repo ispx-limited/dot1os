@@ -19,8 +19,8 @@ memory_mb = 512
 2 = { at = "a800000.wifi" }
 3 = { at = "0000:01:00.0" }
 
-# The firmware of its two main radios. The third one has another, which is left out until larger
-# images have been tried. The second file is for hundreds of boards, and only this one's is kept.
+# The firmware of all three radios: two QCA4019 radios (2.4 GHz and low 5 GHz) and one QCA9888
+# PCIe radio (high 5 GHz). Each board-2.bin holds hundreds of boards, and only this one's is kept.
 [[wifi.firmware]]
 file = "ath10k/QCA4019/hw1.0/firmware-5.bin"
 from = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/ath10k/QCA4019/hw1.0/firmware-5.bin"
@@ -30,6 +30,17 @@ sha256 = "ce5ff248312aef77c620eb93d5bc290ddf68447c5ac9c91c845abab7163a9e70"
 file = "ath10k/QCA4019/hw1.0/board-2.bin"
 from = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/ath10k/QCA4019/hw1.0/board-2.bin"
 sha256 = "100c00b0eec04c4229983797636b670f9ed0cac9168362ba35fb6bb3138b1c1b"
+board = "linksys-whw03v2"
+
+[[wifi.firmware]]
+file = "ath10k/QCA9888/hw2.0/firmware-5.bin"
+from = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/ath10k/QCA9888/hw2.0/firmware-5.bin"
+sha256 = "89d4488053035c645559e3160e71321807f439b3ac9a2268a2a227147f67ddf4"
+
+[[wifi.firmware]]
+file = "ath10k/QCA9888/hw2.0/board-2.bin"
+from = "https://gitlab.com/kernel-firmware/linux-firmware/-/raw/20261224/ath10k/QCA9888/hw2.0/board-2.bin"
+sha256 = "2359b56c500d7220aad649d5a3f53464fe54e9dcaa3bee6d64c35e554b09de70"
 board = "linksys-whw03v2"
 
 # What a new router starts with, in the names of TR-181. A controller can change all of it.
