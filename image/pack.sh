@@ -249,8 +249,7 @@ for raw in open(os.path.join(work, "files")):
                 -k "\$fit_k" -d \$dtb -o /tmp/its
             mkimage -f /tmp/its /work/kernel > /dev/null
         elif [ -n '${TRX:-}' ]; then
-            cat "\$PWD/$KERNEL" "\$dtb" > /tmp/kernel.dtb
-            xz --format=lzma -9 --stdout /tmp/kernel.dtb > /work/kernel
+            cat "\$PWD/$KERNEL" "\$dtb" > /work/kernel
         elif [ $KERNEL = vmlinux ]; then
             ${CROSS}objcopy --update-section .appended_dtb=\$dtb /work/kernel
             ${CROSS}strip -R .notes /work/kernel
@@ -259,14 +258,11 @@ for raw in open(os.path.join(work, "files")):
     if [ -n "${TRX:-}" ]; then
         about() { sed -n "s/^$1=//p" "$work/dot1os.conf" | tail -1; }
         version=$(about DOT1OS_VERSION)
-        kernel_size=$((256 + $(wc -c < "$work/kernel")))
         system_size=$(wc -c < "$work/system.bin")
-        echo "$output (header+kernel): $kernel_size bytes of $ROOM"
         echo "$output (system): $system_size bytes of $SYSTEM_ROOM"
-        test "$kernel_size" -le "$ROOM"
         test "$system_size" -le "$SYSTEM_ROOM"
         python3 "$here/image/trx.py" \
-            --kernel "$work/kernel" \
+            --kernel-raw "$work/kernel" \
             --rootfs "$work/system.bin" \
             --version "${version:-0.0.0}" \
             --endian "$TRX" \

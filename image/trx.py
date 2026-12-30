@@ -5,12 +5,13 @@ Matches OpenWrt's target/linux/econet/image/tclinux-trx.sh (256-byte header,
 big-endian `2RDH` or little-endian `HDR2`, CRC-32/JAMCRC, and 0xff padding to
 a 4 MiB rootfs offset to avoid the dual-slot EcoNet bootloader length bug).
 
-  trx.py --kernel <kernel.lzma> --rootfs <system.bin> --version <ver>
-         --output <out.trx> [--endian be|le] [--model <name>]
+  trx.py (--kernel <kernel.lzma> | --kernel-raw <vmlinuz+dtb>) --rootfs <system.bin>
+         --version <ver> --output <out.trx> [--endian be|le] [--model <name>]
          [--loadaddr 0x80020000] [--rootfs-offset 4194304]
 """
 
 import argparse
+import lzma
 import struct
 import zlib
 from pathlib import Path
@@ -22,6 +23,18 @@ DEFAULT_ROOTFS_OFFSET = 4 * 1024 * 1024
 def jamcrc32(data: bytes) -> int:
     """CRC-32/JAMCRC (bitwise inverse of standard IEEE CRC-32)."""
     return zlib.crc32(data) ^ 0xFFFFFFFF
+
+
+def compress_lzma(raw: bytes) -> bytes:
+    """Compresses raw bytes with OpenWrt's EcoNet LZMA1 parameters (lc=1, lp=2, pb=2,
+    8 MiB dictionary) and records the exact 64-bit little-endian uncompressed size so
+    Zyxel zloader does not reject a streaming 0xffffffffffffffff header."""
+    comp = lzma.compress(
+        raw,
+        format=lzma.FORMAT_ALONE,
+        filters=[{"id": lzma.FILTER_LZMA1, "lc": 1, "lp": 2, "pb": 2, "dict_size": 8 * 1024 * 1024}],
+    )
+    return comp[:5] + struct.pack("<Q", len(raw)) + comp[13:]
 
 
 def build_trx(
@@ -73,7 +86,9 @@ def build_trx(
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--kernel", required=True)
+    src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--kernel")
+    src.add_argument("--kernel-raw")
     p.add_argument("--rootfs", required=True)
     p.add_argument("--version", required=True)
     p.add_argument("--output", required=True)
@@ -83,7 +98,10 @@ def main() -> None:
     p.add_argument("--rootfs-offset", type=int, default=DEFAULT_ROOTFS_OFFSET)
     args = p.parse_args()
 
-    kernel = Path(args.kernel).read_bytes()
+    if args.kernel_raw:
+        kernel = compress_lzma(Path(args.kernel_raw).read_bytes())
+    else:
+        kernel = Path(args.kernel).read_bytes()
     rootfs = Path(args.rootfs).read_bytes()
     blob = build_trx(
         kernel=kernel,
@@ -95,6 +113,7 @@ def main() -> None:
         rootfs_offset=args.rootfs_offset,
     )
     Path(args.output).write_bytes(blob)
+    print(f"{args.output} (header+kernel): {HDRLEN + len(kernel)} bytes of {args.rootfs_offset}")
 
 
 if __name__ == "__main__":
