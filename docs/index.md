@@ -48,13 +48,11 @@ hide:
 
 ## Recovery without a site visit
 
-If a network change cuts off remote access, dot1os restores the last working settings on the router. We [tested this on a Linksys WHW03 V2](goals.md#measured).
+A new firewall rule can cut off the very connection your team needs to undo it.
 
-<dl class="dot1os-trial">
-  <dt>0 s</dt><dd>Our controller disabled the network it used to reach the router.</dd>
-  <dt>3 s</dt><dd>The controller lost contact.</dd>
-  <dt>92 s</dt><dd>We could manage the router again. Nobody touched it.</dd>
-</dl>
+After applying a change, dot1os checks that it can still reach your controller. If the controller stops responding, the gateway restores its last working settings and reports what it undid.
+
+Your team can correct the rule remotely, without asking the subscriber to reset the router.
 
 [How rollback works](architecture.md#configuration-and-commits)
 
@@ -66,19 +64,19 @@ If a network change cuts off remote access, dot1os restores the last working set
 
 <div class="ispx-card-grid" markdown>
 
-<div class="ispx-card" markdown>
-### Why a device can't join Wi-Fi
-When a subscriber's TV fails to connect, support can [see the reason](architecture.md#wi-fi). The gateway distinguishes a wrong password from a full access point.
+<div class="ispx-card dot1os-wifi" markdown>
+### Wi-Fi support that knows why
+A TV won't connect. Was the password wrong or was the network full? dot1os gives AI support tools the [reason the device couldn't join](architecture.md#wi-fi).
 </div>
 
-<div class="ispx-card" markdown>
+<div class="ispx-card dot1os-fleet" markdown>
 ### One profile across router models
 Keep the same [provider profile](profile.md) when you switch hardware. Your network and controller settings stay the same, even when the ports and radios change.
 </div>
 
-<div class="ispx-card" markdown>
-### Update apps separately
-Run your subscriber portal in a [container on the gateway](plan.md#020-home-ready-oci-apps-and-ai-first-operations). You can release a new version without waiting for the next firmware update.
+<div class="ispx-card dot1os-apps" markdown>
+### Turn gateways into app platforms
+Run a subscriber portal in its own [isolated container](plan.md#020-home-ready-oci-apps-and-ai-first-operations). Update the app without replacing the firmware on every router.
 </div>
 
 </div>

@@ -89,25 +89,16 @@ article .typography :is(p, li, dd) code:not(pre code) {
   scroll-margin-top: calc(var(--header-height) + 1rem);
 }
 
-.typography .dot1os-trial {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  align-items: baseline;
-  gap: 0.875rem 1.25rem;
-  margin-block: 1.25rem;
-  padding-block: 1.25rem;
-  border-block: 1px solid var(--ispx-line);
-  font-size: 0.9375rem;
-  line-height: 1.5;
+/* Each third of the strip illustrates one use case. */
+.ispx-card h3::before {
+  content: "";
+  display: block;
+  width: min(100%, 21rem);
+  aspect-ratio: 300 / 108;
+  margin: 0 auto 1.25rem;
+  background: url("../images/use-cases.svg") var(--scene) center / 300% auto no-repeat;
 }
 
-.dot1os-trial dt {
-  color: var(--ispx-link);
-  font-weight: 650;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-}
-
-.typography .dot1os-trial dd {
-  margin: 0;
-}
+.dot1os-wifi { --scene: left; }
+.dot1os-fleet { --scene: center; }
+.dot1os-apps { --scene: right; }
