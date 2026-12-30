@@ -3,7 +3,7 @@
   "when": "DOT1OS_MACHINE",
   "user": 104,
   "rights": ["packets"],
-  "owns": ["Device.DHCPv4.Server.", "Device.DHCPv6.Server.", "Device.RouterAdvertisement.", "Device.DNS."],
+  "owns": ["Device.DHCPv4.Server.", "Device.DHCPv6.Server.", "Device.RouterAdvertisement.", "Device.DNS.Client.", "Device.DNS.Relay.", "Device.DNS.RebindProtection."],
   "reads": [
     "Device.DHCPv4.", "Device.DHCPv6.", "Device.RouterAdvertisement.", "Device.DNS.", "Device.IP.", "Device.Ethernet.", "Device.Firewall.", "Device.PPP."
   ]

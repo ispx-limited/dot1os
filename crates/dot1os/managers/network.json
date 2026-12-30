@@ -3,7 +3,7 @@
   "when": "DOT1OS_MACHINE",
   "user": 106,
   "rights": ["network"],
-  "owns": ["Device.Ethernet.", "Device.Bridging.", "Device.IP."],
+  "owns": ["Device.Ethernet.", "Device.Bridging.", "Device.IP.Interface."],
   "reads": ["Device.Ethernet.", "Device.Bridging.", "Device.IP.", "Device.WiFi.SSID.", "Device.DHCPv4.Client.", "Device.PPP.", "Device.DHCPv6.", "Device.RouterAdvertisement.", "Device.SoftwareModules."],
   "link": true
 }

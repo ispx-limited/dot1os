@@ -422,7 +422,7 @@ impl Agent {
             // It does not ask for these.
             Hear::Check { .. } | Hear::Place { .. } | Hear::Run { .. } | Hear::AppCommit { .. } => {}
             // The group finds out whose it is.
-            Hear::Ran { .. } => {}
+            Hear::Ran { .. } | Hear::Log { .. } => {}
             Hear::Committed { id, result } => {
                 if let Some((change, objects)) = self.asked.remove(id) {
                     out.records.extend(self.committed(change, &objects, result.clone()));

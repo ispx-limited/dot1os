@@ -8,7 +8,7 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> apps & broker & device & dhcp-server & dhcp & firewall & network & ppp & ssh & time & usp & wifi
+        core <--> apps & broker & device & dhcp-server & dhcp & diag & firewall & network & ppp & ssh & time & usp & wifi
         linux[Linux: ports, radios, addresses, routes, firewall, NAT]
         firewall & network & ppp & wifi -->|set up| linux
     end
@@ -342,6 +342,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `core` | Starts the managers, carries the bus, holds the commits |
 | `device` | The device manager: identity, uptime, memory |
 | `dhcp` | The DHCP manager: clients towards the providers and servers for the networks at home. They read the network, so they have no rights |
+| `diag` | Remote TR-181 diagnostics and bounded in-memory logs |
 | `dns` | DNS relay with bounded caching, local DHCP names, failover, and rebind protection |
 | `dot1os` | The executable, its settings, and the tests of the whole |
 | `firewall` | The firewall manager: what may pass, NAT, and forwarding, which it turns on last |

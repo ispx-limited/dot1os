@@ -664,10 +664,31 @@ impl Store {
         }
     }
 
+    /// Whether `path` holds a secret value that must never be exposed in logs or to other managers.
+    pub fn is_secret(&self, path: &str) -> bool {
+        self.defs.get(&template(path)).is_some_and(|def| matches!(def.kind, Kind::Secret { .. }))
+    }
+
+    /// All non-trivial secret values currently held in config or defaults (length >= 4).
+    pub fn secret_values(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (path, val) in &self.config.values {
+            if self.is_secret(path) && val.len() >= 4 {
+                out.push(val.clone());
+            }
+        }
+        for def in self.defs.values() {
+            if matches!(def.kind, Kind::Secret { .. }) && def.default.len() >= 4 {
+                out.push(def.default.clone());
+            }
+        }
+        out
+    }
+
     /// What one manager is told of a value: its owner what was asked for, and others what is
     /// in use, and nothing of a secret.
     pub fn seen(&self, path: &str, value: &str, owner: bool) -> String {
-        let secret = || self.defs.get(&template(path)).is_some_and(|def| matches!(def.kind, Kind::Secret { .. }));
+        let secret = || self.is_secret(path);
         match self.in_use.get(path) {
             Some(_) if owner => {
                 let first = || self.defs.get(&template(path)).map(|def| def.default.clone());

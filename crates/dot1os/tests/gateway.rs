@@ -2064,3 +2064,179 @@ fn apps_flash_budget_stops_runaway_commits() {
     assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "provider-ok");
     let _ = gateway.0.kill();
 }
+
+#[test]
+fn diagnostics_and_redacted_in_memory_logs() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::UdpSocket;
+    use std::sync::{Arc, Mutex};
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("diag");
+    std::fs::create_dir_all(&state).unwrap();
+    let secret = "Sup3rS3cretBrokerPw99";
+    let mut gateway = with_a_login(&state, &[&broker], secret);
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+
+    // Wait for diag manager to publish capabilities and initial VendorLogFile rows.
+    let soon = Instant::now();
+    while controller.read("Device.IP.Diagnostics.IPv4PingSupported") != "true" {
+        assert!(soon.elapsed() < Duration::from_secs(5), "diag manager did not publish IP.Diagnostics");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Trigger a repeated fault by killing usp-equivalent? Instead check logs directly:
+    // the configured MQTT password must never appear in any VendorLogFile row.
+    for i in 1..=10 {
+        let name = controller.read(&format!("Device.DeviceInfo.VendorLogFile.{i}.Name"));
+        if name.is_empty() {
+            break;
+        }
+        let content = controller.read(&format!("Device.DeviceInfo.VendorLogFile.{i}.X_ISPX-CO_Content"));
+        assert!(!content.contains(secret), "secret leaked into VendorLogFile.{i} ({name}): {content}");
+    }
+
+    // Local DNS responder answering web.test A/AAAA.
+    let dns_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let dns_addr = dns_sock.local_addr().unwrap();
+    let dns_srv = std::thread::spawn(move || {
+        let mut buf = [0u8; 512];
+        for _ in 0..2 {
+            let (n, peer) = dns_sock.recv_from(&mut buf).unwrap();
+            let mut resp = buf[..n].to_vec();
+            resp[2] = 0x85; // QR=1, AA=1, RD=1
+            resp[3] = 0x80; // RA=1
+            resp[7] = 1; // ANCOUNT=1
+            let qtype = u16::from_be_bytes([buf[n - 4], buf[n - 3]]);
+            if qtype == 1 {
+                resp.extend_from_slice(&[0xc0, 0x0c, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 198, 51, 100, 80]);
+            } else {
+                resp.extend_from_slice(&[
+                    0xc0, 0x0c, 0, 28, 0, 1, 0, 0, 0, 60, 0, 16, 0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    0, 0x80,
+                ]);
+            }
+            dns_sock.send_to(&resp, peer).unwrap();
+        }
+    });
+
+    // Local HTTP server for DownloadDiagnostics, UploadDiagnostics, and VendorLogFile Upload.
+    let http_srv_sock = TcpListener::bind("127.0.0.1:0").unwrap();
+    let http_port = http_srv_sock.local_addr().unwrap().port();
+    let uploaded_log = Arc::new(Mutex::new(String::new()));
+    let uploaded_log_bg = uploaded_log.clone();
+    let http_srv = std::thread::spawn(move || {
+        for _ in 0..3 {
+            let (mut s, _) = http_srv_sock.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            let mut cl = 0usize;
+            loop {
+                let mut h = String::new();
+                r.read_line(&mut h).unwrap();
+                if h.trim().is_empty() {
+                    break;
+                }
+                if let Some((k, v)) = h.split_once(':')
+                    && k.eq_ignore_ascii_case("content-length")
+                {
+                    cl = v.trim().parse().unwrap_or(0);
+                }
+            }
+            if line.starts_with("GET /dl ") {
+                let body = vec![b'd'; 4096];
+                let hdr = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+                s.write_all(hdr.as_bytes()).unwrap();
+                s.write_all(&body).unwrap();
+            } else if line.starts_with("PUT /ul ") {
+                let mut body = vec![0u8; cl];
+                r.read_exact(&mut body).unwrap();
+                assert_eq!(body.len(), 2048);
+                s.write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n").unwrap();
+            } else if line.starts_with("PUT /log ") {
+                let mut body = vec![0u8; cl];
+                r.read_exact(&mut body).unwrap();
+                *uploaded_log_bg.lock().unwrap() = String::from_utf8_lossy(&body).into_owned();
+                s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+            }
+        }
+    });
+
+    for (id, about) in [
+        ("ns", "Device.DNS.Diagnostics.NSLookupDiagnostics()"),
+        ("dl", "Device.IP.Diagnostics.DownloadDiagnostics()"),
+        ("ul", "Device.IP.Diagnostics.UploadDiagnostics()"),
+        ("logup", "Device.DeviceInfo.VendorLogFile.*.Upload()"),
+    ] {
+        let row = [("ID", id), ("NotifType", "OperationComplete"), ("ReferenceList", about), ("Enable", "true")]
+            .map(|(k, v)| (k, v.to_string()))
+            .to_vec();
+        let ans = controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+        assert!(dig(&ans, &[3]).is_empty(), "{id}: {}", String::from_utf8_lossy(&ans));
+    }
+
+    let operate = |controller: &mut Controller, cmd: &str, key: &str, args: &[(&str, &str)]| {
+        controller.ask(7, |w| {
+            w.str(1, cmd).str(2, key).bool(3, true);
+            for (k, v) in args {
+                w.entry(4, k, v);
+            }
+        })
+    };
+    let wait_op = |controller: &mut Controller, want: &str| -> String {
+        for _ in 0..10 {
+            let msg = controller.message();
+            if text(&msg, &[1, 8, 1]) == want {
+                assert!(text(&msg, &[1, 8, 7, 5, 2]).is_empty(), "{want} failed: {}", text(&msg, &[1, 8, 7, 5, 2]));
+                return String::from_utf8_lossy(&msg).into_owned();
+            }
+        }
+        panic!("did not receive OperationComplete for {want}");
+    };
+
+    let dns_str = dns_addr.to_string();
+    operate(
+        &mut controller,
+        "Device.DNS.Diagnostics.NSLookupDiagnostics()",
+        "ns1",
+        &[("HostName", "web.test"), ("DNSServer", &dns_str), ("NumberOfRepetitions", "1")],
+    );
+    let ns_msg = wait_op(&mut controller, "ns");
+    assert!(ns_msg.contains("198.51.100.80") && ns_msg.contains("2001:db8::80"), "ns_msg={ns_msg}");
+
+    let dl_url = format!("http://127.0.0.1:{http_port}/dl");
+    operate(&mut controller, "Device.IP.Diagnostics.DownloadDiagnostics()", "dl1", &[("DownloadURL", &dl_url)]);
+    let dl_msg = wait_op(&mut controller, "dl");
+    assert!(dl_msg.contains("Complete") && dl_msg.contains("4096"), "dl_msg={dl_msg}");
+
+    let ul_url = format!("http://127.0.0.1:{http_port}/ul");
+    operate(
+        &mut controller,
+        "Device.IP.Diagnostics.UploadDiagnostics()",
+        "ul1",
+        &[("UploadURL", &ul_url), ("TestFileLength", "2048")],
+    );
+    let ul_msg = wait_op(&mut controller, "ul");
+    assert!(ul_msg.contains("Complete") && ul_msg.contains("2048"), "ul_msg={ul_msg}");
+
+    let log_url = format!("http://127.0.0.1:{http_port}/log");
+    // Trigger a real core log event by restarting the device manager.
+    kill(&gateway, "device");
+    let soon = Instant::now();
+    while controller.read("Device.DeviceInfo.VendorLogFile.1.Name").is_empty() {
+        assert!(soon.elapsed() < Duration::from_secs(5), "no VendorLogFile row published");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    operate(&mut controller, "Device.DeviceInfo.VendorLogFile.1.Upload()", "lup1", &[("URL", &log_url)]);
+    let _ = wait_op(&mut controller, "logup");
+    let got_log = uploaded_log.lock().unwrap().clone();
+    assert!(!got_log.is_empty(), "uploaded log must be non-empty");
+    assert!(!got_log.contains(secret), "secret leaked into uploaded log: {got_log}");
+
+    dns_srv.join().unwrap();
+    http_srv.join().unwrap();
+    let _ = gateway.0.kill();
+}

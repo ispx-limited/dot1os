@@ -1,0 +1,17 @@
+[package]
+name = "dot1os-diag"
+description = "Remote TR-181 diagnostics and bounded in-memory logs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-bus.workspace = true
+dot1os-clock.workspace = true
+dot1os-sdk.workspace = true
+dot1os-tls.workspace = true
+socket2.workspace = true
+
+[lints]
+workspace = true
