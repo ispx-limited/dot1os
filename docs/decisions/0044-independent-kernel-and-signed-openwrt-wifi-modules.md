@@ -87,6 +87,10 @@ The owner approved all decisions on 30 December 2026.
   rewriting history, `scripts/check-kernel.sh` (run by `make lint`) detects any lagging chip branch
   or `chip.conf` pin (unless explicitly held with `KERNEL_HOLD_REASON`), and
   `make image-parts CHIPS=<chip>` avoids rebuilding untouched chips.
+- Verified on real Linksys WHW03 V2 hardware (Slot 1, Slot 2 kept as rollback) on 30 December 2026:
+  all six signed `backports-6.18.67` modules loaded at 3.89 s, both 2.4 GHz and 5 GHz radios and
+  four SSIDs came up over USP TLS, boot proved good in 14.50 s, and a tampered `ath10k_pci.ko` was
+  rejected by `CONFIG_MODULE_SIG_FORCE=y`.
 - Kernel builds take an extra step to compile and sign out-of-tree `backports` modules, and
   `dot1os-init` gains a small `unsafe` wrapper around `finit_module`.
 - `dot1os-linux` must be kept ready for public release alongside `dot1os` so public image builds
