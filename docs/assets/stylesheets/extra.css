@@ -503,7 +503,9 @@ article:has(.ispx-home) {
     position: absolute;
     inset: 0 -2% 0 54%;
     z-index: -1;
-    background: url("../images/chipset.svg") center / contain no-repeat;
+    background: linear-gradient(105deg, transparent 4%, var(--ispx-primary-500) 34%,
+      color-mix(in srgb, var(--ispx-primary-500), var(--ispx-white) 30%) 61%, var(--ispx-primary-500));
+    mask: url("../images/chipset.svg") center / contain no-repeat;
   }
 }
 
