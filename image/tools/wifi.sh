@@ -1,27 +1,30 @@
 #!/bin/sh
-# Builds hostapd for a chip whose chip.conf says WIFI=yes: `wifi.sh libraries`, and then
-# `wifi.sh`. It goes to /parts as a library, because it is linked into dot1os (decision 0032). The rules of
-# each country go to /wifi.
+# Builds hostapd and optional Wi-Fi client tools from environment args:
+#   WIFI=yes          (required for libnl, hostapd, and regulatory.db)
+#   WIFI_CLIENT=yes   (optional wpa_supplicant, busybox-client, and add-vif)
+#
+# Usage: wifi.sh libraries | hostapd | client
+# `hostapd` links into dot1os via /parts (decision 0032); regulatory.db goes to /wifi.
 set -eu
 mkdir -p /wifi
-. "/chips/$CHIP/chip.conf"
 [ -n "${WIFI:-}" ] || exit 0
 . /pre
 get() { curl -fsSLO "$1/$2" && echo "$3  $2" | sha256sum -c - >/dev/null; }
 try() { "$@" >log 2>&1 || { grep -m 12 -A4 -iE 'error|undefined' log; tail -15 log; exit 1; }; }
 
-if [ "${1:-}" = libraries ]; then
+stage="${1:-hostapd}"
+
+if [ "$stage" = libraries ]; then
     get https://github.com/thom311/libnl/releases/download/libnl$(echo "$LIBNL" | tr . _) "libnl-$LIBNL.tar.gz" "$LIBNL_SHA256"
     tar xzf "libnl-$LIBNL.tar.gz"
     cd "libnl-$LIBNL"
     try ./configure --host="$HOST" CC="$PRE-gcc" AR="$PRE-ar" RANLIB="$PRE-ranlib" --prefix=/build/nl \
         --disable-shared --enable-static --disable-cli
     try make -s -j"$(nproc)" install
-    exit
+    exit 0
 fi
 
 export PKG_CONFIG_LIBDIR=/build/nl/lib/pkgconfig
-# program, folder, configuration
 wifi_program() {
     tar xzf "$1-$HOSTAPD.tar.gz"
     cp "$2" "$1-$HOSTAPD/$1/.config"
@@ -29,21 +32,29 @@ wifi_program() {
     try make V=1 -j"$(nproc)" CC="$PRE-gcc" EXTRA_CFLAGS="-ffunction-sections -fdata-sections -I/build/nl/include" \
         LDFLAGS="-L/build/nl/lib -Wl,--gc-sections" "$1"
 }
-get https://w1.fi/releases "hostapd-$HOSTAPD.tar.gz" "$HOSTAPD_SHA256"
-wifi_program hostapd hostapd.config
-# What it was linked from, with another name for where it begins.
-objects=$(grep -E -- ' -o hostapd ' log | tail -1 | tr ' ' '\n' | grep '\.o$')
-"$PRE-objcopy" --redefine-sym main=hostapd_main "$(echo "$objects" | grep -E '(^|/)main\.o$')"
-# shellcheck disable=SC2086
-"$PRE-ar" rc /parts/lib/libhostapd.a $objects
-cp /build/nl/lib/libnl-3.a /build/nl/lib/libnl-genl-3.a /build/nl/lib/libnl-route-3.a /parts/lib/
-cd /build
-if [ -n "${WIFI_CLIENT:-}" ]; then
+
+if [ "$stage" = hostapd ]; then
+    get https://w1.fi/releases "hostapd-$HOSTAPD.tar.gz" "$HOSTAPD_SHA256"
+    wifi_program hostapd hostapd.config
+    objects=$(grep -E -- ' -o hostapd ' log | tail -1 | tr ' ' '\n' | grep '\.o$')
+    "$PRE-objcopy" --redefine-sym main=hostapd_main "$(echo "$objects" | grep -E '(^|/)main\.o$')"
+    # shellcheck disable=SC2086
+    "$PRE-ar" rc /parts/lib/libhostapd.a $objects
+    cp /build/nl/lib/libnl-3.a /build/nl/lib/libnl-genl-3.a /build/nl/lib/libnl-route-3.a /parts/lib/
+    cd /build
+    get https://www.kernel.org/pub/software/network/wireless-regdb "wireless-regdb-$REGDB.tar.xz" "$REGDB_SHA256"
+    tar xJf "wireless-regdb-$REGDB.tar.xz"
+    cp "wireless-regdb-$REGDB/regulatory.db" "wireless-regdb-$REGDB/regulatory.db.p7s" /wifi/
+    exit 0
+fi
+
+if [ "$stage" = client ]; then
+    [ -n "${WIFI_CLIENT:-}" ] || exit 0
     get https://w1.fi/releases "wpa_supplicant-$HOSTAPD.tar.gz" "$CLIENT_SHA256"
     wifi_program wpa_supplicant client.config
     "$PRE-strip" -o /wifi/wpa_supplicant wpa_supplicant
     cd /build
-    # The shell once more, with a DHCP client, which the one for finding faults has not.
+    # The shell once more, with a DHCP client, which the fault-finding shell omits.
     cp -R "busybox-$BUSYBOX" client
     cd client
     sed -i '/CONFIG_UDHCPC /d; /CONFIG_UDHCPC=/d' .config
@@ -54,8 +65,8 @@ if [ -n "${WIFI_CLIENT:-}" ]; then
     cd /build
     "$PRE-gcc" -Os -I/build/nl/include/libnl3 -I/build/nl/include add-vif.c /build/nl/lib/libnl-genl-3.a /build/nl/lib/libnl-3.a -o /wifi/add-vif
     "$PRE-strip" /wifi/add-vif
+    exit 0
 fi
 
-get https://www.kernel.org/pub/software/network/wireless-regdb "wireless-regdb-$REGDB.tar.xz" "$REGDB_SHA256"
-tar xJf "wireless-regdb-$REGDB.tar.xz"
-cp "wireless-regdb-$REGDB/regulatory.db" "wireless-regdb-$REGDB/regulatory.db.p7s" /wifi/
+echo "wifi.sh: unknown stage $stage" >&2
+exit 1

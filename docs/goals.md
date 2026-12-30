@@ -177,7 +177,10 @@ neighbour uses the same channel in 2.4 GHz and the signal is weak, up to one joi
 | Fresh clone, to every test passed | 22 s | `make test`, with Rust and its packages already downloaded |
 | Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-wifi` |
 | The same for the ways in, whose tests take longest | 0.9 s | `cargo test -p dot1os-management` |
-| Start whole images in 30 tests, with computers on their ports and phones on their radios | 86 s, of which one waits a minute for the time | `make image-test`, with the kernels and the program already built |
+| Warm `make image-parts` across all 4 chips | 1.51 s | Shared content-hashed `dot1os-cache-kernel` and `dot1os-cache-tools` tags (44.83 s before) |
+| Rebuild `make router` after a doc edit | 2.93 s | Minimal Rust build context in `Dockerfile` |
+| Run all 5 containerlab suites | 59.8 s | `make labs`, run in parallel via `scripts/labs.sh` |
+| Start whole images in 36 tests, with computers on their ports and phones on their radios | 218 s | `make image-test`, with the kernels and the program already built |
 | Tools and source, with Rust and a full build | 3.1 GB, a little over the target | `du`, without the three kernels, which are containers of up to 3 GB each |
 
 ## Restart time

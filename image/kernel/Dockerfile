@@ -1,17 +1,24 @@
+# syntax=docker/dockerfile:1
 # Linux for a family of chips built from the pinned dot1os-linux tree (decision 0044).
 #
 # Built from a staged context created by `make image-parts` containing:
 #   linux.tar.zst, chip.conf, common.config, small.config, wifi-kernel.config,
 #   check.sh, order.py, kernel.config, and optional wifi.config.
 #
+# Uses a BuildKit ccache mount keyed per chip so toggling kernel config options
+# reuses compiled object files across rebuilds and worktrees.
 # The result keeps its build tree so linking a new dot1os image is fast,
 # while deleting the ephemeral module signing private key before committing.
 FROM debian:trixie-slim AS built
 RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
-    bc bison bzip2 ca-certificates cpio cryptsetup-bin device-tree-compiler flex \
+    bc bison bzip2 ca-certificates ccache cpio cryptsetup-bin device-tree-compiler flex \
     gcc gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu gcc-mips64-linux-gnuabi64 libc6-dev libssl-dev \
     make openssl patch python3 squashfs-tools u-boot-tools xz-utils zstd >/dev/null \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /usr/local/ccache-bin \
+    && for cc in gcc arm-linux-gnueabihf-gcc aarch64-linux-gnu-gcc mips64-linux-gnuabi64-gcc; do \
+        ln -s /usr/bin/ccache "/usr/local/ccache-bin/$cc"; \
+    done
 
 WORKDIR /build
 COPY linux.tar.zst /tmp/linux.tar.zst
@@ -21,8 +28,15 @@ RUN mkdir -p /build/linux /build/modules \
 COPY chip.conf common.config small.config wifi-kernel.config check.sh order.py kernel.config /build/
 COPY wifi.config* /build/
 
+ARG CHIP=virt
 ENV KBUILD_BUILD_USER=dot1os KBUILD_BUILD_HOST=dot1os
-RUN set -eu; \
+RUN --mount=type=cache,id=dot1os-ccache-${CHIP},target=/ccache \
+    set -eu; \
+    export PATH="/usr/local/ccache-bin:$PATH" \
+        CCACHE_DIR=/ccache \
+        CCACHE_BASEDIR=/build/linux \
+        CCACHE_NOHASHDIR=1 \
+        CCACHE_SLOPPINESS=time_macros,file_macro; \
     . /build/chip.conf; \
     export ARCH CROSS_COMPILE="$CROSS"; \
     cd /build/linux; \
