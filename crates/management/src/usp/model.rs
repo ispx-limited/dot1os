@@ -2,7 +2,7 @@
 
 use dot1os_bus::{Def, Op, is_instance, rows, template, under};
 use dot1os_sdk::Object;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const SUBSCRIPTIONS: &str = "Device.LocalAgent.Subscription.";
 
@@ -10,11 +10,48 @@ pub const SUBSCRIPTIONS: &str = "Device.LocalAgent.Subscription.";
 pub struct Model {
     pub defs: BTreeMap<String, Def>,
     pub values: BTreeMap<String, String>,
+    /// Active dynamic USP Service subtrees: prefix -> creatable table templates (`...{i}.`).
+    pub services: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Model {
     pub fn learn(&mut self, defs: Vec<Def>) {
         self.defs.extend(defs.into_iter().map(|def| (def.path.clone(), def)));
+    }
+
+    pub fn learn_service(&mut self, prefix: String, defs: Vec<Def>, creatable: Vec<String>) {
+        self.learn(defs);
+        self.services.insert(prefix, creatable.into_iter().collect());
+    }
+
+    pub fn forget_service(&mut self, prefix: &str) {
+        self.services.remove(prefix);
+        self.defs.retain(|path, _| !under(path, prefix));
+        self.values.retain(|path, _| !under(path, prefix));
+    }
+
+    /// Returns the dynamic service prefix that owns `path`, if any.
+    pub fn service_for(&self, path: &str) -> Option<&str> {
+        let kind = Model::kind(path);
+        self.services.keys().find(|prefix| under(&kind, prefix)).map(String::as_str)
+    }
+
+    /// Returns dynamic service prefixes strictly under `path`.
+    pub fn services_under(&self, path: &str) -> Vec<&str> {
+        let kind = Model::kind(path);
+        self.services
+            .keys()
+            .filter(|prefix| prefix.as_str() != kind && under(prefix, &kind))
+            .map(String::as_str)
+            .collect()
+    }
+
+    /// Whether a dynamic service declared `table_template` (ending in `{i}.`) creatable.
+    pub fn is_service_creatable(&self, table_template: &str) -> bool {
+        self.services
+            .iter()
+            .find(|(prefix, _)| under(table_template, prefix))
+            .is_some_and(|(_, tables)| tables.contains(table_template))
     }
 
     pub fn update(&mut self, changes: &BTreeMap<String, Option<String>>) {

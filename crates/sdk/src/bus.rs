@@ -294,6 +294,31 @@ impl Line {
         self.send(&Say::Commit { id, ops, owner: Some(owner) })
     }
 
+    /// Registers a dynamic USP Service subtree owned by this manager.
+    pub fn register_service(&mut self, prefix: String, defs: Vec<Def>, creatable: Vec<String>) -> io::Result<()> {
+        self.send(&Say::Register { prefix, defs, creatable })
+    }
+
+    /// Withdraws a dynamic USP Service subtree owned by this manager.
+    pub fn deregister_service(&mut self, prefix: String) -> io::Result<()> {
+        self.send(&Say::Deregister { prefix })
+    }
+
+    /// Announces rows created or deleted inside a dynamic USP Service subtree.
+    pub fn service_rows(&mut self, created: Vec<(String, Values)>, deleted: Vec<String>) -> io::Result<()> {
+        self.send(&Say::ServiceRows { created, deleted })
+    }
+
+    /// Sends a raw USP `Msg.body` (hex-encoded) to the owner of a dynamic service prefix.
+    pub fn proxy(&mut self, id: u64, prefix: String, msg_type: u64, body: String) -> io::Result<()> {
+        self.send(&Say::Proxy { id, prefix, msg_type, body })
+    }
+
+    /// Replies to a proxied USP operation. When `code == 0`, `body` is hex-encoded `Msg.body`.
+    pub fn proxied(&mut self, id: u64, msg_type: u64, code: u32, body: String) -> io::Result<()> {
+        self.send(&Say::Proxied { id, msg_type, code, body })
+    }
+
     /// Says what came of a command, or why it could not be done.
     pub fn ran(&mut self, id: u64, result: Result<Picture, String>) -> io::Result<()> {
         let (values, wrong) = match result {
@@ -353,6 +378,11 @@ impl Line {
     /// The same with the fields of several objects.
     pub fn event_with(&mut self, path: &str, fields: Picture) -> io::Result<()> {
         self.send(&Say::Event { path: path.into(), values: fields.values })
+    }
+
+    /// Emits an event with raw field name/value pairs (for dynamic USP Services).
+    pub fn event_values(&mut self, path: &str, values: Values) -> io::Result<()> {
+        self.send(&Say::Event { path: path.into(), values })
     }
 
     /// A part of the hardware is there. The row that it has is known a little later, and the

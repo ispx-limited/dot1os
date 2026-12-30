@@ -8,7 +8,9 @@ topology:
     isp:
       kind: linux
       sysctls: { net.ipv6.conf.all.forwarding: 1 }
-      binds: ["../dhcp/isp:/isp"]
+      binds:
+        - "../dhcp/isp:/isp"
+        - "./controller.py:/lab/controller.py:ro"
       exec: ["sh /isp/start.sh"]
     cpe:
       kind: linux

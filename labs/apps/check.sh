@@ -20,3 +20,20 @@ docker logs "clab-$images-$lab-cpe" 2>&1 | grep -q "HOSTNET=ok UID=65534 CAPEFF=
 until_so home 'busybox wget -q -T 2 -O - http://192.168.1.1:8084/ | grep -q "My connection"' "cpecontainers portal sample serves its page to home"
 until_so home 'busybox wget -q -T 2 -O - http://192.168.1.1:8084/status.json | grep -q "Container"' "portal reads gateway ModelName over USP Broker"
 until_so home 'busybox wget -q -T 2 -O - http://192.168.1.1:8084/status.json | grep -q "eth1"' "portal reads gateway interfaces over USP Broker"
+
+# USP Service checks: unmodified usp-metrics and lmap via lab MQTT controller.
+on isp 'python3 /lab/controller.py' || {
+    echo "NO: USP Service controller checks failed" >&2
+    exit 1
+}
+for _ in $(seq 40); do
+    if docker logs "clab-$images-$lab-cpe" 2>&1 | grep -q "registration of Device.X_CPECONTAINERS-IO_Metrics. refused"; then
+        echo "ok: untrusted app registration outside RegisterTrustPaths was refused"
+        break
+    fi
+    sleep 0.5
+done
+docker logs "clab-$images-$lab-cpe" 2>&1 | grep -q "registration of Device.X_CPECONTAINERS-IO_Metrics. refused" || {
+    echo "NO: usp-metrics-denied was not refused" >&2
+    exit 1
+}

@@ -23,6 +23,8 @@ pub struct Work {
     /// The row of a broker, and what to publish there under which topic.
     pub letters: Vec<(String, String, Vec<u8>)>,
     pub commits: Vec<(u64, Vec<Op>)>,
+    /// Live operations proxied to dynamic USP Services: (id, prefix, msg_type, hex_body).
+    pub proxies: Vec<(u64, String, u64, String)>,
     /// With the endpoint of whoever asked.
     pub runs: Vec<(u64, Running, String)>,
     pub done: Vec<u64>,
@@ -64,6 +66,7 @@ pub struct Group {
     /// The row of the controller whose change was the last.
     maker: Option<String>,
     commits: u64,
+    proxies: u64,
     runs: u64,
     /// The passwords of the brokers, which are not in the model, because controllers read that.
     secrets: BTreeMap<String, String>,
@@ -89,9 +92,9 @@ impl Group {
     fn with(&mut self, index: usize, work: &mut Work, act: impl FnOnce(&mut Agent) -> Output) {
         let each = &mut self.each[index];
         std::mem::swap(&mut self.model, &mut each.agent.model);
-        (each.agent.commits, each.agent.runs) = (self.commits, self.runs);
+        (each.agent.commits, each.agent.proxies, each.agent.runs) = (self.commits, self.proxies, self.runs);
         let out = act(&mut each.agent);
-        (self.commits, self.runs) = (each.agent.commits, each.agent.runs);
+        (self.commits, self.proxies, self.runs) = (each.agent.commits, each.agent.proxies, each.agent.runs);
         std::mem::swap(&mut self.model, &mut each.agent.model);
         let controller = &each.agent.controller;
         if let Some(broker) = each.broker() {
@@ -100,6 +103,7 @@ impl Group {
             work.hang_up.extend(out.hang_up.then(|| broker.clone()));
         }
         work.commits.extend(out.commits);
+        work.proxies.extend(out.proxies);
         work.runs.extend(out.runs.into_iter().map(|(number, run)| (number, run, controller.clone())));
         work.done.extend(out.done);
         if out.proved.is_some() && !self.is_managed && self.was_managed {
@@ -122,6 +126,14 @@ impl Group {
         let mut is_other = false;
         match &mut hear {
             Hear::Known { defs } => self.model.learn(std::mem::take(defs)),
+            Hear::Service { prefix, defs, creatable } => {
+                self.model.learn_service(prefix.clone(), defs.clone(), creatable.clone());
+                return (work, false);
+            }
+            Hear::ServiceGone { prefix } => {
+                self.model.forget_service(prefix);
+                return (work, false);
+            }
             Hear::Changed { values } => {
                 for (path, value) in values.iter_mut().filter(|(path, _)| path.starts_with(super::CLIENTS)) {
                     if path.ends_with(".Password") {

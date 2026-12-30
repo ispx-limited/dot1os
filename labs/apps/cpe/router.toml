@@ -178,3 +178,104 @@ ExternalPort = 8084
 InternalPort = 8080
 Protocol = "TCP"
 InternalClient = "172.30.0.14"
+
+[start."MQTT.Client.1"]
+Alias = "lab"
+Enable = true
+BrokerAddress = "203.0.113.1"
+BrokerPort = 1883
+TransportProtocol = "TCP/IP"
+
+[start."LocalAgent.ControllerTrust.Role.2"]
+Alias = "lab-admin"
+Name = "lab-admin"
+Enable = true
+
+[start."LocalAgent.ControllerTrust.Role.2.Permission.1"]
+Alias = "all"
+Enable = true
+Order = 1
+Targets = ["Device."]
+Param = "rwxn"
+Obj = "rwxn"
+InstantiatedObj = "rwxn"
+CommandEvent = "rwxn"
+
+[start."LocalAgent.Controller.2"]
+Alias = "lab"
+Enable = true
+EndpointID = "self::lab"
+AssignedRole = ["Device.LocalAgent.ControllerTrust.Role.2"]
+
+[start."LocalAgent.Controller.2.MTP.1"]
+Alias = "mqtt"
+Enable = true
+Protocol = "MQTT"
+
+[start."LocalAgent.Controller.2.MTP.1".MQTT]
+Reference = "Device.MQTT.Client.1"
+
+[start."LocalAgent.Controller.3"]
+Alias = "app-lmap"
+Enable = true
+EndpointID = "app::app-lmap"
+AssignedRole = ["Device.LocalAgent.ControllerTrust.Role.1"]
+
+[start."LocalAgent.Controller.3.MTP.1"]
+Alias = "uds"
+Enable = true
+Protocol = "UDS"
+
+[start."SoftwareModules.DeploymentUnit.5"]
+UUID = "app-usp-metrics"
+Alias = "usp-metrics"
+Name = "usp-metrics"
+URL = "ghcr.io/cpecontainers/app-sample-usp-metrics@sha256:4444444444444444444444444444444444444444444444444444444444444444"
+Version = "0.4.1"
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.ExecutionUnit.5"]
+EUID = "app-usp-metrics"
+Alias = "usp-metrics"
+Name = "usp-metrics"
+AutoStart = true
+RegisterTrustPaths = ["Device.X_CPECONTAINERS-IO_Metrics."]
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.ExecutionUnit.5.EnvVariable.1"]
+Alias = "interval"
+Key = "USP_METRICS_INTERVAL_SECONDS"
+Value = "2"
+
+[start."SoftwareModules.DeploymentUnit.6"]
+UUID = "app-lmap"
+Alias = "lmap"
+Name = "lmap"
+URL = "ghcr.io/cpecontainers/app-sample-lmap@sha256:5555555555555555555555555555555555555555555555555555555555555555"
+Version = "0.2.1"
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.ExecutionUnit.6"]
+EUID = "app-lmap"
+Alias = "lmap"
+Name = "lmap"
+AutoStart = true
+RequiredRoles = ["portal"]
+RegisterTrustPaths = ["Device.LMAP."]
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.DeploymentUnit.7"]
+UUID = "app-usp-metrics-denied"
+Alias = "usp-metrics-denied"
+Name = "usp-metrics-denied"
+URL = "ghcr.io/cpecontainers/app-sample-usp-metrics@sha256:4444444444444444444444444444444444444444444444444444444444444444"
+Version = "0.4.1"
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
+
+[start."SoftwareModules.ExecutionUnit.7"]
+EUID = "app-usp-metrics-denied"
+Alias = "usp-metrics-denied"
+Name = "usp-metrics-denied"
+AutoStart = true
+RegisterTrustPaths = ["Device.X_DENIED_Only."]
+ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"

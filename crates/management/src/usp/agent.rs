@@ -2,16 +2,18 @@
 //! turns changes into commits.
 
 use super::model::{Model, SUBSCRIPTIONS};
-use super::pb::{Value, Writer, all, fields, get};
+use super::pb::{Value, Writer, all, fields, get, map};
 use super::roles::{Of, Permit, Right};
 use super::{CHANGE_UNDONE, REQUESTS};
-use dot1os_bus::{Gather, Hear, Kind, Op, Reason, Refusal, is_instance, rows, template, under};
+use dot1os_bus::{Gather, Hear, Kind, Op, Reason, Refusal, hex_decode, hex_encode, is_instance, rows, template, under};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const VERSION: &str = "1.3";
 
 /// `Permission denied` of TR-369.
 const DENIED: u32 = 7006;
+/// `Object is not creatable` of TR-369.
+const NOT_CREATABLE: u32 = 7008;
 
 /// What the agent wants done after an event. It does no input or output itself.
 #[derive(Default)]
@@ -19,6 +21,8 @@ pub struct Output {
     pub records: Vec<Vec<u8>>,
     /// Changes for the core, each with a number.
     pub commits: Vec<(u64, Vec<Op>)>,
+    /// Live operations proxied to dynamic USP Services: (id, prefix, msg_type, hex_body).
+    pub proxies: Vec<(u64, String, u64, String)>,
     /// Commands to run, each with a number, which is that of its row in the table of requests.
     pub runs: Vec<(u64, Running)>,
     /// The numbers of those that are done.
@@ -44,12 +48,17 @@ pub struct Agent {
     pub is_updated: bool,
     linked: bool,
     messages: u64,
-    /// The numbers of the last commit and command, of all controllers together.
+    /// The numbers of the last commit, command, and proxy, of all controllers together.
     pub commits: u64,
+    pub proxies: u64,
+    next_req: u64,
     /// Changes that wait for the core, by a number of our own.
     pending: BTreeMap<u64, Change>,
     /// For each commit sent, the change it belongs to and the objects in it.
     asked: BTreeMap<u64, (u64, Vec<usize>)>,
+    pending_gets: Vec<(u64, PendingGet)>,
+    pending_insts: Vec<(u64, PendingInstances)>,
+    proxy_wait: Vec<(u64, ProxyWait)>,
     running: Vec<(u64, Running)>,
     pub runs: u64,
     proof: Option<Proof>,
@@ -91,10 +100,45 @@ struct Change {
     waiting: usize,
 }
 
+enum ProxyWait {
+    Get(u64, String),
+    Instances(u64, String),
+    Change(u64, usize),
+}
+
+type ParamPairs = Vec<(String, String)>;
+type GetEntry = (String, Result<ParamPairs, (u32, String)>);
+type RowParams = Vec<(String, ParamPairs)>;
+type RowEntry = (String, Result<RowParams, (u32, String)>);
+type DeleteEntry = (String, Result<Vec<String>, (u32, String)>);
+
+struct PendingGet {
+    message: String,
+    order: Vec<String>,
+    results: Vec<GetEntry>,
+    waiting: usize,
+}
+
+struct PendingInstances {
+    message: String,
+    order: Vec<String>,
+    first_level: bool,
+    results: Vec<RowEntry>,
+    waiting: usize,
+}
+
+enum Outcome {
+    Local(Result<Vec<String>, (u32, String)>),
+    ProxySet(Vec<RowEntry>),
+    ProxyAdd(String, ParamPairs),
+    ProxyDelete(Vec<DeleteEntry>),
+}
+
 struct Object {
     requested: String,
     ops: Vec<Op>,
-    outcome: Result<Vec<String>, (u32, String)>,
+    proxy_op: Option<(String, u64, String)>,
+    outcome: Outcome,
 }
 
 impl Agent {
@@ -110,8 +154,13 @@ impl Agent {
             is_updated: false,
             messages: 0,
             commits: 0,
+            proxies: 0,
+            next_req: 0,
             pending: BTreeMap::new(),
             asked: BTreeMap::new(),
+            pending_gets: Vec::new(),
+            pending_insts: Vec::new(),
+            proxy_wait: Vec::new(),
             running: Vec::new(),
             runs: 0,
             proof: None,
@@ -285,7 +334,37 @@ impl Agent {
                 self.undone.push(paths.clone());
                 self.tell_undone(&mut out);
             }
-            Hear::Known { .. } => {}
+            Hear::Known { .. } | Hear::Service { .. } | Hear::ServiceGone { .. } => {}
+            Hear::ServiceRows { created, deleted } if self.linked => {
+                for (row, keys) in created {
+                    for id in self.subscribers_to_rows("ObjectCreation", row) {
+                        let visible: Vec<_> =
+                            keys.iter().filter(|(name, _)| self.is_readable(&format!("{row}{name}"))).collect();
+                        out.records.push(self.notify(&id, |w| {
+                            w.msg(5, |w| {
+                                w.str(1, row);
+                                for (name, value) in visible {
+                                    w.entry(2, name, value);
+                                }
+                            });
+                        }));
+                    }
+                }
+                for row in deleted {
+                    for id in self.subscribers_to_rows("ObjectDeletion", row) {
+                        out.records.push(self.notify(&id, |w| {
+                            w.msg(6, |w| {
+                                w.str(1, row);
+                            });
+                        }));
+                    }
+                }
+            }
+            Hear::ServiceRows { .. } => {}
+            Hear::Proxy { .. } => {}
+            Hear::Proxied { id, msg_type, code, body } => {
+                out.records.extend(self.proxied(*id, *msg_type, *code, body));
+            }
             Hear::Changed { values } => {
                 if self.linked {
                     for (path, value) in values.iter().filter_map(|(path, value)| Some((path, value.as_ref()?))) {
@@ -400,10 +479,10 @@ impl Agent {
         let paths = |number| all(&content, number).map(Value::str).collect::<Vec<_>>();
         let flag = |number| get(&content, number).is_some_and(|value| value.uint() != 0);
         Some(match kind {
-            1 => self.answer(self.get(&id, &paths(1))),
+            1 => self.get(&id, &paths(1)),
             2 => self.answer(self.supported(&id, &paths(1), [2, 3, 4, 5].map(flag))),
-            3 => self.answer(self.instances(&id, &paths(1), flag(2))),
-            4 => self.change(id, Verb::Set, flag(1), self.sets(all(&content, 2))),
+            3 => self.instances(&id, &paths(1), flag(2)),
+            4 => self.change(id, Verb::Set, flag(1), self.sets(flag(1), all(&content, 2))),
             5 => self.change(id, Verb::Add, flag(1), self.adds(all(&content, 2))),
             6 => self.change(id, Verb::Delete, flag(1), self.deletes(&paths(2))),
             7 => {
@@ -422,68 +501,205 @@ impl Agent {
         })
     }
 
-    fn get(&self, id: &str, paths: &[&str]) -> Vec<u8> {
+    fn get(&mut self, id: &str, paths: &[&str]) -> Output {
+        let mut out = Output::default();
+        let mut order = Vec::new();
+        let mut results: Vec<GetEntry> = Vec::new();
+        let mut waiting = 0usize;
+        self.next_req += 1;
+        let req_id = self.next_req;
+        for path in paths {
+            let key = (*path).to_string();
+            order.push(key.clone());
+            if !self.supports(&[Of::Param], path) {
+                results.push((key, Err((7026, "this path is not in the data model".into()))));
+                continue;
+            }
+            if let Some(prefix) = self.model.service_for(path).map(str::to_string) {
+                let mut w = Writer::default();
+                w.msg(1, |r| {
+                    r.msg(1, |g| {
+                        g.str(1, &key);
+                    });
+                });
+                self.proxies += 1;
+                let pid = self.proxies;
+                out.proxies.push((pid, prefix, 1, hex_encode(&w.buf)));
+                self.proxy_wait.push((pid, ProxyWait::Get(req_id, key.clone())));
+                results.push((key, Ok(Vec::new())));
+                waiting += 1;
+                continue;
+            }
+            let real = self.expand(path);
+            let local: Vec<(String, String)> = real
+                .iter()
+                .flat_map(|p| self.model.under(p))
+                .filter(|(p, _)| self.is_readable(p))
+                .map(|(p, v)| (p.to_string(), v.to_string()))
+                .collect();
+            results.push((key.clone(), Ok(local)));
+            for prefix in self.model.services_under(path).into_iter().map(str::to_string).collect::<Vec<_>>() {
+                let mut w = Writer::default();
+                w.msg(1, |r| {
+                    r.msg(1, |g| {
+                        g.str(1, &prefix);
+                    });
+                });
+                self.proxies += 1;
+                let pid = self.proxies;
+                out.proxies.push((pid, prefix, 1, hex_encode(&w.buf)));
+                self.proxy_wait.push((pid, ProxyWait::Get(req_id, key.clone())));
+                waiting += 1;
+            }
+        }
+        if waiting == 0 {
+            out.records.push(self.render_get(id, &order, &results));
+            return out;
+        }
+        self.pending_gets.push((req_id, PendingGet { message: id.into(), order, results, waiting }));
+        out
+    }
+
+    fn render_get(&self, id: &str, order: &[String], results: &[GetEntry]) -> Vec<u8> {
         self.response(id, 2, 1, |w| {
-            for path in paths {
+            for path in order {
                 w.msg(1, |w| {
                     w.str(1, path);
-                    if !self.supports(&[Of::Param], path) {
-                        w.fixed32(2, 7026).str(3, "this path is not in the data model");
-                        return;
-                    }
-                    let mut objects = BTreeMap::<&str, Vec<(&str, &str)>>::new();
-                    let real = self.expand(path);
-                    let seen =
-                        real.iter().flat_map(|path| self.model.under(path)).filter(|(path, _)| self.is_readable(path));
-                    for (path, value) in seen {
-                        let (object, name) = path.split_at(path.rfind('.').map_or(0, |dot| dot + 1));
-                        objects.entry(object).or_default().push((name, value));
-                    }
-                    for (object, values) in objects {
-                        w.msg(4, |w| {
-                            w.str(1, object);
-                            for (name, value) in values {
-                                w.entry(2, name, value);
+                    match results.iter().find(|(k, _)| k == path).map(|(_, r)| r) {
+                        Some(Err((code, msg))) => {
+                            w.fixed32(2, *code).str(3, msg);
+                        }
+                        Some(Ok(pairs)) => {
+                            let mut objects = BTreeMap::<&str, Vec<(&str, &str)>>::new();
+                            for (p, v) in pairs {
+                                if !self.is_readable(p) {
+                                    continue;
+                                }
+                                let (object, name) = p.split_at(p.rfind('.').map_or(0, |dot| dot + 1));
+                                objects.entry(object).or_default().push((name, v.as_str()));
                             }
-                        });
+                            for (object, values) in objects {
+                                w.msg(4, |w| {
+                                    w.str(1, object);
+                                    for (name, value) in values {
+                                        w.entry(2, name, value);
+                                    }
+                                });
+                            }
+                        }
+                        None => {
+                            w.fixed32(2, 7026).str(3, "this path is not in the data model");
+                        }
                     }
                 });
             }
         })
     }
 
-    fn instances(&self, id: &str, paths: &[&str], first_level: bool) -> Vec<u8> {
-        self.response(id, 15, 3, |w| {
-            for path in paths {
-                w.msg(1, |w| {
-                    w.str(1, path);
-                    if !self.supports(&[Of::Param, Of::Instance], path) {
-                        w.fixed32(2, 7026).str(3, "this path is not in the data model");
-                        return;
-                    }
-                    let mut rows = BTreeSet::new();
-                    for root in self.expand(path) {
-                        for (found, _) in self.model.under(&root) {
-                            let mut end = root.len();
-                            for part in found[root.len()..].split_inclusive('.') {
-                                end += part.len();
-                                if part.ends_with('.') && is_instance(&part[..part.len() - 1]) {
-                                    rows.insert(found[..end].to_string());
-                                }
-                                if first_level {
-                                    break;
-                                }
-                            }
+    fn instances(&mut self, id: &str, paths: &[&str], first_level: bool) -> Output {
+        let mut out = Output::default();
+        let mut order = Vec::new();
+        let mut results: Vec<RowEntry> = Vec::new();
+        let mut waiting = 0usize;
+        self.next_req += 1;
+        let req_id = self.next_req;
+        for path in paths {
+            let key = (*path).to_string();
+            order.push(key.clone());
+            if !self.supports(&[Of::Param, Of::Instance], path) {
+                results.push((key, Err((7026, "this path is not in the data model".into()))));
+                continue;
+            }
+            if let Some(prefix) = self.model.service_for(path).map(str::to_string) {
+                let mut w = Writer::default();
+                w.msg(1, |r| {
+                    r.msg(3, |gi| {
+                        gi.str(1, &key).bool(2, first_level);
+                    });
+                });
+                self.proxies += 1;
+                let pid = self.proxies;
+                out.proxies.push((pid, prefix, 14, hex_encode(&w.buf)));
+                self.proxy_wait.push((pid, ProxyWait::Instances(req_id, key.clone())));
+                results.push((key, Ok(Vec::new())));
+                waiting += 1;
+                continue;
+            }
+            let mut rows = BTreeSet::new();
+            for root in self.expand(path) {
+                for (found, _) in self.model.under(&root) {
+                    let mut end = root.len();
+                    for part in found[root.len()..].split_inclusive('.') {
+                        end += part.len();
+                        if part.ends_with('.') && is_instance(&part[..part.len() - 1]) {
+                            rows.insert(found[..end].to_string());
+                        }
+                        if first_level {
+                            break;
                         }
                     }
-                    rows.retain(|row| self.permit.may(Of::Instance, Right::Read, row));
-                    for row in rows {
-                        w.msg(4, |w| {
-                            w.str(1, &row);
-                            for (name, value) in self.keys(&row) {
-                                w.entry(2, name, value);
+                }
+            }
+            rows.retain(|row| self.permit.may(Of::Instance, Right::Read, row));
+            let local: Vec<(String, Vec<(String, String)>)> = rows
+                .into_iter()
+                .map(|row| {
+                    let keys = self.keys(&row).into_iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
+                    (row, keys)
+                })
+                .collect();
+            results.push((key.clone(), Ok(local)));
+            for prefix in self.model.services_under(path).into_iter().map(str::to_string).collect::<Vec<_>>() {
+                let mut w = Writer::default();
+                w.msg(1, |r| {
+                    r.msg(3, |gi| {
+                        gi.str(1, &prefix).bool(2, first_level);
+                    });
+                });
+                self.proxies += 1;
+                let pid = self.proxies;
+                out.proxies.push((pid, prefix, 14, hex_encode(&w.buf)));
+                self.proxy_wait.push((pid, ProxyWait::Instances(req_id, key.clone())));
+                waiting += 1;
+            }
+        }
+        if waiting == 0 {
+            out.records.push(self.render_instances(id, &order, &results));
+            return out;
+        }
+        self.pending_insts
+            .push((req_id, PendingInstances { message: id.into(), order, first_level, results, waiting }));
+        out
+    }
+
+    fn render_instances(&self, id: &str, order: &[String], results: &[RowEntry]) -> Vec<u8> {
+        self.response(id, 15, 3, |w| {
+            for path in order {
+                w.msg(1, |w| {
+                    w.str(1, path);
+                    match results.iter().find(|(k, _)| k == path).map(|(_, r)| r) {
+                        Some(Err((code, msg))) => {
+                            w.fixed32(2, *code).str(3, msg);
+                        }
+                        Some(Ok(rows)) => {
+                            let mut seen = BTreeSet::new();
+                            for (row, keys) in rows {
+                                if !self.permit.may(Of::Instance, Right::Read, row) || !seen.insert(row.as_str()) {
+                                    continue;
+                                }
+                                w.msg(4, |w| {
+                                    w.str(1, row);
+                                    for (name, value) in keys {
+                                        if self.is_readable(&format!("{row}{name}")) {
+                                            w.entry(2, name, value);
+                                        }
+                                    }
+                                });
                             }
-                        });
+                        }
+                        None => {
+                            w.fixed32(2, 7026).str(3, "this path is not in the data model");
+                        }
                     }
                 });
             }
@@ -529,9 +745,14 @@ impl Agent {
                             continue;
                         }
                         let table = object.ends_with("{i}.");
+                        let creatable = if self.model.service_for(object).is_some() {
+                            self.model.is_service_creatable(object)
+                        } else {
+                            table && defs.iter().any(|(_, def)| def.writable)
+                        };
                         w.msg(5, |w| {
                             w.str(1, object);
-                            w.uint(2, (table && defs.iter().any(|(_, def)| def.writable)).into()).bool(3, table);
+                            w.uint(2, creatable.into()).bool(3, table);
                             if events
                                 && object == "Device."
                                 && self.permit.could(Of::Command, Right::Read, "Device.Boot!")
@@ -587,6 +808,17 @@ impl Agent {
                                     w.str(1, name).bool(2, def.writable).uint(3, kind).uint(4, 1);
                                 });
                             }
+                            if table {
+                                let keys: Vec<&str> =
+                                    defs.iter().filter(|(_, def)| def.key).map(|(name, _)| *name).collect();
+                                if !keys.is_empty() {
+                                    w.msg(8, |w| {
+                                        for key in keys {
+                                            w.str(1, key);
+                                        }
+                                    });
+                                }
+                            }
                         });
                     }
                 });
@@ -594,9 +826,52 @@ impl Agent {
         })
     }
 
-    fn sets<'a>(&self, objects: impl Iterator<Item = Value<'a>>) -> Vec<Object> {
+    fn sets<'a>(&self, partial: bool, objects: impl Iterator<Item = Value<'a>>) -> Vec<Object> {
         settings(objects)
             .map(|(path, values)| {
+                if let Some(prefix) = self.model.service_for(&path).map(str::to_string) {
+                    let is_wild = path.contains('*') || path.contains('[');
+                    let base = if is_wild {
+                        let kind = Model::kind(&path);
+                        if kind.ends_with('.') { kind } else { format!("{kind}.") }
+                    } else if path.ends_with('.') {
+                        path.clone()
+                    } else {
+                        format!("{path}.")
+                    };
+                    let mut pairs = Vec::new();
+                    for Setting { name, value, .. } in values {
+                        let target = format!("{base}{name}");
+                        let allowed = if is_wild {
+                            self.permit.could(Of::Param, Right::Write, &target)
+                        } else {
+                            self.permit.may(Of::Param, Right::Write, &target)
+                        };
+                        if !allowed {
+                            return denied(format!("{path}{name}"));
+                        }
+                        pairs.push((name, value));
+                    }
+                    let mut w = Writer::default();
+                    w.msg(1, |r| {
+                        r.msg(4, |s| {
+                            s.bool(1, partial).msg(2, |uo| {
+                                uo.str(1, &path);
+                                for (k, v) in &pairs {
+                                    uo.msg(2, |ps| {
+                                        ps.str(1, k).str(2, v).bool(3, false);
+                                    });
+                                }
+                            });
+                        });
+                    });
+                    return Object {
+                        requested: path,
+                        ops: Vec::new(),
+                        proxy_op: Some((prefix, 4, hex_encode(&w.buf))),
+                        outcome: Outcome::Local(Ok(Vec::new())),
+                    };
+                }
                 let mut ops = Vec::new();
                 for row in self.expand(&path) {
                     for Setting { name, value, .. } in &values {
@@ -607,7 +882,7 @@ impl Agent {
                         ops.push(Op::Set { path, value: value.clone() });
                     }
                 }
-                Object { requested: path, ops, outcome: Ok(Vec::new()) }
+                Object { requested: path, ops, proxy_op: None, outcome: Outcome::Local(Ok(Vec::new())) }
             })
             .collect()
     }
@@ -618,6 +893,44 @@ impl Agent {
                 let kind = Model::kind(&table);
                 if !self.permit.may(Of::Object, Right::Write, &kind) {
                     return denied(table);
+                }
+                if let Some(prefix) = self.model.service_for(&table).map(str::to_string) {
+                    let tmpl = format!("{kind}{{i}}.");
+                    if !self.model.is_service_creatable(&tmpl) {
+                        return Object {
+                            requested: table,
+                            ops: Vec::new(),
+                            proxy_op: None,
+                            outcome: Outcome::Local(Err((NOT_CREATABLE, "object is not creatable".into()))),
+                        };
+                    }
+                    let mut pairs = Vec::new();
+                    for Setting { name, value, required } in settings {
+                        if self.permit.may(Of::Param, Right::Write, &format!("{kind}{{i}}.{name}")) {
+                            pairs.push((name, value));
+                        } else if required {
+                            return denied(table);
+                        }
+                    }
+                    let mut w = Writer::default();
+                    w.msg(1, |r| {
+                        r.msg(5, |a| {
+                            a.bool(1, false).msg(2, |co| {
+                                co.str(1, &table);
+                                for (k, v) in &pairs {
+                                    co.msg(2, |ps| {
+                                        ps.str(1, k).str(2, v).bool(3, false);
+                                    });
+                                }
+                            });
+                        });
+                    });
+                    return Object {
+                        requested: table,
+                        ops: Vec::new(),
+                        proxy_op: Some((prefix, 8, hex_encode(&w.buf))),
+                        outcome: Outcome::Local(Ok(Vec::new())),
+                    };
                 }
                 let mut values = BTreeMap::new();
                 for Setting { name, value, required } in settings {
@@ -633,52 +946,283 @@ impl Agent {
                     values.entry("Recipient".into()).or_insert_with(|| self.row.trim_end_matches('.').into());
                 }
                 let ops = vec![Op::Add { table: table.clone(), number: None, values }];
-                Object { ops, requested: table, outcome: Ok(Vec::new()) }
+                Object { ops, proxy_op: None, requested: table, outcome: Outcome::Local(Ok(Vec::new())) }
             })
             .collect()
     }
 
     fn deletes(&self, paths: &[&str]) -> Vec<Object> {
         let one = |path: &&str| {
+            if let Some(prefix) = self.model.service_for(path).map(str::to_string) {
+                let is_wild = path.contains('*') || path.contains('[');
+                let allowed = if is_wild {
+                    self.permit.could(Of::Instance, Right::Write, &Model::kind(path))
+                } else {
+                    self.permit.may(Of::Instance, Right::Write, path)
+                };
+                if !allowed {
+                    return denied(path.to_string());
+                }
+                let mut w = Writer::default();
+                w.msg(1, |r| {
+                    r.msg(6, |d| {
+                        d.bool(1, false).str(2, path);
+                    });
+                });
+                return Object {
+                    requested: path.to_string(),
+                    ops: Vec::new(),
+                    proxy_op: Some((prefix, 10, hex_encode(&w.buf))),
+                    outcome: Outcome::Local(Ok(Vec::new())),
+                };
+            }
             let rows = self.expand(path);
             if !rows.iter().all(|row| self.permit.may(Of::Instance, Right::Write, row)) {
                 return denied(path.to_string());
             }
             let ops = rows.into_iter().map(|path| Op::Delete { path }).collect();
-            Object { requested: path.to_string(), ops, outcome: Ok(Vec::new()) }
+            Object { requested: path.to_string(), ops, proxy_op: None, outcome: Outcome::Local(Ok(Vec::new())) }
         };
         paths.iter().map(one).collect()
     }
 
-    /// Sends a change to the core. With `partial` each object stands alone, so
-    /// each is a commit. Without it they are one commit.
+    /// Sends a change to the core or dynamic service. With `partial` each object stands alone.
     fn change(&mut self, message: String, verb: Verb, partial: bool, objects: Vec<Object>) -> Output {
         let mut out = Output::default();
-        let wrong = objects.iter().find_map(|object| object.outcome.as_ref().err());
+        let wrong = objects.iter().find_map(|object| match &object.outcome {
+            Outcome::Local(Err(e)) => Some(e),
+            _ => None,
+        });
         if let Some((code, why)) = wrong.filter(|_| !partial) {
             out.records.push(self.error(&message, *code, why));
             return out;
         }
-        let with_work = (0..objects.len()).filter(|at| !objects[*at].ops.is_empty()).collect::<Vec<_>>();
+        let proxy_indices: Vec<usize> = (0..objects.len()).filter(|at| objects[*at].proxy_op.is_some()).collect();
+        let with_work: Vec<usize> = (0..objects.len()).filter(|at| !objects[*at].ops.is_empty()).collect();
         let groups = match (with_work.is_empty(), partial) {
             (true, _) => Vec::new(),
             (_, true) => with_work.into_iter().map(|at| vec![at]).collect(),
             (_, false) => vec![with_work],
         };
-        let change = Change { message, verb, partial, waiting: groups.len(), objects };
-        if groups.is_empty() {
+        let waiting = groups.len() + proxy_indices.len();
+        let mut change = Change { message, verb, partial, waiting, objects };
+        if waiting == 0 {
             out.records.push(self.changed(&change));
             return out;
         }
-        let first = self.commits + 1;
+        self.next_req += 1;
+        let req_id = self.next_req;
         for group in groups {
             self.commits += 1;
             let ops = group.iter().flat_map(|at| change.objects[*at].ops.clone()).collect();
             out.commits.push((self.commits, ops));
-            self.asked.insert(self.commits, (first, group));
+            self.asked.insert(self.commits, (req_id, group));
         }
-        self.pending.insert(first, change);
+        for at in proxy_indices {
+            if let Some((prefix, msg_type, body)) = change.objects[at].proxy_op.take() {
+                self.proxies += 1;
+                let pid = self.proxies;
+                out.proxies.push((pid, prefix, msg_type, body));
+                self.proxy_wait.push((pid, ProxyWait::Change(req_id, at)));
+            }
+        }
+        self.pending.insert(req_id, change);
         out
+    }
+
+    fn proxied(&mut self, pid: u64, msg_type: u64, code: u32, body_str: &str) -> Option<Vec<u8>> {
+        let idx = self.proxy_wait.iter().position(|(p, _)| *p == pid)?;
+        let (_, wait) = self.proxy_wait.swap_remove(idx);
+        let raw = (code == 0).then(|| hex_decode(body_str));
+        let parsed = raw.as_deref().and_then(|b| fields(b).ok()).unwrap_or_default();
+        let top_err = if code != 0 {
+            Some((code, body_str.to_string()))
+        } else if msg_type == 0 {
+            let e = get(&parsed, 3).and_then(|v| fields(v.bytes()).ok()).unwrap_or_default();
+            Some((get(&e, 1).map_or(7003, |v| v.uint() as u32), get(&e, 2).map_or("service error", Value::str).into()))
+        } else {
+            None
+        };
+        let resp = get(&parsed, 2).and_then(|v| fields(v.bytes()).ok()).unwrap_or_default();
+        match wait {
+            ProxyWait::Get(req_id, req_path) => {
+                let pos = self.pending_gets.iter().position(|(id, _)| *id == req_id)?;
+                self.pending_gets[pos].1.waiting -= 1;
+                let single = self.pending_gets[pos].1.results.len() == 1;
+                let slot = self.pending_gets[pos].1.results.iter_mut().find(|(k, _)| k == &req_path).map(|(_, r)| r);
+                if let Some(slot) = slot {
+                    if let Some(err) = top_err {
+                        if matches!(slot, Ok(list) if list.is_empty()) {
+                            *slot = Err(err);
+                        }
+                    } else if msg_type == 2
+                        && let Some(gr) = get(&resp, 1).and_then(|v| fields(v.bytes()).ok())
+                    {
+                        for rpr in all(&gr, 1) {
+                            let Ok(rpr) = fields(rpr.bytes()) else { continue };
+                            let ec = get(&rpr, 2).map_or(0, |v| v.uint() as u32);
+                            if ec != 0 {
+                                if single && matches!(slot, Ok(list) if list.is_empty()) {
+                                    *slot = Err((ec, get(&rpr, 3).map_or("", Value::str).into()));
+                                }
+                                continue;
+                            }
+                            if let Ok(list) = slot.as_mut() {
+                                for res in all(&rpr, 4) {
+                                    let Ok(res) = fields(res.bytes()) else { continue };
+                                    let obj = get(&res, 1).map_or("", Value::str);
+                                    for (k, v) in map(&res, 2) {
+                                        list.push((format!("{obj}{k}"), v.into()));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if self.pending_gets[pos].1.waiting > 0 {
+                    return None;
+                }
+                let (_, pending) = self.pending_gets.swap_remove(pos);
+                Some(self.render_get(&pending.message, &pending.order, &pending.results))
+            }
+            ProxyWait::Instances(req_id, req_path) => {
+                let pos = self.pending_insts.iter().position(|(id, _)| *id == req_id)?;
+                self.pending_insts[pos].1.waiting -= 1;
+                let first_level = self.pending_insts[pos].1.first_level;
+                let single = self.pending_insts[pos].1.results.len() == 1;
+                let base_depth = req_path.trim_end_matches('.').split('.').count();
+                let slot = self.pending_insts[pos].1.results.iter_mut().find(|(k, _)| k == &req_path).map(|(_, r)| r);
+                if let Some(slot) = slot {
+                    if let Some(err) = top_err {
+                        if matches!(slot, Ok(list) if list.is_empty()) {
+                            *slot = Err(err);
+                        }
+                    } else if msg_type == 15
+                        && let Some(gir) = get(&resp, 3).and_then(|v| fields(v.bytes()).ok())
+                    {
+                        for rpr in all(&gir, 1) {
+                            let Ok(rpr) = fields(rpr.bytes()) else { continue };
+                            let ec = get(&rpr, 2).map_or(0, |v| v.uint() as u32);
+                            if ec != 0 {
+                                if single && matches!(slot, Ok(list) if list.is_empty()) {
+                                    *slot = Err((ec, get(&rpr, 3).map_or("", Value::str).into()));
+                                }
+                                continue;
+                            }
+                            if let Ok(list) = slot.as_mut() {
+                                for ci in all(&rpr, 4) {
+                                    let Ok(ci) = fields(ci.bytes()) else { continue };
+                                    let row = get(&ci, 1).map_or("", Value::str).to_string();
+                                    if first_level && row.trim_end_matches('.').split('.').count() > base_depth + 2 {
+                                        continue;
+                                    }
+                                    let keys = map(&ci, 2).into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+                                    list.push((row, keys));
+                                }
+                            }
+                        }
+                    }
+                }
+                if self.pending_insts[pos].1.waiting > 0 {
+                    return None;
+                }
+                let (_, pending) = self.pending_insts.swap_remove(pos);
+                Some(self.render_instances(&pending.message, &pending.order, &pending.results))
+            }
+            ProxyWait::Change(req_id, at) => {
+                let change = self.pending.get_mut(&req_id)?;
+                change.waiting -= 1;
+                if let Some((ec, msg)) = top_err {
+                    if !change.partial {
+                        let req_msg = self.pending.remove(&req_id)?.message;
+                        return Some(self.error(&req_msg, ec, &msg));
+                    }
+                    change.objects[at].outcome = Outcome::Local(Err((ec, msg)));
+                } else if msg_type == 5
+                    && let Some(sr) = get(&resp, 4).and_then(|v| fields(v.bytes()).ok())
+                {
+                    let mut entries = Vec::new();
+                    for uor in all(&sr, 1) {
+                        let Ok(uor) = fields(uor.bytes()) else { continue };
+                        let req = get(&uor, 1).map_or("", Value::str).to_string();
+                        let st = get(&uor, 2).and_then(|v| fields(v.bytes()).ok()).unwrap_or_default();
+                        if let Some(e) = get(&st, 1).and_then(|v| fields(v.bytes()).ok()) {
+                            let err = (
+                                get(&e, 1).map_or(7012, |v| v.uint() as u32),
+                                get(&e, 2).map_or("", Value::str).to_string(),
+                            );
+                            if !change.partial {
+                                let req_msg = self.pending.remove(&req_id)?.message;
+                                return Some(self.error(&req_msg, err.0, &err.1));
+                            }
+                            entries.push((req, Err(err)));
+                        } else {
+                            let mut rows = Vec::new();
+                            if let Some(ok) = get(&st, 2).and_then(|v| fields(v.bytes()).ok()) {
+                                for uir in all(&ok, 1) {
+                                    let Ok(uir) = fields(uir.bytes()) else { continue };
+                                    let affected = get(&uir, 1).map_or("", Value::str).to_string();
+                                    let updated = map(&uir, 3).into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+                                    rows.push((affected, updated));
+                                }
+                            }
+                            entries.push((req, Ok(rows)));
+                        }
+                    }
+                    change.objects[at].outcome = Outcome::ProxySet(entries);
+                } else if msg_type == 9
+                    && let Some(ar) = get(&resp, 5).and_then(|v| fields(v.bytes()).ok())
+                    && let Some(cor) = all(&ar, 1).next().and_then(|v| fields(v.bytes()).ok())
+                {
+                    let st = get(&cor, 2).and_then(|v| fields(v.bytes()).ok()).unwrap_or_default();
+                    if let Some(e) = get(&st, 1).and_then(|v| fields(v.bytes()).ok()) {
+                        let err = (
+                            get(&e, 1).map_or(7012, |v| v.uint() as u32),
+                            get(&e, 2).map_or("", Value::str).to_string(),
+                        );
+                        if !change.partial {
+                            let req_msg = self.pending.remove(&req_id)?.message;
+                            return Some(self.error(&req_msg, err.0, &err.1));
+                        }
+                        change.objects[at].outcome = Outcome::Local(Err(err));
+                    } else {
+                        let ok = get(&st, 2).and_then(|v| fields(v.bytes()).ok()).unwrap_or_default();
+                        let path = get(&ok, 1).map_or("", Value::str).to_string();
+                        let keys = map(&ok, 3).into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+                        change.objects[at].outcome = Outcome::ProxyAdd(path, keys);
+                    }
+                } else if msg_type == 11
+                    && let Some(dr) = get(&resp, 6).and_then(|v| fields(v.bytes()).ok())
+                {
+                    let mut entries = Vec::new();
+                    for dor in all(&dr, 1) {
+                        let Ok(dor) = fields(dor.bytes()) else { continue };
+                        let req = get(&dor, 1).map_or("", Value::str).to_string();
+                        let st = get(&dor, 2).and_then(|v| fields(v.bytes()).ok()).unwrap_or_default();
+                        if let Some(e) = get(&st, 1).and_then(|v| fields(v.bytes()).ok()) {
+                            let err = (
+                                get(&e, 1).map_or(7012, |v| v.uint() as u32),
+                                get(&e, 2).map_or("", Value::str).to_string(),
+                            );
+                            if !change.partial {
+                                let req_msg = self.pending.remove(&req_id)?.message;
+                                return Some(self.error(&req_msg, err.0, &err.1));
+                            }
+                            entries.push((req, Err(err)));
+                        } else {
+                            let ok = get(&st, 2).and_then(|v| fields(v.bytes()).ok()).unwrap_or_default();
+                            entries.push((req, Ok(all(&ok, 1).map(|p| p.str().into()).collect())));
+                        }
+                    }
+                    change.objects[at].outcome = Outcome::ProxyDelete(entries);
+                }
+                if change.waiting > 0 {
+                    return None;
+                }
+                let change = self.pending.remove(&req_id)?;
+                Some(self.changed(&change))
+            }
+        }
     }
 
     fn committed(&mut self, id: u64, group: &[usize], result: Result<Vec<String>, Refusal>) -> Option<Vec<u8>> {
@@ -689,7 +1233,7 @@ impl Agent {
                 let mut touched = touched.into_iter();
                 for at in group {
                     let object = &mut change.objects[*at];
-                    object.outcome = Ok(touched.by_ref().take(object.ops.len()).collect());
+                    object.outcome = Outcome::Local(Ok(touched.by_ref().take(object.ops.len()).collect()));
                 }
             }
             Err(refusal) => {
@@ -700,7 +1244,7 @@ impl Agent {
                     return Some(self.error(&message, code, &why));
                 }
                 for at in group {
-                    change.objects[*at].outcome = Err((code, why.clone()));
+                    change.objects[*at].outcome = Outcome::Local(Err((code, why.clone())));
                 }
             }
         }
@@ -720,47 +1264,104 @@ impl Agent {
         self.response(&change.message, kind, field, |w| {
             for object in &change.objects {
                 w.msg(1, |w| {
-                    w.str(1, &object.requested).msg(2, |w| {
-                        let touched = match &object.outcome {
-                            Err((code, why)) => {
-                                w.msg(1, |w| {
-                                    w.fixed32(1, *code).str(2, why);
-                                });
-                                return;
-                            }
-                            Ok(touched) => touched,
-                        };
-                        w.msg(2, |w| match change.verb {
-                            Verb::Add => {
-                                let row = touched.first().map_or("", String::as_str);
-                                w.str(1, row);
-                                for (name, value) in self.keys(row) {
-                                    w.entry(3, name, value);
-                                }
-                            }
-                            Verb::Delete => {
-                                let seen = |row: &&String| self.permit.may(Of::Instance, Right::Read, row);
-                                touched.iter().filter(seen).for_each(|path| {
-                                    w.str(1, path);
-                                });
-                            }
-                            Verb::Set => {
-                                let mut rows = BTreeMap::<&str, Vec<(&str, &str)>>::new();
-                                for path in touched.iter().filter(|path| self.is_readable(path)) {
-                                    let (row, name) = path.split_at(path.rfind('.').map_or(0, |dot| dot + 1));
-                                    let value = self.model.values.get(path).map_or("", String::as_str);
-                                    rows.entry(row).or_default().push((name, value));
-                                }
-                                for (row, values) in rows {
+                    w.str(1, &object.requested).msg(2, |w| match &object.outcome {
+                        Outcome::ProxySet(entries) => {
+                            let res = entries.first().map(|(_, r)| r);
+                            match res {
+                                Some(Err((code, why))) => {
                                     w.msg(1, |w| {
-                                        w.str(1, row);
-                                        for (name, value) in values {
-                                            w.entry(3, name, value);
+                                        w.fixed32(1, *code).str(2, why);
+                                    });
+                                }
+                                Some(Ok(rows)) => {
+                                    w.msg(2, |w| {
+                                        for (row, values) in rows {
+                                            w.msg(1, |w| {
+                                                w.str(1, row);
+                                                for (name, value) in values {
+                                                    if self.is_readable(&format!("{row}{name}")) {
+                                                        w.entry(3, name, value);
+                                                    }
+                                                }
+                                            });
                                         }
                                     });
                                 }
+                                None => {
+                                    w.msg(2, |_| {});
+                                }
                             }
-                        });
+                        }
+                        Outcome::ProxyAdd(row, keys) => {
+                            w.msg(2, |w| {
+                                w.str(1, row);
+                                for (name, value) in keys {
+                                    if self.is_readable(&format!("{row}{name}")) {
+                                        w.entry(3, name, value);
+                                    }
+                                }
+                            });
+                        }
+                        Outcome::ProxyDelete(entries) => {
+                            let res = entries.first().map(|(_, r)| r);
+                            match res {
+                                Some(Err((code, why))) => {
+                                    w.msg(1, |w| {
+                                        w.fixed32(1, *code).str(2, why);
+                                    });
+                                }
+                                Some(Ok(affected)) => {
+                                    w.msg(2, |w| {
+                                        for path in affected {
+                                            if self.permit.may(Of::Instance, Right::Read, path) {
+                                                w.str(1, path);
+                                            }
+                                        }
+                                    });
+                                }
+                                None => {
+                                    w.msg(2, |_| {});
+                                }
+                            }
+                        }
+                        Outcome::Local(Err((code, why))) => {
+                            w.msg(1, |w| {
+                                w.fixed32(1, *code).str(2, why);
+                            });
+                        }
+                        Outcome::Local(Ok(touched)) => {
+                            w.msg(2, |w| match change.verb {
+                                Verb::Add => {
+                                    let row = touched.first().map_or("", String::as_str);
+                                    w.str(1, row);
+                                    for (name, value) in self.keys(row) {
+                                        w.entry(3, name, value);
+                                    }
+                                }
+                                Verb::Delete => {
+                                    let seen = |row: &&String| self.permit.may(Of::Instance, Right::Read, row);
+                                    touched.iter().filter(seen).for_each(|path| {
+                                        w.str(1, path);
+                                    });
+                                }
+                                Verb::Set => {
+                                    let mut rows = BTreeMap::<&str, Vec<(&str, &str)>>::new();
+                                    for path in touched.iter().filter(|path| self.is_readable(path)) {
+                                        let (row, name) = path.split_at(path.rfind('.').map_or(0, |dot| dot + 1));
+                                        let value = self.model.values.get(path).map_or("", String::as_str);
+                                        rows.entry(row).or_default().push((name, value));
+                                    }
+                                    for (row, values) in rows {
+                                        w.msg(1, |w| {
+                                            w.str(1, row);
+                                            for (name, value) in values {
+                                                w.entry(3, name, value);
+                                            }
+                                        });
+                                    }
+                                }
+                            });
+                        }
                     });
                 });
             }
@@ -894,7 +1495,7 @@ struct Setting {
 
 fn denied(path: String) -> Object {
     let why = format!("{path}: this controller may not do that");
-    Object { requested: path, ops: Vec::new(), outcome: Err((DENIED, why)) }
+    Object { requested: path, ops: Vec::new(), proxy_op: None, outcome: Outcome::Local(Err((DENIED, why))) }
 }
 
 fn table_of(row: &str) -> &str {
@@ -1339,6 +1940,160 @@ mod tests {
         assert!(out.runs.is_empty());
         let failure = fields(dig(&out.records[0], &[7, 2, 2, 2, 7, 1, 4])).unwrap();
         assert_eq!(get(&failure, 1), Some(Value::Fixed32(7022)));
+    }
+
+    #[test]
+    fn dynamic_service_proxies_get_set_add_delete_and_rows() {
+        let mut agent = agent();
+        agent.link_up();
+        let defs = vec![
+            dot1os_bus::Def::config("Device.X_SVC.Interval", Kind::Uint, ""),
+            dot1os_bus::Def::status("Device.X_SVC.Sample!", Kind::Event(vec!["Val".into()])),
+            dot1os_bus::Def::config("Device.X_SVC.Item.{i}.Alias", Kind::Text { max: 32 }, "").as_key(),
+            dot1os_bus::Def::status("Device.X_SVC.Log.{i}.Msg", Kind::Text { max: 64 }),
+        ];
+        agent.model.learn_service("Device.X_SVC.".into(), defs, vec!["Device.X_SVC.Item.{i}.".into()]);
+        let body = |f: fn(&mut Writer)| {
+            let mut w = Writer::default();
+            f(&mut w);
+            hex_encode(&w.buf)
+        };
+
+        // Mixed local + service Get("Device.") dispatches a proxy and merges results.
+        let out = agent.record(&ask("self::acs", 1, |w| {
+            w.str(1, "Device.");
+        }));
+        assert!(out.records.is_empty());
+        assert_eq!(out.proxies.len(), 1);
+        let pid = out.proxies[0].0;
+        let out = agent.heard(&Hear::Proxied {
+            id: pid,
+            msg_type: 2,
+            code: 0,
+            body: body(|w| {
+                w.msg(2, |r| {
+                    r.msg(1, |gr| {
+                        gr.msg(1, |rpr| {
+                            rpr.str(1, "Device.X_SVC.").msg(4, |rp| {
+                                rp.str(1, "Device.X_SVC.").entry(2, "Interval", "5");
+                            });
+                        });
+                    });
+                });
+            }),
+        });
+        let text = String::from_utf8_lossy(&out.records[0]);
+        assert!(text.contains("FriendlyName") && text.contains("Interval"), "{text}");
+
+        // Non-creatable table is refused with 7008 before proxying.
+        let out = agent.record(&ask("self::acs", 5, |w| {
+            w.msg(2, |w| {
+                w.str(1, "Device.X_SVC.Log.");
+            });
+        }));
+        assert!(out.proxies.is_empty());
+        let err = fields(dig(&out.records[0], &[7, 2, 2, 3])).unwrap();
+        assert_eq!(get(&err, 1), Some(Value::Fixed32(NOT_CREATABLE)));
+
+        // Creatable table proxies Add and returns row + keys.
+        let out = agent.record(&ask("self::acs", 5, |w| {
+            w.msg(2, |w| {
+                w.str(1, "Device.X_SVC.Item.").msg(2, |w| {
+                    w.str(1, "Alias").str(2, "one");
+                });
+            });
+        }));
+        let pid = out.proxies[0].0;
+        let out = agent.heard(&Hear::Proxied {
+            id: pid,
+            msg_type: 9,
+            code: 0,
+            body: body(|w| {
+                w.msg(2, |r| {
+                    r.msg(5, |ar| {
+                        ar.msg(1, |cor| {
+                            cor.str(1, "Device.X_SVC.Item.").msg(2, |st| {
+                                st.msg(2, |ok| {
+                                    ok.str(1, "Device.X_SVC.Item.1.").entry(3, "Alias", "one");
+                                });
+                            });
+                        });
+                    });
+                });
+            }),
+        });
+        assert!(String::from_utf8_lossy(&out.records[0]).contains("Device.X_SVC.Item.1."));
+
+        // Set proxies update and returns updated params.
+        let out = agent.record(&set("Device.X_SVC.", "Interval", "2", false));
+        let pid = out.proxies[0].0;
+        let out = agent.heard(&Hear::Proxied {
+            id: pid,
+            msg_type: 5,
+            code: 0,
+            body: body(|w| {
+                w.msg(2, |r| {
+                    r.msg(4, |sr| {
+                        sr.msg(1, |uor| {
+                            uor.str(1, "Device.X_SVC.").msg(2, |st| {
+                                st.msg(2, |ok| {
+                                    ok.msg(1, |uir| {
+                                        uir.str(1, "Device.X_SVC.").entry(3, "Interval", "2");
+                                    });
+                                });
+                            });
+                        });
+                    });
+                });
+            }),
+        });
+        assert!(String::from_utf8_lossy(&out.records[0]).contains("Interval"));
+
+        // Delete proxies row removal.
+        let out = agent.record(&ask("self::acs", 6, |w| {
+            w.str(2, "Device.X_SVC.Item.1.");
+        }));
+        let pid = out.proxies[0].0;
+        let out = agent.heard(&Hear::Proxied {
+            id: pid,
+            msg_type: 11,
+            code: 0,
+            body: body(|w| {
+                w.msg(2, |r| {
+                    r.msg(6, |dr| {
+                        dr.msg(1, |dor| {
+                            dor.str(1, "Device.X_SVC.Item.1.").msg(2, |st| {
+                                st.msg(2, |ok| {
+                                    ok.str(1, "Device.X_SVC.Item.1.");
+                                });
+                            });
+                        });
+                    });
+                });
+            }),
+        });
+        assert!(String::from_utf8_lossy(&out.records[0]).contains("Device.X_SVC.Item.1."));
+
+        // ServiceRows emits ObjectCreation and ObjectDeletion notifications.
+        for (k, v) in [
+            ("Device.LocalAgent.Subscription.30.ID", "oc"),
+            ("Device.LocalAgent.Subscription.30.Enable", "true"),
+            ("Device.LocalAgent.Subscription.30.NotifType", "ObjectCreation"),
+            ("Device.LocalAgent.Subscription.30.ReferenceList", "Device.X_SVC.Item."),
+            ("Device.LocalAgent.Subscription.30.Recipient", "Device.LocalAgent.Controller.1"),
+            ("Device.LocalAgent.Subscription.31.ID", "od"),
+            ("Device.LocalAgent.Subscription.31.Enable", "true"),
+            ("Device.LocalAgent.Subscription.31.NotifType", "ObjectDeletion"),
+            ("Device.LocalAgent.Subscription.31.ReferenceList", "Device.X_SVC.Item."),
+            ("Device.LocalAgent.Subscription.31.Recipient", "Device.LocalAgent.Controller.1"),
+        ] {
+            agent.model.values.insert(k.into(), v.into());
+        }
+        let out = agent.heard(&Hear::ServiceRows {
+            created: vec![("Device.X_SVC.Item.2.".into(), [("Alias".into(), "two".into())].into())],
+            deleted: vec!["Device.X_SVC.Item.1.".into()],
+        });
+        assert_eq!(out.records.len(), 2);
     }
 
     #[test]

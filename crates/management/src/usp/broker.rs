@@ -1,16 +1,23 @@
 //! Unprivileged USP Broker manager for sandboxed apps (decision 0039).
 //!
 //! Each live `ExecutionUnit` gets its own Unix domain socket directory containing
-//! `broker_agent_path`. Identity and roles are strictly bound to the socket's
-//! `Controller` row (`EndpointID = app::<euid>`), never to the peer's claimed
+//! `broker_agent_path` (for apps acting as Controllers) and `broker_controller_path`
+//! (for apps acting as USP Services). Identity, roles, and `RegisterTrustPaths` are
+//! strictly bound to the socket's `ExecutionUnit` row, never to the peer's claimed
 //! handshake or `from_id`.
 
 use super::agent::Agent;
+use super::broker_service::{
+    self as svc, ADD_RESP, CONTROLLER_SOCKET_NAME, DELETE_RESP, DEREGISTER, ERR_INVALID_PATH, ERR_PERMISSION_DENIED,
+    ERR_REG_FAILED, ERROR, GET_INSTANCES_RESP, GET_RESP, GET_SUPPORTED_DM_RESP, MAX_REGISTERED_PATHS_PER_APP,
+    MAX_SERVICE_INFLIGHT, NOTIFY, REGISTER, SET_RESP, ServiceNotify,
+};
 use super::model::Model;
 use super::pb::{Value, fields, get};
 use super::roles::Permit;
 use super::uds;
 use super::{Controller, LocalAgent};
+use dot1os_bus::{hex_decode, hex_encode, under};
 use dot1os_sdk::{Bus, Hear, Object, Word};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -78,11 +85,29 @@ enum BrokerEvent {
     Connect { euid: String, conn_id: u64, peer_endpoint: String, writer: Arc<Mutex<UnixStream>> },
     Disconnect { euid: String, conn_id: u64 },
     Record { euid: String, conn_id: u64, bytes: Vec<u8> },
+    ServiceConnect { euid: String, conn_id: u64, peer_endpoint: String, writer: Arc<Mutex<UnixStream>> },
+    ServiceDisconnect { euid: String, conn_id: u64 },
+    ServiceRecord { euid: String, conn_id: u64, bytes: Vec<u8> },
 }
 
 struct Conn {
     peer_endpoint: String,
     writer: Arc<Mutex<UnixStream>>,
+}
+
+struct ServiceConn {
+    peer_endpoint: String,
+    writer: Arc<Mutex<UnixStream>>,
+    /// Paths accepted in `Register` and waiting for `GetSupportedDMResp`: (msg_id, prefix).
+    pending_prefixes: Vec<(String, String)>,
+    /// Paths whose schemas have been registered with `core`.
+    ready_prefixes: BTreeSet<String>,
+    /// In-flight `Add` subscription messages: (msg_id, (notif_type, ref_path)).
+    pending_sub_adds: Vec<(String, (String, String))>,
+    /// Active subscriptions installed on this service: ((notif_type, ref_path), row_path).
+    synced_subs: Vec<((String, String), String)>,
+    /// In-flight proxied requests: (msg_id, global_proxy_id).
+    pending_proxies: Vec<(String, u64)>,
 }
 
 struct AppSlot {
@@ -92,6 +117,7 @@ struct AppSlot {
     stop: Arc<AtomicBool>,
     conns: BTreeMap<u64, Conn>,
     active_conn: Option<u64>,
+    svc_conns: BTreeMap<u64, ServiceConn>,
     agent: Agent,
     req_bucket: Bucket,
     evt_bucket: Bucket,
@@ -106,6 +132,11 @@ struct BrokerState {
     apps: BTreeMap<String, AppSlot>,
     next_commit: u64,
     commit_owner: BTreeMap<u64, (String, u64)>,
+    next_proxy: u64,
+    proxy_owner: BTreeMap<u64, (String, u64)>,
+    next_svc_msg: u64,
+    /// Active registered prefix -> (euid, service conn_id).
+    service_owner: BTreeMap<String, (String, u64)>,
 }
 
 fn msg_id_of(bytes: &[u8]) -> String {
@@ -185,9 +216,16 @@ fn strip_secrets(values: &mut BTreeMap<String, Option<String>>) {
     }
 }
 
+fn send_uds_record(writer: &Arc<Mutex<UnixStream>>, record: Vec<u8>) {
+    if let Ok(mut w) = writer.lock() {
+        let _ = uds::send(&mut w, &[(uds::RECORD, &record)]);
+    }
+}
+
 fn spawn_listener(
     euid: String,
     sock_path: PathBuf,
+    is_service: bool,
     stop: Arc<AtomicBool>,
     tell: impl Fn(BrokerEvent) -> bool + Send + Clone + 'static,
     endpoint_ref: Arc<Mutex<String>>,
@@ -263,11 +301,20 @@ fn spawn_listener(
                             return;
                         };
                         let writer = Arc::new(Mutex::new(writer_stream));
-                        let _ = tell_c(BrokerEvent::Connect {
-                            euid: euid_c.clone(),
-                            conn_id,
-                            peer_endpoint,
-                            writer: Arc::clone(&writer),
+                        let _ = tell_c(if is_service {
+                            BrokerEvent::ServiceConnect {
+                                euid: euid_c.clone(),
+                                conn_id,
+                                peer_endpoint,
+                                writer: Arc::clone(&writer),
+                            }
+                        } else {
+                            BrokerEvent::Connect {
+                                euid: euid_c.clone(),
+                                conn_id,
+                                peer_endpoint,
+                                writer: Arc::clone(&writer),
+                            }
                         });
                         while !stop_c.load(Ordering::Relaxed) {
                             let tlvs = match uds::recv(&mut stream) {
@@ -284,7 +331,11 @@ fn spawn_listener(
                                 if t != uds::RECORD {
                                     continue;
                                 }
-                                let ev = BrokerEvent::Record { euid: euid_c.clone(), conn_id, bytes: v };
+                                let ev = if is_service {
+                                    BrokerEvent::ServiceRecord { euid: euid_c.clone(), conn_id, bytes: v }
+                                } else {
+                                    BrokerEvent::Record { euid: euid_c.clone(), conn_id, bytes: v }
+                                };
                                 if req_tx.try_send(ev).is_err() {
                                     // Bounded backpressure: shed load immediately without blocking other apps.
                                     if let Ok(mut w) = writer.lock() {
@@ -293,7 +344,11 @@ fn spawn_listener(
                                 }
                             }
                         }
-                        let _ = tell_c(BrokerEvent::Disconnect { euid: euid_c, conn_id });
+                        let _ = tell_c(if is_service {
+                            BrokerEvent::ServiceDisconnect { euid: euid_c, conn_id }
+                        } else {
+                            BrokerEvent::Disconnect { euid: euid_c, conn_id }
+                        });
                         *active_c.lock().unwrap() -= 1;
                     });
                 }
@@ -309,19 +364,147 @@ fn spawn_listener(
 }
 
 impl BrokerState {
+    fn next_svc_id(&mut self, tag: &str) -> String {
+        self.next_svc_msg += 1;
+        format!("broker-{tag}-{}", self.next_svc_msg)
+    }
+
+    fn deregister_prefix(&mut self, prefix: &str, bus: &mut Bus<BrokerEvent>) -> io::Result<()> {
+        if self.service_owner.remove(prefix).is_none() {
+            return Ok(());
+        }
+        self.model.forget_service(prefix);
+        for slot in self.apps.values_mut() {
+            slot.agent.model.forget_service(prefix);
+        }
+        bus.deregister_service(prefix.to_string())
+    }
+
+    fn drop_service_conn(&mut self, euid: &str, conn_id: u64, bus: &mut Bus<BrokerEvent>) -> io::Result<()> {
+        let (prefixes, pending_proxies) = {
+            let Some(slot) = self.apps.get_mut(euid) else { return Ok(()) };
+            let Some(sc) = slot.svc_conns.remove(&conn_id) else { return Ok(()) };
+            let mut prefixes: Vec<String> = sc.ready_prefixes.into_iter().collect();
+            prefixes.extend(sc.pending_prefixes.into_iter().map(|(_, p)| p));
+            let proxies: Vec<u64> = sc.pending_proxies.into_iter().map(|(_, id)| id).collect();
+            (prefixes, proxies)
+        };
+        for prefix in prefixes {
+            self.deregister_prefix(&prefix, bus)?;
+        }
+        for id in pending_proxies {
+            bus.proxied(id, 0, ERR_INVALID_PATH, "service disconnected".into())?;
+        }
+        Ok(())
+    }
+
+    fn sync_service_subs(&mut self) {
+        let endpoint = self.endpoint.clone();
+        let mut to_send = Vec::new();
+        for slot in self.apps.values_mut() {
+            let mut desired_by_conn: Vec<(u64, Vec<(String, String)>)> = Vec::new();
+            for (cid, sc) in &slot.svc_conns {
+                let mut wanted = Vec::new();
+                for prefix in &sc.ready_prefixes {
+                    for entry in svc::matching_subs(&self.model, prefix) {
+                        if !wanted.contains(&entry) {
+                            wanted.push(entry);
+                        }
+                    }
+                }
+                desired_by_conn.push((*cid, wanted));
+            }
+            for (cid, wanted) in desired_by_conn {
+                let Some(sc) = slot.svc_conns.get_mut(&cid) else { continue };
+                let mut i = 0;
+                while i < sc.synced_subs.len() {
+                    if !wanted.contains(&sc.synced_subs[i].0) {
+                        let (_, row) = sc.synced_subs.swap_remove(i);
+                        self.next_svc_msg += 1;
+                        let id = format!("broker-subdel-{}", self.next_svc_msg);
+                        to_send.push((
+                            Arc::clone(&sc.writer),
+                            svc::encode_delete_sub(&endpoint, &sc.peer_endpoint, &id, &row),
+                        ));
+                    } else {
+                        i += 1;
+                    }
+                }
+                for key in wanted {
+                    if sc.synced_subs.iter().any(|(k, _)| k == &key)
+                        || sc.pending_sub_adds.iter().any(|(_, k)| k == &key)
+                    {
+                        continue;
+                    }
+                    self.next_svc_msg += 1;
+                    let id = format!("broker-subadd-{}", self.next_svc_msg);
+                    let sub_id = format!("bsub-{}", self.next_svc_msg);
+                    let rec = svc::encode_add_sub(&endpoint, &sc.peer_endpoint, &id, &sub_id, &key.0, &key.1);
+                    sc.pending_sub_adds.push((id, key));
+                    to_send.push((Arc::clone(&sc.writer), rec));
+                }
+            }
+        }
+        for (writer, rec) in to_send {
+            send_uds_record(&writer, rec);
+        }
+    }
+
+    fn deliver_internal(&mut self, hear: &Hear, skip_euid: &str) {
+        let now = Instant::now();
+        for (euid, slot) in &mut self.apps {
+            if euid == skip_euid {
+                continue;
+            }
+            let Some(cid) = slot.active_conn else { continue };
+            let Some(conn) = slot.conns.get(&cid) else { continue };
+            let out = slot.agent.heard(hear);
+            for rec in out.records {
+                if slot.evt_bucket.take(now) {
+                    send_record_bounded(&conn.writer, &slot.agent, "", rec);
+                }
+            }
+        }
+    }
+
     fn sync_apps(
         &mut self,
         tell: &(impl Fn(BrokerEvent) -> bool + Send + Clone + 'static),
         endpoint_ref: &Arc<Mutex<String>>,
-    ) {
+        bus: &mut Bus<BrokerEvent>,
+    ) -> io::Result<()> {
         let euids = live_euids(&self.model);
         let gone: Vec<String> = self.apps.keys().filter(|e| !euids.contains(*e)).cloned().collect();
         for euid in gone {
+            let conn_ids: Vec<u64> =
+                self.apps.get(&euid).map(|s| s.svc_conns.keys().copied().collect()).unwrap_or_default();
+            for cid in conn_ids {
+                self.drop_service_conn(&euid, cid, bus)?;
+            }
             if let Some(slot) = self.apps.remove(&euid) {
                 slot.stop.store(true, Ordering::Relaxed);
                 let _ = fs::remove_file(slot.dir.join(AGENT_SOCKET_NAME));
+                let _ = fs::remove_file(slot.dir.join(CONTROLLER_SOCKET_NAME));
                 let _ = fs::remove_dir_all(&slot.dir);
             }
+        }
+        // Revoke any active service registration whose prefix is no longer in RegisterTrustPaths.
+        let revoked: Vec<(String, u64, String)> = self
+            .service_owner
+            .iter()
+            .filter_map(|(prefix, (euid, cid))| {
+                let trust = svc::trust_paths_for(&self.model, euid);
+                (!svc::is_trusted_path(prefix, &trust)).then(|| (euid.clone(), *cid, prefix.clone()))
+            })
+            .collect();
+        for (euid, cid, prefix) in revoked {
+            if let Some(slot) = self.apps.get_mut(&euid)
+                && let Some(sc) = slot.svc_conns.get_mut(&cid)
+            {
+                sc.ready_prefixes.remove(&prefix);
+                sc.pending_prefixes.retain(|(_, p)| p != &prefix);
+            }
+            self.deregister_prefix(&prefix, bus)?;
         }
         for euid in euids {
             let ctrl_row = find_controller_row(&self.model, &euid).unwrap_or_default();
@@ -339,11 +522,24 @@ impl BrokerState {
             }
             let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o755));
             let stop = Arc::new(AtomicBool::new(false));
-            let sock = dir.join(AGENT_SOCKET_NAME);
+            let agent_sock = dir.join(AGENT_SOCKET_NAME);
+            if let Err(err) = spawn_listener(
+                euid.clone(),
+                agent_sock,
+                false,
+                Arc::clone(&stop),
+                tell.clone(),
+                Arc::clone(endpoint_ref),
+            ) {
+                eprintln!("broker: cannot bind agent socket for {euid}: {err}");
+                continue;
+            }
+            let svc_sock = dir.join(CONTROLLER_SOCKET_NAME);
             if let Err(err) =
-                spawn_listener(euid.clone(), sock, Arc::clone(&stop), tell.clone(), Arc::clone(endpoint_ref))
+                spawn_listener(euid.clone(), svc_sock, true, Arc::clone(&stop), tell.clone(), Arc::clone(endpoint_ref))
             {
-                eprintln!("broker: cannot bind socket for {euid}: {err}");
+                eprintln!("broker: cannot bind service socket for {euid}: {err}");
+                stop.store(true, Ordering::Relaxed);
                 continue;
             }
             let agent = make_agent(&self.endpoint, &format!("app::{euid}"), &ctrl_row, &self.model);
@@ -356,6 +552,7 @@ impl BrokerState {
                     stop,
                     conns: BTreeMap::new(),
                     active_conn: None,
+                    svc_conns: BTreeMap::new(),
                     agent,
                     req_bucket: Bucket::new(REQ_RATE_PER_SEC, REQ_BURST),
                     evt_bucket: Bucket::new(EVT_RATE_PER_SEC, EVT_BURST),
@@ -363,10 +560,12 @@ impl BrokerState {
                 },
             );
         }
+        Ok(())
     }
 
-    fn handle_bus(&mut self, mut hear: Hear) {
+    fn handle_bus(&mut self, mut hear: Hear, bus: &mut Bus<BrokerEvent>) -> io::Result<()> {
         let mut is_model_evt = false;
+        let mut subs_changed = false;
         match &mut hear {
             Hear::Known { defs } => {
                 self.model.learn(defs.clone());
@@ -374,8 +573,70 @@ impl BrokerState {
                     slot.agent.model.learn(defs.clone());
                 }
             }
+            Hear::Service { prefix, defs, creatable } => {
+                self.model.learn_service(prefix.clone(), defs.clone(), creatable.clone());
+                for slot in self.apps.values_mut() {
+                    slot.agent.model.learn_service(prefix.clone(), defs.clone(), creatable.clone());
+                }
+                return Ok(());
+            }
+            Hear::ServiceGone { prefix } => {
+                self.model.forget_service(prefix);
+                for slot in self.apps.values_mut() {
+                    slot.agent.model.forget_service(prefix);
+                }
+                return Ok(());
+            }
+            Hear::Proxy { id, prefix, msg_type, body } => {
+                let target = self.service_owner.get(prefix.as_str()).cloned();
+                let Some((euid, cid)) = target else {
+                    return bus.proxied(*id, 0, ERR_INVALID_PATH, "service not registered".into());
+                };
+                let (writer, peer_ep, over_limit) = {
+                    let Some(slot) = self.apps.get(&euid) else {
+                        return bus.proxied(*id, 0, ERR_INVALID_PATH, "service disconnected".into());
+                    };
+                    let Some(sc) = slot.svc_conns.get(&cid) else {
+                        return bus.proxied(*id, 0, ERR_INVALID_PATH, "service disconnected".into());
+                    };
+                    (Arc::clone(&sc.writer), sc.peer_endpoint.clone(), sc.pending_proxies.len() >= MAX_SERVICE_INFLIGHT)
+                };
+                if over_limit {
+                    return bus.proxied(*id, 0, BUSY_CODE, "too many service requests".into());
+                }
+                let msg_id = self.next_svc_id("px");
+                if let Some(slot) = self.apps.get_mut(&euid)
+                    && let Some(sc) = slot.svc_conns.get_mut(&cid)
+                {
+                    sc.pending_proxies.push((msg_id.clone(), *id));
+                }
+                let raw = hex_decode(body);
+                send_uds_record(&writer, svc::wrap_record(&self.endpoint, &peer_ep, &msg_id, *msg_type, &raw));
+                return Ok(());
+            }
+            Hear::Proxied { id, msg_type, code, body } => {
+                if let Some((euid, local_id)) = self.proxy_owner.remove(id)
+                    && let Some(slot) = self.apps.get_mut(&euid)
+                {
+                    let out = slot.agent.heard(&Hear::Proxied {
+                        id: local_id,
+                        msg_type: *msg_type,
+                        code: *code,
+                        body: body.clone(),
+                    });
+                    if let Some(cid) = slot.active_conn
+                        && let Some(conn) = slot.conns.get(&cid)
+                    {
+                        for rec in out.records {
+                            send_record_bounded(&conn.writer, &slot.agent, "", rec);
+                        }
+                    }
+                }
+                return Ok(());
+            }
             Hear::Changed { values } => {
                 strip_secrets(values);
+                subs_changed = values.keys().any(|k| k.starts_with("Device.LocalAgent.Subscription."));
                 self.model.update(values);
                 let ep = LocalAgent::read(&self.model.values, "Device.LocalAgent.").EndpointID.0;
                 if !ep.is_empty() {
@@ -408,30 +669,230 @@ impl BrokerState {
                         }
                     }
                 }
-                return;
+                return Ok(());
             }
-            Hear::Rows { .. } | Hear::Event { .. } | Hear::Undone { .. } => {
+            Hear::Rows { new, gone } => {
+                subs_changed = new.iter().chain(gone.iter()).any(|r| r.starts_with("Device.LocalAgent.Subscription."));
                 is_model_evt = true;
             }
-            _ => return,
+            Hear::Event { .. } | Hear::ServiceRows { .. } | Hear::Undone { .. } => {
+                is_model_evt = true;
+            }
+            _ => return Ok(()),
         }
         if is_model_evt {
-            let now = Instant::now();
-            for slot in self.apps.values_mut() {
-                let Some(cid) = slot.active_conn else { continue };
-                let Some(conn) = slot.conns.get(&cid) else { continue };
-                let out = slot.agent.heard(&hear);
-                for rec in out.records {
-                    if slot.evt_bucket.take(now) {
-                        send_record_bounded(&conn.writer, &slot.agent, "", rec);
+            self.deliver_internal(&hear, "");
+        }
+        if subs_changed {
+            self.sync_service_subs();
+        }
+        Ok(())
+    }
+
+    fn handle_service_record(
+        &mut self,
+        euid: String,
+        conn_id: u64,
+        bytes: Vec<u8>,
+        bus: &mut Bus<BrokerEvent>,
+    ) -> io::Result<()> {
+        let Some(parsed) = svc::parse_record(&bytes) else { return Ok(()) };
+        let endpoint = self.endpoint.clone();
+        let (peer_ep, writer) = {
+            let Some(slot) = self.apps.get(&euid) else { return Ok(()) };
+            let Some(sc) = slot.svc_conns.get(&conn_id) else { return Ok(()) };
+            (sc.peer_endpoint.clone(), Arc::clone(&sc.writer))
+        };
+        match parsed.msg_type {
+            REGISTER => {
+                let paths = svc::parse_register(&parsed.body);
+                let trust = svc::trust_paths_for(&self.model, &euid);
+                let mut results = Vec::new();
+                let mut accepted = Vec::new();
+                let mut cur_count = self.service_owner.values().filter(|(owner_euid, _)| owner_euid == &euid).count();
+                for path in paths {
+                    let existing: Vec<String> = self
+                        .service_owner
+                        .iter()
+                        .filter(|(_, (oe, oc))| !(oe == &euid && *oc == conn_id))
+                        .map(|(p, _)| p.clone())
+                        .collect();
+                    if !svc::is_valid_service_path(&path) {
+                        results.push((path, Err((ERR_INVALID_PATH, "invalid registration path".into()))));
+                    } else if cur_count >= MAX_REGISTERED_PATHS_PER_APP {
+                        results.push((path, Err((TOO_MANY_CODE, "too many registered paths".into()))));
+                    } else if !svc::is_trusted_path(&path, &trust) {
+                        results.push((path, Err((ERR_PERMISSION_DENIED, "path is not in RegisterTrustPaths".into()))));
+                    } else if svc::collides(&self.model, &path, existing) {
+                        results.push((path, Err((ERR_REG_FAILED, "path is already registered".into()))));
+                    } else {
+                        cur_count += 1;
+                        self.service_owner.insert(path.clone(), (euid.clone(), conn_id));
+                        accepted.push(path.clone());
+                        results.push((path, Ok(())));
+                    }
+                }
+                let resp = svc::encode_register_resp(&endpoint, &peer_ep, &parsed.id, &results);
+                send_uds_record(&writer, resp);
+                for prefix in accepted {
+                    let gsdm_id = self.next_svc_id("gsdm");
+                    let sub_id = self.next_svc_id("subsync");
+                    if let Some(slot) = self.apps.get_mut(&euid)
+                        && let Some(sc) = slot.svc_conns.get_mut(&conn_id)
+                    {
+                        sc.pending_prefixes.push((gsdm_id.clone(), prefix.clone()));
+                    }
+                    send_uds_record(&writer, svc::encode_get_supported_dm(&endpoint, &peer_ep, &gsdm_id, &prefix));
+                    send_uds_record(&writer, svc::encode_get_subs(&endpoint, &peer_ep, &sub_id));
+                }
+            }
+            DEREGISTER => {
+                let paths = svc::parse_deregister(&parsed.body);
+                let mut dropped = Vec::new();
+                for path in paths {
+                    if self.service_owner.get(&path) == Some(&(euid.clone(), conn_id)) {
+                        if let Some(slot) = self.apps.get_mut(&euid)
+                            && let Some(sc) = slot.svc_conns.get_mut(&conn_id)
+                        {
+                            sc.ready_prefixes.remove(&path);
+                            sc.pending_prefixes.retain(|(_, p)| p != &path);
+                        }
+                        self.deregister_prefix(&path, bus)?;
+                        dropped.push(path);
+                    }
+                }
+                let resp = svc::encode_deregister_resp(&endpoint, &peer_ep, &parsed.id, &dropped);
+                send_uds_record(&writer, resp);
+            }
+            GET_SUPPORTED_DM_RESP => {
+                let prefix = {
+                    let Some(slot) = self.apps.get_mut(&euid) else { return Ok(()) };
+                    let Some(sc) = slot.svc_conns.get_mut(&conn_id) else { return Ok(()) };
+                    sc.pending_prefixes
+                        .iter()
+                        .position(|(id, _)| id == &parsed.id)
+                        .map(|i| sc.pending_prefixes.swap_remove(i).1)
+                };
+                if let Some(prefix) = prefix {
+                    let (defs, creatable) = svc::parse_supported_dm_resp(&parsed.body, &prefix);
+                    if let Some(slot) = self.apps.get_mut(&euid)
+                        && let Some(sc) = slot.svc_conns.get_mut(&conn_id)
+                    {
+                        sc.ready_prefixes.insert(prefix.clone());
+                    }
+                    self.model.learn_service(prefix.clone(), defs.clone(), creatable.clone());
+                    for slot in self.apps.values_mut() {
+                        slot.agent.model.learn_service(prefix.clone(), defs.clone(), creatable.clone());
+                    }
+                    bus.register_service(prefix, defs, creatable)?;
+                    self.sync_service_subs();
+                }
+            }
+            NOTIFY => {
+                let allowed = {
+                    let Some(slot) = self.apps.get_mut(&euid) else { return Ok(()) };
+                    slot.evt_bucket.take(Instant::now())
+                };
+                if !allowed {
+                    return Ok(());
+                }
+                let Some(notify) = svc::parse_service_notify(&parsed.body) else { return Ok(()) };
+                let owned = |path: &str| {
+                    self.apps
+                        .get(&euid)
+                        .and_then(|s| s.svc_conns.get(&conn_id))
+                        .is_some_and(|sc| sc.ready_prefixes.iter().any(|p| under(path, p)))
+                };
+                match notify {
+                    ServiceNotify::Event { sub_id, send_resp, path, args } => {
+                        if send_resp {
+                            send_uds_record(&writer, svc::encode_notify_resp(&endpoint, &peer_ep, &parsed.id, &sub_id));
+                        }
+                        if owned(&path) {
+                            bus.event_values(&path, args.clone())?;
+                            self.deliver_internal(&Hear::Event { path, values: args }, &euid);
+                        }
+                    }
+                    ServiceNotify::Created { sub_id, send_resp, path, keys } => {
+                        if send_resp {
+                            send_uds_record(&writer, svc::encode_notify_resp(&endpoint, &peer_ep, &parsed.id, &sub_id));
+                        }
+                        if owned(&path) {
+                            let created = vec![(path, keys)];
+                            bus.service_rows(created.clone(), Vec::new())?;
+                            self.deliver_internal(&Hear::ServiceRows { created, deleted: Vec::new() }, &euid);
+                        }
+                    }
+                    ServiceNotify::Deleted { sub_id, send_resp, path } => {
+                        if send_resp {
+                            send_uds_record(&writer, svc::encode_notify_resp(&endpoint, &peer_ep, &parsed.id, &sub_id));
+                        }
+                        if owned(&path) {
+                            let deleted = vec![path];
+                            bus.service_rows(Vec::new(), deleted.clone())?;
+                            self.deliver_internal(&Hear::ServiceRows { created: Vec::new(), deleted }, &euid);
+                        }
                     }
                 }
             }
+            GET_RESP | GET_INSTANCES_RESP | SET_RESP | ADD_RESP | DELETE_RESP | ERROR => {
+                let maybe_sub_key = {
+                    let Some(slot) = self.apps.get_mut(&euid) else { return Ok(()) };
+                    let Some(sc) = slot.svc_conns.get_mut(&conn_id) else { return Ok(()) };
+                    sc.pending_sub_adds
+                        .iter()
+                        .position(|(id, _)| id == &parsed.id)
+                        .map(|i| sc.pending_sub_adds.swap_remove(i).1)
+                };
+                if let Some(sub_key) = maybe_sub_key {
+                    if let Some(path) = svc::parse_added_path(&parsed.body)
+                        && let Some(slot) = self.apps.get_mut(&euid)
+                        && let Some(sc) = slot.svc_conns.get_mut(&conn_id)
+                    {
+                        sc.synced_subs.push((sub_key, path));
+                    }
+                    return Ok(());
+                }
+                let global_id = {
+                    let Some(slot) = self.apps.get_mut(&euid) else { return Ok(()) };
+                    let Some(sc) = slot.svc_conns.get_mut(&conn_id) else { return Ok(()) };
+                    sc.pending_proxies
+                        .iter()
+                        .position(|(id, _)| id == &parsed.id)
+                        .map(|i| sc.pending_proxies.swap_remove(i).1)
+                };
+                if let Some(id) = global_id {
+                    bus.proxied(id, parsed.msg_type, 0, hex_encode(parsed.body_raw))?;
+                }
+            }
+            _ => {}
         }
+        Ok(())
     }
 
     fn handle_event(&mut self, event: BrokerEvent, bus: &mut Bus<BrokerEvent>) -> io::Result<()> {
         match event {
+            BrokerEvent::ServiceConnect { euid, conn_id, peer_endpoint, writer } => {
+                let Some(slot) = self.apps.get_mut(&euid) else { return Ok(()) };
+                slot.svc_conns.insert(
+                    conn_id,
+                    ServiceConn {
+                        peer_endpoint,
+                        writer,
+                        pending_prefixes: Vec::new(),
+                        ready_prefixes: BTreeSet::new(),
+                        pending_sub_adds: Vec::new(),
+                        synced_subs: Vec::new(),
+                        pending_proxies: Vec::new(),
+                    },
+                );
+            }
+            BrokerEvent::ServiceDisconnect { euid, conn_id } => {
+                self.drop_service_conn(&euid, conn_id, bus)?;
+            }
+            BrokerEvent::ServiceRecord { euid, conn_id, bytes } => {
+                self.handle_service_record(euid, conn_id, bytes, bus)?;
+            }
             BrokerEvent::Connect { euid, conn_id, peer_endpoint, writer } => {
                 let Some(slot) = self.apps.get_mut(&euid) else { return Ok(()) };
                 slot.agent.controller = peer_endpoint.clone();
@@ -492,6 +953,12 @@ impl BrokerState {
                     self.commit_owner.insert(global_id, (euid.clone(), local_id));
                     bus.commit_as(global_id, ops, owner.clone())?;
                 }
+                for (local_id, prefix, msg_type, body) in out.proxies {
+                    self.next_proxy += 1;
+                    let global_id = self.next_proxy;
+                    self.proxy_owner.insert(global_id, (euid.clone(), local_id));
+                    bus.proxy(global_id, prefix, msg_type, body)?;
+                }
             }
         }
         Ok(())
@@ -513,15 +980,19 @@ pub fn run() -> io::Result<()> {
         apps: BTreeMap::new(),
         next_commit: 0,
         commit_owner: BTreeMap::new(),
+        next_proxy: 0,
+        proxy_owner: BTreeMap::new(),
+        next_svc_msg: 0,
+        service_owner: BTreeMap::new(),
     };
     loop {
         match bus.hear()? {
             Word::Bus(hear) => {
-                state.handle_bus(hear);
+                state.handle_bus(hear, &mut bus)?;
                 if !state.endpoint.is_empty() {
                     *endpoint_ref.lock().unwrap() = state.endpoint.clone();
                 }
-                state.sync_apps(&tell, &endpoint_ref);
+                state.sync_apps(&tell, &endpoint_ref, &mut bus)?;
             }
             Word::Own(event) => state.handle_event(event, &mut bus)?,
         }
@@ -541,6 +1012,13 @@ pub fn fuzz(bytes: &[u8]) {
     let _ = agent.broker_record(bytes);
     let _ = msg_id_of(bytes);
     let _ = is_add_subscription(bytes);
+    if let Some(parsed) = svc::parse_record(bytes) {
+        let _ = svc::parse_register(&parsed.body);
+        let _ = svc::parse_deregister(&parsed.body);
+        let _ = svc::parse_supported_dm_resp(&parsed.body, "Device.X_FUZZ.");
+        let _ = svc::parse_added_path(&parsed.body);
+        let _ = svc::parse_service_notify(&parsed.body);
+    }
 }
 
 #[cfg(test)]

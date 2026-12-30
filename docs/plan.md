@@ -72,7 +72,7 @@ operations outside the gateway.
   5. Run it in a container that our program makes, with a test app that tries every way out (#162). **Done.**
   6. A network for each app (#163). It needs the DNS server (#96) and opened ports (#98). **Done.**
   7. The USP Broker socket for clients, with roles for apps. The portal sample serves its page (#164). **Done.**
-  8. The socket for services, so that an app has objects of its own (#165).
+  8. The socket for services, so that an app has objects of its own (#165). **Done.**
   9. What an app keeps, the budget for flash, and a real router (#166).
 - Provider interoperability: optional BNG lab (#100), real-router PPPoE and IPv6 PD (#101), prefix
   persistence via a shared runtime-state API on `core` (#102), and a day with a phone (#103).

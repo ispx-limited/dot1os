@@ -6,6 +6,7 @@
 
 mod agent;
 pub mod broker;
+mod broker_service;
 mod group;
 mod model;
 mod mqtt;
@@ -181,6 +182,9 @@ impl Usp {
         }
         for (id, ops) in work.commits {
             self.bus.commit(id, ops)?;
+        }
+        for (id, prefix, msg_type, body) in work.proxies {
+            self.bus.proxy(id, prefix, msg_type, body)?;
         }
         for (id, Running { command, key, values }, originator) in work.runs {
             let request = Request {

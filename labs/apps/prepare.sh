@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds a minimal OCI store with busybox for the 3 lab apps and patches their digests into first.json.
+# Builds a minimal OCI store with busybox and unmodified cpecontainers sample apps,
+# and patches their digests into first.json.
 set -eu
 images=${1:-dot1os}
 work="target/labs/apps"
@@ -29,25 +30,33 @@ docker rm -f "$ecid" >/dev/null
 ecid=
 trap - EXIT
 
-# Ensure the unmodified cpecontainers portal sample binary is cached locally.
-PORTAL_IMG="ghcr.io/cpecontainers/app-sample-portal@sha256:459e58e69ffd64e90871fdb0246521873d41fa0c18065e81b44ee93b33bd999a"
-if [ ! -f "$work/portal-bin" ]; then
-    docker pull "$PORTAL_IMG" >/dev/null
-    pcid=$(docker create "$PORTAL_IMG")
-    docker cp "$pcid:/usr/bin/portal" "$work/portal-bin"
-    docker rm -f "$pcid" >/dev/null
-fi
+# Cache unmodified cpecontainers sample binaries locally.
+fetch_bin() {
+    img="$1"
+    src="$2"
+    dst="$3"
+    if [ ! -f "$dst" ]; then
+        docker pull "$img" >/dev/null
+        tcid=$(docker create "$img")
+        docker cp "$tcid:$src" "$dst"
+        docker rm -f "$tcid" >/dev/null
+    fi
+}
+fetch_bin "ghcr.io/cpecontainers/app-sample-portal@sha256:459e58e69ffd64e90871fdb0246521873d41fa0c18065e81b44ee93b33bd999a" /usr/bin/portal "$work/portal-bin"
+fetch_bin "ghcr.io/cpecontainers/app-sample-usp-metrics@sha256:68aeefc9138565260fe8c4c873e9615207c15c5bf1cd1d14861f2129468c855a" /usr/bin/usp-metrics "$work/usp-metrics-bin"
+fetch_bin "ghcr.io/cpecontainers/app-sample-lmap@sha256:eff9483e0d2d5fc82862948c4664adab67638155597936b7a73d22ba0cebd66e" /usr/bin/lmap "$work/lmap-bin"
 
 python3 - "$work" <<'PY'
-import gzip, hashlib, io, json, os, pathlib, sys, tarfile
+import gzip, hashlib, io, json, os, pathlib, platform, sys, tarfile
 
 work = pathlib.Path(sys.argv[1])
 store = work / "store"
 busybox = (work / "busybox").read_bytes()
 ping_root = work / "ping-root"
 portal_bin = (work / "portal-bin").read_bytes()
+metrics_bin = (work / "usp-metrics-bin").read_bytes()
+lmap_bin = (work / "lmap-bin").read_bytes()
 
-# One shared OCI layer containing /bin/busybox.
 def pack_layer(add_files):
     tar_buf = io.BytesIO()
     with tarfile.open(fileobj=tar_buf, mode="w") as tf:
@@ -62,11 +71,13 @@ def pack_layer(add_files):
     (store / layer_hex).write_bytes(layer_bytes)
     return diff_id, layer_hex, len(layer_bytes)
 
-def add_busybox(tf):
-    info = tarfile.TarInfo("bin/busybox")
-    info.size = len(busybox)
-    info.mode = 0o755
-    tf.addfile(info, io.BytesIO(busybox))
+def add_file(path, data):
+    def _add(tf):
+        info = tarfile.TarInfo(path)
+        info.size = len(data)
+        info.mode = 0o755
+        tf.addfile(info, io.BytesIO(data))
+    return _add
 
 def add_ping(tf):
     for root, _, files in os.walk(ping_root):
@@ -79,18 +90,12 @@ def add_ping(tf):
             info.mode = 0o755
             tf.addfile(info, io.BytesIO(data))
 
-bb_diff, bb_hex, bb_size = pack_layer(add_busybox)
-ping_diff, ping_hex, ping_size = pack_layer(add_ping)
+bb_layer = pack_layer(add_file("bin/busybox", busybox))
+ping_layer = pack_layer(add_ping)
+portal_layer = pack_layer(add_file("usr/bin/portal", portal_bin))
+metrics_layer = pack_layer(add_file("usr/bin/usp-metrics", metrics_bin))
+lmap_layer = pack_layer(add_file("usr/bin/lmap", lmap_bin))
 
-def add_portal(tf):
-    info = tarfile.TarInfo("usr/bin/portal")
-    info.size = len(portal_bin)
-    info.mode = 0o755
-    tf.addfile(info, io.BytesIO(portal_bin))
-
-portal_diff, portal_hex, portal_size = pack_layer(add_portal)
-
-import platform
 arch = "arm64" if platform.machine() in ("aarch64", "arm64") else "amd64"
 
 def write_bin_app(entrypoint, layers):
@@ -123,9 +128,9 @@ def write_bin_app(entrypoint, layers):
     return man_hex
 
 def write_app(script, with_ping=False):
-    layers = [(bb_diff, bb_hex, bb_size)]
+    layers = [bb_layer]
     if with_ping:
-        layers.append((ping_diff, ping_hex, ping_size))
+        layers.append(ping_layer)
     return write_bin_app(["/bin/busybox", "sh", "-c", script], layers)
 
 webout_script = """
@@ -172,7 +177,9 @@ digests = {
     "0" * 64: write_app(webout_script, with_ping=True),
     "1" * 64: write_app(noout_script),
     "2" * 64: write_app(hostnet_script),
-    "3" * 64: write_bin_app(["/usr/bin/portal"], [(portal_diff, portal_hex, portal_size)]),
+    "3" * 64: write_bin_app(["/usr/bin/portal"], [portal_layer]),
+    "4" * 64: write_bin_app(["/usr/bin/usp-metrics"], [metrics_layer]),
+    "5" * 64: write_bin_app(["/usr/bin/lmap"], [lmap_layer]),
 }
 
 first_path = work / "cpe" / "first.json"
