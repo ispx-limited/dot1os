@@ -33,6 +33,10 @@ pub struct Label {
     pub provider: String,
     pub size: usize,
     pub sha256: String,
+    /// Trailing SquashFS + dm-verity payload size for split images (decision 0043). Zero for single images.
+    pub system_size: usize,
+    /// SHA-256 hex digest of the trailing system payload for split images.
+    pub system_sha256: String,
 }
 
 /// The lines, without what is behind them in the flash.
@@ -51,6 +55,8 @@ pub fn read(bytes: &[u8]) -> Option<Label> {
         provider: line("provider").unwrap_or_default().into(),
         size: line("size")?.parse().ok()?,
         sha256: line("sha256")?.into(),
+        system_size: line("system_size").and_then(|s| s.parse().ok()).unwrap_or(0),
+        system_sha256: line("system_sha256").unwrap_or_default().into(),
     })
 }
 
@@ -64,9 +70,14 @@ pub fn is_key(text: &str) -> bool {
     public(text).is_some()
 }
 
-/// The label, if one of these keys signed it and it is about this image. A key is as in a PEM file, without its first and
-/// last line.
-pub fn check<'a>(image: &[u8], label: &[u8], keys: impl Iterator<Item = &'a str>) -> Result<Label, &'static str> {
+/// The label, if one of these keys signed it and it covers `image` and (for split images) `system`.
+/// A key is as in a PEM file, without its first and last line.
+pub fn check<'a>(
+    image: &[u8],
+    label: &[u8],
+    system: &[u8],
+    keys: impl Iterator<Item = &'a str>,
+) -> Result<Label, &'static str> {
     let text = text(label).ok_or("nobody signed the image")?;
     let start = text.find(&format!("\n{SIGNATURE}")).ok_or("nobody signed the image")? + 1;
     let (signed, signatures) = text.split_at(start);
@@ -83,7 +94,17 @@ pub fn check<'a>(image: &[u8], label: &[u8], keys: impl Iterator<Item = &'a str>
         return Err("the image is signed by nobody whom this router knows");
     }
     let label = read(signed.as_bytes()).ok_or("the label of the image makes no sense")?;
-    if is_about(&label, image) { Ok(label) } else { Err("the image is not the one that was signed") }
+    if !is_about(&label, image) {
+        return Err("the image is not the one that was signed");
+    }
+    if label.system_size > 0 || !system.is_empty() {
+        let sum = hash(MessageDigest::sha256(), system)
+            .map(|sum| sum.iter().map(|byte| format!("{byte:02x}")).collect::<String>());
+        if label.system_size != system.len() || !sum.is_ok_and(|s| s == label.system_sha256) {
+            return Err("the system image is not the one that was signed");
+        }
+    }
+    Ok(label)
 }
 
 /// Whether a label is that of this image, by its size and its SHA-256.
@@ -132,11 +153,12 @@ mod tests {
         let ((ours, our_key), (other, other_key)) = (signer(), signer());
         let lines = lines(IMAGE);
         let known = [our_key.as_str()];
-        let label = check(IMAGE, &sign(&lines, &[&ours]), known.into_iter()).unwrap();
+        let label = check(IMAGE, &sign(&lines, &[&ours]), b"", known.into_iter()).unwrap();
         assert_eq!((label.made, label.version.as_str(), label.provider.as_str()), (1767016800, "1.2.0", "isp-a"));
-        assert!(check(IMAGE, &sign(&lines, &[&other, &ours]), known.into_iter()).is_ok(), "one of them will do");
+        assert!(check(IMAGE, &sign(&lines, &[&other, &ours]), b"", known.into_iter()).is_ok(), "one of them will do");
         assert!(
-            check(IMAGE, &sign(&lines, &[&other]), [&our_key, &other_key].map(|key| key.as_str()).into_iter()).is_ok()
+            check(IMAGE, &sign(&lines, &[&other]), b"", [&our_key, &other_key].map(|key| key.as_str()).into_iter())
+                .is_ok()
         );
         for (label, keys, why) in [
             (sign(&lines, &[&other]), &known[..], "nobody whom"),
@@ -146,7 +168,7 @@ mod tests {
             (sign(&lines, &[&ours]), &[], "no key"),
             (sign(&lines, &[&ours]), &["nonsense"], "no key"),
         ] {
-            assert!(check(IMAGE, &label, keys.iter().copied()).unwrap_err().contains(why), "{why}");
+            assert!(check(IMAGE, &label, b"", keys.iter().copied()).unwrap_err().contains(why), "{why}");
         }
     }
 
@@ -155,19 +177,40 @@ mod tests {
         let (ours, key) = signer();
         let label = sign(&lines(IMAGE), &[&ours]);
         let known = || [key.as_str()].into_iter();
-        assert!(check(b"an imagE", &label, known()).unwrap_err().contains("not the one"));
-        assert!(check(b"an image and more", &label, known()).unwrap_err().contains("not the one"));
+        assert!(check(b"an imagE", &label, b"", known()).unwrap_err().contains("not the one"));
+        assert!(check(b"an image and more", &label, b"", known()).unwrap_err().contains("not the one"));
         // Every byte of what is signed counts.
         let signed = lines(IMAGE).len();
         for at in 0..signed {
             let mut other = label.clone();
             other[at] ^= 1;
-            assert!(check(IMAGE, &other, known()).is_err(), "byte {at}");
+            assert!(check(IMAGE, &other, b"", known()).is_err(), "byte {at}");
         }
         // What somebody writes behind it is not read as a part of it.
         let mut more = label[..label.len() - 100].to_vec();
         more.extend(b"provider isp-b\n");
-        assert_eq!(check(IMAGE, &more, known()).unwrap().provider, "isp-a");
+        assert_eq!(check(IMAGE, &more, b"", known()).unwrap().provider, "isp-a");
+    }
+
+    #[test]
+    fn split_image_verifies_kernel_and_system_payload() {
+        let (ours, key) = signer();
+        let system = b"squashfs-and-verity-tree";
+        let ksum = hash(MessageDigest::sha256(), IMAGE).unwrap().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let ssum =
+            hash(MessageDigest::sha256(), system).unwrap().iter().map(|b| format!("{b:02x}")).collect::<String>();
+        let body = format!(
+            "{MARK}size {}\nsha256 {ksum}\nsystem_size {}\nsystem_sha256 {ssum}\nmade 1767016800\nversion 1.3.0\nprovider isp-a\n",
+            IMAGE.len(),
+            system.len()
+        );
+        let signed = sign(&body, &[&ours]);
+        let known = || [key.as_str()].into_iter();
+        let parsed = check(IMAGE, &signed, system, known()).unwrap();
+        assert_eq!(parsed.system_size, system.len());
+        assert_eq!(parsed.system_sha256, ssum);
+        assert!(check(IMAGE, &signed, b"tampered-system-payload!", known()).unwrap_err().contains("system image"));
+        assert!(check(IMAGE, &signed, b"", known()).unwrap_err().contains("system image"));
     }
 
     #[test]

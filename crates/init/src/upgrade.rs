@@ -380,12 +380,14 @@ fn install(
     now(Status::Validating);
     let refused = |why: String| (Status::ValidationFailed, why);
     is_the_file(&file, wanted).map_err(|why| refused(why.into()))?;
-    let (image, behind) = slot::split(&file);
-    let label = label::check(image, behind, keys.iter().map(String::as_str)).map_err(|why| refused(why.into()))?;
+    let (image, behind, system) = slot::parts(&file);
+    let label =
+        label::check(image, behind, system, keys.iter().map(String::as_str)).map_err(|why| refused(why.into()))?;
     may_be(settings, &label).map_err(refused)?;
     // The other slot is the way back, and a second copy of what runs is none.
+    // For split images, a matching kernel with a new system archive must still be installed.
     let runs = slot::running().and_then(|slot| slot::image(settings, slot).ok());
-    if runs.is_some_and(|runs| label::is_about(&label, &runs)) {
+    if system.is_empty() && runs.is_some_and(|runs| label::is_about(&label, &runs)) {
         return Ok(None);
     }
     slot::put(settings, slot, &file).map_err(failed(Status::InstallationFailed))?;

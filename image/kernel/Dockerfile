@@ -25,6 +25,8 @@ RUN . "/build/$CHIP/chip.conf" && sh patch.sh "$OPENWRT"
 
 FROM patched AS built
 ARG CHIP
+RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
+    cryptsetup-bin squashfs-tools >/dev/null && rm -rf /var/lib/apt/lists/*
 COPY kernel/common.config kernel/small.config /build/
 ENV KBUILD_BUILD_USER=dot1os KBUILD_BUILD_HOST=dot1os
 RUN . "./$CHIP/chip.conf" && export ARCH CROSS_COMPILE="$CROSS" && from=openwrt/target/linux/$OPENWRT && cd linux && : > .config \

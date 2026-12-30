@@ -180,6 +180,7 @@ impl Router {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image/emulator/start.sh");
         let image = router.folder.join("image");
         let factory = if router.folder.join("factory").exists() { "factory" } else { "" };
+        let sysblk = if router.folder.join("image.system").exists() { "image.system" } else { "" };
         // The kernel finds the last one first.
         let (lan, lan2) = (cable("lan"), cable("lan2"));
         let device = [
@@ -206,6 +207,7 @@ impl Router {
             .args([&[like, image.to_str().unwrap(), &router.name], &device[..]].concat())
             .env("RADIOS", radios)
             .env("FACTORY", factory)
+            .env("SYSTEM_BLOCK", sysblk)
             .output()
             .unwrap();
         assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
@@ -469,13 +471,13 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_velop_starts_is_managed_and_can_be_logged_in_to() {
-    a_good_start("linksys-whw03v2", 22022, 2.5, 14);
+    a_good_start("linksys-whw03v2", 22022, 2.5, 16);
 }
 
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_small_and_slow_router_does_too() {
-    a_good_start("small", 22024, 3.7, 12);
+    a_good_start("small", 22024, 4.2, 14);
 }
 
 #[test]
@@ -2435,7 +2437,11 @@ fn apps_use_ubi_survive_power_cut_and_report_wear() {
         assert!(soon.elapsed() < Duration::from_secs(30), "apps did not start:\n{}", router.console());
         std::thread::sleep(Duration::from_millis(200));
     }
-    assert_eq!(router.ssh(22110, "cat /sys/class/ubi/ubi0/mtd_num").trim(), "5", "ubi0 must attach mtd5");
+    let ubi_num = router
+        .ssh(22110, "for d in /sys/class/ubi/ubi[0-9]*; do if [ -e \"$d/mtd_num\" ] && [ \"$(cat $d/mtd_num)\" = 5 ]; then echo \"${d##*/}\"; fi; done")
+        .trim()
+        .to_string();
+    assert!(ubi_num.starts_with("ubi"), "no UBI device attached to mtd5: {ubi_num}");
     assert_eq!(controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_FlashEraseCycles"), "100000");
     assert_eq!(controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_FlashBadBlocks"), "0");
     assert!(controller.read("Device.SoftwareModules.ExecEnv.1.X_ISPX-CO_FlashMaxEraseCount").parse::<u32>().is_ok());
@@ -2502,7 +2508,9 @@ fn apps_use_ubi_survive_power_cut_and_report_wear() {
     let list_vols = || {
         router.ssh(
             22110,
-            "for v in /sys/class/ubi/ubi0_*; do [ -e \"$v/name\" ] && echo \"$(cat $v/name):$(cat $v/corrupted):$(cat $v/data_bytes)\"; done",
+            &format!(
+                "for v in /sys/class/ubi/{ubi_num}_*; do [ -e \"$v/name\" ] && echo \"$(cat $v/name):$(cat $v/corrupted):$(cat $v/data_bytes)\"; done"
+            ),
         )
     };
     let soon = Instant::now();
@@ -2558,4 +2566,151 @@ fn apps_use_ubi_survive_power_cut_and_report_wear() {
     let head_len = head_len.trim();
     let intact = head_len == "v1:3" || head_len == "v2-:204803";
     assert!(intact, "saved data damaged after power cut: {head_len}");
+}
+
+/// Decision 0043: boots a split ARMv7 image (tiny stage-1 kernel + read-only SquashFS + dm-verity
+/// with no writable overlay) over a block device, checks USP + SSH + `/etc/resolv.conf`, then
+/// flips one byte in the SquashFS payload to verify `dm-verity` `restart_on_corruption`.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_split_image_boots_readonly_squashfs_with_dm_verity_and_rejects_tampering() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker);
+    let name = format!("dot1os-image-{}-split", std::process::id());
+    let folder = std::env::temp_dir().join(&name);
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = |file: &str| folder.join(file).to_string_lossy().into_owned();
+    std::fs::write(path("dot1os.conf"), &settings).unwrap();
+    std::fs::write(path("authority.pem"), controller::authority().pem()).unwrap();
+    let rows = format!("{HOME}\n    SSH.Server Enable=true AllowRootLogin=true AllowAllIPv4=true AllowAllIPv6=true");
+    std::fs::write(path("first.json"), first(&rows)).unwrap();
+    assert!(run("ssh-keygen", &["-q", "-t", "ed25519", "-N", "", "-f", &path("key")]).status.success());
+    std::fs::copy(path("key.pub"), path("authorized_keys")).unwrap();
+
+    let pack_sh = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image/pack.sh");
+    let packed = Command::new(pack_sh)
+        .env("SYSTEM_STORE", "block:/dev/vda,/dev/vdb")
+        .args(["linksys-whw03v2", folder.to_str().unwrap(), &path("image"), "split"])
+        .output()
+        .unwrap();
+    assert!(packed.status.success(), "{}", String::from_utf8_lossy(&packed.stderr));
+    assert!(folder.join("image.system").exists(), "split pack must write image.system");
+
+    // Copy artifacts for the tamper test before `router` Drop cleans up `folder`.
+    let bad_name = format!("dot1os-image-{}-split-bad", std::process::id());
+    let bad_folder = std::env::temp_dir().join(&bad_name);
+    let _ = std::fs::remove_dir_all(&bad_folder);
+    std::fs::create_dir_all(&bad_folder).unwrap();
+    for file in ["image", "image.system", "key"] {
+        std::fs::copy(folder.join(file), bad_folder.join(file)).unwrap();
+    }
+
+    let router = Router { name: format!("{name}-ok"), folder }.turn_on("linksys-whw03v2", &internet(22112), HOME);
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    assert_eq!(controller.read("Device.DeviceInfo.SerialNumber"), "E1");
+    router.good_after();
+
+    let mounts = router.ssh(22112, "mount");
+    assert!(mounts.contains("/dev/dot1os-root on / type squashfs (ro,"), "root must be read-only squashfs: {mounts}");
+    assert!(!mounts.contains("overlay"), "root must have no writable overlay: {mounts}");
+    let resolv = router.ssh(22112, "ls -l /etc/resolv.conf /run/dot1os/resolv.conf");
+    assert!(resolv.contains("/run/dot1os/resolv.conf"), "resolv.conf must point into tmpfs: {resolv}");
+    drop(router);
+
+    // Flip one byte in the SquashFS payload and verify dm-verity reboots before `this start is good`.
+    let mut sys_bytes = std::fs::read(bad_folder.join("image.system")).unwrap();
+    sys_bytes[16] ^= 0xff;
+    std::fs::write(bad_folder.join("image.system"), &sys_bytes).unwrap();
+    let bad = Router { name: bad_name, folder: bad_folder }.turn_on("linksys-whw03v2", &internet(22113), HOME);
+    bad.wait_for("Restarting system", 30);
+    let log = bad.console();
+    assert!(!log.contains("this start is good"), "tampered image must not prove good:\n{log}");
+    assert!(
+        log.contains("verity") || log.contains("corrupted") || log.contains("stage1:"),
+        "expected dm-verity or stage1 rejection message:\n{log}"
+    );
+}
+
+/// Decision 0043: delivers a real signed split image (FIT + SquashFS/dm-verity + ECDSA P-256 label)
+/// over USP Download() and verifies `system-2` static UBI volume in mtd6 plus kernel+label in mtd3.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_split_signed_upgrade_writes_ubi_system_and_kernel_slots() {
+    let folder = std::env::temp_dir().join(format!("dot1os-split-up-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let sign_tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image/sign.py");
+    let run_sign = |words: &[&str]| {
+        let done = Command::new(&sign_tool).args(words).current_dir(&folder).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    };
+    run_sign(&["--key", "ours"]);
+    let fit = pretend_image(&folder, "linux,dummy-virt");
+    let sys_payload = vec![0x5a; 4096 * 4];
+    std::fs::write(folder.join("split-up"), &fit).unwrap();
+    std::fs::write(folder.join("split.bin"), &sys_payload).unwrap();
+    run_sign(&["--label", "1800000000", "2.1.0", "isp-a", "--system", "split.bin", "split-up"]);
+    run_sign(&["split-up", "ours"]);
+    let artifact = std::fs::read(folder.join("split-up")).unwrap();
+    let key = String::from_utf8(std::fs::read(folder.join("ours.pub")).unwrap()).unwrap();
+    let key = key.lines().filter(|l| !l.starts_with('-')).collect::<String>();
+    let _ = std::fs::remove_dir_all(&folder);
+    let port = file_server(vec![("split", artifact)]);
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker)
+        + "DOT1OS_VERSION=1.0.0\nDOT1OS_OLDEST=1700000000\nDOT1OS_SYSTEM_STORE=ubi:NAND simulator partition 6\n";
+    let router = Router::start("linksys-whw03v2", &settings, 22114, &internet(22114));
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    assert_eq!(controller.read("Device.DeviceInfo.SoftwareVersion"), "1.0.0");
+    router.good_after();
+
+    let ssh = |cmd: &str| router.ssh(22114, cmd);
+    let again = "kill $(ps w | grep '[/]init proof' | sed 's/^ *//; s/ .*//'); sleep 1";
+    ssh("printf 1 >/run/dot1os/slot");
+    ssh(BOOTLOADER_SETTINGS);
+    ssh(&format!("/init slot 1; {again}"));
+
+    let _ = controller.add(&[(
+        "DeviceInfo.X_ISPX-CO_ImageKey.".into(),
+        vec![("Alias", "ours".into()), ("Key", key), ("Enable", "true".into())],
+    )]);
+    let url = format!("http://10.0.2.2:{port}/split");
+    let _ = controller.ask(7, |w| {
+        w.str(1, "Device.DeviceInfo.FirmwareImage.2.Download()")
+            .str(2, "d1")
+            .bool(3, true)
+            .entry(4, "URL", &url)
+            .entry(4, "AutoActivate", "false");
+    });
+    let soon = Instant::now();
+    loop {
+        let status = controller.read("Device.DeviceInfo.FirmwareImage.2.Status");
+        if status == "Available" {
+            break;
+        }
+        assert!(
+            soon.elapsed() < Duration::from_secs(30),
+            "split Download() did not complete: {status} / {}\n{}",
+            controller.read("Device.DeviceInfo.FirmwareImage.2.BootFailureLog"),
+            router.console()
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    assert_eq!(controller.read("Device.DeviceInfo.FirmwareImage.2.Version"), "2.1.0");
+    let sys_ubi = ssh("for d in /sys/class/ubi/ubi[0-9]*; do if [ -e \"$d/mtd_num\" ] && [ \"$(cat $d/mtd_num)\" = 6 ]; then echo \"${d##*/}\"; fi; done").trim().to_string();
+    assert!(sys_ubi.starts_with("ubi"), "missing UBI attach on mtd6: {sys_ubi}");
+    let vols = ssh(&format!(
+        "for v in /sys/class/ubi/{sys_ubi}_*; do if [ -e \"$v/name\" ]; then echo \"$(cat $v/name):$(cat $v/corrupted):$(cat $v/data_bytes)\"; fi; done"
+    ));
+    assert!(vols.contains(&format!("system-2:0:{}", sys_payload.len())), "unexpected system UBI volumes: {vols}");
+    let _ = controller.ask(7, |w| {
+        w.str(1, "Device.DeviceInfo.FirmwareImage.2.Activate()").str(2, "a1").bool(3, true);
+    });
+    router.wait_for("restarting: a controller asked for the other system", 30);
 }

@@ -61,8 +61,10 @@ DestinationInterface = "IP.Interface.1"
 TargetChain = "Accept"
 
 [image]
-# The room for a kernel.
+# The room for a kernel FIT (decision 0043).
 most_bytes = 6291456
+# The room for the read-only SquashFS system image and dm-verity hash tree (decision 0043).
+most_system_bytes = 33554432
 # What the bootloader wants: a FIT image with this configuration, loaded here.
 fit = "config@1"
 load = 0x80208000
@@ -77,7 +79,9 @@ bootloader_settings = "u_env"
 bootloader_slot = "boot_part"
 # Where the configuration is kept. Its last 8 MB are used, far behind the image in that slot.
 settings = "alt_rootfs"
-# Where apps and their saved data are kept as UBI volumes, in alt_rootfs before the configuration.
+# Where read-only SquashFS system slots live as UBI static volumes (decision 0043).
+system = "ubi:system"
+# Where apps and their saved data are kept as UBI volumes, after system and before the configuration.
 apps = "ubi:apps"
 # SLC NAND rated erase cycles, for the daily flash write budget of apps.
 erase_cycles = 100000

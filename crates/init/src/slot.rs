@@ -95,14 +95,35 @@ fn part(settings: &[(String, String)], slot: usize) -> io::Result<Part> {
     Part::open(name.ok_or_else(|| io::Error::other("this router has no such slot"))?)
 }
 
-/// How much fits in a slot.
+/// How much fits in one upgrade file (kernel slot, plus system payload cap when split images are used).
 pub fn room(settings: &[(String, String)], slot: usize) -> io::Result<usize> {
-    Ok(part(settings, slot)?.size as usize)
+    let kernel_room = part(settings, slot)?.size as usize;
+    let sys_store = setting(settings, "DOT1OS_SYSTEM_STORE");
+    if sys_store.is_empty() {
+        return Ok(kernel_room);
+    }
+    Ok(kernel_room.saturating_add(32 * 1024 * 1024))
+}
+
+fn setting<'a>(settings: &'a [(String, String)], name: &str) -> &'a str {
+    settings.iter().find(|(k, _)| k == name).map_or("", |(_, v)| v.as_str())
 }
 
 /// The image and the label behind it. An image says itself how long it is.
 pub fn split(bytes: &[u8]) -> (&[u8], &[u8]) {
     bytes.split_at(crate::image::length(bytes).filter(|length| *length <= bytes.len()).unwrap_or(bytes.len()))
+}
+
+/// Splits an upgrade file into `(kernel_fit, label_bytes, system_payload)` (decision 0043).
+pub fn parts(bytes: &[u8]) -> (&[u8], &[u8], &[u8]) {
+    let (kernel, behind) = split(bytes);
+    let sys_size = crate::label::read(behind).map_or(0, |l| l.system_size);
+    if sys_size > 0 && sys_size <= behind.len() {
+        let (label, system) = behind.split_at(behind.len() - sys_size);
+        (kernel, label, system)
+    } else {
+        (kernel, behind, &[])
+    }
 }
 
 /// What is behind the image in a slot.
@@ -133,9 +154,69 @@ pub fn image(settings: &[(String, String)], slot: usize) -> io::Result<Vec<u8>> 
     Ok(image)
 }
 
-/// Whether there is a whole image for this router in a slot.
+/// Whether there is a whole image for this router in a slot (and matching system volume when split).
 pub fn is_whole(settings: &[(String, String)], slot: usize) -> io::Result<()> {
-    is_for_us(&image(settings, slot)?).map_err(io::Error::other)
+    is_for_us(&image(settings, slot)?).map_err(io::Error::other)?;
+    let sys_store = setting(settings, "DOT1OS_SYSTEM_STORE");
+    if let Some(lbl) = label(settings, slot)
+        && lbl.system_size > 0
+        && !sys_store.is_empty()
+    {
+        verify_system_present(sys_store, slot, lbl.system_size)?;
+    }
+    Ok(())
+}
+
+fn verify_system_present(sys_store: &str, slot: usize, expected_size: usize) -> io::Result<()> {
+    if let Some(mtd_name) = sys_store.strip_prefix("ubi:") {
+        let ubi = dot1os_flash::ubi::Ubi::open_mtd(mtd_name)?;
+        let vol_name = format!("system-{slot}");
+        let (_, bytes, corrupted) =
+            ubi.find(&vol_name)?.ok_or_else(|| io::Error::other(format!("missing system volume {vol_name}")))?;
+        if corrupted || bytes as usize != expected_size {
+            return Err(io::Error::other(format!("system volume {vol_name} is corrupted or has unexpected size")));
+        }
+        return Ok(());
+    }
+    if let Some(devs) = sys_store.strip_prefix("block:") {
+        let dev = devs
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .nth(slot - 1)
+            .ok_or_else(|| io::Error::other("missing block device for slot"))?;
+        if !Path::new(dev.trim()).exists() {
+            return Err(io::Error::other(format!("missing block device {}", dev.trim())));
+        }
+        return Ok(());
+    }
+    Err(io::Error::other("unsupported DOT1OS_SYSTEM_STORE"))
+}
+
+fn write_system(sys_store: &str, slot: usize, system: &[u8]) -> io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    if let Some(mtd_name) = sys_store.strip_prefix("ubi:") {
+        let ubi = dot1os_flash::ubi::Ubi::open_mtd(mtd_name)?;
+        let _ = ubi.clean_temps();
+        return ubi.write_atomic(&format!("system-{slot}"), system);
+    }
+    if let Some(devs) = sys_store.strip_prefix("block:") {
+        let dev = devs
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .nth(slot - 1)
+            .ok_or_else(|| io::Error::other("missing block device for slot"))?;
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(dev.trim())?;
+        f.write_all(system)?;
+        f.sync_all()?;
+        f.seek(SeekFrom::Start(0))?;
+        let mut back = vec![0u8; system.len()];
+        f.read_exact(&mut back)?;
+        if back != system {
+            return Err(io::Error::other("the system image did not take"));
+        }
+        return Ok(());
+    }
+    Err(io::Error::other("unsupported DOT1OS_SYSTEM_STORE"))
 }
 
 fn is_for_us(image: &[u8]) -> Result<(), &'static str> {
@@ -164,9 +245,15 @@ pub fn put(settings: &[(String, String)], other: usize, file: &[u8]) -> io::Resu
     if other == started {
         return Err(io::Error::other("the running system is in this slot, and there would be no way back"));
     }
+    let (kernel, label_bytes, system) = parts(file);
+    let sys_store = setting(settings, "DOT1OS_SYSTEM_STORE");
+    if !system.is_empty() && sys_store.is_empty() {
+        return Err(io::Error::other("split image received, but this router has no DOT1OS_SYSTEM_STORE"));
+    }
     let part = part(settings, other)?;
-    is_for_us(split(file).0).map_err(|wrong| io::Error::other(format!("{wrong}, so nothing was written")))?;
-    if file.len() > part.size as usize {
+    is_for_us(kernel).map_err(|wrong| io::Error::other(format!("{wrong}, so nothing was written")))?;
+    let kernel_and_label_len = kernel.len() + label_bytes.len();
+    if kernel_and_label_len > part.size as usize {
         return Err(io::Error::other("the image does not fit, so nothing was written"));
     }
     if part.bad_blocks()? > 0 {
@@ -174,7 +261,13 @@ pub fn put(settings: &[(String, String)], other: usize, file: &[u8]) -> io::Resu
     }
     // If the power goes while it is written, the next start is still from this system.
     choose(settings, Some(&started.to_string()))?;
-    let mut image = file.to_vec();
+    // Write the system volume/partition atomically first before touching the inactive kernel slot.
+    if !system.is_empty() {
+        write_system(sys_store, other, system)?;
+    }
+    let mut image = Vec::with_capacity(kernel_and_label_len);
+    image.extend_from_slice(kernel);
+    image.extend_from_slice(label_bytes);
     image.resize(image.len().next_multiple_of(part.page as usize), 0xff);
     for (index, piece) in image.chunks(part.block as usize).enumerate() {
         let at = index as u32 * part.block;
@@ -278,5 +371,23 @@ mod tests {
         {
             assert!(find(&settings(texts), "boot_part").is_err(), "{texts:?}");
         }
+    }
+
+    #[test]
+    fn parts_splits_kernel_label_and_system_payload() {
+        let mut kernel = vec![0xd0, 0x0d, 0xfe, 0xed, 0x00, 0x00, 0x00, 0x10];
+        kernel.resize(16, 0xaa);
+        let system = b"SYSIMG1234";
+        let label = format!(
+            "dot1os image\nsize 16\nsha256 00\nsystem_size {}\nsystem_sha256 11\nmade 1\nversion 1.0\nprovider p\nsignature AA\n",
+            system.len()
+        );
+        let mut full = kernel.clone();
+        full.extend_from_slice(label.as_bytes());
+        full.extend_from_slice(system);
+        let (k, l, s) = parts(&full);
+        assert_eq!(k, kernel.as_slice());
+        assert_eq!(l, label.as_bytes());
+        assert_eq!(s, system.as_slice());
     }
 }

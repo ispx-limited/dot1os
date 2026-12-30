@@ -58,6 +58,11 @@ pub const SETTINGS: &[Setting] = &[
         "The parts of the flash that hold the two systems, with a comma between them.",
     ),
     setting(
+        "DOT1OS_SYSTEM_STORE",
+        "slot, proof",
+        "Where read-only SquashFS system slots live for split images: `ubi:<part>` or `block:<slot1>,<slot2>`.",
+    ),
+    setting(
         "DOT1OS_PROOF_SECONDS",
         "init",
         "How long a start has to be proven good before the router restarts. 300 if not set.",

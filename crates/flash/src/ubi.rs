@@ -27,6 +27,7 @@ const UBI_IOCMKVOL_OP: Opcode = opcode::write::<UbiMkvolReq>(b'o', 0);
 const UBI_IOCRMVOL_OP: Opcode = opcode::write::<i32>(b'o', 1);
 const UBI_IOCRNVOL_OP: Opcode = opcode::write::<UbiRnvolReq>(b'o', 3);
 const UBI_IOCVOLUP_OP: Opcode = opcode::write::<i64>(b'O', 0);
+const UBI_IOCVOLCRBLK_OP: Opcode = opcode::write::<UbiBlkcreateReq>(b'O', 7);
 
 const WAIT_DEV_LIMIT: Duration = Duration::from_secs(2);
 const WAIT_DEV_STEP: Duration = Duration::from_millis(20);
@@ -72,6 +73,12 @@ struct UbiRnvolReq {
     count: i32,
     padding1: [i8; 12],
     ents: [UbiRnvolEnt; UBI_MAX_RNVOL],
+}
+
+/// `struct ubi_blkcreate_req` from `<mtd/ubi-user.h>`.
+#[repr(C)]
+struct UbiBlkcreateReq {
+    padding: [i8; 128],
 }
 
 struct AttachIoctl(UbiAttachReq);
@@ -268,6 +275,27 @@ impl Ubi {
         Ok(())
     }
 
+    /// Creates a read-only `ubiblock` device for `vol_id` (or reuses it if already present)
+    /// and returns `/dev/ubiblock{ubi_num}_{vol_id}`.
+    #[allow(unsafe_code)]
+    pub fn create_block(&self, vol_id: i32) -> io::Result<PathBuf> {
+        let blk = PathBuf::from(format!("/dev/ubiblock{}_{vol_id}", self.ubi_num));
+        if blk.exists() {
+            return Ok(blk);
+        }
+        let vol = OpenOptions::new().read(true).open(self.vol_dev_path(vol_id))?;
+        let req = UbiBlkcreateReq { padding: [0; 128] };
+        // SAFETY: `UBI_IOCVOLCRBLK_OP` matches `_IOW('O', 7, struct ubi_blkcreate_req)` and
+        // reads one 128-byte zeroed struct without writing back.
+        match unsafe { ioctl(&vol, Setter::<UBI_IOCVOLCRBLK_OP, UbiBlkcreateReq>::new(req)) } {
+            Ok(()) => {}
+            Err(err) if err == rustix::io::Errno::EXIST => {}
+            Err(err) => return Err(err.into()),
+        }
+        wait_for_path(&blk)?;
+        Ok(blk)
+    }
+
     fn vol_dev_path(&self, vol_id: i32) -> PathBuf {
         PathBuf::from(format!("/dev/ubi{}_{vol_id}", self.ubi_num))
     }
@@ -394,8 +422,11 @@ fn attach_mtd(mtd_num: i32) -> io::Result<i32> {
         need_resv_pool: 0,
         padding: [0; 8],
     };
-    // SAFETY: `AttachIoctl` wraps `UbiAttachReq` matching `<mtd/ubi-user.h>` and returns the new `ubi_num`.
-    unsafe { Ok(ioctl(&ctrl, AttachIoctl(req))?) }
+    // SAFETY: `AttachIoctl` wraps `UbiAttachReq` matching `<mtd/ubi-user.h>`.
+    unsafe { ioctl(&ctrl, AttachIoctl(req))? };
+    // Resolve the exact `ubiN` bound to `mtd_num` from sysfs rather than relying on the ioctl return word.
+    find_attached_ubi(mtd_num)?
+        .ok_or_else(|| io::Error::other(format!("UBI attached mtd{mtd_num}, but no /sys/class/ubi entry appeared")))
 }
 
 fn wait_for_path(path: &Path) -> io::Result<()> {
@@ -428,6 +459,7 @@ mod tests {
         assert_eq!(size_of::<UbiMkvolReq>(), 152);
         assert_eq!(size_of::<UbiRnvolEnt>(), 136);
         assert_eq!(size_of::<UbiRnvolReq>(), 4368);
+        assert_eq!(size_of::<UbiBlkcreateReq>(), 128);
     }
 
     #[test]

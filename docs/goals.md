@@ -50,8 +50,8 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 2.31 s | 3.68 s | 2.5 s and 3.7 s |
-| Memory in use, kernel included | 13 MB | 12 MB | 14 MB and 12 MB |
+| From the start of the kernel to managed and open to SSH | 2.28 s | 3.83 s | 2.5 s and 4.2 s |
+| Memory in use, kernel included | 15 MB | 13 MB | 16 MB and 14 MB |
 
 Free pages that the kernel keeps at hand for each processor do not count as in use. `free` counts them, 1.3 to 1.7 MB of them.
 
@@ -62,9 +62,11 @@ images, and no radio. With three pretend radios that are given names, all are on
 looks for a quiet channel first. The bootloader, and the unpacking of the kernel, are not in the time.
 
 **Size.** The whole system, with SSH and a shell, is 4.6 MB for the emulated router. Its kernel has what apps are fenced in with
-([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), which is 0.09 MB of the kernel of a WHW03 V2. It is 6.09 MB of the 6.29 that fit for a
-WHW03 V2, whose kernel still has OpenWrt's own configuration, with the firmware of two radios. hostapd with its cryptography
-and TLS are in the program, which is 4.81 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most
+([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) and read-only SquashFS with `dm-verity`
+([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)). For a WHW03 V2, the split kernel FIT
+(with `dot1os-stage1`, 354 KB) is 3.42 MB of the 6.29 MB kernel slot, and the zstd SquashFS plus `dm-verity` system
+image (with the firmware of two radios) is 3.16 MB of 33.55 MB. hostapd with its cryptography and TLS are in the
+program, which is 4.82 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most
 of it OpenSSL.
 
 **A container.** Measured on a developer's machine on 29 December 2026 inside a privileged Linux container with `cgroup2`: a fenced container running a static C test probe (13 isolation checks, `tmpfs` rootfs, minimal `/proc` and `/dev`, seccomp allowlist) reached a cgroup `memory.peak` of 1,605,632 bytes (1.53 MiB), with 28,672 bytes left right after exit. That number includes the static glibc probe binary in `tmpfs`; a small static musl app like `cpecontainers/app-sample-portal` (under 0.5 MB) is expected to use less, and router-speed memory has not been measured yet.

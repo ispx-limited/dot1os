@@ -34,9 +34,11 @@ MIPS = mips64-unknown-linux-gnuabi64
 # 4830000 was needed for ApplicationData persistence, UBI storage, flash budget, and wear telemetry.
 # The smallest room for an image is 6 MB.
 LIMIT = 4830000
+STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)
 ARM = target/armv7-unknown-linux-musleabihf/release/dot1os
+STAGE1 = target/armv7-unknown-linux-musleabihf/release/dot1os-stage1
 # OpenSSL and hostapd, which are linked into it (decision 0032). They are the same for every chip of this kind. Of the C
 # compiler of this machine only the part that reads headers is used, so it need not know ARM.
 ARM_PARTS = $(CURDIR)/target/parts/virt
@@ -46,7 +48,9 @@ ARM_WITH = HOSTAPD_PARTS=$(ARM_PARTS) ARMV7_UNKNOWN_LINUX_MUSLEABIHF_OPENSSL_DIR
 arm: ## Build the program for a 32-bit ARM router, and check its size. Needs `make image-parts` once
 	@image/parts.sh virt
 	$(ARM_WITH) cargo build --locked --release --target armv7-unknown-linux-musleabihf -p dot1os --features hostapd
+	cargo build --locked --release --target armv7-unknown-linux-musleabihf -p dot1os-stage1
 	@size=$$(wc -c < $(ARM)); echo "$(ARM): $$size bytes of $(LIMIT)"; test $$size -le $(LIMIT)
+	@s1=$$(wc -c < $(STAGE1)); echo "$(STAGE1): $$s1 bytes of $(STAGE1_LIMIT)"; test $$s1 -le $(STAGE1_LIMIT)
 
 mips: ## Build the program for a 64-bit MIPS bench router, and run the unit tests as MIPS code
 	docker build -q -t $(IMAGES)-program:octeon -f image/program/Dockerfile .

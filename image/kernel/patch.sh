@@ -21,7 +21,8 @@ done
 # core the whole start waits for it.
 printf '\nccflags-y += -O2\n' >> lib/zstd/Makefile
 
-# Split WHW03 V2 alt_rootfs so apps keep UBI volumes before the last 8 MB configuration log (decision 0039).
+# Split WHW03 V2 alt_rootfs into read-only SquashFS system slots (0043), apps UBI (0039),
+# and the last 8 MB configuration log at the same physical offset.
 if [ "$1" = ipq40xx ]; then
     python3 -c '
 p = "arch/arm/boot/dts/qcom/qcom-ipq4019-whw03v2.dts"
@@ -31,8 +32,13 @@ old = """\t\t\tpartition@ae00000 {
 \t\t\t\treg = <0xae00000 0x9b00000>;
 \t\t\t};"""
 new = """\t\t\tpartition@ae00000 {
+\t\t\t\tlabel = "system";
+\t\t\t\treg = <0xae00000 0x4000000>;
+\t\t\t};
+
+\t\t\tpartition@ee00000 {
 \t\t\t\tlabel = "apps";
-\t\t\t\treg = <0xae00000 0x9300000>;
+\t\t\t\treg = <0xee00000 0x5300000>;
 \t\t\t};
 
 \t\t\tpartition@14100000 {
