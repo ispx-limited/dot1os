@@ -100,9 +100,7 @@ IPv4AllowedSourcePrefix = ["192.0.2.0/24"]  # Or AllowAllIPv4 = true
 A controller can change it while the gateway runs, and `Device.SSH.Enable` turns all of it off. A row that lets nobody in, or that makes no sense, has the status `Error_Misconfigured`. `SSH.Server.1` is the one for
 the home, and a model or a settings folder can say something else there.
 
-**To begin one**, start any image on the router and run `/init parts`. It writes `[ports]` and `[radios]` for you, and you
-put in the labels. The models in `image/routers` show the other sections: `[flash]` for a router that has
-two systems, and `[emulator]`.
+**To begin one**, follow [the onboarding guide](onboarding.md): pack a diagnostic image with `image/pack.sh <model> <settings folder> <output file> diag`, boot it on the board, and run `/bin/diag-capture` (which includes `/init parts`). It writes `[ports]` and `[radios]` for you, and you put in the labels. The models in `image/routers` show the other sections: `[flash]` for a router that has two systems, and `[emulator]`.
 
 **It is checked when an image is made.** Whatever is wrong is said with its line, such as a name that the data model does not
 have, a value that does not fit, or a row that stands on one that is not there. To check without making an image:

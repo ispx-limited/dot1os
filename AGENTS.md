@@ -12,6 +12,7 @@ describe a feature as working unless a test shows it.
 2. [docs/goals.md](docs/goals.md): the targets.
 3. [docs/architecture.md](docs/architecture.md): the parts and how they meet.
 4. [docs/decisions/README.md](docs/decisions/README.md): what is settled and what is not.
+5. [docs/onboarding.md](docs/onboarding.md): how to bring up a new chipset, vendor, or router (OpenWrt reference checks, `diag` image, `/bin/diag-capture`, and control-plane non-starvation checks).
 
 ## Rules
 

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Puts dot1os and its settings inside a kernel, and leaves one file that starts.
 #
-#   pack.sh [--profile <isp.toml>] <model> <settings folder> <output file> [emulated|quick|split]
+#   pack.sh [--profile <isp.toml>] <model> <settings folder> <output file> [emulated|quick|split|diag]
 #
 # The profile is what a provider's gateways start with, whatever their model (see docs/profile.md).
 # The model is a folder with a router.toml, anywhere, by its path, or the name of one in
@@ -28,18 +28,23 @@ python3 "$here/image/model.py" "$1" "$settings" "$work" ${profile:+"$profile"}
 . "$work/model.sh"
 model_dir=$([ -d "$1" ] && (cd "$1" && pwd) || echo "$here/image/routers/$1")
 [ ! -e "$model_dir/board.dts" ] || cp "$model_dir/board.dts" "$work/board.dts"
-if [ -n "${4:-}" ]; then
+mode=${4:-}
+if [ -n "$mode" ] && [ "$mode" != diag ]; then
     # The emulated router takes a bare kernel, and has a pretend flash chip.
     CHIP=virt FIT= DEVICE_TREE= START_COUNT="NAND simulator partition 0" SLOT_SETTING="NAND simulator partition 1 boot_part"
     SLOTS="NAND simulator partition 2,NAND simulator partition 3"
     STATE="NAND simulator partition 4"
     [ -z "${APPS:-}" ] || APPS="ubi:NAND simulator partition 5"
-    if [ "$4" = split ]; then
+    if [ "$mode" = split ]; then
         SYSTEM="${SYSTEM_STORE:-ubi:NAND simulator partition 6}"
         SYSTEM_ROOM="${SYSTEM_ROOM:-33554432}"
     else
         SYSTEM=
     fi
+fi
+if [ "$mode" = diag ] && [ ! -e "$settings/authorized_keys" ]; then
+    echo "pack.sh: diag mode requires authorized_keys in $settings" >&2
+    exit 1
 fi
 . "$here/image/chips/$CHIP/chip.conf"
 images=$("$here/image/name.sh")
@@ -50,6 +55,10 @@ cp "$here/target/$RUST/release/dot1os" "$work/init"
 # When it was made comes before both. The clock starts there, and no server can say that it is earlier.
 made=${SOURCE_DATE_EPOCH:-$(date +%s)}
 { printf 'DOT1OS_BUILT=%s\n' "$made"; cat "$work/model.conf" "$settings/dot1os.conf"; } > "$work/dot1os.conf"
+if [ "$mode" = diag ]; then
+    grep -q '^DOT1OS_SSH=' "$work/dot1os.conf" || printf '\nDOT1OS_SSH=yes\n' >> "$work/dot1os.conf"
+    grep -q '^DOT1OS_CONSOLE=' "$work/dot1os.conf" || printf 'DOT1OS_CONSOLE=yes\n' >> "$work/dot1os.conf"
+fi
 [ -z "${START_COUNT:-}" ] || printf '\nDOT1OS_START_COUNT=%s\n' "$START_COUNT" >> "$work/dot1os.conf"
 [ -z "${SLOT_SETTING:-}" ] || printf 'DOT1OS_SLOT_SETTING=%s\n' "$SLOT_SETTING" >> "$work/dot1os.conf"
 [ -z "${STATE:-}" ] || printf 'DOT1OS_STATE=flash:%s\n' "$STATE" >> "$work/dot1os.conf"
@@ -111,7 +120,9 @@ printf '/bin/sh\n' > "$work/shells"
         echo "dir /lib/firmware 755 0 0"
         for file in regulatory.db regulatory.db.p7s; do echo "file /lib/firmware/$file /work/$file 644 0 0"; done
         # The emulated radios have none.
-        [ -n "${4:-}" ] || python3 "$here/image/firmware.py" "$work/firmware.json" "$work/firmware"
+        if [ -z "$mode" ] || [ "$mode" = diag ]; then
+            python3 "$here/image/firmware.py" "$work/firmware.json" "$work/firmware"
+        fi
         # Copy signed OpenWrt wireless modules built with this chip's kernel (decision 0044).
         if docker run --rm "$images-kernel:$CHIP" test -e /build/modules/modules.order; then
             mkdir -p "$work/modules"
@@ -150,6 +161,10 @@ printf '/bin/sh\n' > "$work/shells"
         for name in $(sed -n 's/^#names //p' "$here/image/tools/busybox.config"); do
             echo "slink /bin/$name busybox 755 0 0"
         done
+    fi
+    if [ "$mode" = diag ]; then
+        cp "$here/image/diag/capture.sh" "$work/diag-capture"
+        echo "file /bin/diag-capture /work/diag-capture 755 0 0"
     fi
 } > "$work/files"
 if [ "${4:-}" = quick ]; then
