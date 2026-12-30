@@ -4,6 +4,6 @@
   "user": 108,
   "rights": ["network"],
   "owns": ["Device.Firewall.", "Device.NAT."],
-  "reads": ["Device.Firewall.", "Device.NAT.", "Device.IP.", "Device.DHCPv4.Server.", "Device.DHCPv6.", "Device.RouterAdvertisement.", "Device.SSH.", "ssh."],
+  "reads": ["Device.Firewall.", "Device.NAT.", "Device.IP.", "Device.DHCPv4.Server.", "Device.DHCPv6.", "Device.RouterAdvertisement.", "Device.DNS.", "Device.SSH.", "ssh."],
   "link": true
 }

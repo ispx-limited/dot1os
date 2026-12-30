@@ -211,6 +211,14 @@ Each DHCP client and server hears and speaks on the port of its own network only
 where its address in another one is, and believes a computer that says it is an IPv6 router only on a network
 that faces a provider. Who has which address is in `Device.DHCPv4.Server.Pool.{i}.Client.`.
 
+**DNS** runs inside `dhcp-server` (no right to change the network) and owns `Device.DNS.`. It listens on UDP and TCP
+port 53 on home interfaces only, never on WAN, and the firewall opens port 53 on home networks only when
+`Device.DNS.Relay.Status` is `Enabled`. It answers DHCP option 12 hostnames under each pool's `DomainName` (default
+`.lan`) without leaking them upstream, keeps a bounded in-memory cache honoring TTLs, fails over across static and
+learned upstream servers with random ports and transaction IDs (RFC 5452), retries over TCP on `TC=1`, and strips
+private and home addresses from upstream answers unless exempted by `Device.DNS.RebindProtection.`. An explicit
+`DNSServers` list on a DHCPv4 pool still overrides the gateway address.
+
 **SSH is only for the home** in an image that has it. Each row of `Device.SSH.Server.` is a network, a port, and who may come from where, and the firewall lets in nothing else
 ([how to open more](routers.md#describe-a-model)). A row whose network is not there lets nobody in.
 
@@ -297,6 +305,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `core` | Starts the managers, carries the bus, holds the commits |
 | `device` | The device manager: identity, uptime, memory |
 | `dhcp` | The DHCP manager: clients towards the providers and servers for the networks at home. They read the network, so they have no rights |
+| `dns` | DNS relay with bounded caching, local DHCP names, failover, and rebind protection |
 | `dot1os` | The executable, its settings, and the tests of the whole |
 | `firewall` | The firewall manager: what may pass, NAT, and forwarding, which it turns on last |
 | `flash` | Reads, writes and erases raw flash. It has unsafe code, for the call that erases |

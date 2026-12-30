@@ -1,0 +1,15 @@
+[package]
+name = "dot1os-dns"
+description = "DNS relay with bounded caching, local DHCP names, failover, and rebind protection"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-net.workspace = true
+dot1os-sdk.workspace = true
+socket2.workspace = true
+
+[lints]
+workspace = true

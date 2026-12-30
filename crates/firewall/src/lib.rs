@@ -86,6 +86,9 @@ object! {
     pub view struct Ssh in "ssh." { Listening: bool }
 }
 object! {
+    pub view struct DnsRelay in "Device.DNS.Relay." { Status: Text<16> }
+}
+object! {
     pub view struct SshService in "Device.SSH." { Enable: bool }
 }
 object! {
@@ -120,6 +123,8 @@ struct Known {
     served6: BTreeMap<String, BTreeSet<Ipv6Addr>>,
     /// Where a provider's server for DHCPv6 may answer.
     asked6: BTreeSet<String>,
+    /// Whether the local DNS relay is listening on home ports.
+    dns: bool,
     /// Who may log in: each is a rule. Nothing is not there while the server does not run.
     ssh: Vec<Vec<Match>>,
 }
@@ -157,7 +162,8 @@ fn logins(values: &Values) -> Vec<Vec<Match>> {
 
 /// Reads the rows, and says of each one what came of it.
 fn read(values: &Values) -> (Known, Picture) {
-    let mut known = Known { ssh: logins(values), ..Known::default() };
+    let dns = &*DnsRelay::read(values, "Device.DNS.Relay.").Status == "Enabled";
+    let mut known = Known { dns, ssh: logins(values), ..Known::default() };
     let mut picture = Picture::default();
     picture.say(FIREWALL, &Firewall { Enable: true });
     let mut say = |row: &str, asked, works| picture.say(row, &RowState { Status: Enabled::of(asked, works) });
@@ -208,6 +214,7 @@ pub fn run() -> io::Result<()> {
         "Device.DHCPv4.Server.Pool.",
         "Device.DHCPv6.",
         "Device.RouterAdvertisement.",
+        "Device.DNS.",
         "ssh.Listening",
         "Device.SSH.",
     ];
@@ -256,6 +263,10 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
     input.extend(known.ssh.iter().map(|who| accept(who)));
     for port in &known.served {
         input.push(accept(&[Match::From(port.clone()), Match::Protocol(UDP), to_port(67)]));
+        if known.dns {
+            input.push(accept(&[Match::From(port.clone()), Match::Ipv4, Match::Protocol(UDP), to_port(53)]));
+            input.push(accept(&[Match::From(port.clone()), Match::Ipv4, Match::Protocol(TCP), to_port(53)]));
+        }
     }
 
     for port in &known.asked6 {
@@ -265,6 +276,10 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
     for port in known.served6.keys() {
         let from = [Match::From(port.clone()), Match::Ipv6];
         input.push(accept(&[&from[..], &[Match::Protocol(UDP), to_port(547)]].concat()));
+        if known.dns {
+            input.push(accept(&[&from[..], &[Match::Protocol(UDP), to_port(53)]].concat()));
+            input.push(accept(&[&from[..], &[Match::Protocol(TCP), to_port(53)]].concat()));
+        }
         // Somebody asks for a router.
         input.push(accept(&[&from[..], &kind(ICMPV6, 133), &[Match::FromTheLink]].concat()));
     }
@@ -485,5 +500,33 @@ mod tests {
         };
         assert_eq!(first(true), Rule(vec![Match::State(ESTABLISHED)], Then::Shorten));
         assert_eq!(first(false).1, Then::Fit);
+    }
+
+    #[test]
+    fn dns_is_open_only_on_home_networks_when_enabled() {
+        let mut values = values();
+        for (row, of) in [(1, 3), (2, 4)] {
+            values.insert(format!("Device.RouterAdvertisement.InterfaceSetting.{row}.Enable"), "true".into());
+            values.insert(
+                format!("Device.RouterAdvertisement.InterfaceSetting.{row}.Interface"),
+                format!("Device.IP.Interface.{of}"),
+            );
+        }
+        let dns_rules = |values: &Values| {
+            rules(&read(values).0, false)
+                .into_iter()
+                .find(|chain| chain.hook == Hook::Input)
+                .unwrap()
+                .rules
+                .into_iter()
+                .filter(|rule| rule.0.contains(&Match::Header(2, 53u16.to_be_bytes().to_vec())))
+                .collect::<Vec<_>>()
+        };
+        assert!(dns_rules(&values).is_empty(), "closed until relay is enabled");
+        values.insert("Device.DNS.Relay.Status".into(), "Enabled".into());
+        let open = dns_rules(&values);
+        assert_eq!(open.len(), 8, "udp+tcp over ipv4+ipv6 on both home networks");
+        assert!(open.iter().all(|rule| !rule.0.contains(&Match::From("wan".into()))));
+        assert!(open.iter().all(|rule| !rule.0.contains(&Match::From("sfp".into()))));
     }
 }

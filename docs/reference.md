@@ -91,6 +91,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4AddressNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Server.Pool.{i}.ClientNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Server.Pool.{i}.DNSServers` | list of 4 at most: IPv4 address | yes | - |
+| `Device.DHCPv4.Server.Pool.{i}.DomainName` | text, up to 64 | yes | `lan` |
 | `Device.DHCPv4.Server.Pool.{i}.Enable` | boolean | yes | `true` |
 | `Device.DHCPv4.Server.Pool.{i}.IPRouters` | list of 4 at most: IPv4 address | yes | - |
 | `Device.DHCPv4.Server.Pool.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
@@ -131,6 +132,25 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DHCPv6.Server.Pool.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
 | `Device.DHCPv6.Server.Pool.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.DHCPv6.Server.PoolNumberOfEntries` | unsigned number | no | - |
+| `Device.DNS.Client.Enable` | boolean | yes | `true` |
+| `Device.DNS.Client.Server.{i}.DNSServer` | text, up to 64 | no | - |
+| `Device.DNS.Client.Server.{i}.Enable` | boolean | no | - |
+| `Device.DNS.Client.Server.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.DNS.Client.Server.{i}.Type` | one of `Static`, `DHCPv4`, `DHCPv6`, `IPCP` | no | - |
+| `Device.DNS.Client.ServerNumberOfEntries` | unsigned number | no | - |
+| `Device.DNS.Client.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.DNS.RebindProtection.DomainExceptions` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.DNS.RebindProtection.Enable` | boolean | yes | `true` |
+| `Device.DNS.RebindProtection.IPExceptions` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.DNS.Relay.Enable` | boolean | yes | `true` |
+| `Device.DNS.Relay.Forwarding.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.DNS.Relay.Forwarding.{i}.DNSServer` | text, up to 64 | yes | - |
+| `Device.DNS.Relay.Forwarding.{i}.Enable` | boolean | yes | `true` |
+| `Device.DNS.Relay.Forwarding.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
+| `Device.DNS.Relay.Forwarding.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.DNS.Relay.Forwarding.{i}.Type` | one of `Static`, `DHCPv4`, `DHCPv6`, `IPCP` | no | - |
+| `Device.DNS.Relay.ForwardingNumberOfEntries` | unsigned number | no | - |
+| `Device.DNS.Relay.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.DeviceInfo.ActiveFirmwareImage` | text, up to 64 | no | - |
 | `Device.DeviceInfo.BootFirmwareImage` | text, up to 64 | yes | - |
 | `Device.DeviceInfo.FirmwareImage.{i}.Activate()` | command that takes `TimeWindow.{i}.Start`, `TimeWindow.{i}.End`, `TimeWindow.{i}.Mode`, `TimeWindow.{i}.UserMessage`, `TimeWindow.{i}.MaxRetries` and gives nothing | no | - |
@@ -513,6 +533,8 @@ of each row.
 | `Device.DHCPv6.Server.Pool.{i}.Client.{i}.` | `SourceAddress` |
 | `Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Address.{i}.` | `IPAddress` |
 | `Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Prefix.{i}.` | `Prefix` |
+| `Device.DNS.Client.Server.{i}.` | `DNSServer` |
+| `Device.DNS.Relay.Forwarding.{i}.` | `Alias` |
 | `Device.DeviceInfo.FirmwareImage.{i}.` | `Alias` |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.` | `Key` |
 | `Device.Ethernet.Interface.{i}.` | `Alias`, `Name` |

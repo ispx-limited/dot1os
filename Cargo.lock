@@ -102,6 +102,16 @@ name = "dot1os-dhcp"
 version = "0.0.0"
 dependencies = [
  "dot1os-clock",
+ "dot1os-dns",
+ "dot1os-sdk",
+ "socket2",
+]
+
+[[package]]
+name = "dot1os-dns"
+version = "0.0.0"
+dependencies = [
+ "dot1os-net",
  "dot1os-sdk",
  "socket2",
 ]
