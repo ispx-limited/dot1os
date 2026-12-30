@@ -5,6 +5,7 @@ What dot1os runs on, and what works there. A router is on this page once dot1os 
 | Router | For | Works | Missing or not tried |
 |---|---|---|---|
 | Linksys WHW03 V2, a Velop | Homes, once 1.0.0 is out | Both ports, several networks on VLANs, NAT, the firewall, IPv6 for the gateway itself, Wi-Fi on all three radios (2.4 GHz and both 5 GHz radios), a channel chosen by the neighbours, moving devices to the better radio, undoing a change that cuts it off, and the way back to the last system that worked | IPv6 for the home, and PPPoE |
+| Cudy WR3000H v1 | 64-bit ARM and 2.5G FTTx | Start in 5.74 s over gzip FIT, `dot1os-stage1`, and hardware `sha256-ce` `dm-verity` read-only SquashFS on ESMT SPI-NAND with MediaTek NMBM; all four MT7531 DSA LAN ports bridged with DHCPv4 server and SSH; Motorcomm YT8821 2.5G WAN PHY probed; all six signed `mt7915e` Wi-Fi 6 modules and both 2.4 GHz and 5 GHz radios registered; 24.8% RAM used idle compared with 76% on stock firmware | 2.5G WAN `iperf3` throughput with hardware flow offload, Wi-Fi client traffic, IPv6 PD, PPPoE, and single-slot remote upgrades |
 | Ubiquiti UniFi Security Gateway | The bench only ([0019](decisions/0019-an-old-mips-router-is-on-the-bench.md)) | Start, management, the first LAN port | The second LAN port has not been tried. NAT is on, and nobody has used it |
 
 It also runs [in a container](containers.md), for labs.
@@ -21,7 +22,7 @@ The model is a [folder](#describe-a-model), by its path, or by its name if it is
 one lab. It holds `dot1os.conf`, with lines of `NAME=value` from [the reference](reference.md#settings). It may hold `authority.pem`, with the certificates of those who
 may vouch for your broker, if it is not one of the public ones. It may hold a `router.toml` with
 what is different from the model, such as the country, `password`, for the broker, and `authorized_keys`, which adds
-SSH and a shell. The bench router takes `make mips` instead of `make arm`.
+SSH and a shell. Use `make arm64` for 64-bit ARM chips, and `make mips` for the bench router.
 
 Read [how not to break it](plan.md#it-must-not-be-bricked) before you write an image to a router. The way to do it the
 first time on the WHW03 V2 is [in the plan](plan.md#proving-the-way-back). After that, a router with two slots takes a

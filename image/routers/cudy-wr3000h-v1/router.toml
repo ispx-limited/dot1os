@@ -1,0 +1,62 @@
+[router]
+# Cudy WR3000H v1 (MediaTek MT7981B / Filogic 820, 2.5G WAN, Wi-Fi 6).
+maker = "Cudy"
+model = "WR3000H"
+hardware = "v1"
+chip = "filogic"
+device_tree = "mediatek/mt7981b-cudy-wr3000h-v1"
+memory_mb = 256
+country = "GB"
+
+# Device paths match mt7981b-cudy-wr3000h-v1.dtsi (DSA conduit eth0 is skipped via /sys/class/net/eth0/dsa).
+[ports]
+1 = { label = "LAN 1", at = "mdio-bus:1f-p3" }
+2 = { label = "LAN 2", at = "mdio-bus:1f-p2" }
+3 = { label = "LAN 3", at = "mdio-bus:1f-p1" }
+4 = { label = "LAN 4", at = "mdio-bus:1f-p0" }
+5 = { label = "WAN", at = "15100000.ethernet" }
+
+[radios]
+1 = { at = "18000000.wifi" }
+2 = { at = "18000000.wifi-2" }
+
+[start]
+"IP.Interface.1" = { Alias = "internet", LowerLayers = "Ethernet.Interface.5" }
+"DHCPv4.Client.1" = { Interface = "IP.Interface.1" }
+"DHCPv6.Client.1" = { Interface = "IP.Interface.1" }
+"RouterAdvertisement.InterfaceSetting.1" = { Alias = "home", Interface = "IP.Interface.2" }
+"DHCPv6.Server.Pool.1" = { Alias = "home", Interface = "IP.Interface.2" }
+"NAT.InterfaceSetting.1" = { Alias = "internet", Interface = "IP.Interface.1" }
+
+"Bridging.Bridge.1" = { Alias = "home" }
+"Bridging.Bridge.1.Port.1" = { Alias = "gateway", ManagementPort = true }
+"Bridging.Bridge.1.Port.2" = { Alias = "lan1", LowerLayers = "Ethernet.Interface.1" }
+"Bridging.Bridge.1.Port.3" = { Alias = "lan2", LowerLayers = "Ethernet.Interface.2" }
+"Bridging.Bridge.1.Port.4" = { Alias = "lan3", LowerLayers = "Ethernet.Interface.3" }
+"Bridging.Bridge.1.Port.5" = { Alias = "lan4", LowerLayers = "Ethernet.Interface.4" }
+"IP.Interface.2" = { Alias = "home", LowerLayers = "Bridging.Bridge.1.Port.1" }
+"IP.Interface.2.IPv4Address.1" = { IPAddress = "192.168.1.1", SubnetMask = "255.255.255.0" }
+
+[start."DHCPv4.Server.Pool.1"]
+Alias = "home"
+Interface = "IP.Interface.2"
+MinAddress = "192.168.1.100"
+MaxAddress = "192.168.1.249"
+LeaseTime = 3600
+
+[start."Firewall.Policy.1"]
+Alias = "home to internet"
+SourceInterface = "IP.Interface.2"
+DestinationInterface = "IP.Interface.1"
+TargetChain = "Accept"
+
+[image]
+# Split kernel FIT (with dot1os-stage1) and read-only SquashFS + dm-verity system image (decision 0043).
+most_bytes = 8388608
+most_system_bytes = 33554432
+fit = "config-1"
+load = 0x48000000
+
+[flash]
+# Single-slot board: stock U-Boot loads `kernel` FIT from `ubi`, stage1 mounts `rootfs` with dm-verity.
+system = "ubi:ubi:rootfs"

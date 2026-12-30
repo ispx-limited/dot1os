@@ -14,6 +14,8 @@ const DELETE_TABLE: u16 = 2;
 const NEW_CHAIN: u16 = 3;
 const NEW_RULE: u16 = 6;
 const NEW_FLOW_TABLE: u16 = 22;
+const FLOWTABLE_FLAGS: u16 = 7;
+const HW_OFFLOAD: u32 = 1;
 const SUBSYSTEM: u16 = 10;
 const BEGIN: u16 = 16;
 const END: u16 = 17;
@@ -102,14 +104,27 @@ pub struct Chain {
 
 /// Puts these in the place of whatever this program put there before. `short` names
 /// the ports that have a short way between them. They must exist, and connections that
-/// took it are looked at by the new rules.
+/// took it are looked at by the new rules. Tries hardware flow offload first and falls
+/// back to a software flowtable when the kernel or NIC does not support it.
 pub fn replace(short: &[String], chains: &[Chain]) -> io::Result<()> {
-    let (batch, count) = batch(short, chains);
+    if !short.is_empty() {
+        let (hw_batch, hw_count) = batch(short, chains, true);
+        match Talk::open(Some(NETFILTER))?.ask_together(&hw_batch, hw_count) {
+            Ok(()) => return Ok(()),
+            Err(error) if is_hw_offload_unsupported(&error) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let (batch, count) = batch(short, chains, false);
     Talk::open(Some(NETFILTER))?.ask_together(&batch, count)
 }
 
+fn is_hw_offload_unsupported(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::Unsupported || matches!(error.raw_os_error(), Some(95 | 22))
+}
+
 /// The messages, and how many of them are answered.
-fn batch(short: &[String], chains: &[Chain]) -> (Vec<u8>, usize) {
+fn batch(short: &[String], chains: &[Chain], hw_offload: bool) -> (Vec<u8>, usize) {
     let mut out = Vec::new();
     let mut count = 0;
     let [high, low] = SUBSYSTEM.to_be_bytes();
@@ -126,7 +141,11 @@ fn batch(short: &[String], chains: &[Chain]) -> (Vec<u8>, usize) {
     if !short.is_empty() {
         let ports = short.iter().flat_map(|port| of(1, &[port.as_bytes(), b"\0"].concat())).collect::<Vec<_>>();
         let place = [number(1, 0), number(2, 0), of(3 | NESTED, &ports)].concat();
-        say(NEW_FLOW_TABLE, CREATE, &[&table[..], &of(2, FLOWS), &of(3 | NESTED, &place)].concat());
+        let mut body = [&table[..], &of(2, FLOWS), &of(3 | NESTED, &place)].concat();
+        if hw_offload {
+            body.extend(number(FLOWTABLE_FLAGS, HW_OFFLOAD));
+        }
+        say(NEW_FLOW_TABLE, CREATE, &body);
     }
     for chain in chains {
         let name = [b'0' + chain.hook as u8, 0];
@@ -294,4 +313,45 @@ fn of(kind: u16, value: &[u8]) -> Vec<u8> {
 /// Numbers in these messages have the largest byte first, whatever the processor.
 fn number(kind: u16, value: u32) -> Vec<u8> {
     of(kind, &value.to_be_bytes())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dot1os_net::attributes;
+
+    fn flowtable_flags(bytes: &[u8]) -> Option<u32> {
+        let mut at = 0;
+        while at + 16 <= bytes.len() {
+            let len = u32::from_ne_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+            let kind = u16::from_ne_bytes(bytes[at + 4..at + 6].try_into().unwrap());
+            if kind == (SUBSYSTEM << 8 | NEW_FLOW_TABLE) {
+                let body = &bytes[at + 20..at + len];
+                return attributes(body)
+                    .into_iter()
+                    .find(|(t, _)| *t == FLOWTABLE_FLAGS)
+                    .map(|(_, v)| u32::from_be_bytes(v.try_into().unwrap()));
+            }
+            at += (len + 3) & !3;
+        }
+        None
+    }
+
+    #[test]
+    fn flowtable_hw_offload_flag_encoding() {
+        let ports = vec!["eth0".to_string(), "eth1".to_string()];
+        let (hw, _) = batch(&ports, &[], true);
+        let (sw, _) = batch(&ports, &[], false);
+        assert_eq!(flowtable_flags(&hw), Some(HW_OFFLOAD));
+        assert_eq!(flowtable_flags(&sw), None);
+    }
+
+    #[test]
+    fn hw_offload_unsupported_errors() {
+        assert!(is_hw_offload_unsupported(&io::Error::from_raw_os_error(95)));
+        assert!(is_hw_offload_unsupported(&io::Error::from_raw_os_error(22)));
+        assert!(is_hw_offload_unsupported(&io::Error::new(io::ErrorKind::Unsupported, "no")));
+        assert!(!is_hw_offload_unsupported(&io::Error::from_raw_os_error(1)));
+        assert!(!is_hw_offload_unsupported(&io::Error::from_raw_os_error(2)));
+    }
 }

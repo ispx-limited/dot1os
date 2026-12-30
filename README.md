@@ -51,6 +51,7 @@ Most gateway codebases fight coding agents with slow monolithic builds, loose C 
 - **Mechanical guardrails, not guidelines.** `unsafe` is forbidden across the workspace outside four narrow kernel and hostapd wrappers. `scripts/check.py` checks SDK usage, commented dependencies, doc parity, synced numbers, and live code snippets on every pull request.
 - **Clear contracts for agents.** `AGENTS.md` and [docs/decisions/](docs/decisions/README.md) state what is settled, what is open, and what may never be assumed.
 - **Branch-per-chip kernel tree built for LLMs and security.** [`ispx-limited/dot1os-linux`](https://github.com/ispx-limited/dot1os-linux) keeps a common `linux-6.12` base branch plus one `chip/<chip>-6.12` branch per chip family so every line of compiled C sits directly in git instead of fragile `.patch` stacks, and shared fixes propagate with `git merge linux-6.12` (never rebase or force-push) so every pinned commit stays permanently reachable ([0044](docs/decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)).
+- **Fast hardware onboarding.** Adding a new 64-bit ARM architecture, chipset family, signed Wi-Fi 6 driver stack, and board model went from zero to green build and full tests in under 50 minutes, and to live boot on a vendor-locked retail router in 1 hour 50 minutes (greenfield ODM and integrator builds skip the retail unlock and recovery steps; [measured](docs/goals.md#measured), [routers](docs/routers.md)).
 
 Paste this into your coding agent to start right away:
 
@@ -157,7 +158,7 @@ Managers never talk to each other. They share state through `core`, and packet f
 | Works now | Split kernel FIT and `dm-verity` read-only SquashFS system slots (no writable overlay), multi-network VLANs, NAT, firewall, IPv4 port forwarding with hairpin NAT, MAC-tracked IPv6 pinholes, DHCPv4/v6 (RFC 9818), DNS relay (UDP/TCP, cache, `.lan` names, rebind protection, failover), PPPoE, NTPv4, WPA3 Wi-Fi with channel choice and steering, multi-controller USP over TLS with roles, signed A/B upgrades, 90 s auto-rollback, 8 MB containerlab router |
 | 0.1.0 | Secrets on flash, flaw reporting, CI checks, public release readiness |
 | 0.2.0 | Subscriber layer (`0042`), OCI apps (`0039`; verified on real NAND hardware with `Device.SoftwareModules.`, HTTPS OCI registry fetch, isolated container runner, per-app networking, unprivileged USP Broker client and service sockets, persistent `ApplicationData`, UBI app storage, daily flash write budget, and flash wear reporting), remote diagnostics, AI-first AIOps primitives ([0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md)) |
-| 0.3.0 | 64-bit ARM and 2.5G FTTx hardware offload ([hardware](docs/hardware.md)), Mesh across multiple APs |
+| 0.3.0 | 64-bit ARM (`aarch64-unknown-linux-musl`), signed Wi-Fi 6 modules, and `nftables` hardware flow offload with software fallback verified on real hardware (5.74 s boot, 24.8% RAM used idle vs 76% stock; 2.5G throughput measurement next, [hardware](docs/hardware.md)), Mesh across multiple APs |
 | 1.0.0 | 20 restarts with power cuts, second hardware model, 30-day multi-home soak |
 | After 1.0 | 10G FTTx, Wi-Fi 7 MLO, per-gateway certificates, isolated managers for integrated PON gateways |
 

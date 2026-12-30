@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help docs lint test arm mips image-parts image-test router lab labs checks-image advisories coverage fuzz
+.PHONY: help docs lint test arm arm64 mips image-parts image-test router lab labs checks-image advisories coverage fuzz
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "%-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -53,6 +53,21 @@ arm: ## Build the program for a 32-bit ARM router, and check its size. Needs `ma
 	cargo build --locked --release --target armv7-unknown-linux-musleabihf -p dot1os-stage1
 	@size=$$(wc -c < $(ARM)); echo "$(ARM): $$size bytes of $(LIMIT)"; test $$size -le $(LIMIT)
 	@s1=$$(wc -c < $(STAGE1)); echo "$(STAGE1): $$s1 bytes of $(STAGE1_LIMIT)"; test $$s1 -le $(STAGE1_LIMIT)
+
+LIMIT_ARM64 = 6200000
+STAGE1_LIMIT_ARM64 = 450000
+ARM64 = target/aarch64-unknown-linux-musl/release/dot1os
+STAGE1_ARM64 = target/aarch64-unknown-linux-musl/release/dot1os-stage1
+ARM64_PARTS = $(CURDIR)/target/parts/filogic
+ARM64_WITH = HOSTAPD_PARTS=$(ARM64_PARTS) AARCH64_UNKNOWN_LINUX_MUSL_OPENSSL_DIR=$(ARM64_PARTS) \
+    AARCH64_UNKNOWN_LINUX_MUSL_OPENSSL_STATIC=1 CC_aarch64_unknown_linux_musl=cc CRATE_CC_NO_DEFAULTS=1
+
+arm64: ## Build the program for a 64-bit ARM router, and check its size. Needs `make image-parts CHIPS=filogic` once
+	@image/parts.sh filogic
+	$(ARM64_WITH) cargo build --locked --release --target aarch64-unknown-linux-musl -p dot1os --features hostapd
+	cargo build --locked --release --target aarch64-unknown-linux-musl -p dot1os-stage1
+	@size=$$(wc -c < $(ARM64)); echo "$(ARM64): $$size bytes of $(LIMIT_ARM64)"; test $$size -le $(LIMIT_ARM64)
+	@s1=$$(wc -c < $(STAGE1_ARM64)); echo "$(STAGE1_ARM64): $$s1 bytes of $(STAGE1_LIMIT_ARM64)"; test $$s1 -le $(STAGE1_LIMIT_ARM64)
 
 mips: ## Build the program for a 64-bit MIPS bench router, and run the unit tests as MIPS code
 	docker build -q -t $(IMAGES)-program:octeon -f image/program/Dockerfile .
