@@ -98,7 +98,6 @@ pub fn all<'a>(f: &'a [(u32, Value<'a>)], num: u32) -> impl Iterator<Item = Valu
 }
 
 /// The entries of a `map<string, string>` field.
-#[cfg(test)]
 pub fn map<'a>(f: &[(u32, Value<'a>)], num: u32) -> Vec<(&'a str, &'a str)> {
     f.iter()
         .filter(|(n, _)| *n == num)

@@ -18,8 +18,9 @@ flowchart TB
 This is what runs on a router today. `init`, the core and each manager around it are processes.
 
 - **The core is the bus.** Every manager has one connection, to the core, and none to another manager.
-- **`usp` is a manager like the rest.** It is the only one that may commit. It calls the controller through an MQTT
+- **`usp` is a manager like the rest.** It is the only external-facing manager that may commit. It calls the controller through an MQTT
   broker, by way of Linux like any other program, and over TLS if the provider's address of the broker says so.
+- **`broker` is the unprivileged USP Broker for apps.** It binds per-app `broker_agent_path` (client) and `broker_controller_path` (service) sockets inside each app's socket directory. Apps acting as USP Services register subtrees permitted by `RegisterTrustPaths`; `core` holds their dynamic schema in memory (never persisted), proxies live TR-369 requests (`Get`, `GetInstances`, `Set`, `Add`, `Delete`) as raw hex-encoded `Msg.body` frames between `usp`/`broker` and the owning service, syncs matching subscriptions, and removes objects as soon as the app stops or disconnects.
 - **Managers tell Linux what to do, and Linux does it.** `network` and `firewall` set ports, addresses, routes and
   rules. The traffic of the home passes through the kernel and through none of our processes.
 - **`init` is the first program.** It starts the core, and watches whether the start is good. A small manager that is

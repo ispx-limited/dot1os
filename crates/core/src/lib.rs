@@ -8,7 +8,7 @@
 mod log;
 mod store;
 
-use dot1os_bus::{Def, Gather, Hear, Op, Reason, Refusal, Say, receive, rows, send, template, under};
+use dot1os_bus::{Def, Gather, Hear, Kind, Op, Reason, Refusal, Say, receive, rows, send, template, under};
 use dot1os_flash::Part;
 use log::Log;
 use rustix::thread::{
@@ -44,6 +44,12 @@ const ANSWER: Duration = Duration::from_secs(2);
 const LONGEST_COMMAND: Duration = Duration::from_secs(300);
 const LONGEST_ASKED: u32 = 3600;
 const COMMANDS: usize = 16;
+
+/// How long a dynamic service proxy may wait, and how many may be in flight.
+const PROXY_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_PROXIES: usize = 64;
+const ERR_BUSY: u32 = 7003;
+const ERR_INVALID_PATH: u32 = 7026;
 
 /// The longest time between two tries, while the controller is reached with neither the old
 /// configuration nor the new one.
@@ -98,6 +104,9 @@ pub struct Manager {
     pub reads: Vec<String>,
     #[serde(default)]
     pub commits: bool,
+    /// It may register and serve dynamic USP Service subtrees (decision 0039).
+    #[serde(default)]
+    pub services: bool,
     /// What it owns may be the way to the controller, all of it or what is under these. A change to it that cuts the
     /// gateway off is undone.
     #[serde(default)]
@@ -225,6 +234,8 @@ enum Event {
     Endless(u64),
     /// The controller had long enough to answer since this change.
     Unproven(u64),
+    /// A dynamic service proxy waited too long for an answer.
+    ProxyTimeout(u64),
 }
 
 /// A commit that somebody asked for.
@@ -273,6 +284,21 @@ struct Doing {
     path: String,
 }
 
+/// A live USP Service subtree registered by a manager (never persisted).
+struct DynamicService {
+    owner: usize,
+    defs: Vec<Def>,
+    creatable: Vec<String>,
+}
+
+/// A proxied live USP operation waiting for a dynamic service owner to reply.
+struct Proxying {
+    number: u64,
+    owner: usize,
+    prefix: String,
+    asker: (usize, u64),
+}
+
 struct Running {
     stream: UnixStream,
     queue: SyncSender<Hear>,
@@ -303,6 +329,11 @@ struct Core {
     disk: Sender<Vec<u8>>,
     /// The rows that everybody knows of.
     rows: BTreeSet<String>,
+    /// Live dynamic USP Service subtrees, keyed by registered prefix.
+    services: BTreeMap<String, DynamicService>,
+    /// In-flight proxied requests to dynamic services.
+    proxying: Vec<Proxying>,
+    proxies: u64,
 }
 
 /// Runs until the process is stopped. `program` is started once for each
@@ -358,6 +389,9 @@ pub fn run(
         saving: None,
         disk,
         rows: BTreeSet::new(),
+        services: BTreeMap::new(),
+        proxying: Vec::new(),
+        proxies: 0,
     };
     for index in 0..count {
         core.start(index);
@@ -399,6 +433,9 @@ impl Core {
             Event::Saved(ok) => self.saved(ok),
             Event::Unproven(number) => self.unproven(number),
             Event::Endless(number) => self.done(number, BTreeMap::new(), Some("it took too long".into())),
+            Event::ProxyTimeout(number) => {
+                self.finish_proxy(number, 0, ERR_BUSY, "service timed out".into());
+            }
             Event::Late(number) => {
                 if self.checking.as_ref().is_some_and(|checking| checking.number == number) {
                     self.refuse(Refusal { op: 0, path: String::new(), reason: Reason::NoAnswer, why: String::new() });
@@ -623,6 +660,15 @@ impl Core {
             let why = "what does it stopped before it was done";
             self.done(lost.number, BTreeMap::new(), Some(why.into()));
         }
+        self.proxying.retain(|p| p.asker.0 != index);
+        let gone_prefixes: Vec<String> =
+            self.services.iter().filter(|(_, s)| s.owner == index).map(|(p, _)| p.clone()).collect();
+        for prefix in gone_prefixes {
+            self.drop_service(&prefix, "service disconnected");
+        }
+        while let Some(lost) = self.proxying.iter().find(|p| p.owner == index).map(|p| p.number) {
+            self.finish_proxy(lost, 0, ERR_INVALID_PATH, "service disconnected".into());
+        }
         if self.started[index].is_some_and(|at| at.elapsed() > SETTLED) {
             self.failures[index] = 0;
         }
@@ -681,7 +727,9 @@ impl Core {
                 self.spread(&changes);
             }
             Say::Event { path, values } => {
-                if !manager.may_publish(&path) || !self.store.happens(&path, &values) {
+                let static_ok = manager.may_publish(&path) && self.store.happens(&path, &values);
+                let dynamic_ok = self.service_event_ok(index, &path, &values);
+                if !static_ok && !dynamic_ok {
                     return eprintln!("core: {name} may not say {path}");
                 }
                 for watcher in self.running.keys().copied().filter(|watcher| *watcher != index).collect::<Vec<_>>() {
@@ -718,6 +766,17 @@ impl Core {
                 }
                 self.tell(index, Hear::Known { defs });
                 self.tell(index, Hear::Changed { values });
+                let active: Vec<(String, Vec<Def>, Vec<String>)> = self
+                    .services
+                    .iter()
+                    .filter(|(prefix, _)| {
+                        self.running[&index].watches.iter().any(|w| under(prefix, w) || under(w, prefix))
+                    })
+                    .map(|(prefix, svc)| (prefix.clone(), svc.defs.clone(), svc.creatable.clone()))
+                    .collect();
+                for (prefix, defs, creatable) in active {
+                    self.tell(index, Hear::Service { prefix, defs, creatable });
+                }
                 // One that was started again goes on with what it was asked.
                 if let Some(number) = self.trial.as_ref().filter(|trial| trial.by == index).map(|trial| trial.number) {
                     self.tell(index, Hear::Prove { id: number });
@@ -765,7 +824,160 @@ impl Core {
                     Some((path, why)) => self.refuse(Refusal { op: 0, path, reason: Reason::Refused, why }),
                 }
             }
+            Say::Register { prefix, mut defs, mut creatable } => {
+                if !manager.services {
+                    eprintln!("core: {name} may not register services");
+                    return;
+                }
+                if !self.can_register(&prefix) {
+                    eprintln!("core: {name} cannot register {prefix}");
+                    return;
+                }
+                defs.retain(|def| under(&def.path, &prefix));
+                creatable.retain(|path| under(path, &prefix));
+                self.services.insert(
+                    prefix.clone(),
+                    DynamicService { owner: index, defs: defs.clone(), creatable: creatable.clone() },
+                );
+                for watcher in self.running.keys().copied().collect::<Vec<_>>() {
+                    let overlaps =
+                        self.running[&watcher].watches.iter().any(|w| under(&prefix, w) || under(w, &prefix));
+                    if overlaps {
+                        self.tell(
+                            watcher,
+                            Hear::Service { prefix: prefix.clone(), defs: defs.clone(), creatable: creatable.clone() },
+                        );
+                    }
+                }
+            }
+            Say::Deregister { prefix } => {
+                if self.services.get(&prefix).is_some_and(|svc| svc.owner == index) {
+                    self.drop_service(&prefix, "service disconnected");
+                }
+            }
+            Say::ServiceRows { mut created, mut deleted } => {
+                let owned =
+                    |path: &str| self.services.iter().any(|(prefix, svc)| svc.owner == index && under(path, prefix));
+                created.retain(|(path, _)| owned(path));
+                deleted.retain(|path| owned(path));
+                if created.is_empty() && deleted.is_empty() {
+                    return;
+                }
+                for watcher in self.running.keys().copied().filter(|w| *w != index).collect::<Vec<_>>() {
+                    let watches = &self.running[&watcher].watches;
+                    let seen_c: Vec<_> =
+                        created.iter().filter(|(p, _)| watches.iter().any(|w| under(p, w))).cloned().collect();
+                    let seen_d: Vec<_> =
+                        deleted.iter().filter(|p| watches.iter().any(|w| under(p, w))).cloned().collect();
+                    if !seen_c.is_empty() || !seen_d.is_empty() {
+                        self.tell(watcher, Hear::ServiceRows { created: seen_c, deleted: seen_d });
+                    }
+                }
+            }
+            Say::Proxy { id, prefix, msg_type, body } => {
+                if !manager.commits {
+                    eprintln!("core: {name} may not proxy service requests");
+                    return self.cut(index);
+                }
+                self.start_proxy((index, id), prefix, msg_type, body);
+            }
+            Say::Proxied { id, msg_type, code, body } => {
+                if self.proxying.iter().any(|p| p.number == id && p.owner == index) {
+                    self.finish_proxy(id, msg_type, code, body);
+                }
+            }
         }
+    }
+
+    fn can_register(&self, prefix: &str) -> bool {
+        if !prefix.starts_with("Device.")
+            || !prefix.ends_with('.')
+            || prefix == "Device."
+            || prefix.contains('{')
+            || prefix.contains('*')
+        {
+            return false;
+        }
+        let trimmed = prefix.trim_end_matches('.');
+        let overlaps_static = self.managers.iter().any(|m| {
+            m.owns.iter().any(|o| under(prefix, o) || under(o, prefix) || o == trimmed)
+                || m.extends.iter().any(|e| prefix.starts_with(e.as_str()) || e.starts_with(prefix))
+        });
+        if overlaps_static {
+            return false;
+        }
+        !self.services.keys().any(|existing| under(prefix, existing) || under(existing, prefix))
+    }
+
+    fn service_event_ok(&self, owner: usize, path: &str, values: &BTreeMap<String, String>) -> bool {
+        let tmpl = template(path);
+        self.services.iter().any(|(prefix, svc)| {
+            svc.owner == owner
+                && under(path, prefix)
+                && svc.defs.iter().any(|def| {
+                    def.path == tmpl
+                        && matches!(&def.kind, Kind::Event(fields) if values.keys().all(|k| fields.contains(k)))
+                })
+        })
+    }
+
+    fn drop_service(&mut self, prefix: &str, message: &str) {
+        if self.services.remove(prefix).is_none() {
+            return;
+        }
+        while let Some(number) = self.proxying.iter().find(|p| p.prefix == prefix).map(|p| p.number) {
+            self.finish_proxy(number, 0, ERR_INVALID_PATH, message.into());
+        }
+        for watcher in self.running.keys().copied().collect::<Vec<_>>() {
+            let overlaps = self.running[&watcher].watches.iter().any(|w| under(prefix, w) || under(w, prefix));
+            if overlaps {
+                self.tell(watcher, Hear::ServiceGone { prefix: prefix.into() });
+            }
+        }
+    }
+
+    fn start_proxy(&mut self, asker: (usize, u64), prefix: String, msg_type: u64, body: String) {
+        let Some(owner) = self.services.get(&prefix).map(|s| s.owner) else {
+            self.tell(
+                asker.0,
+                Hear::Proxied {
+                    id: asker.1,
+                    msg_type: 0,
+                    code: ERR_INVALID_PATH,
+                    body: "service not registered".into(),
+                },
+            );
+            return;
+        };
+        if !self.running.contains_key(&owner) {
+            self.tell(
+                asker.0,
+                Hear::Proxied { id: asker.1, msg_type: 0, code: ERR_INVALID_PATH, body: "service disconnected".into() },
+            );
+            return;
+        }
+        if self.proxying.len() >= MAX_PROXIES {
+            self.tell(
+                asker.0,
+                Hear::Proxied { id: asker.1, msg_type: 0, code: ERR_BUSY, body: "too many service requests".into() },
+            );
+            return;
+        }
+        self.proxies += 1;
+        let number = self.proxies;
+        self.proxying.push(Proxying { number, owner, prefix: prefix.clone(), asker });
+        self.tell(owner, Hear::Proxy { id: number, prefix, msg_type, body });
+        let events = self.events.clone();
+        thread::spawn(move || {
+            thread::sleep(PROXY_TIMEOUT);
+            let _ = events.send(Event::ProxyTimeout(number));
+        });
+    }
+
+    fn finish_proxy(&mut self, number: u64, msg_type: u64, code: u32, body: String) {
+        let Some(at) = self.proxying.iter().position(|p| p.number == number) else { return };
+        let Proxying { asker: (by, id), .. } = self.proxying.remove(at);
+        self.tell(by, Hear::Proxied { id, msg_type, code, body });
     }
 
     /// Has the owner of a command do it, or says why not.
@@ -987,6 +1199,9 @@ mod tests {
             saving: None,
             disk,
             rows: BTreeSet::new(),
+            services: BTreeMap::new(),
+            proxying: Vec::new(),
+            proxies: 0,
         };
         let heard = [0, 1].map(|index| {
             let (queue, heard) = sync_channel(QUEUE);
@@ -1366,6 +1581,74 @@ mod tests {
         core.managers[0].link = Link::All(false);
         vlan(&mut core, 1, "7");
         assert!(asked(&two).is_none() && !core.store.on_trial());
+    }
+
+    #[test]
+    fn dynamic_services_route_events_proxies_and_clean_up() {
+        let (mut core, [one, two], _written) = core("dyn-svc");
+        core.managers[1].services = true;
+        core.managers[1].commits = true;
+        let defs = vec![
+            Def::config("Device.X_SVC.Interval", Kind::Uint, ""),
+            Def::status("Device.X_SVC.Sample!", Kind::Event(vec!["Val".into()])),
+        ];
+
+        // Manager without `services: true` cannot register.
+        core.handle(Event::Said(
+            0,
+            Say::Register { prefix: "Device.X_BAD.".into(), defs: defs.clone(), creatable: vec![] },
+        ));
+        assert!(core.services.is_empty());
+
+        // Colliding with static manager's `owns` is rejected.
+        core.handle(Event::Said(1, Say::Register { prefix: "Device.Name.".into(), defs: vec![], creatable: vec![] }));
+        core.handle(Event::Said(1, Say::Register { prefix: "Device.Port.".into(), defs: vec![], creatable: vec![] }));
+        assert!(core.services.is_empty());
+
+        // Valid registration broadcasts Hear::Service to watchers.
+        core.handle(Event::Said(
+            1,
+            Say::Register { prefix: "Device.X_SVC.".into(), defs, creatable: vec!["Device.X_SVC.Item.{i}.".into()] },
+        ));
+        assert!(one.try_iter().any(|h| matches!(h, Hear::Service { prefix, .. } if prefix == "Device.X_SVC.")));
+
+        // Dynamic event with valid arg reaches watchers; unknown arg is dropped.
+        core.handle(Event::Said(
+            1,
+            Say::Event { path: "Device.X_SVC.Sample!".into(), values: [("Val".into(), "42".into())].into() },
+        ));
+        core.handle(Event::Said(
+            1,
+            Say::Event { path: "Device.X_SVC.Sample!".into(), values: [("Bogus".into(), "1".into())].into() },
+        ));
+        let evts: Vec<_> = one.try_iter().filter(|h| matches!(h, Hear::Event { .. })).collect();
+        assert_eq!(evts.len(), 1);
+
+        // Proxy routes from requester (0) to owner (1) and back.
+        core.handle(Event::Said(
+            0,
+            Say::Proxy { id: 9, prefix: "Device.X_SVC.".into(), msg_type: 1, body: "0a".into() },
+        ));
+        let pid = two
+            .try_iter()
+            .find_map(|h| if let Hear::Proxy { id, .. } = h { Some(id) } else { None })
+            .expect("owner received proxy");
+        core.handle(Event::Said(1, Say::Proxied { id: pid, msg_type: 2, code: 0, body: "0b".into() }));
+        assert!(one.try_iter().any(|h| matches!(h, Hear::Proxied { id: 9, msg_type: 2, code: 0, .. })));
+
+        // Proxy timeout fails in-flight request.
+        core.handle(Event::Said(
+            0,
+            Say::Proxy { id: 10, prefix: "Device.X_SVC.".into(), msg_type: 1, body: "0a".into() },
+        ));
+        let pid2 = two.try_iter().find_map(|h| if let Hear::Proxy { id, .. } = h { Some(id) } else { None }).unwrap();
+        core.handle(Event::ProxyTimeout(pid2));
+        assert!(one.try_iter().any(|h| matches!(h, Hear::Proxied { id: 10, code: 7003, .. })));
+
+        // Owner crash deregisters the service and broadcasts ServiceGone.
+        core.handle(Event::Gone(1));
+        assert!(core.services.is_empty());
+        assert!(one.try_iter().any(|h| matches!(h, Hear::ServiceGone { prefix } if prefix == "Device.X_SVC.")));
     }
 
     #[test]

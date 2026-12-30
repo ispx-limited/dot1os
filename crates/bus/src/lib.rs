@@ -227,6 +227,36 @@ pub struct Refusal {
     pub why: String,
 }
 
+/// Lowercase hex encoding for passing raw binary frames over the JSON bus.
+pub fn hex_encode(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0xf) as usize] as char);
+    }
+    out
+}
+
+/// Decodes lowercase or uppercase hex into bytes; stops on invalid input.
+pub fn hex_decode(hex: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(hex.len() / 2);
+    let b = hex.as_bytes();
+    let nibble = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
+    };
+    let mut i = 0;
+    while i + 1 < b.len() {
+        let (Some(hi), Some(lo)) = (nibble(b[i]), nibble(b[i + 1])) else { break };
+        out.push((hi << 4) | lo);
+        i += 2;
+    }
+    out
+}
+
 /// What a manager says to the core.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Say {
@@ -290,6 +320,38 @@ pub enum Say {
         id: u64,
         wrong: Option<(String, String)>,
     },
+    /// Registers a dynamic USP Service subtree (for managers with `services: true`).
+    Register {
+        prefix: String,
+        defs: Vec<Def>,
+        #[serde(default)]
+        creatable: Vec<String>,
+    },
+    /// Withdraws a dynamic USP Service subtree.
+    Deregister {
+        prefix: String,
+    },
+    /// Announces rows created or deleted inside a dynamic USP Service subtree.
+    ServiceRows {
+        #[serde(default)]
+        created: Vec<(String, BTreeMap<String, String>)>,
+        #[serde(default)]
+        deleted: Vec<String>,
+    },
+    /// Asks the owner of a dynamic service prefix to run a raw USP `Msg.body` (hex-encoded).
+    Proxy {
+        id: u64,
+        prefix: String,
+        msg_type: u64,
+        body: String,
+    },
+    /// The answer to a `Hear::Proxy`. When `code == 0`, `body` is hex-encoded USP `Msg.body`.
+    Proxied {
+        id: u64,
+        msg_type: u64,
+        code: u32,
+        body: String,
+    },
 }
 
 /// What the core says to a manager.
@@ -322,6 +384,16 @@ pub enum Hear {
     /// For each operation of the commit, the path it touched, or why none of
     /// it was applied.
     Committed { id: u64, result: Result<Vec<String>, Refusal> },
+    /// A dynamic USP Service subtree is now live under a watched prefix.
+    Service { prefix: String, defs: Vec<Def>, creatable: Vec<String> },
+    /// A dynamic USP Service subtree is no longer live.
+    ServiceGone { prefix: String },
+    /// Rows created or deleted inside a dynamic USP Service subtree.
+    ServiceRows { created: Vec<(String, BTreeMap<String, String>)>, deleted: Vec<String> },
+    /// A raw USP `Msg.body` (hex-encoded) for a dynamic service prefix this manager owns.
+    Proxy { id: u64, prefix: String, msg_type: u64, body: String },
+    /// The answer to a `Say::Proxy`. When `code == 0`, `body` is hex-encoded USP `Msg.body`.
+    Proxied { id: u64, msg_type: u64, code: u32, body: String },
 }
 
 /// What is sent over the bus. These are not generic, so the code for each is in the program

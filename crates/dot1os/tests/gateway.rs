@@ -1240,3 +1240,533 @@ fn apps_broker_enforces_roles_budgets_revert_and_rollback() {
     assert_eq!(controller2.read("Device.LocalAgent.Controller.1.Enable"), "true");
     let _ = gateway.0.kill();
 }
+
+#[test]
+fn apps_service_registers_serves_events_tables_and_cleans_up() {
+    use dot1os_management::usp::{
+        pb::{Writer, all, fields, get},
+        uds,
+    };
+    use std::os::unix::net::UnixStream;
+    use std::sync::{Arc, Mutex};
+
+    fn uds_connect(sock: &Path, endpoint: &str) -> UnixStream {
+        let mut s = UnixStream::connect(sock).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        uds::send(&mut s, &[(uds::HANDSHAKE, endpoint.as_bytes())]).unwrap();
+        let tlvs = uds::recv(&mut s).unwrap();
+        assert!(tlvs.iter().any(|(t, _)| *t == uds::HANDSHAKE), "missing handshake");
+        s
+    }
+
+    fn send_msg(s: &mut UnixStream, from: &str, to: &str, id: &str, ty: u64, body: impl FnOnce(&mut Writer)) {
+        let mut msg = Writer::default();
+        msg.msg(1, |h| {
+            h.str(1, id).uint(2, ty);
+        });
+        msg.msg(2, body);
+        let mut rec = Writer::default();
+        rec.str(1, "1.3").str(2, to).str(3, from).msg(7, |n| {
+            n.bytes(2, &msg.buf);
+        });
+        uds::send(s, &[(uds::RECORD, &rec.buf)]).unwrap();
+    }
+
+    fn recv_msg(s: &mut UnixStream) -> (String, u64, Vec<u8>) {
+        loop {
+            for (t, v) in uds::recv(s).unwrap() {
+                if t != uds::RECORD {
+                    continue;
+                }
+                let rec = fields(&v).unwrap();
+                let nsc = fields(get(&rec, 7).unwrap().bytes()).unwrap();
+                let msg = fields(get(&nsc, 2).unwrap().bytes()).unwrap();
+                let hdr = fields(get(&msg, 1).unwrap().bytes()).unwrap();
+                let id = get(&hdr, 1).unwrap().str().to_string();
+                let ty = get(&hdr, 2).unwrap().uint();
+                return (id, ty, v);
+            }
+        }
+    }
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("apps-service");
+    let apps_dir = state.join("apps");
+    std::fs::create_dir_all(&apps_dir).unwrap();
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+    let mut gateway = Gateway(
+        command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority)
+            .env("DOT1OS_APPS", &apps_dir)
+            .spawn()
+            .unwrap(),
+    );
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+    let soon = Instant::now();
+    while controller.read("Device.SoftwareModules.ExecEnv.1.Status") != "Up" {
+        assert!(soon.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Subscribe to OperationComplete for InstallDU() and Uninstall().
+    let ans = controller.add(&[(
+        "LocalAgent.Subscription.".into(),
+        vec![
+            ("ID", "du-done".into()),
+            ("Enable", "true".into()),
+            ("NotifType", "OperationComplete".into()),
+            ("ReferenceList", "Device.SoftwareModules.InstallDU()".into()),
+        ],
+    )]);
+    assert!(dig(&ans, &[3]).is_empty());
+    let ans = controller.add(&[(
+        "LocalAgent.Subscription.".into(),
+        vec![
+            ("ID", "du-del".into()),
+            ("Enable", "true".into()),
+            ("NotifType", "OperationComplete".into()),
+            ("ReferenceList", "Device.SoftwareModules.DeploymentUnit.*.Uninstall()".into()),
+        ],
+    )]);
+    assert!(dig(&ans, &[3]).is_empty());
+
+    // Install two apps with distinct RegisterTrustPaths.
+    let b1 = b"fake-svc-1";
+    let d1 = dot1os_apps::sha256_hex(b1);
+    std::fs::write(apps_dir.join(&d1), b1).unwrap();
+    let b2 = b"fake-svc-2";
+    let d2 = dot1os_apps::sha256_hex(b2);
+    std::fs::write(apps_dir.join(&d2), b2).unwrap();
+
+    let expect_op = |controller: &mut Controller, want: &str| {
+        let soon = Instant::now();
+        while soon.elapsed() < Duration::from_secs(5) {
+            let msg = controller.message();
+            if text(&msg, &[1, 8, 1]) == want {
+                assert!(text(&msg, &[1, 8, 7, 5, 2]).is_empty(), "{want}: {}", text(&msg, &[1, 8, 7, 5, 2]));
+                return;
+            }
+        }
+        panic!("missing {want}");
+    };
+    for (key, uuid, d, trust) in
+        [("i1", "svc-one", &d1, "Device.X_TEST_Svc."), ("i2", "svc-two", &d2, "Device.X_OTHER_Svc.")]
+    {
+        let url = format!("file://{uuid}:1.0@sha256:{d}");
+        controller.ask(7, |w| {
+            w.str(1, "Device.SoftwareModules.InstallDU()")
+                .str(2, key)
+                .bool(3, true)
+                .entry(4, "UUID", uuid)
+                .entry(4, "URL", &url)
+                .entry(4, "RegisterTrustPaths", trust);
+        });
+        expect_op(&mut controller, "du-done");
+    }
+
+    let sock1 = apps_dir.join(".broker/svc-one/broker_controller_path");
+    let sock2 = apps_dir.join(".broker/svc-two/broker_controller_path");
+    let soon = Instant::now();
+    while !sock1.exists() || !sock2.exists() {
+        assert!(soon.elapsed() < Duration::from_secs(5), "service sockets did not appear");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // App 2 tries registering App 1's trusted path: refused with 7006.
+    let mut s2 = uds_connect(&sock2, "os::svc2");
+    send_msg(&mut s2, "os::svc2", "os::02D105-T1", "r-bad2", 19, |b| {
+        b.msg(1, |r| {
+            r.msg(10, |reg| {
+                reg.msg(2, |p| {
+                    p.str(1, "Device.X_TEST_Svc.");
+                });
+            });
+        });
+    });
+    let (_, ty, raw) = recv_msg(&mut s2);
+    assert_eq!(ty, 20);
+    assert!(String::from_utf8_lossy(&raw).contains("RegisterTrustPaths"), "{}", String::from_utf8_lossy(&raw));
+
+    // App 1 tries built-in path, another app's path, and its own trusted path.
+    let mut s1 = uds_connect(&sock1, "os::svc1");
+    send_msg(&mut s1, "os::svc1", "os::02D105-T1", "reg1", 19, |b| {
+        b.msg(1, |r| {
+            r.msg(10, |reg| {
+                for p in ["Device.DeviceInfo.", "Device.X_OTHER_Svc.", "Device.X_TEST_Svc."] {
+                    reg.msg(2, |rp| {
+                        rp.str(1, p);
+                    });
+                }
+            });
+        });
+    });
+    let (_, ty, raw) = recv_msg(&mut s1);
+    assert_eq!(ty, 20);
+    let rec = fields(&raw).unwrap();
+    let nsc = fields(get(&rec, 7).unwrap().bytes()).unwrap();
+    let msg = fields(get(&nsc, 2).unwrap().bytes()).unwrap();
+    let body = fields(get(&msg, 2).unwrap().bytes()).unwrap();
+    let resp = fields(get(&body, 2).unwrap().bytes()).unwrap();
+    let rr = fields(get(&resp, 10).unwrap().bytes()).unwrap();
+    let statuses: Vec<bool> = all(&rr, 1)
+        .map(|r| {
+            let rf = fields(r.bytes()).unwrap();
+            let st = fields(get(&rf, 2).unwrap().bytes()).unwrap();
+            get(&st, 2).is_some()
+        })
+        .collect();
+    assert_eq!(statuses, [false, false, true], "only trusted path should succeed");
+
+    // Background thread impersonating the USP Service (answers GSDM, Sub sync, Get, Set, Add, Delete, emits Event).
+    let interval = Arc::new(Mutex::new("10".to_string()));
+    let items: Arc<Mutex<Vec<(u32, String)>>> = Arc::new(Mutex::new(Vec::new()));
+    let sub_id_out = Arc::new(Mutex::new(None::<String>));
+    let sub_id_c = Arc::clone(&sub_id_out);
+    let interval_c = Arc::clone(&interval);
+    let items_c = Arc::clone(&items);
+    let svc_thread = std::thread::spawn(move || {
+        let mut next_item = 0u32;
+        let mut next_sub = 0u32;
+        let mut s = s1;
+        while let Ok(tlvs) = uds::recv(&mut s) {
+            let Some((_, v)) = tlvs.into_iter().find(|(t, _)| *t == uds::RECORD) else { continue };
+            let rec = fields(&v).unwrap();
+            let nsc = fields(get(&rec, 7).unwrap().bytes()).unwrap();
+            let msg = fields(get(&nsc, 2).unwrap().bytes()).unwrap();
+            let hdr = fields(get(&msg, 1).unwrap().bytes()).unwrap();
+            let (id, ty, raw) = (get(&hdr, 1).unwrap().str().to_string(), get(&hdr, 2).unwrap().uint(), v);
+            let rec = fields(&raw).unwrap();
+            let nsc = fields(get(&rec, 7).unwrap().bytes()).unwrap();
+            let msg = fields(get(&nsc, 2).unwrap().bytes()).unwrap();
+            let body = fields(get(&msg, 2).unwrap().bytes()).unwrap();
+            let Some(req) = get(&body, 1).and_then(|v| fields(v.bytes()).ok()) else { continue };
+            match ty {
+                12 => {
+                    // GetSupportedDM
+                    send_msg(&mut s, "os::svc1", "os::02D105-T1", &id, 13, |b| {
+                        b.msg(2, |resp| {
+                            resp.msg(2, |gsdm| {
+                                gsdm.msg(1, |ror| {
+                                    ror.str(1, "Device.X_TEST_Svc.")
+                                        .str(4, "urn:test:svc")
+                                        .msg(5, |so| {
+                                            so.str(1, "Device.X_TEST_Svc.")
+                                                .uint(2, 0)
+                                                .bool(3, false)
+                                                .msg(5, |ev| {
+                                                    ev.str(1, "Sample!").str(2, "Val");
+                                                })
+                                                .msg(6, |p| {
+                                                    p.str(1, "Interval").uint(2, 1).uint(3, 9);
+                                                })
+                                                .msg(6, |p| {
+                                                    p.str(1, "Count").uint(2, 0).uint(3, 9);
+                                                });
+                                        })
+                                        .msg(5, |so| {
+                                            so.str(1, "Device.X_TEST_Svc.Item.{i}.")
+                                                .uint(2, 1)
+                                                .bool(3, true)
+                                                .msg(6, |p| {
+                                                    p.str(1, "Alias").uint(2, 1).uint(3, 8);
+                                                })
+                                                .msg(8, |uk| {
+                                                    uk.str(1, "Alias");
+                                                });
+                                        })
+                                        .msg(5, |so| {
+                                            so.str(1, "Device.X_TEST_Svc.Log.{i}.").uint(2, 0).bool(3, true).msg(
+                                                6,
+                                                |p| {
+                                                    p.str(1, "Text").uint(2, 0).uint(3, 8);
+                                                },
+                                            );
+                                        });
+                                });
+                            });
+                        });
+                    });
+                }
+                1 => {
+                    // Get
+                    let g = fields(get(&req, 1).unwrap().bytes()).unwrap();
+                    let req_path = get(&g, 1).unwrap().str().to_string();
+                    let iv = interval_c.lock().unwrap().clone();
+                    let its = items_c.lock().unwrap().clone();
+                    send_msg(&mut s, "os::svc1", "os::02D105-T1", &id, 2, |b| {
+                        b.msg(2, |resp| {
+                            resp.msg(1, |gr| {
+                                gr.msg(1, |rpr| {
+                                    rpr.str(1, &req_path);
+                                    if req_path.starts_with("Device.X_TEST_Svc.") {
+                                        rpr.msg(4, |rp| {
+                                            rp.str(1, "Device.X_TEST_Svc.")
+                                                .entry(2, "Interval", &iv)
+                                                .entry(2, "Count", "3");
+                                        });
+                                        for (n, alias) in &its {
+                                            rpr.msg(4, |rp| {
+                                                rp.str(1, &format!("Device.X_TEST_Svc.Item.{n}."))
+                                                    .entry(2, "Alias", alias);
+                                            });
+                                        }
+                                    }
+                                });
+                            });
+                        });
+                    });
+                }
+                14 => {
+                    // GetInstances
+                    let gi = fields(get(&req, 3).unwrap().bytes()).unwrap();
+                    let req_path = get(&gi, 1).unwrap().str().to_string();
+                    let its = items_c.lock().unwrap().clone();
+                    send_msg(&mut s, "os::svc1", "os::02D105-T1", &id, 15, |b| {
+                        b.msg(2, |resp| {
+                            resp.msg(3, |gir| {
+                                gir.msg(1, |rpr| {
+                                    rpr.str(1, &req_path);
+                                    for (n, alias) in &its {
+                                        rpr.msg(4, |ci| {
+                                            ci.str(1, &format!("Device.X_TEST_Svc.Item.{n}.")).entry(2, "Alias", alias);
+                                        });
+                                    }
+                                });
+                            });
+                        });
+                    });
+                }
+                4 => {
+                    // Set
+                    let sreq = fields(get(&req, 4).unwrap().bytes()).unwrap();
+                    let uo = fields(get(&sreq, 2).unwrap().bytes()).unwrap();
+                    let ps = fields(get(&uo, 2).unwrap().bytes()).unwrap();
+                    let val = get(&ps, 2).unwrap().str().to_string();
+                    if val == "0" {
+                        send_msg(&mut s, "os::svc1", "os::02D105-T1", &id, 0, |b| {
+                            b.msg(3, |e| {
+                                e.fixed32(1, 7012).str(2, "invalid Interval");
+                            });
+                        });
+                    } else {
+                        *interval_c.lock().unwrap() = val.clone();
+                        send_msg(&mut s, "os::svc1", "os::02D105-T1", &id, 5, |b| {
+                            b.msg(2, |resp| {
+                                resp.msg(4, |sr| {
+                                    sr.msg(1, |uor| {
+                                        uor.str(1, "Device.X_TEST_Svc.").msg(2, |st| {
+                                            st.msg(2, |ok| {
+                                                ok.msg(1, |uir| {
+                                                    uir.str(1, "Device.X_TEST_Svc.").entry(3, "Interval", &val);
+                                                });
+                                            });
+                                        });
+                                    });
+                                });
+                            });
+                        });
+                    }
+                }
+                8 => {
+                    // Add (either Broker subscription sync or Item row)
+                    let add = fields(get(&req, 5).unwrap().bytes()).unwrap();
+                    let co = fields(get(&add, 2).unwrap().bytes()).unwrap();
+                    let table = get(&co, 1).unwrap().str().to_string();
+                    let params: Vec<(String, String)> = all(&co, 2)
+                        .map(|p| {
+                            let pf = fields(p.bytes()).unwrap();
+                            (get(&pf, 1).unwrap().str().to_string(), get(&pf, 2).unwrap().str().to_string())
+                        })
+                        .collect();
+                    if table == "Device.LocalAgent.Subscription." {
+                        next_sub += 1;
+                        let sid = params.iter().find(|(k, _)| k == "ID").map(|(_, v)| v.clone()).unwrap_or_default();
+                        let row = format!("Device.LocalAgent.Subscription.{next_sub}.");
+                        send_msg(&mut s, "os::svc1", "os::02D105-T1", &id, 9, |b| {
+                            b.msg(2, |resp| {
+                                resp.msg(5, |ar| {
+                                    ar.msg(1, |cor| {
+                                        cor.str(1, &table).msg(2, |st| {
+                                            st.msg(2, |ok| {
+                                                ok.str(1, &row).entry(3, "ID", &sid);
+                                            });
+                                        });
+                                    });
+                                });
+                            });
+                        });
+                        if params.iter().any(|(k, v)| k == "NotifType" && v == "Event") {
+                            *sub_id_c.lock().unwrap() = Some(sid.clone());
+                            // Emit Sample! event as soon as Controller subscribes.
+                            send_msg(&mut s, "os::svc1", "os::02D105-T1", "ev-1", 3, |b| {
+                                b.msg(1, |req| {
+                                    req.msg(8, |n| {
+                                        n.str(1, &sid).msg(3, |ev| {
+                                            ev.str(1, "Device.X_TEST_Svc.").str(2, "Sample!").entry(3, "Val", "77");
+                                        });
+                                    });
+                                });
+                            });
+                        }
+                    } else {
+                        next_item += 1;
+                        let alias = params
+                            .iter()
+                            .find(|(k, _)| k == "Alias")
+                            .map(|(_, v)| v.clone())
+                            .unwrap_or_else(|| format!("cpe-{next_item}"));
+                        items_c.lock().unwrap().push((next_item, alias.clone()));
+                        let row = format!("Device.X_TEST_Svc.Item.{next_item}.");
+                        send_msg(&mut s, "os::svc1", "os::02D105-T1", &id, 9, |b| {
+                            b.msg(2, |resp| {
+                                resp.msg(5, |ar| {
+                                    ar.msg(1, |cor| {
+                                        cor.str(1, &table).msg(2, |st| {
+                                            st.msg(2, |ok| {
+                                                ok.str(1, &row).entry(3, "Alias", &alias);
+                                            });
+                                        });
+                                    });
+                                });
+                            });
+                        });
+                        send_msg(&mut s, "os::svc1", "os::02D105-T1", "oc-1", 3, |b| {
+                            b.msg(1, |req| {
+                                req.msg(8, |n| {
+                                    n.str(1, "oc").msg(5, |c| {
+                                        c.str(1, &row).entry(2, "Alias", &alias);
+                                    });
+                                });
+                            });
+                        });
+                    }
+                }
+                10 => {
+                    // Delete
+                    let del = fields(get(&req, 6).unwrap().bytes()).unwrap();
+                    let p = get(&del, 2).unwrap().str().to_string();
+                    items_c.lock().unwrap().retain(|(n, _)| format!("Device.X_TEST_Svc.Item.{n}.") != p);
+                    send_msg(&mut s, "os::svc1", "os::02D105-T1", &id, 11, |b| {
+                        b.msg(2, |resp| {
+                            resp.msg(6, |dr| {
+                                dr.msg(1, |dor| {
+                                    dor.str(1, &p).msg(2, |st| {
+                                        st.msg(2, |ok| {
+                                            ok.str(1, &p);
+                                        });
+                                    });
+                                });
+                            });
+                        });
+                    });
+                    send_msg(&mut s, "os::svc1", "os::02D105-T1", "od-1", 3, |b| {
+                        b.msg(1, |req| {
+                            req.msg(8, |n| {
+                                n.str(1, "od").msg(6, |d| {
+                                    d.str(1, &p);
+                                });
+                            });
+                        });
+                    });
+                }
+                _ => {}
+            }
+        }
+    });
+
+    // Wait for GetSupportedDM + Register to complete.
+    let soon = Instant::now();
+    loop {
+        assert!(soon.elapsed() < Duration::from_secs(5), "service never appeared in data model");
+        let ans = controller.ask(2, |w| {
+            w.str(1, "Device.X_TEST_Svc.").bool(3, true).bool(4, true).bool(5, true);
+        });
+        if String::from_utf8_lossy(&ans).contains("Sample!") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Read live value.
+    assert_eq!(controller.read("Device.X_TEST_Svc.Interval"), "10");
+
+    // Set valid value and verify effect.
+    let ans = controller.ask(4, |w| {
+        w.msg(2, |w| {
+            w.str(1, "Device.X_TEST_Svc.").msg(2, |w| {
+                w.str(1, "Interval").str(2, "5");
+            });
+        });
+    });
+    assert!(String::from_utf8_lossy(&ans).contains("Interval"), "{}", String::from_utf8_lossy(&ans));
+    assert_eq!(controller.read("Device.X_TEST_Svc.Interval"), "5");
+
+    // Invalid value returns 7012.
+    let ans = controller.ask(4, |w| {
+        w.msg(2, |w| {
+            w.str(1, "Device.X_TEST_Svc.").msg(2, |w| {
+                w.str(1, "Interval").str(2, "0");
+            });
+        });
+    });
+    assert!(String::from_utf8_lossy(&ans).contains("invalid Interval"));
+
+    // Read-only table Add is refused with 7008.
+    let ans = controller.add(&[("X_TEST_Svc.Log.".into(), vec![])]);
+    assert!(String::from_utf8_lossy(&ans).contains("not creatable"), "{}", String::from_utf8_lossy(&ans));
+
+    // Creatable table Add, GetInstances, Delete.
+    let ans = controller.add(&[("X_TEST_Svc.Item.".into(), vec![("Alias", "alpha".into())])]);
+    assert!(String::from_utf8_lossy(&ans).contains("Device.X_TEST_Svc.Item.1."));
+    let ans = controller.ask(3, |w| {
+        w.str(1, "Device.X_TEST_Svc.");
+    });
+    assert!(String::from_utf8_lossy(&ans).contains("Device.X_TEST_Svc.Item.1."));
+    let ans = controller.ask(6, |w| {
+        w.str(2, "Device.X_TEST_Svc.Item.1.");
+    });
+    assert!(String::from_utf8_lossy(&ans).contains("Device.X_TEST_Svc.Item.1."));
+
+    // Subscribe to Sample! and verify the event arrives from the Service.
+    let ans = controller.add(&[(
+        "LocalAgent.Subscription.".into(),
+        vec![
+            ("ID", "svc-ev".into()),
+            ("Enable", "true".into()),
+            ("NotifType", "Event".into()),
+            ("ReferenceList", "Device.X_TEST_Svc.Sample!".into()),
+        ],
+    )]);
+    assert!(dig(&ans, &[3]).is_empty());
+    let soon = Instant::now();
+    loop {
+        assert!(soon.elapsed() < Duration::from_secs(5), "never received Sample! event");
+        let msg = controller.message();
+        let s = String::from_utf8_lossy(&msg);
+        if s.contains("Sample!") && s.contains("77") {
+            break;
+        }
+    }
+
+    // Stop the service thread by shutting down via uninstall; objects must disappear.
+    controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.DeploymentUnit.1.Uninstall()").str(2, "d1").bool(3, true);
+    });
+    expect_op(&mut controller, "du-del");
+    let soon = Instant::now();
+    loop {
+        assert!(soon.elapsed() < Duration::from_secs(5), "service objects did not disappear");
+        let ans = controller.ask(1, |w| {
+            w.str(1, "Device.X_TEST_Svc.");
+        });
+        if String::from_utf8_lossy(&ans).contains("not in the data model") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    drop(svc_thread);
+    let _ = gateway.0.kill();
+}

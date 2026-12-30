@@ -79,6 +79,7 @@ You never write the number of rows of a table. The core counts them all, as `Lam
 | `checks` | `true` to be asked before a change to what it owns is accepted |
 | `link` | `true` if what it owns may be the way to the controller, or a list of the paths that may. A change to it that cuts the gateway off is undone |
 | `commits` | `true` if it may change the configuration and run commands, as `usp` does. Few need it |
+| `services` | `true` if it may register dynamic USP Service subtrees and answer proxied requests, as `broker` does |
 | `settings` | Names from `dot1os.conf` that it is given in its environment |
 | `when` | A setting that has to be there for it to run |
 
@@ -108,6 +109,11 @@ then JSON, up to 1 MB. When the socket closes, the core has gone, and so should 
 | `{"Ran": {"id": 7, "values": {"Lamp.4.Times": "3"}}}` | A command is done, and this is what it gave. If it could not be, `wrong` says why |
 | `{"Withdraw": {"prefixes": ["Device.X.2."]}}` | Status that is gone, such as the row of a client that left |
 | `{"Checked": {"id": 7, "wrong": null}}` | A change is right. If not, `wrong` is `[path, why]`, and the controller sees why |
+| `{"Register": {"prefix": "Device.X_APP.", "defs": [...], "creatable": [...]}}` | Registers a dynamic USP Service subtree (requires `services: true`). Never saved |
+| `{"Deregister": {"prefix": "Device.X_APP."}}` | Removes a dynamic USP Service subtree |
+| `{"ServiceRows": {"created": [...], "deleted": [...]}}` | Announces rows created (with unique keys) or deleted inside a dynamic service subtree |
+| `{"Proxy": {"id": 7, "prefix": "Device.X_APP.", "msg_type": 1, "body": "..."}}` | Forwards a raw hex-encoded USP `Msg.body` to the owner of a dynamic service prefix (requires `commits: true`) |
+| `{"Proxied": {"id": 7, "msg_type": 2, "code": 0, "body": "..."}}` | Answers a `Proxy`. When `code` is 0, `body` is hex-encoded USP `Msg.body`; otherwise it is an error message |
 
 A parameter is `{"path": "Device.X.{i}.Name", "kind": {"Text": {"max": 16}}, "writable": true, "default": ""}`. One that is writable is configuration: the core keeps
 its value and tells you when it changes. The others are status, and you publish them. With `"key": true` a row of the
@@ -149,6 +155,11 @@ change its settings but not add or delete it.
 | `{"Undone": {"paths": ["Device.X.Colour"]}}` | That happened, and these are as they were |
 | `{"Place": {"place": "left", "row": "Device.X.2."}}` | The row of a part that you found |
 | `{"Known": {"defs": [...]}}` | Parameters that exist under what you watch |
+| `{"Service": {"prefix": "Device.X_APP.", "defs": [...], "creatable": [...]}}` | A dynamic USP Service subtree is live under a watched prefix |
+| `{"ServiceGone": {"prefix": "Device.X_APP."}}` | A dynamic USP Service subtree has been removed |
+| `{"ServiceRows": {"created": [...], "deleted": [...]}}` | Rows created or deleted inside a dynamic service subtree |
+| `{"Proxy": {"id": 7, "prefix": "Device.X_APP.", "msg_type": 1, "body": "..."}}` | A proxied USP request for a dynamic service prefix this manager owns |
+| `{"Proxied": {"id": 7, "msg_type": 2, "code": 0, "body": "..."}}` | The reply to a `Proxy` |
 
 ## Who hears of it
 
