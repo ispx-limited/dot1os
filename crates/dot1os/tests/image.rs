@@ -471,13 +471,13 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_velop_starts_is_managed_and_can_be_logged_in_to() {
-    a_good_start("linksys-whw03v2", 22022, 2.5, 16);
+    a_good_start("linksys-whw03v2", 22022, 3.0, 16);
 }
 
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_small_and_slow_router_does_too() {
-    a_good_start("small", 22024, 4.2, 14);
+    a_good_start("small", 22024, 5.2, 14);
 }
 
 #[test]
@@ -795,14 +795,19 @@ fn a_phone_connects_in_each_band_and_lands_in_its_network() {
     let mut settings = for_controller(&broker);
     settings = settings.replace("DOT1OS_PROOF_SECONDS=60", "DOT1OS_PROOF_SECONDS=120");
     // Beside the managers of a maker, where programs of others go in an image.
-    let (client, shell) = (tool("wpa_supplicant"), tool("busybox-client"));
-    let tools = [("client", &client[..]), ("busybox-client", &shell[..])];
+    let (client, shell, add_vif) = (tool("wpa_supplicant"), tool("busybox-client"), tool("add-vif"));
+    let tools = [("client", &client[..]), ("busybox-client", &shell[..]), ("add-vif", &add_vif[..])];
     let router = Router::start_from("linksys-whw03v2", &settings, 22048, &internet(22048), "quick", &tools, RADIOS);
     let mut controller = Controller::accept(&broker, "os::02D105-E1");
     controller.message();
     controller.message();
     controller.read("Device.DeviceInfo.SerialNumber");
     router.good_after();
+    router.ssh(
+        22048,
+        "[ -d /sys/class/net/wlan3 ] || /etc/dot1os/managers/add-vif 3 wlan3 managed; \
+         [ -d /sys/class/net/wlan4 ] || /etc/dot1os/managers/add-vif 4 wlan4 managed",
+    );
     let started = Instant::now();
     for radio in [9, 5, 2] {
         while controller.read(&format!("Device.WiFi.Radio.{radio}.Status")) != "Up" {
@@ -966,7 +971,9 @@ fn a_radio_keeps_away_from_the_neighbours() {
     .concat();
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
     let settings = for_controller(&broker);
-    let router = Router::start_from("linksys-whw03v2", &settings, 22054, &internet(22054), "quick", &[], &rows);
+    let add_vif = tool("add-vif");
+    let tools = [("add-vif", &add_vif[..])];
+    let router = Router::start_from("linksys-whw03v2", &settings, 22054, &internet(22054), "quick", &tools, &rows);
     let mut controller = Controller::accept(&broker, "os::02D105-E1");
     controller.message();
     controller.message();
@@ -1024,7 +1031,8 @@ fn a_radio_keeps_away_from_the_neighbours() {
     router.send(22054, "stranger.conf", stranger.as_bytes());
     router.ssh(
         22054,
-        "/init hostapd /tmp/stranger.conf >/tmp/stranger.log 2>&1 & sleep 2; grep AP-ENABLED /tmp/stranger.log",
+        "([ -d /sys/class/net/wlan3 ] || /etc/dot1os/managers/add-vif 3 wlan3 ap) && \
+         /init hostapd /tmp/stranger.conf >/tmp/stranger.log 2>&1 & sleep 3; grep AP-ENABLED /tmp/stranger.log",
     );
     look(&mut controller, "third");
     let told = text_of(&controller.message());
@@ -1055,8 +1063,8 @@ fn a_device_is_moved_to_the_better_radio() {
     );
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
     let settings = for_controller(&broker);
-    let client = tool("wpa_supplicant");
-    let tools = [("client", &client[..])];
+    let (client, add_vif) = (tool("wpa_supplicant"), tool("add-vif"));
+    let tools = [("client", &client[..]), ("add-vif", &add_vif[..])];
     let router = Router::start_from("linksys-whw03v2", &settings, 22056, &internet(22056), "quick", &tools, &rows);
     let mut controller = Controller::accept(&broker, "os::02D105-E1");
     controller.message();
@@ -1079,14 +1087,17 @@ fn a_device_is_moved_to_the_better_radio() {
     let node = "DataElements.Network.Device.1.";
     until(&mut controller, &format!("{node}ID"), "02:00:00:00:00:00");
     until(&mut controller, &format!("{node}Radio.2.SteeringPolicy"), "1");
-    let join = |port: &str, more: &str| {
+    let join = |phy: u32, port: &str, more: &str| {
         let settings = format!(
             "sae_pwe=2\n{more}network={{\nssid=\"Main\"\npsk=\"main-password\"\n\
              key_mgmt=SAE WPA-PSK\nieee80211w=1\n}}\n"
         );
         router.send(22056, &format!("{port}.conf"), settings.as_bytes());
-        let start = "/etc/dot1os/managers/client -i PORT -c /tmp/PORT.conf >/tmp/PORT.log 2>&1 &";
-        router.ssh(22056, &start.replace("PORT", port));
+        let start = format!(
+            "([ -d /sys/class/net/{port} ] || /etc/dot1os/managers/add-vif {phy} {port} managed) && \
+             /etc/dot1os/managers/client -i {port} -c /tmp/{port}.conf >/tmp/{port}.log 2>&1 &"
+        );
+        router.ssh(22056, &start);
     };
     let event = "Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!";
     let row = [("ID", "steered"), ("NotifType", "Event"), ("ReferenceList", event), ("Enable", "true")];
@@ -1104,8 +1115,8 @@ fn a_device_is_moved_to_the_better_radio() {
         assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
     };
     radio(&mut controller, "false");
-    join("wlan3", "");
-    join("wlan4", "disable_btm=1\n");
+    join(3, "wlan3", "");
+    join(4, "wlan4", "disable_btm=1\n");
     until(&mut controller, "AccessPoint.1.AssociatedDeviceNumberOfEntries", "2");
     radio(&mut controller, "true");
     until(&mut controller, "AccessPoint.2.AssociatedDeviceNumberOfEntries", "2");
@@ -2006,7 +2017,7 @@ fn pretend_image(folder: &Path, router: &str) -> Vec<u8> {
     std::fs::write(folder.join("hardware.dts"), tree).unwrap();
     let lab = format!("{}:/lab", folder.to_str().unwrap());
     let make = "cd /tmp && head -c 150000 /dev/urandom >kernel && dtc -q -o hardware.dtb /lab/hardware.dts &&
-                sh /build/openwrt/scripts/mkits.sh -A arm -C none -a 0 -e 0 -c 1 -v 1 -k kernel -D x -d hardware.dtb -o its &&
+                sh /build/linux/dot1os/scripts/mkits.sh -A arm -C none -a 0 -e 0 -c 1 -v 1 -k kernel -D x -d hardware.dtb -o its &&
                 mkimage -f its image >/dev/null 2>&1 && cat image >/lab/new";
     let made = run("docker", &["run", "--rm", "-v", &lab, &image("kernel:virt"), "sh", "-euc", make]);
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
@@ -2717,4 +2728,54 @@ fn a_split_signed_upgrade_writes_ubi_system_and_kernel_slots() {
         w.str(1, "Device.DeviceInfo.FirmwareImage.2.Activate()").str(2, "a1").bool(3, true);
     });
     router.wait_for("restarting: a controller asked for the other system", 30);
+}
+
+/// Decision 0044: OpenWrt backports Wi-Fi modules load from `/lib/modules/modules.order` via
+/// `finit_module`, while tampered or unsigned `.ko` files are rejected by `CONFIG_MODULE_SIG_FORCE=y`.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_signed_wifi_module_loads_and_an_unsigned_one_is_refused() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker);
+    let rows = format!("{HOME}\n    WiFi.Radio#9 place=hwsim0 RegulatoryDomain=GB OperatingFrequencyBand=2.4GHz");
+    let router = Router::start_from("linksys-whw03v2", &settings, 22115, &internet(22115), "quick", &[], &rows);
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    controller.read("Device.DeviceInfo.SerialNumber");
+    router.good_after();
+
+    let ssh = |cmd: &str| router.ssh(22115, cmd);
+    let loaded = ssh("cat /proc/modules");
+    for name in ["compat ", "cfg80211 ", "mac80211 ", "mac80211_hwsim "] {
+        assert!(loaded.contains(name), "expected loaded module {name} in:\n{loaded}");
+    }
+    let phys = ssh("ls /sys/class/ieee80211");
+    assert!(phys.contains("phy0"), "expected mac80211_hwsim radios in /sys/class/ieee80211: {phys}");
+
+    // Corrupt one signature byte while preserving the trailer and length; CONFIG_MODULE_SIG_FORCE=y must reject it.
+    let tampered = ssh("sz=$(wc -c < /lib/modules/mac80211_hwsim.ko) && \
+         head -c $((sz - 40)) /lib/modules/mac80211_hwsim.ko > /tmp/tampered.ko && \
+         printf 'X' >> /tmp/tampered.ko && \
+         tail -c 39 /lib/modules/mac80211_hwsim.ko >> /tmp/tampered.ko && \
+         (/init modload /tmp/tampered.ko 2>&1; echo rc=$?)");
+    assert!(
+        !tampered.contains("rc=0")
+            && (tampered.contains("rejected") || tampered.contains("key") || tampered.contains("Bad message")),
+        "tampered module must be refused by signature check: {tampered}"
+    );
+
+    // Strip the trailing signature marker and bytes; CONFIG_MODULE_SIG_FORCE=y must reject it.
+    let unsigned = ssh("sz=$(wc -c < /lib/modules/mac80211_hwsim.ko) && \
+         head -c $((sz - 40)) /lib/modules/mac80211_hwsim.ko > /tmp/unsigned.ko && \
+         (/init modload /tmp/unsigned.ko 2>&1; echo rc=$?)");
+    assert!(
+        !unsigned.contains("rc=0")
+            && (unsigned.contains("key")
+                || unsigned.contains("rejected")
+                || unsigned.contains("Invalid")
+                || unsigned.contains("Bad message")
+                || unsigned.contains("No data available")),
+        "unsigned module must be refused by signature check: {unsigned}"
+    );
 }

@@ -1,6 +1,6 @@
 [package]
 name = "dot1os-init"
-description = "The first program: mounts, the watchdog, and the proof of a good start"
+description = "The first program: mounts, signed kernel modules, the watchdog, and the proof of a good start"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -14,6 +14,14 @@ dot1os-tls.workspace = true
 # To check who signed it.
 openssl.workspace = true
 rustix.workspace = true
+# To load signed kernel modules with finit_module (decision 0044).
+libc.workspace = true
 
-[lints]
-workspace = true
+# Not the workspace's lints: those forbid unsafe code outright. Here it is denied,
+# and allowed narrowly for the finit_module syscall wrapper (decision 0012, 0044).
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+undocumented_unsafe_blocks = "deny"

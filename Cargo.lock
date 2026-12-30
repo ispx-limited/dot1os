@@ -145,6 +145,7 @@ dependencies = [
  "dot1os-flash",
  "dot1os-sdk",
  "dot1os-tls",
+ "libc",
  "openssl",
  "rustix",
 ]

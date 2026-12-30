@@ -26,6 +26,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 python3 "$here/image/model.py" "$1" "$settings" "$work" ${profile:+"$profile"}
 . "$work/model.sh"
+model_dir=$([ -d "$1" ] && (cd "$1" && pwd) || echo "$here/image/routers/$1")
+[ ! -e "$model_dir/board.dts" ] || cp "$model_dir/board.dts" "$work/board.dts"
 if [ -n "${4:-}" ]; then
     # The emulated router takes a bare kernel, and has a pretend flash chip.
     CHIP=virt FIT= DEVICE_TREE= START_COUNT="NAND simulator partition 0" SLOT_SETTING="NAND simulator partition 1 boot_part"
@@ -106,6 +108,18 @@ printf '/bin/sh\n' > "$work/shells"
         for file in regulatory.db regulatory.db.p7s; do echo "file /lib/firmware/$file /work/$file 644 0 0"; done
         # The emulated radios have none.
         [ -n "${4:-}" ] || python3 "$here/image/firmware.py" "$work/firmware.json" "$work/firmware"
+        # Copy signed OpenWrt wireless modules built with this chip's kernel (decision 0044).
+        if docker run --rm "$images-kernel:$CHIP" test -e /build/modules/modules.order; then
+            mkdir -p "$work/modules"
+            docker run --rm "$images-kernel:$CHIP" tar -C /build/modules -cf - . | tar -C "$work/modules" -xf -
+            echo "dir /lib/modules 755 0 0"
+            echo "file /lib/modules/modules.order /work/modules/modules.order 644 0 0"
+            for ko in "$work"/modules/*.ko; do
+                [ -e "$ko" ] || continue
+                name=$(basename "$ko")
+                echo "file /lib/modules/$name /work/modules/$name 644 0 0"
+            done
+        fi
     fi
     if [ -e "$settings/authorized_keys" ]; then
         cp "$settings/authorized_keys" "$work/"
@@ -177,21 +191,29 @@ for raw in open(os.path.join(work, "files")):
             echo 'nod /dev/console 600 0 0 c 5 1'
             echo 'file /init /work/stage1 755 0 0'
             echo 'file /etc/dot1os.verity /work/verity.conf 644 0 0'
-            # Include /lib/firmware so built-in drivers (CONFIG_MODULES=n) load firmware during initcalls; stage1 frees it before switch_root.
-            grep -E '^(dir|file) /lib( |/firmware)' /work/files || true
         } > /work/stage1.files
         cd linux
         sed -i 's|^CONFIG_INITRAMFS_SOURCE=.*|CONFIG_INITRAMFS_SOURCE=\"/work/stage1.files\"\nCONFIG_INITRAMFS_COMPRESSION_ZSTD=y|' .config
         make -s olddefconfig
         make -s -j\$(nproc) $(basename "$KERNEL")
         cp $KERNEL /work/kernel
-        [ -z '${DEVICE_TREE:-}' ] || make -s '${DEVICE_TREE:-}.dtb'
+        if [ -n '${DEVICE_TREE:-}' ]; then
+            if [ -e /work/board.dts ]; then
+                ${CROSS}cpp -nostdinc -I arch/$ARCH/boot/dts -I arch/$ARCH/boot/dts/\$(dirname '${DEVICE_TREE:-}') -I include -undef -x assembler-with-cpp /work/board.dts /tmp/board.dts.pp
+                scripts/dtc/dtc -I dts -O dtb -o /tmp/board.dtb /tmp/board.dts.pp
+                dtb=/tmp/board.dtb
+            else
+                make -s '${DEVICE_TREE:-}.dtb'
+                dtb=\$PWD/arch/$ARCH/boot/dts/${DEVICE_TREE:-}.dtb
+            fi
+        fi
         if [ -n '${FIT:-}' ]; then
-            sh ../openwrt/scripts/mkits.sh -A arm -C none -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \$LINUX -D '$MODEL' \
-                -k \$PWD/$KERNEL -d \$PWD/arch/arm/boot/dts/${DEVICE_TREE:-}.dtb -o /tmp/its
+            . dot1os/VERSIONS
+            sh dot1os/scripts/mkits.sh -A arm -C none -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \"\$LINUX\" -D '$MODEL' \
+                -k \$PWD/$KERNEL -d \$dtb -o /tmp/its
             mkimage -f /tmp/its /work/kernel > /dev/null
         elif [ $KERNEL = vmlinux ]; then
-            ${CROSS}objcopy --update-section .appended_dtb=arch/$ARCH/boot/dts/${DEVICE_TREE:-}.dtb /work/kernel
+            ${CROSS}objcopy --update-section .appended_dtb=\$dtb /work/kernel
             ${CROSS}strip -R .notes /work/kernel
         fi
         chown $(id -u):$(id -g) /work/kernel /work/system.bin"
@@ -219,14 +241,24 @@ docker run --rm -v "$work:/work" -u 0 -e ARCH="$ARCH" -e CROSS_COMPILE="$CROSS" 
     make -s olddefconfig
     make -s -j\$(nproc) $(basename "$KERNEL")
     cp $KERNEL /work/kernel
-    [ -z '${DEVICE_TREE:-}' ] || make -s '${DEVICE_TREE:-}.dtb'
+    if [ -n '${DEVICE_TREE:-}' ]; then
+        if [ -e /work/board.dts ]; then
+            ${CROSS}cpp -nostdinc -I arch/$ARCH/boot/dts -I arch/$ARCH/boot/dts/\$(dirname '${DEVICE_TREE:-}') -I include -undef -x assembler-with-cpp /work/board.dts /tmp/board.dts.pp
+            scripts/dtc/dtc -I dts -O dtb -o /tmp/board.dtb /tmp/board.dts.pp
+            dtb=/tmp/board.dtb
+        else
+            make -s '${DEVICE_TREE:-}.dtb'
+            dtb=\$PWD/arch/$ARCH/boot/dts/${DEVICE_TREE:-}.dtb
+        fi
+    fi
     if [ -n '${FIT:-}' ]; then
-        sh ../openwrt/scripts/mkits.sh -A arm -C none -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \$LINUX -D '$MODEL' \
-            -k \$PWD/$KERNEL -d \$PWD/arch/arm/boot/dts/${DEVICE_TREE:-}.dtb -o /tmp/its
+        . dot1os/VERSIONS
+        sh dot1os/scripts/mkits.sh -A arm -C none -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \"\$LINUX\" -D '$MODEL' \
+            -k \$PWD/$KERNEL -d \$dtb -o /tmp/its
         mkimage -f /tmp/its /work/kernel > /dev/null
     elif [ $KERNEL = vmlinux ]; then
         # The bootloader takes the bare program, without the notes that old ones trip over.
-        ${CROSS}objcopy --update-section .appended_dtb=arch/$ARCH/boot/dts/${DEVICE_TREE:-}.dtb /work/kernel
+        ${CROSS}objcopy --update-section .appended_dtb=\$dtb /work/kernel
         ${CROSS}strip -R .notes /work/kernel
     fi
     chown $(id -u):$(id -g) /work/kernel"
@@ -242,7 +274,7 @@ fi
 fi
 # What is in it, so that an advisory can be matched to an image.
 {
-    docker run --rm "$images-kernel:$CHIP" sh -c 'echo "linux $LINUX"; echo "openwrt-patches $OPENWRT"'
+    docker run --rm "$images-kernel:$CHIP" sh -c 'awk -F= "{print tolower(\$1), \$2}" /build/linux/dot1os/VERSIONS 2>/dev/null || true'
     sed -n 's/^OPENSSL=/openssl /p' "$here/image/tools/openssl.sh"
     # Whom it believes. Those of a provider take the place of the public ones.
     [ -e "$work/authority.pem" ] || sed -n '/^# SHA-256/!s/^# \(.*\)/\1/p' "$here/crates/tls/src/public.pem" | sed '1,3d; s/^/authority /'

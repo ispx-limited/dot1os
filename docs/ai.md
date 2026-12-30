@@ -25,6 +25,15 @@ Every choice in the repository lowers the cost of making a safe change with a co
   `make labs` runs real provider protocols in containerlab. `make fuzz` tests network parsers.
 - **Clear rules and history.** `AGENTS.md` and [docs/decisions/](decisions/README.md) tell both
   people and coding agents what is settled and what is still open.
+- **Branch-per-chip kernel tree built for LLMs and security.** The kernel and wireless drivers live
+  in [`ispx-limited/dot1os-linux`](https://github.com/ispx-limited/dot1os-linux) (GPL-2.0,
+  [0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)), with a common
+  `linux-6.12` base branch and one `chip/<chip>-6.12` branch per chip family. Every line of C that
+  compiles for a chip lives directly in git with normal `git log` and `git blame`, rather than
+  stacked `.patch` files with fragile hunk offsets. Shared fixes land once on `linux-6.12` and
+  propagate into each chip branch via `git merge linux-6.12` (never rebase or force-push on shared
+  branches), giving coding agents and reviewers standard 3-way merges, keeping every old pinned
+  commit reachable, and letting each chip take security updates and hardware proof independently.
 
 **Planned for engineering workflows:**
 

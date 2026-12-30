@@ -180,11 +180,13 @@ Passed means that it came back with nobody touching it.
 ### Known about the WHW03 V2
 
 - The device definition in OpenWrt allows a kernel of 6 MB. With split images
-  ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)), the WHW03 V2 kernel FIT
-  (including `dot1os-stage1` and early `/lib/firmware`) is 3.88 MB of 6.29 MB (2.41 MB free) and the zstd
-  SquashFS plus `dm-verity` system image is 3.51 MB of 33.55 MB (with the firmware of two of its three radios;
-  the third radio now fits once added). The bootloader's own settings say that it loads 13 MB, and dot1os
-  does not use the rest of its slot.
+  ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)) and signed OpenWrt wireless modules from
+  [`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux)
+  ([0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)), the real WHW03 V2 kernel FIT
+  (including `dot1os-stage1`, no early `/lib/firmware`) is 3.10 MB (3,096,952 bytes) of 6.29 MB (3.19 MB free), and
+  the zstd SquashFS plus `dm-verity` system image (with stripped signed `backports-6.18.67` and `ath10k` modules,
+  1.4 MB, plus the firmware of two of its three radios) is 3.75 MB (3,751,936 bytes) of 33.55 MB (29.80 MB free). The
+  bootloader's own settings say that it loads 13 MB, and dot1os does not use the rest of its slot.
 - The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart.
   OpenWrt's fix is in commit
   [25a9767](https://github.com/openwrt/openwrt/commit/25a9767749316d2b037d950b4675a0cc969cd558).

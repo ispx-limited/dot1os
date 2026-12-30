@@ -14,8 +14,8 @@ to integrated PON gateways.
   [0040](decisions/0040-the-gateway-is-built-for-ai-operators.md)): typed causal state, preflight
   dry-run validation, scoped USP roles, and instant containerlab digital twins instead of shell
   scraping.
-- **Interoperable with the open broadband ecosystem**: built on OpenWrt's Linux kernel work
-  ([0015](decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md)), speaking Broadband
+- **Interoperable with the open broadband ecosystem**: built on [Linux](https://kernel.org/) and [OpenWrt](https://openwrt.org/)'s kernel patches, [`mac80211` backports](https://github.com/openwrt/backports), and [`mt76`](https://github.com/openwrt/mt76) wireless drivers in [`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux)
+  ([0015](decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md), [0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)), speaking Broadband
   Forum TR-181 and USP ([0006](decisions/0006-tr-181-is-the-data-model.md),
   [0018](decisions/0018-usp-is-the-only-way-to-manage-a-gateway.md)), and running unmodified OCI
   `cpecontainers` apps ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) so
@@ -50,8 +50,10 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 2.28 s | 3.83 s | 2.5 s and 4.2 s |
-| Memory in use, kernel included | 15 MB | 13 MB | 16 MB and 14 MB |
+| From the start of the kernel to managed and open to SSH | 2.84 s | 5.04 s | 3.0 s and 5.2 s |
+| Memory in use, kernel included | 15 MB | 14 MB | 16 MB and 14 MB |
+
+The +0.56 s (WHW03 V2 speed) and +1.21 s (`small`) increase over the module-free kernel comes from synchronous SHA-256 signature verification (RSA-4096) and loading of 1.1 MB of signed OpenWrt `backports-6.18.67` wireless modules at boot on one emulated core ([0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)).
 
 Free pages that the kernel keeps at hand for each processor do not count as in use. `free` counts them, 1.3 to 1.7 MB of them.
 
@@ -62,13 +64,15 @@ images, and no radio. With three pretend radios that are given names, all are on
 looks for a quiet channel first. The bootloader, and the unpacking of the kernel, are not in the time.
 
 **Size.** The whole system, with SSH and a shell, is 4.6 MB for the emulated router. Its kernel has what apps are fenced in with
-([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) and read-only SquashFS with `dm-verity`
-([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)). For a WHW03 V2, the split kernel FIT
-(with `dot1os-stage1`, 358 KB, plus early `/lib/firmware` for built-in driver probe, freed before switching root) is
-3.88 MB of the 6.29 MB kernel slot (2.41 MB free), and the zstd SquashFS plus `dm-verity` system image (with the
-firmware of two radios) is 3.51 MB of 33.55 MB (30.05 MB free). hostapd with its cryptography and TLS are in the
-program, which is 4.82 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most
-of it OpenSSL.
+([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), read-only SquashFS with `dm-verity`
+([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)), and signed-only kernel modules from
+[`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux)
+([0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)). For a real WHW03 V2, the split kernel FIT
+(with `dot1os-stage1`, 358 KB, and no early `/lib/firmware`) is 3.10 MB (3,096,952 bytes) of the 6.29 MB kernel slot
+(3.19 MB free), and the zstd SquashFS plus `dm-verity` system image (with stripped signed OpenWrt `backports-6.18.67`
+and `ath10k` modules, 1.4 MB, plus the firmware of two radios) is 3.75 MB (3,751,936 bytes) of 33.55 MB (29.80 MB free).
+hostapd with its cryptography and TLS are in the program, which is 4.82 MB before it is packed. In a container there is
+no hostapd, and it is all there is: 6.5 MB, most of it OpenSSL.
 
 **Split image and UBI apps on a real router.** Measured on a Linksys WHW03 V2 on 30 December 2026:
 

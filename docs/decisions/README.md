@@ -52,4 +52,5 @@ a new record replaces it.
 | 0041 | [Secrets on flash are per-unit, without software-only encryption](0041-secrets-on-flash-are-per-unit.md) | Accepted |
 | 0042 | [Subscriber settings are a USP role layer](0042-subscriber-settings-are-a-usp-role-layer.md) | Accepted |
 | 0043 | [The kernel and the system live in separate slots](0043-the-kernel-and-the-system-live-in-separate-slots.md) | Accepted |
+| 0044 | [An independent kernel tree and signed OpenWrt wireless modules](0044-independent-kernel-and-signed-openwrt-wifi-modules.md) | Accepted |
 <!-- index end -->

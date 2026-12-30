@@ -52,6 +52,8 @@ if [ -n "${WIFI_CLIENT:-}" ]; then
     try make -s -j"$(nproc)" CROSS_COMPILE="$PRE-"
     cp busybox /wifi/busybox-client
     cd /build
+    "$PRE-gcc" -Os -I/build/nl/include/libnl3 -I/build/nl/include add-vif.c /build/nl/lib/libnl-genl-3.a /build/nl/lib/libnl-3.a -o /wifi/add-vif
+    "$PRE-strip" /wifi/add-vif
 fi
 
 get https://www.kernel.org/pub/software/network/wireless-regdb "wireless-regdb-$REGDB.tar.xz" "$REGDB_SHA256"

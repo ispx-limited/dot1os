@@ -10,6 +10,7 @@ mod factory;
 pub mod fetch;
 mod image;
 mod label;
+pub mod modules;
 pub mod slot;
 mod upgrade;
 
@@ -89,6 +90,7 @@ const PET_EVERY: Duration = Duration::from_secs(5);
 /// Runs as the first program. It never returns.
 pub fn run() -> ! {
     mounts();
+    modules::load_all();
     let mut settings = settings(&fs::read_to_string(SETTINGS).unwrap_or_default());
     let limit =
         settings.iter().find(|(name, _)| name == "DOT1OS_PROOF_SECONDS").and_then(|(_, value)| value.parse().ok());
