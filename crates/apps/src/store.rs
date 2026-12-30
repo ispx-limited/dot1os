@@ -446,7 +446,7 @@ pub struct UbiStore {
 
 impl UbiStore {
     pub fn open(part_name: &str) -> io::Result<UbiStore> {
-        let ubi = dot1os_flash::ubi::Ubi::open_mtd(part_name)?;
+        let ubi = dot1os_flash::ubi::Ubi::open_or_format_mtd(part_name)?;
         Ok(UbiStore { ubi, spec: format!("ubi:{part_name}") })
     }
 

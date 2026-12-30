@@ -195,7 +195,7 @@ fn verify_system_present(sys_store: &str, slot: usize, expected_size: usize) -> 
 fn write_system(sys_store: &str, slot: usize, system: &[u8]) -> io::Result<()> {
     use std::io::{Read, Seek, SeekFrom, Write};
     if let Some(mtd_name) = sys_store.strip_prefix("ubi:") {
-        let ubi = dot1os_flash::ubi::Ubi::open_mtd(mtd_name)?;
+        let ubi = dot1os_flash::ubi::Ubi::open_or_format_mtd(mtd_name)?;
         let _ = ubi.clean_temps();
         return ubi.write_atomic(&format!("system-{slot}"), system);
     }

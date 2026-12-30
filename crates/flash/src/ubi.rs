@@ -160,6 +160,22 @@ impl Ubi {
         Ok(Ubi { ubi_num, sysfs, dev })
     }
 
+    /// Opens the UBI device on `part_name`, erasing stale non-UBI contents once if attach fails.
+    pub fn open_or_format_mtd(part_name: &str) -> io::Result<Ubi> {
+        match Ubi::open_mtd(part_name) {
+            Ok(ubi) => Ok(ubi),
+            Err(err) => {
+                let mtd_num = find_mtd_num(part_name)?;
+                if find_attached_ubi(mtd_num)?.is_some() {
+                    return Err(err);
+                }
+                let part = crate::Part::open(part_name)?;
+                part.erase_all()?;
+                Ubi::open_mtd(part_name)
+            }
+        }
+    }
+
     /// Returns the numeric UBI device index (`N` in `/dev/ubiN`).
     pub fn device_number(&self) -> i32 {
         self.ubi_num

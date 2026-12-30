@@ -42,10 +42,14 @@ new = """\t\t\tpartition@ae00000 {
 \t\t\t};
 
 \t\t\tpartition@14100000 {
-\t\t\t\tlabel = "alt_rootfs";
+\t\t\t\tlabel = "config";
 \t\t\t\treg = <0x14100000 0x800000>;
 \t\t\t};"""
 assert old in s, "unexpected WHW03 V2 alt_rootfs partition definition"
-open(p, "w").write(s.replace(old, new, 1))
+s = s.replace(old, new, 1)
+bootargs = "\t\tbootargs-append = \" root=/dev/ubiblock0_0 rootfstype=squashfs ro\";\n"
+assert bootargs in s, "unexpected WHW03 V2 chosen bootargs-append"
+s = s.replace(bootargs, "", 1)
+open(p, "w").write(s)
 '
 fi

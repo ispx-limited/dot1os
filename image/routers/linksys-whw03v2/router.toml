@@ -77,8 +77,8 @@ start_count = "s_env"
 # Where it keeps its settings, and the one for the system that it starts.
 bootloader_settings = "u_env"
 bootloader_slot = "boot_part"
-# Where the configuration is kept. Its last 8 MB are used, far behind the image in that slot.
-settings = "alt_rootfs"
+# Where the configuration is kept (the last 8 MB of the former alt_rootfs slot, same physical offset).
+settings = "config"
 # Where read-only SquashFS system slots live as UBI static volumes (decision 0043).
 system = "ubi:system"
 # Where apps and their saved data are kept as UBI volumes, after system and before the configuration.
