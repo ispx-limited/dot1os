@@ -396,6 +396,8 @@ pub enum Hear {
     Proxied { id: u64, msg_type: u64, code: u32, body: String },
     /// An app-attributed configuration commit was persisted to flash.
     AppCommit { owner: String, bytes: u64 },
+    /// A log line emitted by core, a manager, or an app, scrubbed of configured secrets.
+    Log { source: String, time: u64, line: String },
 }
 
 /// What is sent over the bus. These are not generic, so the code for each is in the program

@@ -290,7 +290,7 @@ pub fn run() -> io::Result<()> {
             Next::Run(id, path, given) => {
                 handle_command(&mut bus, &mut state, &store, &authorities, id, &path, &given)?;
             }
-            Next::Quiet => {}
+            Next::Quiet | Next::Log { .. } => {}
             Next::Own(event) => {
                 handle_event(&mut bus, &mut state, store.as_ref(), event)?;
                 maybe_autostart(&mut bus, &mut state, store.as_ref());

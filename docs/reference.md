@@ -36,7 +36,7 @@ that reads it.
 | `DOT1OS_USP_BROKER` | core | Address of the MQTT broker: `mqtts://name:port` for TLS, or `mqtt://name:port`, which is also what `name:port` means. It is the first row of `Device.MQTT.Client.`, unless the image has rows there. |
 | `DOT1OS_USP_CONTROLLER` | core | The endpoint ID of the first controller, unless the image has rows for them. |
 | `DOT1OS_USP_PASSWORD_FILE` | core | A file with the password for that broker. The user name is the gateway's name. |
-| `DOT1OS_USP_AUTHORITY` | usp, proof, apps | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
+| `DOT1OS_USP_AUTHORITY` | usp, proof, apps, diag | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
 | `DOT1OS_USP_CERTIFICATE` | usp | For TLS: a file with the gateway's own certificate and its key, to show to the broker. None is shown if not set. |
 | `DOT1OS_APPS` | apps, broker | Where app images and saved data are kept: a folder, or `ubi:` and a part of the flash. Enables `Device.SoftwareModules.` and the USP Broker when set. |
 | `DOT1OS_FLASH_CYCLES` | apps | Rated erase cycles of the apps flash part, used to compute the shared daily flash write budget. Defaults to 100000 on UBI and 10000 on a folder. |
@@ -141,6 +141,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DNS.Client.Server.{i}.Type` | one of `Static`, `DHCPv4`, `DHCPv6`, `IPCP` | no | - |
 | `Device.DNS.Client.ServerNumberOfEntries` | unsigned number | no | - |
 | `Device.DNS.Client.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.DNS.Diagnostics.NSLookupDiagnostics()` | command that takes `Interface`, `HostName`, `DNSServer`, `Timeout`, `NumberOfRepetitions` and gives `Status`, `SuccessCount`, `Result.{i}.Status`, `Result.{i}.AnswerType`, `Result.{i}.HostNameReturned`, `Result.{i}.IPAddresses`, `Result.{i}.DNSServerIP`, `Result.{i}.ResponseTime` | no | - |
 | `Device.DNS.RebindProtection.DomainExceptions` | list of 32 at most: text, up to 256 | yes | - |
 | `Device.DNS.RebindProtection.Enable` | boolean | yes | `true` |
 | `Device.DNS.RebindProtection.IPExceptions` | list of 32 at most: text, up to 256 | yes | - |
@@ -176,6 +177,13 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DeviceInfo.SerialNumber` | text, up to 64 | no | - |
 | `Device.DeviceInfo.SoftwareVersion` | text, up to 64 | no | - |
 | `Device.DeviceInfo.UpTime` | unsigned number | no | - |
+| `Device.DeviceInfo.VendorLogFile.{i}.Alias` | text, up to 64 | no | - |
+| `Device.DeviceInfo.VendorLogFile.{i}.MaximumSize` | unsigned number | no | - |
+| `Device.DeviceInfo.VendorLogFile.{i}.Name` | text, up to 64 | no | - |
+| `Device.DeviceInfo.VendorLogFile.{i}.Persistent` | boolean | no | - |
+| `Device.DeviceInfo.VendorLogFile.{i}.Upload()` | command that takes `URL`, `Username`, `Password`, `CABundle` and gives nothing | no | - |
+| `Device.DeviceInfo.VendorLogFile.{i}.X_ISPX-CO_Content` | text, up to 16384 | no | - |
+| `Device.DeviceInfo.VendorLogFileNumberOfEntries` | unsigned number | no | - |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Enable` | boolean | yes | `true` |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Key` | text, up to 128 | yes | - |
@@ -223,6 +231,22 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Firewall.Policy.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.Firewall.Policy.{i}.TargetChain` | one of `Drop`, `Accept` | yes | `Drop` |
 | `Device.Firewall.PolicyNumberOfEntries` | unsigned number | no | - |
+| `Device.IP.Diagnostics.DownloadDiagnostics()` | command that takes `Interface`, `DownloadURL`, `DSCP`, `ProtocolVersion`, `NumberOfConnections`, `TimeBasedTestDuration` and gives `Status`, `IPAddressUsed`, `ROMTime`, `BOMTime`, `EOMTime`, `TCPOpenRequestTime`, `TCPOpenResponseTime`, `TestBytesReceived`, `TotalBytesReceived`, `TotalBytesSent` | no | - |
+| `Device.IP.Diagnostics.DownloadDiagnosticsMaxConnections` | unsigned number | no | - |
+| `Device.IP.Diagnostics.DownloadTransports` | text, up to 32 | no | - |
+| `Device.IP.Diagnostics.IPPing()` | command that takes `Interface`, `ProtocolVersion`, `Host`, `NumberOfRepetitions`, `Timeout`, `DataBlockSize`, `DSCP` and gives `Status`, `IPAddressUsed`, `SuccessCount`, `FailureCount`, `AverageResponseTime`, `MinimumResponseTime`, `MaximumResponseTime`, `AverageResponseTimeDetailed`, `MinimumResponseTimeDetailed`, `MaximumResponseTimeDetailed` | no | - |
+| `Device.IP.Diagnostics.IPv4DownloadDiagnosticsSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv4PingSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv4TraceRouteSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv4UploadDiagnosticsSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv6DownloadDiagnosticsSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv6PingSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv6TraceRouteSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv6UploadDiagnosticsSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.TraceRoute()` | command that takes `Interface`, `ProtocolVersion`, `Host`, `NumberOfTries`, `Timeout`, `DataBlockSize`, `DSCP`, `MaxHopCount` and gives `Status`, `IPAddressUsed`, `ResponseTime`, `RouteHops.{i}.Host`, `RouteHops.{i}.HostAddress`, `RouteHops.{i}.ErrorCode`, `RouteHops.{i}.RTTimes` | no | - |
+| `Device.IP.Diagnostics.UploadDiagnostics()` | command that takes `Interface`, `UploadURL`, `DSCP`, `TestFileLength`, `ProtocolVersion`, `NumberOfConnections`, `TimeBasedTestDuration` and gives `Status`, `IPAddressUsed`, `ROMTime`, `BOMTime`, `EOMTime`, `TCPOpenRequestTime`, `TCPOpenResponseTime`, `TestBytesSent`, `TotalBytesReceived`, `TotalBytesSent` | no | - |
+| `Device.IP.Diagnostics.UploadDiagnosticsMaxConnections` | unsigned number | no | - |
+| `Device.IP.Diagnostics.UploadTransports` | text, up to 32 | no | - |
 | `Device.IP.Interface.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.IP.Interface.{i}.Enable` | boolean | yes | `true` |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.Alias` | text, up to 64 | yes | - |
@@ -609,6 +633,7 @@ of each row.
 | `Device.DNS.Client.Server.{i}.` | `DNSServer` |
 | `Device.DNS.Relay.Forwarding.{i}.` | `Alias` |
 | `Device.DeviceInfo.FirmwareImage.{i}.` | `Alias` |
+| `Device.DeviceInfo.VendorLogFile.{i}.` | `Alias` |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.` | `Key` |
 | `Device.Ethernet.Interface.{i}.` | `Alias`, `Name` |
 | `Device.Ethernet.VLANTermination.{i}.` | `Alias`, `Name` |

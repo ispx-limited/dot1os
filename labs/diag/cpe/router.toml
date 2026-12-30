@@ -1,0 +1,4 @@
+# What is different from image/routers/container, which has DHCP towards the provider already.
+[start."DHCPv4.Server.Pool.1"]
+MinAddress = "192.168.1.150"
+MaxAddress = "192.168.1.150"
