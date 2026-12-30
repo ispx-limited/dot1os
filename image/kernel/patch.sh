@@ -20,3 +20,26 @@ done
 # The kernel is built to be small, and what unpacks our system in it to be fast. It is 12 KB more, and on a router with one
 # core the whole start waits for it.
 printf '\nccflags-y += -O2\n' >> lib/zstd/Makefile
+
+# Split WHW03 V2 alt_rootfs so apps keep UBI volumes before the last 8 MB configuration log (decision 0039).
+if [ "$1" = ipq40xx ]; then
+    python3 -c '
+p = "arch/arm/boot/dts/qcom/qcom-ipq4019-whw03v2.dts"
+s = open(p).read()
+old = """\t\t\tpartition@ae00000 {
+\t\t\t\tlabel = "alt_rootfs";
+\t\t\t\treg = <0xae00000 0x9b00000>;
+\t\t\t};"""
+new = """\t\t\tpartition@ae00000 {
+\t\t\t\tlabel = "apps";
+\t\t\t\treg = <0xae00000 0x9300000>;
+\t\t\t};
+
+\t\t\tpartition@14100000 {
+\t\t\t\tlabel = "alt_rootfs";
+\t\t\t\treg = <0x14100000 0x800000>;
+\t\t\t};"""
+assert old in s, "unexpected WHW03 V2 alt_rootfs partition definition"
+open(p, "w").write(s.replace(old, new, 1))
+'
+fi

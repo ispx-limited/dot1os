@@ -73,7 +73,7 @@ operations outside the gateway.
   6. A network for each app (#163). It needs the DNS server (#96) and opened ports (#98). **Done.**
   7. The USP Broker socket for clients, with roles for apps. The portal sample serves its page (#164). **Done.**
   8. The socket for services, so that an app has objects of its own (#165). **Done.**
-  9. What an app keeps, the budget for flash, and a real router (#166).
+  9. What an app keeps, the budget for flash, and a real router (#166). Implemented and verified in emulation and labs; real router check awaiting approval.
 - Provider interoperability: optional BNG lab (#100), real-router PPPoE and IPv6 PD (#101), prefix
   persistence via a shared runtime-state API on `core` (#102), and a day with a phone (#103).
 - Remote diagnostics and bounded structured fault records (#99): dedicated unprivileged `diag` manager (`packets` right only).
@@ -178,8 +178,8 @@ Passed means that it came back with nobody touching it.
 
 ### Known about the WHW03 V2
 
-- The device definition in OpenWrt allows a kernel of 6 MB. Our image is 6.1 MB with Wi-Fi and the
-  firmware of two of its three radios. The bootloader's own settings say that it loads 13 MB, and
+- The device definition in OpenWrt allows a kernel of 6 MB. Our image is 6.09 MB with Wi-Fi and the
+  firmware of two of its three radios, fitting under 6 MB without `SMALL=yes`. The bootloader's own settings say that it loads 13 MB, and
   dot1os does not use the rest of its slot. Whether a larger image starts has not been tried.
 - The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart.
   OpenWrt's fix is in commit

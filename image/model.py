@@ -49,6 +49,8 @@ KEYS = {
     "flash": {
         "systems": (list, "SLOTS"),
         "settings": (str, "STATE"),
+        "apps": (str, "APPS"),
+        "erase_cycles": (int, "DOT1OS_FLASH_CYCLES"),
         "start_count": (str, "START_COUNT"),
         "bootloader_settings": (str, None),
         "bootloader_slot": (str, None),

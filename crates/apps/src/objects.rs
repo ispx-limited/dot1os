@@ -18,6 +18,7 @@ choice!(ExecEnvRunStatus { Up, Error, Disabled, Restarting });
 choice!(DuStatus { Installing, Installed, Updating, Uninstalling, Uninstalled });
 choice!(EuStatus { Idle, Starting, Active, Stopping, Restarting });
 choice!(RequestedState { Idle, Active });
+choice!(RetainPolicy { UntilStopped, Forever });
 choice!(FaultCode {
     NoFault,
     FailureOnStart,
@@ -42,6 +43,10 @@ object! {
         Allowed as "X_ISPX-CO_Allowed": TextList = "",
         /// IPv4 CIDR reserved for per-app /30 links. Must not overlap any other network.
         NetworkRange as "X_ISPX-CO_NetworkRange": Text<64> = "172.30.0.0/16",
+        /// Target flash endurance lifetime in years for automatic daily write budget calculation.
+        FlashLifeYears as "X_ISPX-CO_FlashLifeYears": Number<1, 100> = "10",
+        /// Optional provider override for total daily flash writes across all apps in KiB (0 = auto).
+        DailyFlashBudgetKiB as "X_ISPX-CO_DailyFlashBudgetKiB": Number<0, 4_194_304> = "0",
     }
 }
 
@@ -53,8 +58,37 @@ object! {
         Type: Text<32>,
         Vendor: Text<64>,
         Version: Text<32>,
+        AvailableDiskSpace: Number<-1, 4_194_304>,
         AvailableRoles: TextList,
         MarkedApps as "X_ISPX-CO_MarkedApps": TextList,
+        FlashMaxEraseCount as "X_ISPX-CO_FlashMaxEraseCount": u32,
+        FlashEraseCycles as "X_ISPX-CO_FlashEraseCycles": u32,
+        FlashWearPercent as "X_ISPX-CO_FlashWearPercent": u32,
+        FlashBadBlocks as "X_ISPX-CO_FlashBadBlocks": u32,
+        FlashDailyBudgetKiB as "X_ISPX-CO_FlashDailyBudgetKiB": u32,
+        FlashWrittenTodayKiB as "X_ISPX-CO_FlashWrittenTodayKiB": u32,
+    }
+}
+
+object! {
+    /// Persistent application data volume attached to an execution environment.
+    pub config struct ExecEnvApplicationData in "Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}." by Alias {
+        Alias: Text<64> = "",
+        Name: Text<64> = "",
+        /// Volume capacity in MiB.
+        Capacity: Number<1, 4096> = "1",
+        Encrypted: bool = "false",
+        Retain: RetainPolicy = "Forever",
+        AccessPath: Text<256> = "",
+        ApplicationUUID: Text<64> = "",
+    }
+}
+
+object! {
+    /// Runtime utilization reported for one `ApplicationData` volume.
+    pub status struct ExecEnvApplicationDataState in "Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}." {
+        /// Space used in MiB (rounded up).
+        Utilization: u32,
     }
 }
 
@@ -168,10 +202,14 @@ object! {
         ExecutionFaultCode: FaultCode,
         ExecutionFaultMessage: Text<256>,
         Version: Text<32>,
+        DiskSpaceInUse: Number<-1, 4_194_304>,
         MemoryInUse: Number<-1, 4_194_304>,
         References: TextList,
+        ApplicationDataList: TextList,
         Marked as "X_ISPX-CO_Marked": bool,
         MarkedReasons as "X_ISPX-CO_MarkedReasons": TextList,
+        FlashBudgetExceeded as "X_ISPX-CO_FlashBudgetExceeded": bool,
+        FlashWrittenTodayKiB as "X_ISPX-CO_FlashWrittenTodayKiB": u32,
     }
 }
 
@@ -257,6 +295,17 @@ object! {
 }
 
 object! {
+    /// Persistent data volumes requested during `InstallDU()` or `Update()`.
+    pub config struct ApplicationDataInput in "ApplicationData.{i}." {
+        Name: Text<64> = "",
+        Capacity: Number<1, 4096> = "1",
+        Encrypted: bool = "false",
+        Retain: RetainPolicy = "Forever",
+        AccessPath: Text<256> = "",
+    }
+}
+
+object! {
     /// Output values of `InstallDU()`.
     pub status struct InstallOutput in "" {
         UUID: Text<64>,
@@ -293,6 +342,8 @@ pub fn defs() -> Vec<Def> {
     let mut defs = [
         ExecEnvConfig::defs(),
         ExecEnvState::defs(),
+        ExecEnvApplicationData::defs(),
+        ExecEnvApplicationDataState::defs(),
         DeploymentUnitConfig::defs(),
         DeploymentUnitState::defs(),
         ExecutionUnitConfig::defs(),
@@ -312,6 +363,7 @@ pub fn defs() -> Vec<Def> {
         NetworkInput::defs(),
         HostObjectInput::defs(),
         EnvVarInput::defs(),
+        ApplicationDataInput::defs(),
     ]
     .concat();
     let update_in = [
@@ -321,6 +373,7 @@ pub fn defs() -> Vec<Def> {
         NetworkInput::defs(),
         HostObjectInput::defs(),
         EnvVarInput::defs(),
+        ApplicationDataInput::defs(),
     ]
     .concat();
     defs.push(slow_command(&format!("{ROOT}InstallDU()"), &install_in, &InstallOutput::defs(), 3600));

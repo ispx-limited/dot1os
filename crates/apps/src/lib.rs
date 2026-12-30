@@ -6,6 +6,7 @@
 //! `AutoRestart`, role and `X_ISPX-CO_Allowed` validation, non-blocking fetches,
 //! startup reconciliation and garbage collection, and `DUStateChange!` events.
 
+mod data;
 mod network;
 mod objects;
 mod registry;
@@ -15,18 +16,18 @@ mod unpack;
 
 pub use objects::defs;
 use objects::{
-    ALLOWED_NAMES, DEPLOYMENT_UNITS, DU_STATE_CHANGE, DeploymentUnitConfig, DeploymentUnitState, DuStatus, EXEC_ENVS,
-    EXECUTION_UNITS, EnvVarInput, EuStatus, ExecEnvConfig, ExecEnvRunStatus, ExecEnvState, ExecutionUnitAutoRestart,
-    ExecutionUnitConfig, ExecutionUnitEnvVar, ExecutionUnitHostObject, ExecutionUnitNetworkConfig,
-    ExecutionUnitNetworkState, ExecutionUnitState, FaultCode, HostObjectInput, InstallOnly, InstallOutput,
-    NetworkInput, ROOT, RequestedState, RequestedStateInput, ResourcesInput, StateChange, TextList, TrustRole,
-    UninstallInput, UnitInput, UpdateOnly,
+    ALLOWED_NAMES, ApplicationDataInput, DEPLOYMENT_UNITS, DU_STATE_CHANGE, DeploymentUnitConfig, DeploymentUnitState,
+    DuStatus, EXEC_ENVS, EXECUTION_UNITS, EnvVarInput, EuStatus, ExecEnvApplicationData, ExecEnvApplicationDataState,
+    ExecEnvConfig, ExecEnvRunStatus, ExecEnvState, ExecutionUnitAutoRestart, ExecutionUnitConfig, ExecutionUnitEnvVar,
+    ExecutionUnitHostObject, ExecutionUnitNetworkConfig, ExecutionUnitNetworkState, ExecutionUnitState, FaultCode,
+    HostObjectInput, InstallOnly, InstallOutput, NetworkInput, ROOT, RequestedState, RequestedStateInput,
+    ResourcesInput, RetainPolicy, StateChange, TextList, TrustRole, UninstallInput, UnitInput, UpdateOnly,
 };
 use registry::{DEFAULT_TIMEOUT, Platform};
 pub use runner::run_container;
 use runner::{ContainerSpec, ExitInfo, HostMountSpec, RunningApp};
 pub use store::sha256_hex;
-use store::{BlobStore, FolderStore, ImageRef, Source};
+use store::{AppStore, BlobStore, ImageRef, Source};
 
 use dot1os_bus::{Gather, Op, rows};
 use dot1os_sdk::{Bus, List, Next, Object, Picture, Time, Values, Wrong, random};
@@ -35,17 +36,44 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::os::unix::fs::{PermissionsExt, chown};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(1);
 const COMMIT_TIMEOUT: Duration = Duration::from_secs(10);
+const DATA_SAVE_DEBOUNCE: Duration = Duration::from_secs(3);
 const FAULT_INVALID: u32 = 7004;
+const BUDGET_EXCEEDED_MSG: &str = "daily flash write budget exceeded";
 const DEFAULT_PIDS_MAX: u32 = 64;
+const DEFAULT_UID_OUTSIDE: u32 = 65534;
 const BROKER_UID: u32 = 111;
 const CONTROLLERS: &str = "Device.LocalAgent.Controller.";
+const RUN_DIR_BASE: &str = "/run/dot1os/apps";
+
+#[derive(Debug, Clone, PartialEq)]
+struct DataVolSpec {
+    name: String,
+    cap_mib: u32,
+    retain: RetainPolicy,
+    access_path: String,
+}
+
+#[derive(Debug, Clone)]
+struct ActiveDataVol {
+    row: String,
+    euid: String,
+    key: String,
+    host_dir: PathBuf,
+    cap_mib: u32,
+    retain: RetainPolicy,
+    mounted: bool,
+    last_saved_hash: u64,
+    last_seen_hash: u64,
+    dirty_since: Option<Instant>,
+    usage_bytes: u64,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 struct PendingUnitCfg {
@@ -62,9 +90,13 @@ struct PendingUnitCfg {
     port_mappings: Vec<network::PortMappingSpec>,
     host_mounts: Vec<HostMountSpec>,
     env_vars: Vec<(String, String)>,
+    app_data: Vec<DataVolSpec>,
+    has_app_data: bool,
+    retain_data: bool,
 }
 
 impl PendingUnitCfg {
+    #[allow(clippy::too_many_arguments)]
     fn from_inputs(
         unit: &UnitInput,
         res: &ResourcesInput,
@@ -72,6 +104,9 @@ impl PendingUnitCfg {
         port_mappings: Vec<network::PortMappingSpec>,
         host_objects: &[(String, HostObjectInput)],
         env_inputs: &[(String, EnvVarInput)],
+        app_data: Vec<DataVolSpec>,
+        has_app_data: bool,
+        retain_data: bool,
     ) -> PendingUnitCfg {
         let host_mounts = host_objects
             .iter()
@@ -100,6 +135,9 @@ impl PendingUnitCfg {
             port_mappings,
             host_mounts,
             env_vars,
+            app_data,
+            has_app_data,
+            retain_data,
         }
     }
 }
@@ -147,7 +185,7 @@ enum Event {
 enum Action {
     Install { installing_row: String, uuid: String, version: String, env_row: String },
     Update { du_row: String, eu_row: String, uuid: String, url: String, version: String },
-    Uninstall { du_row: String, eu_row: String, uuid: String, version: String },
+    Uninstall { du_row: String, eu_row: String, data_rows: Vec<String>, uuid: String, version: String },
 }
 
 #[derive(Debug, Clone)]
@@ -184,6 +222,10 @@ struct State {
     restarts: BTreeMap<String, RestartPlan>,
     auto_started: BTreeSet<String>,
     restart_after_update: BTreeSet<String>,
+    active_data: BTreeMap<String, Vec<ActiveDataVol>>,
+    data_usage_by_row: BTreeMap<String, u64>,
+    flash_budget: data::FlashBudget,
+    erase_cycles: u32,
 }
 
 /// Validates `ExecEnv.{i}.X_ISPX-CO_Allowed` changes.
@@ -215,16 +257,26 @@ fn load_authorities() -> Authorities {
 
 pub fn run() -> io::Result<()> {
     let root = std::env::var("DOT1OS_APPS").unwrap_or_else(|_| "/var/lib/dot1os/apps".into());
-    let store = Arc::new(FolderStore::new(PathBuf::from(root)));
+    let store = Arc::new(AppStore::open(&root)?);
+    let default_cycles = if store.flash_stats().is_ubi { 100_000 } else { 10_000 };
+    let erase_cycles = std::env::var("DOT1OS_FLASH_CYCLES")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&c| c > 0)
+        .unwrap_or(default_cycles);
     let authorities = Arc::new(load_authorities());
     let mut bus = Bus::<Event>::open(
         defs(),
         &[objects::ROOT, "Device.LocalAgent.", "Device.IP.", "Device.Firewall.", "Device.NAT."],
         || {},
     )?;
-    let mut state = State::default();
+    let mut state = State { erase_cycles, ..State::default() };
+    let mut last_tick = Instant::now();
     loop {
-        match bus.next(WAIT)? {
+        let next = bus.next(WAIT)?;
+        let quiet = matches!(next, Next::Quiet);
+        drain_app_commits(&mut bus, &mut state, store.as_ref());
+        match next {
             Next::Changed => {
                 ensure_exec_env(&mut bus, &mut state)?;
                 reconcile_startup(&mut bus, &mut state, &store, &authorities)?;
@@ -233,23 +285,28 @@ pub fn run() -> io::Result<()> {
                     maybe_gc(&state, store.as_ref(), &bus.values);
                 }
                 maybe_autostart(&mut bus, &mut state, store.as_ref());
-                publish_steady(&mut bus, &state)?;
             }
-            Next::Check(id, wanted) => bus.answer(id, check(&wanted))?,
+            Next::Check(id, wanted) => {
+                bus.answer(id, check(&wanted))?;
+                continue;
+            }
             Next::Run(id, path, given) => {
-                handle_command(&mut bus, &mut state, &store, &authorities, id, &path, &given)?
+                handle_command(&mut bus, &mut state, &store, &authorities, id, &path, &given)?;
             }
-            Next::Quiet => {
-                expire_pending(&mut bus, &mut state)?;
-                tick_restarts(&mut bus, &mut state, store.as_ref())?;
-                publish_steady(&mut bus, &state)?;
-            }
+            Next::Quiet => {}
             Next::Own(event) => {
                 handle_event(&mut bus, &mut state, store.as_ref(), event)?;
                 maybe_autostart(&mut bus, &mut state, store.as_ref());
-                publish_steady(&mut bus, &state)?;
             }
         }
+        // Run periodic housekeeping even when watched tables change frequently enough to starve `Next::Quiet`.
+        if quiet || last_tick.elapsed() >= WAIT {
+            last_tick = Instant::now();
+            expire_pending(&mut bus, &mut state)?;
+            tick_data_saves(&bus.values, &mut state, store.as_ref());
+            tick_restarts(&mut bus, &mut state, store.as_ref())?;
+        }
+        publish_steady(&mut bus, &state, store.as_ref())?;
     }
 }
 
@@ -267,7 +324,7 @@ fn ensure_exec_env(bus: &mut Bus<Event>, state: &mut State) -> io::Result<()> {
 fn reconcile_startup(
     bus: &mut Bus<Event>,
     state: &mut State,
-    store: &Arc<FolderStore>,
+    store: &Arc<AppStore>,
     authorities: &Arc<Authorities>,
 ) -> io::Result<()> {
     if state.reconciled_startup {
@@ -334,16 +391,8 @@ fn maybe_gc(state: &State, store: &dyn BlobStore, values: &Values) {
     }
 }
 
-fn broker_socket_base(store: &FolderStore) -> PathBuf {
-    let run_dir = PathBuf::from("/run/managers/broker");
-    if run_dir.exists() {
-        return run_dir;
-    }
-    store.root().join(".broker")
-}
-
-fn ensure_usp_socket_dir(store: &FolderStore, euid: &str) -> Option<String> {
-    let base = broker_socket_base(store);
+fn ensure_usp_socket_dir(store: &AppStore, euid: &str) -> Option<String> {
+    let base = store.broker_dir();
     let dir = base.join(euid);
     if fs::create_dir_all(&dir).is_err() {
         return None;
@@ -357,19 +406,226 @@ fn ensure_usp_socket_dir(store: &FolderStore, euid: &str) -> Option<String> {
     Some(dir.to_string_lossy().into_owned())
 }
 
-fn build_spec(
-    values: &Values,
-    store: &FolderStore,
-    du: &DeploymentUnitConfig,
-    eu_row: &str,
-    eu: &ExecutionUnitConfig,
-) -> ContainerSpec {
-    let net = ExecutionUnitNetworkConfig::read(values, &format!("{eu_row}NetworkConfig."));
-    let env_row = if eu.ExecutionEnvRef.0.is_empty() {
+fn env_row_for(eu: &ExecutionUnitConfig) -> String {
+    if eu.ExecutionEnvRef.0.is_empty() {
         format!("{EXEC_ENVS}1.")
     } else {
         format!("{}.", eu.ExecutionEnvRef.0.trim_end_matches('.'))
+    }
+}
+
+fn app_share_bytes(values: &Values, state: &State, store: &AppStore, env_row: &str) -> (u64, u64) {
+    let env = ExecEnvConfig::read(values, env_row);
+    let stats = store.flash_stats();
+    let daily = data::daily_budget_bytes(
+        stats.total_bytes,
+        state.erase_cycles,
+        env.FlashLifeYears.0.max(1) as u32,
+        env.DailyFlashBudgetKiB.0.max(0) as u32,
+    );
+    let app_count = live_eus(values).len();
+    (daily, data::per_app_share_bytes(daily, app_count))
+}
+
+fn drain_app_commits(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) {
+    let commits = bus.take_app_commits();
+    if commits.is_empty() {
+        return;
+    }
+    state.flash_budget.roll_day_if_needed(data::FlashBudget::current_day());
+    let eus = live_eus(&bus.values);
+    for (owner, bytes) in commits {
+        let Some(euid) = owner.strip_prefix("app:") else { continue };
+        let Some((eu_row, eu)) = eus.iter().find(|(_, eu)| eu.EUID.0 == euid) else { continue };
+        let env_row = env_row_for(eu);
+        let (_, share) = app_share_bytes(&bus.values, state, store, &env_row);
+        if state.flash_budget.record_write(euid, bytes, share) {
+            state.eu_faults.insert(
+                eu_row.clone(),
+                EuFault { code: FaultCode::FailureWhileActive, message: BUDGET_EXCEEDED_MSG.into() },
+            );
+        }
+    }
+}
+
+fn app_data_rows_for(values: &Values, uuid: &str) -> Vec<(String, ExecEnvApplicationData)> {
+    ExecEnvApplicationData::all(values)
+        .into_iter()
+        .filter(|(row, d)| {
+            d.ApplicationUUID.0 == uuid && !d.Name.0.is_empty() && values.contains_key(&format!("{row}Name"))
+        })
+        .collect()
+}
+
+fn prepare_eu_data(
+    values: &Values,
+    store: &AppStore,
+    euid: &str,
+    uid_outside: u32,
+) -> Result<(Vec<ActiveDataVol>, Vec<HostMountSpec>), String> {
+    prepare_eu_data_in(Path::new(RUN_DIR_BASE), values, store, euid, uid_outside)
+}
+
+fn prepare_eu_data_in(
+    base_dir: &Path,
+    values: &Values,
+    store: &AppStore,
+    euid: &str,
+    uid_outside: u32,
+) -> Result<(Vec<ActiveDataVol>, Vec<HostMountSpec>), String> {
+    let rows = app_data_rows_for(values, euid);
+    let mut active: Vec<ActiveDataVol> = Vec::new();
+    let mut mounts = Vec::new();
+    for (row, vol) in rows {
+        let key = data::data_key(euid, &vol.Name.0);
+        let cap_mib = vol.Capacity.0.max(1) as u32;
+        let cap_bytes = (cap_mib as usize).saturating_mul(1024 * 1024);
+        let host_dir = base_dir.join(euid).join("data").join(&vol.Name.0);
+        let mounted = match data::mount_data_dir(&host_dir, cap_mib, uid_outside) {
+            Ok(m) => m,
+            Err(err) => {
+                for a in active {
+                    data::unmount_data_dir(&a.host_dir, a.mounted);
+                }
+                return Err(format!("cannot mount ApplicationData {}: {err}", vol.Name.0));
+            }
+        };
+        if vol.Retain == RetainPolicy::Forever
+            && let Some(archive) = store.read_data(&key, cap_bytes)?
+        {
+            data::restore_dir(&host_dir, &archive, cap_bytes, uid_outside)?;
+        }
+        let fp = data::dir_fingerprint(&host_dir);
+        let usage = data::dir_usage_bytes(&host_dir);
+        mounts.push(HostMountSpec {
+            source: host_dir.to_string_lossy().into_owned(),
+            destination: vol.AccessPath.0.clone(),
+            read_only: false,
+        });
+        active.push(ActiveDataVol {
+            row,
+            euid: euid.to_string(),
+            key,
+            host_dir,
+            cap_mib,
+            retain: vol.Retain,
+            mounted,
+            last_saved_hash: fp,
+            last_seen_hash: fp,
+            dirty_since: None,
+            usage_bytes: usage,
+        });
+    }
+    Ok((active, mounts))
+}
+
+fn save_one_volume(
+    values: &Values,
+    state: &mut State,
+    store: &AppStore,
+    eu_row: &str,
+    vol: &mut ActiveDataVol,
+    final_save: bool,
+) {
+    if vol.retain != RetainPolicy::Forever {
+        return;
+    }
+    let cap_bytes = (vol.cap_mib as usize).saturating_mul(1024 * 1024);
+    let archive = match data::pack_dir(&vol.host_dir, cap_bytes) {
+        Ok(a) => a,
+        Err(why) => {
+            state.eu_faults.insert(eu_row.to_string(), EuFault { code: FaultCode::FailureWhileActive, message: why });
+            return;
+        }
     };
+    let env_row = env_row_for(&ExecutionUnitConfig::read(values, eu_row));
+    let (_, share) = app_share_bytes(values, state, store, &env_row);
+    let size = archive.len() as u64;
+    if !final_save && !state.flash_budget.can_save_periodic(&vol.euid, size, share) {
+        state.flash_budget.mark_exceeded(&vol.euid);
+        state.eu_faults.insert(
+            eu_row.to_string(),
+            EuFault { code: FaultCode::FailureWhileActive, message: BUDGET_EXCEEDED_MSG.into() },
+        );
+        return;
+    }
+    match store.put_data(&vol.key, &archive) {
+        Ok(()) => {
+            vol.last_saved_hash = vol.last_seen_hash;
+            vol.dirty_since = None;
+            if state.flash_budget.record_write(&vol.euid, size, share) {
+                state.eu_faults.insert(
+                    eu_row.to_string(),
+                    EuFault { code: FaultCode::FailureWhileActive, message: BUDGET_EXCEEDED_MSG.into() },
+                );
+            }
+        }
+        Err(why) => {
+            state.eu_faults.insert(eu_row.to_string(), EuFault { code: FaultCode::FailureWhileActive, message: why });
+        }
+    }
+}
+
+fn tick_data_saves(values: &Values, state: &mut State, store: &AppStore) {
+    if state.flash_budget.roll_day_if_needed(data::FlashBudget::current_day()) {
+        state.eu_faults.retain(|_, f| f.message != BUDGET_EXCEEDED_MSG);
+    }
+    let now = Instant::now();
+    let eu_rows: Vec<String> = state.active_data.keys().cloned().collect();
+    for eu_row in eu_rows {
+        let Some(mut vols) = state.active_data.remove(&eu_row) else { continue };
+        for vol in &mut vols {
+            vol.usage_bytes = data::dir_usage_bytes(&vol.host_dir);
+            state.data_usage_by_row.insert(vol.row.clone(), vol.usage_bytes);
+            if vol.retain != RetainPolicy::Forever {
+                continue;
+            }
+            let fp = data::dir_fingerprint(&vol.host_dir);
+            if fp != vol.last_seen_hash {
+                vol.last_seen_hash = fp;
+                if fp != vol.last_saved_hash {
+                    vol.dirty_since = Some(now);
+                } else {
+                    vol.dirty_since = None;
+                }
+            }
+            if fp != vol.last_saved_hash
+                && vol.dirty_since.is_some_and(|t| now.saturating_duration_since(t) >= DATA_SAVE_DEBOUNCE)
+            {
+                save_one_volume(values, state, store, &eu_row, vol, false);
+            }
+        }
+        state.active_data.insert(eu_row, vols);
+    }
+}
+
+fn finalize_eu_data(values: &Values, state: &mut State, store: &AppStore, eu_row: &str, save: bool) {
+    let Some(mut vols) = state.active_data.remove(eu_row) else { return };
+    for vol in &mut vols {
+        let fp = data::dir_fingerprint(&vol.host_dir);
+        vol.last_seen_hash = fp;
+        vol.usage_bytes = data::dir_usage_bytes(&vol.host_dir);
+        state.data_usage_by_row.insert(vol.row.clone(), vol.usage_bytes);
+        if save && vol.retain == RetainPolicy::Forever && fp != vol.last_saved_hash {
+            save_one_volume(values, state, store, eu_row, vol, true);
+        }
+        data::unmount_data_dir(&vol.host_dir, vol.mounted);
+    }
+    if let Some(eu_dir) = vols.first().and_then(|v| v.host_dir.parent()) {
+        let _ = fs::remove_dir_all(eu_dir);
+    }
+}
+
+fn build_spec(
+    values: &Values,
+    store: &AppStore,
+    du: &DeploymentUnitConfig,
+    eu_row: &str,
+    eu: &ExecutionUnitConfig,
+    data_mounts: Vec<HostMountSpec>,
+) -> ContainerSpec {
+    let net = ExecutionUnitNetworkConfig::read(values, &format!("{eu_row}NetworkConfig."));
+    let env_row = env_row_for(eu);
     let range = ExecEnvConfig::read(values, &env_row).NetworkRange.0;
     let app_network = if !net.ShareParentNetwork && net.Slot > 0 {
         network::slot_addrs(&range, net.Slot).ok().map(|s| s.to_spec())
@@ -391,7 +647,7 @@ fn build_spec(
         .collect();
     let usp_socket_dir = ensure_usp_socket_dir(store, &eu.EUID.0);
     ContainerSpec {
-        store_root: store.root().to_string_lossy().to_string(),
+        store_root: store.spec().to_string(),
         eu_id: eu.EUID.0.clone(),
         hostname: if eu.Alias.0.is_empty() { "app".into() } else { eu.Alias.0.clone() },
         image_url: du.URL.0.clone(),
@@ -402,13 +658,14 @@ fn build_spec(
         cpu_pct: eu.AllocatedCPUPercent.0,
         pids_max: DEFAULT_PIDS_MAX,
         host_mounts,
+        data_mounts,
         usp_socket_dir,
         env_vars,
-        uid_outside: 65534,
+        uid_outside: DEFAULT_UID_OUTSIDE,
     }
 }
 
-fn start_eu(bus: &Bus<Event>, state: &mut State, store: &FolderStore, eu_row: &str) -> Result<(), String> {
+fn start_eu(bus: &Bus<Event>, state: &mut State, store: &AppStore, eu_row: &str) -> Result<(), String> {
     if state.running.contains_key(eu_row) {
         return Ok(());
     }
@@ -427,20 +684,36 @@ fn start_eu(bus: &Bus<Event>, state: &mut State, store: &FolderStore, eu_row: &s
     if !matches!(image.source, Source::Registry { .. }) {
         return Err("local non-OCI images cannot be executed".into());
     }
-    let spec = build_spec(&bus.values, store, &du, eu_row, &eu);
+    let uid_outside = if eu.Privileged { 0 } else { DEFAULT_UID_OUTSIDE };
+    let (active_vols, data_mounts) = prepare_eu_data(&bus.values, store, &eu.EUID.0, uid_outside)?;
+    let spec = build_spec(&bus.values, store, &du, eu_row, &eu, data_mounts);
     let alias = if eu.Alias.0.is_empty() { eu.EUID.0.clone() } else { eu.Alias.0.clone() };
     let eu_row_owned = eu_row.to_string();
     let tell = bus.teller();
-    let running = runner::spawn_app(alias, spec, move |info| {
+    let running = match runner::spawn_app(alias, spec, move |info| {
         let _ = tell(Event::AppExited { eu_row: eu_row_owned, info });
-    })?;
-    state.eu_faults.remove(eu_row);
+    }) {
+        Ok(r) => r,
+        Err(why) => {
+            for vol in active_vols {
+                data::unmount_data_dir(&vol.host_dir, vol.mounted);
+            }
+            return Err(why);
+        }
+    };
+    for vol in &active_vols {
+        state.data_usage_by_row.insert(vol.row.clone(), vol.usage_bytes);
+    }
+    state.active_data.insert(eu_row.to_string(), active_vols);
+    if state.eu_faults.get(eu_row).is_some_and(|f| f.message != BUDGET_EXCEEDED_MSG) {
+        state.eu_faults.remove(eu_row);
+    }
     state.restarts.remove(eu_row);
     state.running.insert(eu_row.to_string(), running);
     Ok(())
 }
 
-fn maybe_autostart(bus: &mut Bus<Event>, state: &mut State, store: &FolderStore) {
+fn maybe_autostart(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) {
     let dus = live_dus(&bus.values);
     for (eu_row, eu) in live_eus(&bus.values) {
         if !eu.AutoStart || state.auto_started.contains(&eu_row) || state.running.contains_key(&eu_row) {
@@ -465,7 +738,7 @@ fn maybe_autostart(bus: &mut Bus<Event>, state: &mut State, store: &FolderStore)
     }
 }
 
-fn tick_restarts(bus: &mut Bus<Event>, state: &mut State, store: &FolderStore) -> io::Result<()> {
+fn tick_restarts(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) -> io::Result<()> {
     let now = Instant::now();
     let due: Vec<String> =
         state.restarts.iter().filter(|(_, plan)| now >= plan.at).map(|(row, _)| row.clone()).collect();
@@ -526,14 +799,19 @@ fn say_du(
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn say_eu(
     bus: &mut Bus<Event>,
     row: &str,
     status: EuStatus,
     fault: Option<&EuFault>,
     version: &str,
+    disk_kib: i64,
     mem_kib: i64,
+    app_data_list: Vec<String>,
     marked_reasons: Vec<String>,
+    budget_exceeded: bool,
+    written_today_kib: u32,
 ) -> io::Result<()> {
     let (code, msg) = match fault {
         Some(f) => (f.code, f.message.as_str()),
@@ -547,10 +825,14 @@ fn say_eu(
             ExecutionFaultCode: code,
             ExecutionFaultMessage: msg.into(),
             Version: version.into(),
+            DiskSpaceInUse: dot1os_sdk::Number(disk_kib),
             MemoryInUse: dot1os_sdk::Number(mem_kib),
             References: List::default(),
+            ApplicationDataList: app_data_list.into_iter().collect(),
             Marked: marked,
             MarkedReasons: marked_reasons.into_iter().collect(),
+            FlashBudgetExceeded: budget_exceeded,
+            FlashWrittenTodayKiB: written_today_kib,
         },
     )
 }
@@ -634,7 +916,7 @@ fn marked_reasons_for(values: &Values, eu_row: &str, eu: &ExecutionUnitConfig) -
     reasons
 }
 
-fn publish_steady(bus: &mut Bus<Event>, state: &State) -> io::Result<()> {
+fn publish_steady(bus: &mut Bus<Event>, state: &State, store: &AppStore) -> io::Result<()> {
     let roles = TrustRole::all(&bus.values)
         .into_iter()
         .filter(|(_, role)| role.Enable)
@@ -642,16 +924,25 @@ fn publish_steady(bus: &mut Bus<Event>, state: &State) -> io::Result<()> {
         .gather::<Vec<_>>();
     let dus = live_dus(&bus.values);
     let eus = live_eus(&bus.values);
+    let all_data: Vec<(String, ExecEnvApplicationData)> = ExecEnvApplicationData::all(&bus.values)
+        .into_iter()
+        .filter(|(row, _)| bus.values.contains_key(&format!("{row}Name")))
+        .collect();
+    let stats = store.flash_stats();
+    let total_written_kib = (state.flash_budget.total_written_today() / 1024) as u32;
+    let wear_pct = if state.erase_cycles > 0 {
+        ((u64::from(stats.max_ec) * 100) / u64::from(state.erase_cycles)).min(100) as u32
+    } else {
+        0
+    };
+    let avail_kib = (stats.avail_bytes / 1024) as i64;
+
     let mut marked_apps: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut eu_reasons: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (eu_row, eu) in &eus {
         let reasons = marked_reasons_for(&bus.values, eu_row, eu);
         if !reasons.is_empty() {
-            let env_key = if eu.ExecutionEnvRef.0.is_empty() {
-                format!("{EXEC_ENVS}1.")
-            } else {
-                format!("{}.", eu.ExecutionEnvRef.0.trim_end_matches('.'))
-            };
+            let env_key = env_row_for(eu);
             marked_apps.entry(env_key).or_default().push(eu_row.trim_end_matches('.').to_string());
         }
         eu_reasons.insert(eu_row.clone(), reasons);
@@ -659,16 +950,35 @@ fn publish_steady(bus: &mut Bus<Event>, state: &State) -> io::Result<()> {
     for (row, env) in ExecEnvConfig::all(&bus.values) {
         let status = if env.Enable { ExecEnvRunStatus::Up } else { ExecEnvRunStatus::Disabled };
         let marked = marked_apps.remove(&row).unwrap_or_default();
+        let daily_bytes = data::daily_budget_bytes(
+            stats.total_bytes,
+            state.erase_cycles,
+            env.FlashLifeYears.0.max(1) as u32,
+            env.DailyFlashBudgetKiB.0.max(0) as u32,
+        );
         let shown = ExecEnvState {
             Name: env.Alias,
             Status: status,
             Type: "OCI".into(),
             Vendor: "dot1os".into(),
             Version: env!("CARGO_PKG_VERSION").into(),
+            AvailableDiskSpace: dot1os_sdk::Number(avail_kib),
             AvailableRoles: roles.iter().cloned().collect(),
             MarkedApps: marked.into_iter().collect(),
+            FlashMaxEraseCount: stats.max_ec,
+            FlashEraseCycles: state.erase_cycles,
+            FlashWearPercent: wear_pct,
+            FlashBadBlocks: stats.bad_blocks,
+            FlashDailyBudgetKiB: (daily_bytes / 1024) as u32,
+            FlashWrittenTodayKiB: total_written_kib,
         };
         bus.say(&row, &shown)?;
+    }
+
+    for (data_row, _) in &all_data {
+        let bytes = state.data_usage_by_row.get(data_row).copied().unwrap_or(0);
+        let mib = if bytes == 0 { 0 } else { bytes.div_ceil(1024 * 1024) as u32 };
+        bus.say(data_row, &ExecEnvApplicationDataState { Utilization: mib })?;
     }
 
     let busy_du: BTreeSet<String> = state
@@ -698,16 +1008,34 @@ fn publish_steady(bus: &mut Bus<Event>, state: &State) -> io::Result<()> {
         } else {
             (EuStatus::Idle, -1)
         };
+        let mut data_refs = Vec::new();
+        let mut disk_bytes = 0u64;
+        for (data_row, d) in &all_data {
+            if d.ApplicationUUID.0 == eu.EUID.0 {
+                data_refs.push(data_row.trim_end_matches('.').to_string());
+                disk_bytes = disk_bytes.saturating_add(state.data_usage_by_row.get(data_row).copied().unwrap_or(0));
+            }
+        }
         let reasons = eu_reasons.remove(&eu_row).unwrap_or_default();
-        say_eu(bus, &eu_row, status, state.eu_faults.get(&eu_row), version, mem_kib, reasons)?;
+        let exceeded = state.flash_budget.is_exceeded(&eu.EUID.0);
+        let written_kib = (state.flash_budget.written(&eu.EUID.0) / 1024) as u32;
+        say_eu(
+            bus,
+            &eu_row,
+            status,
+            state.eu_faults.get(&eu_row),
+            version,
+            (disk_bytes / 1024) as i64,
+            mem_kib,
+            data_refs,
+            reasons,
+            exceeded,
+            written_kib,
+        )?;
         let net = ExecutionUnitNetworkConfig::read(&bus.values, &format!("{eu_row}NetworkConfig."));
         let iface_name =
             if !net.ShareParentNetwork && net.Slot > 0 { format!("app{}", net.Slot) } else { String::new() };
-        let env_row = if eu.ExecutionEnvRef.0.is_empty() {
-            format!("{EXEC_ENVS}1.")
-        } else {
-            format!("{}.", eu.ExecutionEnvRef.0.trim_end_matches('.'))
-        };
+        let env_row = env_row_for(&eu);
         let range = ExecEnvConfig::read(&bus.values, &env_row).NetworkRange.0;
         let app_v4 = if net.Slot > 0 { network::slot_addrs(&range, net.Slot).ok().map(|s| s.app_v4) } else { None };
         let (policies, pms) = network::find_app_refs(&bus.values, &eu_row, &eu.Alias.0, app_v4);
@@ -726,7 +1054,7 @@ fn publish_steady(bus: &mut Bus<Event>, state: &State) -> io::Result<()> {
 fn handle_command(
     bus: &mut Bus<Event>,
     state: &mut State,
-    store: &Arc<FolderStore>,
+    store: &Arc<AppStore>,
     authorities: &Arc<Authorities>,
     id: u64,
     path: &str,
@@ -740,7 +1068,7 @@ fn handle_command(
         return handle_update(bus, state, store, authorities, (id, started), du_row, given);
     }
     if let Some(du_row) = path.strip_suffix("Uninstall()") {
-        return handle_uninstall(bus, state, id, du_row, given, started);
+        return handle_uninstall(bus, state, store.as_ref(), id, du_row, given, started);
     }
     if let Some(eu_row) = path.strip_suffix("SetRequestedState()") {
         return handle_set_requested_state(bus, state, store.as_ref(), id, eu_row, given);
@@ -751,7 +1079,7 @@ fn handle_command(
 fn handle_set_requested_state(
     bus: &mut Bus<Event>,
     state: &mut State,
-    store: &FolderStore,
+    store: &AppStore,
     id: u64,
     eu_row: &str,
     given: &Values,
@@ -845,6 +1173,42 @@ fn check_allowed(
         return Err("HostObject is not listed in ExecEnv X_ISPX-CO_Allowed".into());
     }
     Ok(())
+}
+
+fn validate_app_data(
+    env: &ExecEnvConfig,
+    inputs: &[(String, ApplicationDataInput)],
+) -> Result<Vec<DataVolSpec>, String> {
+    let mut names = BTreeSet::new();
+    let mut paths = BTreeSet::new();
+    let mut total_kib = 0i64;
+    let mut out = Vec::new();
+    for (_, input) in inputs {
+        let name = input.Name.0.trim();
+        if name.is_empty() {
+            return Err("ApplicationData Name must not be empty".into());
+        }
+        if input.Encrypted {
+            return Err("encrypted ApplicationData volumes are not yet supported".into());
+        }
+        if !names.insert(name.to_string()) {
+            return Err(format!("duplicate ApplicationData Name {name}"));
+        }
+        let access_path = data::validate_access_path(&input.AccessPath.0)?;
+        if !paths.insert(access_path.clone()) {
+            return Err(format!("duplicate ApplicationData AccessPath {access_path}"));
+        }
+        let cap_mib = input.Capacity.0.max(1) as u32;
+        total_kib = total_kib.saturating_add(i64::from(cap_mib) * 1024);
+        out.push(DataVolSpec { name: name.to_string(), cap_mib, retain: input.Retain, access_path });
+    }
+    if env.AllocatedDiskSpace.0 > 0 && total_kib > env.AllocatedDiskSpace.0 {
+        return Err(format!(
+            "ApplicationData capacity ({total_kib} KiB) exceeds ExecEnv AllocatedDiskSpace ({} KiB)",
+            env.AllocatedDiskSpace.0
+        ));
+    }
+    Ok(out)
 }
 
 fn validate_meta(
@@ -989,6 +1353,30 @@ fn commit_install(
         values.insert("Value".into(), v.clone());
         ops.push(Op::Add { table: format!("{EXECUTION_UNITS}[EUID=={uuid}].EnvVariable."), number: None, values });
     }
+    for vol in &cfg.app_data {
+        let alias = unique_alias(
+            &bus.values,
+            &format!("{env_row}ApplicationData."),
+            &format!("{eu_alias}-{}", vol.name),
+            &uuid,
+        );
+        let mut values = BTreeMap::new();
+        values.insert("Alias".into(), alias);
+        values.insert("Name".into(), vol.name.clone());
+        values.insert("Capacity".into(), vol.cap_mib.to_string());
+        values.insert("Encrypted".into(), "false".into());
+        values.insert(
+            "Retain".into(),
+            match vol.retain {
+                RetainPolicy::UntilStopped => "UntilStopped",
+                RetainPolicy::Forever => "Forever",
+            }
+            .into(),
+        );
+        values.insert("AccessPath".into(), vol.access_path.clone());
+        values.insert("ApplicationUUID".into(), uuid.clone());
+        ops.push(Op::Add { table: format!("{env_row}ApplicationData."), number: None, values });
+    }
 
     state.next_commit += 1;
     state.pending.push(Pending {
@@ -1003,6 +1391,7 @@ fn commit_install(
 fn commit_update(
     bus: &mut Bus<Event>,
     state: &mut State,
+    store: &AppStore,
     op: (u64, Time),
     du_row: String,
     eu_row: String,
@@ -1056,6 +1445,46 @@ fn commit_update(
             values.insert("Value".into(), v.clone());
             ops.push(Op::Add { table: format!("{eu_row}EnvVariable."), number: None, values });
         }
+        let existing_data = app_data_rows_for(&bus.values, &uuid);
+        if cfg.has_app_data {
+            let keep_names: BTreeSet<&str> = cfg.app_data.iter().map(|v| v.name.as_str()).collect();
+            for (old_row, old_vol) in &existing_data {
+                if !cfg.retain_data || !keep_names.contains(old_vol.Name.0.as_str()) {
+                    let _ = store.remove_data(&data::data_key(&uuid, &old_vol.Name.0));
+                    state.data_usage_by_row.remove(old_row);
+                }
+                ops.push(Op::Delete { path: old_row.clone() });
+            }
+            for vol in &cfg.app_data {
+                let alias = unique_alias(
+                    &bus.values,
+                    &format!("{env_row}ApplicationData."),
+                    &format!("{}-{}", eu_cfg.Alias.0, vol.name),
+                    &uuid,
+                );
+                let mut values = BTreeMap::new();
+                values.insert("Alias".into(), alias);
+                values.insert("Name".into(), vol.name.clone());
+                values.insert("Capacity".into(), vol.cap_mib.to_string());
+                values.insert("Encrypted".into(), "false".into());
+                values.insert(
+                    "Retain".into(),
+                    match vol.retain {
+                        RetainPolicy::UntilStopped => "UntilStopped",
+                        RetainPolicy::Forever => "Forever",
+                    }
+                    .into(),
+                );
+                values.insert("AccessPath".into(), vol.access_path.clone());
+                values.insert("ApplicationUUID".into(), uuid.clone());
+                ops.push(Op::Add { table: format!("{env_row}ApplicationData."), number: None, values });
+            }
+        } else if !cfg.retain_data {
+            for (old_row, old_vol) in &existing_data {
+                let _ = store.remove_data(&data::data_key(&uuid, &old_vol.Name.0));
+                state.data_usage_by_row.remove(old_row);
+            }
+        }
         ops.extend(network::build_cleanup_ops(&bus.values, &eu_row, &eu_cfg.Alias.0, app_v4, false));
         if !cfg.share_parent_net
             && let (Some(ip_row), Some(v4)) = (network::find_ip_iface(&bus.values, &eu_row), app_v4)
@@ -1083,7 +1512,7 @@ fn commit_update(
 fn handle_install(
     bus: &mut Bus<Event>,
     state: &mut State,
-    store: &Arc<FolderStore>,
+    store: &Arc<AppStore>,
     authorities: &Arc<Authorities>,
     op: (u64, Time),
     given: &Values,
@@ -1095,6 +1524,7 @@ fn handle_install(
     let network = NetworkInput::read(given, "");
     let host_objects = HostObjectInput::all(given);
     let env_inputs = EnvVarInput::all(given);
+    let data_inputs = ApplicationDataInput::all(given);
     let uuid = if only.UUID.0.trim().is_empty() { new_uuid() } else { only.UUID.0.trim().to_string() };
 
     let validated = if live_dus(&bus.values).iter().any(|(_, du)| du.UUID.0 == uuid) {
@@ -1110,7 +1540,23 @@ fn handle_install(
         Ok(ok) => ok,
         Err(why) => return fail_op(bus, id, (&uuid, "", &unit.ModuleVersion.0, "Install"), started, why),
     };
-    let cfg = PendingUnitCfg::from_inputs(&unit, &resources, &network, port_mappings, &host_objects, &env_inputs);
+    let env_cfg = ExecEnvConfig::read(&bus.values, &env_row);
+    let app_data = match validate_app_data(&env_cfg, &data_inputs) {
+        Ok(d) => d,
+        Err(why) => return fail_op(bus, id, (&uuid, "", &unit.ModuleVersion.0, "Install"), started, why),
+    };
+    let has_app_data = !data_inputs.is_empty();
+    let cfg = PendingUnitCfg::from_inputs(
+        &unit,
+        &resources,
+        &network,
+        port_mappings,
+        &host_objects,
+        &env_inputs,
+        app_data,
+        has_app_data,
+        true,
+    );
     let name = image.short_name();
     let creds = creds_of(&unit);
     let commit = UnitCommit { uuid, name, url: unit.URL.0, version, cfg };
@@ -1150,7 +1596,7 @@ fn handle_install(
 fn handle_update(
     bus: &mut Bus<Event>,
     state: &mut State,
-    store: &Arc<FolderStore>,
+    store: &Arc<AppStore>,
     authorities: &Arc<Authorities>,
     op: (u64, Time),
     du_row: &str,
@@ -1162,13 +1608,14 @@ fn handle_update(
         return fail_op(bus, id, ("", du_row, "", "Update"), started, format!("{du_row} does not exist"));
     };
     let unit = UnitInput::read(given, "");
-    let _only = UpdateOnly::read(given, "");
+    let only = UpdateOnly::read(given, "");
     let resources = ResourcesInput::read(given, "");
     let network = NetworkInput::read(given, "");
     let host_objects = HostObjectInput::all(given);
     let env_inputs = EnvVarInput::all(given);
+    let data_inputs = ApplicationDataInput::all(given);
 
-    let (image, _, version) =
+    let (image, env_row, version) =
         match validate_meta(&bus.values, &current.ExecutionEnvRef.0, &unit, &network, !host_objects.is_empty()) {
             Ok(ok) => ok,
             Err(why) => {
@@ -1179,12 +1626,27 @@ fn handle_update(
         Ok(pm) => pm,
         Err(why) => return fail_op(bus, id, (&current.UUID.0, du_row, &current.Version.0, "Update"), started, why),
     };
+    let env_cfg = ExecEnvConfig::read(&bus.values, &env_row);
+    let app_data = match validate_app_data(&env_cfg, &data_inputs) {
+        Ok(d) => d,
+        Err(why) => return fail_op(bus, id, (&current.UUID.0, du_row, &current.Version.0, "Update"), started, why),
+    };
     let eu_row = live_eus(&bus.values)
         .into_iter()
         .find(|(_, eu)| eu.EUID.0 == current.UUID.0)
         .map(|(r, _)| r)
         .unwrap_or_default();
-    let cfg = PendingUnitCfg::from_inputs(&unit, &resources, &network, port_mappings, &host_objects, &env_inputs);
+    let cfg = PendingUnitCfg::from_inputs(
+        &unit,
+        &resources,
+        &network,
+        port_mappings,
+        &host_objects,
+        &env_inputs,
+        app_data,
+        !data_inputs.is_empty(),
+        only.RetainData,
+    );
     let name = image.short_name();
     let creds = creds_of(&unit);
     let commit = UnitCommit { uuid: current.UUID.0, name, url: unit.URL.0, version, cfg };
@@ -1195,7 +1657,7 @@ fn handle_update(
                 return fail_op(bus, id, (&commit.uuid, du_row, &current.Version.0, "Update"), started, why);
             }
             say_du(bus, du_row, &commit.uuid, DuStatus::Updating, true, &eu_row, Time(None), Time(None))?;
-            commit_update(bus, state, (id, started), du_row.to_string(), eu_row, commit)
+            commit_update(bus, state, store.as_ref(), (id, started), du_row.to_string(), eu_row, commit)
         }
         Source::Registry { .. } => {
             say_du(bus, du_row, &commit.uuid, DuStatus::Updating, true, &eu_row, Time(None), Time(None))?;
@@ -1225,12 +1687,13 @@ fn handle_update(
 fn handle_uninstall(
     bus: &mut Bus<Event>,
     state: &mut State,
+    store: &AppStore,
     id: u64,
     du_row: &str,
     given: &Values,
     started: Time,
 ) -> io::Result<()> {
-    let _input = UninstallInput::read(given, "");
+    let input = UninstallInput::read(given, "");
     let existing = live_dus(&bus.values).into_iter().find(|(row, _)| row == du_row);
     let Some((_, current)) = existing else {
         return fail_op(bus, id, ("", du_row, "", "Uninstall"), started, format!("{du_row} does not exist"));
@@ -1247,10 +1710,21 @@ fn handle_uninstall(
     if let Some(app) = state.running.remove(&eu_row) {
         app.request_stop();
     }
+    finalize_eu_data(&bus.values, state, store, &eu_row, input.RetainData);
+    state.flash_budget.remove_app(&current.UUID.0);
 
     say_du(bus, du_row, &current.UUID.0, DuStatus::Uninstalling, true, &eu_row, Time(None), Time(None))?;
 
     let mut ops = vec![Op::RevertOwner { owner: format!("app:{}", current.UUID.0) }];
+    let mut data_rows = Vec::new();
+    if !input.RetainData {
+        for (data_row, vol) in app_data_rows_for(&bus.values, &current.UUID.0) {
+            let _ = store.remove_data(&data::data_key(&current.UUID.0, &vol.Name.0));
+            state.data_usage_by_row.remove(&data_row);
+            ops.push(Op::Delete { path: data_row.clone() });
+            data_rows.push(data_row);
+        }
+    }
     if let Some(ctrl_row) = find_app_controller(&bus.values, &current.UUID.0) {
         ops.push(Op::Delete { path: ctrl_row });
     }
@@ -1278,6 +1752,7 @@ fn handle_uninstall(
         action: Action::Uninstall {
             du_row: du_row.to_string(),
             eu_row,
+            data_rows,
             uuid: current.UUID.0,
             version: current.Version.0,
         },
@@ -1285,7 +1760,7 @@ fn handle_uninstall(
     bus.commit(state.next_commit, ops)
 }
 
-fn handle_event(bus: &mut Bus<Event>, state: &mut State, store: &dyn BlobStore, event: Event) -> io::Result<()> {
+fn handle_event(bus: &mut Bus<Event>, state: &mut State, store: &AppStore, event: Event) -> io::Result<()> {
     match event {
         Event::InstallReady { id, started, installing_row, env_row, unit, result } => {
             state.in_flight = state.in_flight.saturating_sub(1);
@@ -1301,7 +1776,7 @@ fn handle_event(bus: &mut Bus<Event>, state: &mut State, store: &dyn BlobStore, 
             state.fetching_du.remove(&du_row);
             state.in_flight = state.in_flight.saturating_sub(1);
             match result {
-                Ok(_) => commit_update(bus, state, (id, started), du_row, eu_row, unit),
+                Ok(_) => commit_update(bus, state, store, (id, started), du_row, eu_row, unit),
                 Err(why) => {
                     say_du(bus, &du_row, &unit.uuid, DuStatus::Installed, true, &eu_row, Time(None), Time(None))?;
                     fail_op(bus, id, (&unit.uuid, &du_row, &unit.version, "Update"), started, why)
@@ -1343,6 +1818,7 @@ fn handle_event(bus: &mut Bus<Event>, state: &mut State, store: &dyn BlobStore, 
         }
         Event::AppExited { eu_row, info } => {
             state.running.remove(&eu_row);
+            finalize_eu_data(&bus.values, state, store, &eu_row, true);
             if info.oom_killed {
                 state.eu_faults.insert(
                     eu_row.clone(),
@@ -1361,11 +1837,19 @@ fn handle_event(bus: &mut Bus<Event>, state: &mut State, store: &dyn BlobStore, 
                         message: format!("exited with status {}", info.code),
                     },
                 );
-            } else if info.stopped_by_request {
+            } else if info.stopped_by_request
+                && state.eu_faults.get(&eu_row).is_some_and(|f| f.message != BUDGET_EXCEEDED_MSG)
+            {
                 state.eu_faults.remove(&eu_row);
             }
 
-            if !info.stopped_by_request && live_eus(&bus.values).iter().any(|(r, _)| r == &eu_row) {
+            if state.restart_after_update.remove(&eu_row)
+                && !state.pending.iter().any(|p| matches!(&p.action, Action::Update { eu_row: r, .. } if r == &eu_row))
+            {
+                if let Err(why) = start_eu(bus, state, store, &eu_row) {
+                    state.eu_faults.insert(eu_row, EuFault { code: FaultCode::FailureOnStart, message: why });
+                }
+            } else if !info.stopped_by_request && live_eus(&bus.values).iter().any(|(r, _)| r == &eu_row) {
                 let ar = ExecutionUnitAutoRestart::read(&bus.values, &format!("{eu_row}AutoRestart."));
                 if ar.Enable {
                     let prev = state.restarts.get(&eu_row).map(|p| p.retries).unwrap_or(0);
@@ -1386,7 +1870,7 @@ fn handle_event(bus: &mut Bus<Event>, state: &mut State, store: &dyn BlobStore, 
     }
 }
 
-fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &FolderStore) -> io::Result<bool> {
+fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &AppStore) -> io::Result<bool> {
     let mut done = Vec::new();
     let mut keep = Vec::new();
     for pending in std::mem::take(&mut state.pending) {
@@ -1431,7 +1915,11 @@ fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &FolderStore)
                 if !eu_row.is_empty() {
                     let eu_cfg = ExecutionUnitConfig::read(&bus.values, &eu_row);
                     let reasons = marked_reasons_for(&bus.values, &eu_row, &eu_cfg);
-                    say_eu(bus, &eu_row, EuStatus::Idle, None, &version, -1, reasons)?;
+                    let data_refs = app_data_rows_for(&bus.values, &uuid)
+                        .into_iter()
+                        .map(|(r, _)| r.trim_end_matches('.').to_string())
+                        .collect();
+                    say_eu(bus, &eu_row, EuStatus::Idle, None, &version, 0, -1, data_refs, reasons, false, 0)?;
                 }
                 emit_change(
                     bus,
@@ -1457,9 +1945,28 @@ fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &FolderStore)
                 if !eu_row.is_empty() {
                     let eu_cfg = ExecutionUnitConfig::read(&bus.values, &eu_row);
                     let reasons = marked_reasons_for(&bus.values, &eu_row, &eu_cfg);
-                    say_eu(bus, &eu_row, EuStatus::Idle, None, &version, -1, reasons)?;
+                    let data_refs = app_data_rows_for(&bus.values, &uuid)
+                        .into_iter()
+                        .map(|(r, _)| r.trim_end_matches('.').to_string())
+                        .collect();
+                    let exceeded = state.flash_budget.is_exceeded(&uuid);
+                    let written_kib = (state.flash_budget.written(&uuid) / 1024) as u32;
+                    say_eu(
+                        bus,
+                        &eu_row,
+                        EuStatus::Idle,
+                        state.eu_faults.get(&eu_row),
+                        &version,
+                        0,
+                        -1,
+                        data_refs,
+                        reasons,
+                        exceeded,
+                        written_kib,
+                    )?;
                 }
-                if state.restart_after_update.remove(&eu_row)
+                if !state.running.contains_key(&eu_row)
+                    && state.restart_after_update.remove(&eu_row)
                     && let Err(why) = start_eu(bus, state, store, &eu_row)
                 {
                     state.eu_faults.insert(eu_row.clone(), EuFault { code: FaultCode::FailureOnStart, message: why });
@@ -1474,11 +1981,14 @@ fn resolve_pending(bus: &mut Bus<Event>, state: &mut State, store: &FolderStore)
                 )?;
                 bus.ran(pending.id, Ok(Picture::default()))?;
             }
-            Action::Uninstall { du_row, eu_row, uuid, version } => {
+            Action::Uninstall { du_row, eu_row, data_rows, uuid, version } => {
                 uninstalled = true;
                 bus.gone(&du_row)?;
                 if !eu_row.is_empty() {
                     bus.gone(&eu_row)?;
+                }
+                for data_row in data_rows {
+                    bus.gone(&data_row)?;
                 }
                 emit_change(
                     bus,
@@ -1596,5 +2106,83 @@ mod tests {
         assert!(all.iter().any(|d| d.path == format!("{DEPLOYMENT_UNITS}{{i}}.Uninstall()")));
         assert!(all.iter().any(|d| d.path == format!("{EXECUTION_UNITS}{{i}}.SetRequestedState()")));
         assert!(all.iter().any(|d| d.path == DU_STATE_CHANGE));
+        assert!(all.iter().any(|d| d.path == format!("{EXEC_ENVS}{{i}}.ApplicationData.{{i}}.Capacity")));
+    }
+
+    #[test]
+    fn validates_application_data_inputs() {
+        let env = ExecEnvConfig { AllocatedDiskSpace: dot1os_sdk::Number(2048), ..ExecEnvConfig::first() };
+        let good = [(
+            "1".into(),
+            ApplicationDataInput {
+                Name: "state".into(),
+                Capacity: dot1os_sdk::Number(1),
+                Encrypted: false,
+                Retain: RetainPolicy::Forever,
+                AccessPath: "/data".into(),
+            },
+        )];
+        let parsed = validate_app_data(&env, &good).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].access_path, "/data");
+
+        let mut dup = good.to_vec();
+        dup.push(("2".into(), good[0].1.clone()));
+        assert!(validate_app_data(&env, &dup).unwrap_err().contains("duplicate"));
+
+        let enc = [("1".into(), ApplicationDataInput { Encrypted: true, ..good[0].1.clone() })];
+        assert!(validate_app_data(&env, &enc).unwrap_err().contains("encrypted"));
+
+        let too_big = [("1".into(), ApplicationDataInput { Capacity: dot1os_sdk::Number(4), ..good[0].1.clone() })];
+        assert!(validate_app_data(&env, &too_big).unwrap_err().contains("AllocatedDiskSpace"));
+    }
+
+    #[test]
+    fn application_data_saves_restores_and_respects_budget() {
+        let dir = std::env::temp_dir().join(format!("dot1os-apps-data-life-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = AppStore::open(dir.to_str().unwrap()).unwrap();
+        let euid = format!("test-data-{}", std::process::id());
+        let env_row = format!("{EXEC_ENVS}1.");
+        let eu_row = format!("{EXECUTION_UNITS}1.");
+        let data_row = format!("{env_row}ApplicationData.1.");
+        let values = Values::from([
+            (format!("{env_row}Alias"), "default".into()),
+            (format!("{env_row}Enable"), "true".into()),
+            (format!("{env_row}X_ISPX-CO_DailyFlashBudgetKiB"), "1".into()),
+            (format!("{eu_row}EUID"), euid.clone()),
+            (format!("{data_row}Alias"), "a-state".into()),
+            (format!("{data_row}Name"), "state".into()),
+            (format!("{data_row}Capacity"), "1".into()),
+            (format!("{data_row}Retain"), "Forever".into()),
+            (format!("{data_row}AccessPath"), "/data".into()),
+            (format!("{data_row}ApplicationUUID"), euid.clone()),
+        ]);
+        let mut state = State { erase_cycles: 100_000, ..State::default() };
+
+        // Start, write file, debounce-save into store, finalize (unmount + cleanup).
+        let run_base = dir.join("run");
+        let (vols, mounts) = prepare_eu_data_in(&run_base, &values, &store, &euid, 65534).unwrap();
+        assert_eq!(mounts.len(), 1);
+        let host_dir = vols[0].host_dir.clone();
+        fs::write(host_dir.join("state.txt"), b"persisted-v1").unwrap();
+        state.active_data.insert(eu_row.clone(), vols);
+        // First tick notices dirty; mark dirty_since in the past to trigger periodic save.
+        tick_data_saves(&values, &mut state, &store);
+        state.active_data.get_mut(&eu_row).unwrap()[0].dirty_since =
+            Some(Instant::now() - DATA_SAVE_DEBOUNCE - Duration::from_millis(50));
+        tick_data_saves(&values, &mut state, &store);
+        // Exceeded budget (tar archive > 1 KiB), so periodic save is refused with fault!
+        assert!(state.flash_budget.is_exceeded(&euid));
+        assert!(state.eu_faults.get(&eu_row).is_some_and(|f| f.message.contains("budget")));
+
+        // Final save on exit still persists the data to the store.
+        finalize_eu_data(&values, &mut state, &store, &eu_row, true);
+        assert!(!host_dir.exists());
+
+        // Restart restores persisted-v1.
+        let (vols2, _) = prepare_eu_data_in(&run_base, &values, &store, &euid, 65534).unwrap();
+        assert_eq!(fs::read(vols2[0].host_dir.join("state.txt")).unwrap(), b"persisted-v1");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

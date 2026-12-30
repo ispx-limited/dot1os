@@ -228,7 +228,6 @@ fn allowed_syscalls() -> Vec<u32> {
         libc::SYS_getrandom,
         libc::SYS_fallocate,
         libc::SYS_syncfs,
-        libc::SYS_fsync,
         libc::SYS_memfd_create,
     ];
 
@@ -316,10 +315,14 @@ fn allowed_syscalls() -> Vec<u32> {
         libc::SYS_setresgid32,
         libc::SYS_setgroups32,
         libc::SYS_ugetrlimit,
+        libc::SYS_sigreturn, // musl ARM32 __restore for non-SA_SIGINFO handlers
         libc::SYS_fork,
         libc::SYS_vfork,
         403,      // clock_gettime64
+        406,      // clock_getres_time64
         407,      // clock_nanosleep_time64
+        410,      // timerfd_gettime64
+        411,      // timerfd_settime64
         412,      // utimensat_time64
         413,      // pselect6_time64
         414,      // ppoll_time64

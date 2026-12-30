@@ -394,6 +394,8 @@ pub enum Hear {
     Proxy { id: u64, prefix: String, msg_type: u64, body: String },
     /// The answer to a `Say::Proxy`. When `code == 0`, `body` is hex-encoded USP `Msg.body`.
     Proxied { id: u64, msg_type: u64, code: u32, body: String },
+    /// An app-attributed configuration commit was persisted to flash.
+    AppCommit { owner: String, bytes: u64 },
 }
 
 /// What is sent over the bus. These are not generic, so the code for each is in the program

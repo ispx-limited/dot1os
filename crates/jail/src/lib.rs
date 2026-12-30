@@ -70,6 +70,7 @@ pub struct ContainerSetup {
     pub argv: Vec<String>,
     pub envp: Vec<String>,
     pub host_mounts: Vec<ContainerMount>,
+    pub data_mounts: Vec<ContainerMount>,
     pub usp_socket_dir: Option<PathBuf>,
     pub privileged: bool,
     pub share_parent_network: bool,
@@ -87,6 +88,7 @@ impl Default for ContainerSetup {
             argv: Vec::new(),
             envp: Vec::new(),
             host_mounts: Vec::new(),
+            data_mounts: Vec::new(),
             usp_socket_dir: None,
             privileged: false,
             share_parent_network: false,
@@ -148,6 +150,14 @@ fn pivot_root(new_root: &Path, put_old: &Path) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     Ok(())
+}
+
+#[allow(unsafe_code)]
+fn chroot_dot() -> io::Result<()> {
+    if unsafe { libc::chroot(c".".as_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    std::env::set_current_dir("/")
 }
 
 fn ensure_no_symlink_components(root: &Path, rel: &Path) -> io::Result<PathBuf> {
@@ -252,6 +262,14 @@ fn setup_mounts(setup: &ContainerSetup, unpack_rootfs: impl FnOnce(&Path) -> Res
         mount_bind_node(&hm.source, &dst, hm.read_only).map_err(|e| ctx("bind host", e))?;
     }
 
+    // Per-app in-memory ApplicationData volumes (read-write, nosuid/nodev/noexec).
+    for dm in &setup.data_mounts {
+        let rel = safe_mount_dest(&dm.destination)?;
+        let dst = ensure_no_symlink_components(&setup.root_dir, &rel)?;
+        mount_bind_node(&dm.source, &dst, false).map_err(|e| ctx("bind data", e))?;
+        let _ = mount_remount(&dst, MountFlags::BIND | MountFlags::NOSUID | MountFlags::NODEV | MountFlags::NOEXEC, "");
+    }
+
     // Per-app USP Broker socket directory mounted at the TR-369 paths apps expect.
     if let Some(sock_dir) = &setup.usp_socket_dir
         && sock_dir.is_dir()
@@ -278,10 +296,21 @@ fn setup_mounts(setup: &ContainerSetup, unpack_rootfs: impl FnOnce(&Path) -> Res
     }
 
     let old_root = setup.root_dir.join(".old_root");
-    pivot_root(&setup.root_dir, &old_root).map_err(|e| ctx("pivot_root", e))?;
-    std::env::set_current_dir("/").map_err(|e| ctx("chdir /", e))?;
-    let _ = unmount("/.old_root", UnmountFlags::DETACH);
-    let _ = fs::remove_dir("/.old_root");
+    match pivot_root(&setup.root_dir, &old_root) {
+        Ok(()) => {
+            std::env::set_current_dir("/").map_err(|e| ctx("chdir /", e))?;
+            let _ = unmount("/.old_root", UnmountFlags::DETACH);
+            let _ = fs::remove_dir("/.old_root");
+        }
+        Err(err) if err.raw_os_error() == Some(libc::EINVAL) => {
+            // Linux forbids `pivot_root` on `initramfs` (every dot1os router image); fall back to `MS_MOVE` + `chroot`.
+            std::env::set_current_dir(&setup.root_dir).map_err(|e| ctx("chdir root", e))?;
+            let _ = fs::remove_dir(".old_root");
+            rustix::mount::mount_move(".", "/").map_err(|e| ctx("mount_move", e.into()))?;
+            chroot_dot().map_err(|e| ctx("chroot", e))?;
+        }
+        Err(err) => return Err(ctx("pivot_root", err)),
+    }
 
     // Remount the unpacked rootfs read-only unless privileged.
     if !setup.privileged {
@@ -432,7 +461,11 @@ pub fn enter_and_exec(
     if child_pid == 0 {
         drop(ready_r);
         drop(go_w);
-        let mut flags = libc::CLONE_NEWNS | libc::CLONE_NEWPID | libc::CLONE_NEWIPC | libc::CLONE_NEWUTS;
+        let mut flags = libc::CLONE_NEWNS | libc::CLONE_NEWPID | libc::CLONE_NEWUTS;
+        // Small kernels omit System V IPC (`CONFIG_IPC_NS`), so only isolate it when present.
+        if Path::new("/proc/self/ns/ipc").exists() {
+            flags |= libc::CLONE_NEWIPC;
+        }
         if use_net_ns {
             flags |= libc::CLONE_NEWNET;
         }

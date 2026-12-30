@@ -2,7 +2,7 @@
 
 use crate::network::ContainerNetworkSpec;
 use crate::registry::{self, Platform};
-use crate::store::{BlobStore, FolderStore, ImageRef, Source};
+use crate::store::{self, BlobStore, ImageRef, Source};
 use crate::unpack;
 use dot1os_jail::cgroup::AppCgroup;
 use dot1os_jail::{ContainerMount, ContainerNetwork, ContainerSetup};
@@ -44,6 +44,7 @@ pub struct ContainerSpec {
     pub cpu_pct: i64,
     pub pids_max: u32,
     pub host_mounts: Vec<HostMountSpec>,
+    pub data_mounts: Vec<HostMountSpec>,
     pub usp_socket_dir: Option<String>,
     pub env_vars: Vec<(String, String)>,
     pub uid_outside: u32,
@@ -76,7 +77,8 @@ pub fn run_container() -> io::Result<()> {
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, format!("bad container spec: {err}")))?;
     let image = ImageRef::parse(&spec.image_url)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, format!("bad image url: {err}")))?;
-    let store = FolderStore::new(PathBuf::from(&spec.store_root));
+    let store = store::AppStore::open(&spec.store_root)
+        .map_err(|err| io::Error::new(err.kind(), format!("cannot open app store: {err}")))?;
     if !matches!(image.source, Source::Registry { .. }) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "only OCI registry images can be executed"));
     }
@@ -106,6 +108,11 @@ pub fn run_container() -> io::Result<()> {
         .into_iter()
         .map(|m| ContainerMount { source: PathBuf::from(m.source), destination: m.destination, read_only: m.read_only })
         .collect();
+    let data_mounts = spec
+        .data_mounts
+        .into_iter()
+        .map(|m| ContainerMount { source: PathBuf::from(m.source), destination: m.destination, read_only: false })
+        .collect();
     let root_dir = PathBuf::from(RUN_DIR_BASE).join(&spec.eu_id).join("rootfs");
     let network = spec.network.and_then(|n| {
         Some(ContainerNetwork {
@@ -123,6 +130,7 @@ pub fn run_container() -> io::Result<()> {
         argv,
         envp,
         host_mounts,
+        data_mounts,
         usp_socket_dir: spec.usp_socket_dir.map(PathBuf::from),
         privileged: spec.privileged,
         share_parent_network: spec.share_parent_network,
@@ -131,14 +139,23 @@ pub fn run_container() -> io::Result<()> {
         uid_outside: if spec.uid_outside > 0 { spec.uid_outside } else { DEFAULT_UID_OUTSIDE },
     };
 
+    // Read and SHA-256 verify every layer before entering the unprivileged user namespace
+    // (UBI device nodes are only readable by root on the host).
+    let mut verified_layers = Vec::with_capacity(layer_digests.len());
+    for digest in &layer_digests {
+        let bytes = store
+            .read_blob(digest, mem_bytes as usize)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+        verified_layers.push(bytes);
+    }
+
     let code = dot1os_jail::enter_and_exec(&setup, None, |rootfs| {
-        for digest in &layer_digests {
-            let path = store.blob_path(digest)?;
-            unpack::unpack_layer_file(&path, rootfs, mem_bytes as usize)?;
+        for bytes in &verified_layers {
+            unpack::unpack_layer_bytes(bytes, rootfs, mem_bytes as usize)?;
         }
         Ok(())
     })?;
-    let _ = fs::remove_dir_all(PathBuf::from(RUN_DIR_BASE).join(&spec.eu_id));
+    let _ = fs::remove_dir_all(PathBuf::from(RUN_DIR_BASE).join(&spec.eu_id).join("rootfs"));
     if code == 0 {
         Ok(())
     } else {

@@ -86,6 +86,8 @@ pub struct Line {
     numbers: BTreeMap<String, Numbers>,
     /// The row of each part of the hardware that was found, by its table and place.
     places: BTreeMap<(String, String), Option<String>>,
+    /// Persisted app commits waiting for the manager to drain.
+    app_commits: Vec<(String, u64)>,
 }
 
 /// What something that was heard comes to.
@@ -247,6 +249,7 @@ impl Line {
             config: defs.iter().filter(|def| def.writable).map(|def| def.path.clone()).gather(),
             numbers: BTreeMap::new(),
             places: BTreeMap::new(),
+            app_commits: Vec::new(),
         };
         line.send(&Say::Own { defs, first_rows })?;
         line.send(&Say::Watch { prefixes: watch.iter().map(|prefix| prefix.to_string()).collect() })?;
@@ -274,8 +277,17 @@ impl Line {
                 Taken::Check(id, wanted)
             }
             Hear::Run { id, path, values } => Taken::Run(id, path, values),
+            Hear::AppCommit { owner, bytes } => {
+                self.app_commits.push((owner, bytes));
+                Taken::Changed
+            }
             _ => Taken::Nothing,
         }
+    }
+
+    /// Drains app-attributed configuration commits persisted since the last call.
+    pub fn take_app_commits(&mut self) -> Vec<(String, u64)> {
+        std::mem::take(&mut self.app_commits)
     }
 
     /// Says whether a change can be.
