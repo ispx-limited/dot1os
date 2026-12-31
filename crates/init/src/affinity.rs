@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::os::fd::OwnedFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread;
 
 const RTMGRP_LINK: u32 = 1;
@@ -125,6 +125,17 @@ fn action_matches_key(action: &str, key: &str) -> bool {
     rest.is_empty() || matches!(rest.as_bytes()[0], b'-' | b':' | b'.' | b'_' | b'/')
 }
 
+struct NetDev {
+    name: String,
+    path: PathBuf,
+}
+
+struct PendingDevice {
+    owner: Option<String>,
+    specific_keys: Vec<String>,
+    driver_key: Option<String>,
+}
+
 struct DiscoveredIrqs {
     all: BTreeSet<u32>,
     by_iface: BTreeMap<String, BTreeSet<u32>>,
@@ -134,9 +145,10 @@ fn record_device(
     device_dir: &Path,
     iface_name: Option<&str>,
     direct_irqs: &mut BTreeSet<u32>,
-    key_ifaces: &mut BTreeMap<String, Vec<String>>,
+    pending: &mut Vec<PendingDevice>,
     by_iface: &mut BTreeMap<String, BTreeSet<u32>>,
 ) {
+    let mut found_direct = false;
     let msi_dir = device_dir.join("msi_irqs");
     if msi_dir.is_dir() {
         if let Ok(entries) = fs::read_dir(&msi_dir) {
@@ -145,6 +157,7 @@ fn record_device(
                     && irq > 0
                 {
                     direct_irqs.insert(irq);
+                    found_direct = true;
                     if let Some(name) = iface_name {
                         by_iface.entry(name.to_owned()).or_default().insert(irq);
                     }
@@ -155,30 +168,33 @@ fn record_device(
         && irq > 0
     {
         direct_irqs.insert(irq);
+        found_direct = true;
         if let Some(name) = iface_name {
             by_iface.entry(name.to_owned()).or_default().insert(irq);
         }
     }
 
-    let mut add_key = |key: String| {
-        if key.is_empty() {
-            return;
-        }
-        let owners = key_ifaces.entry(key).or_default();
-        if let Some(name) = iface_name
-            && !owners.iter().any(|existing| existing == name)
-        {
-            owners.push(name.to_owned());
-        }
-    };
-    if let Some(dev_name) = link_basename(device_dir) {
-        add_key(dev_name);
+    // Devices with explicit `irq` or `msi_irqs` already identify their exact IRQs;
+    // falling back to a shared driver name can mix in sibling devices' IRQs.
+    if found_direct {
+        return;
     }
-    if let Some(driver_name) = link_basename(&device_dir.join("driver")) {
-        add_key(driver_name);
+
+    let mut specific_keys = Vec::new();
+    if let Some(dev_name) = link_basename(device_dir)
+        && !dev_name.is_empty()
+    {
+        specific_keys.push(dev_name);
     }
-    if let Some(name) = iface_name {
-        add_key(name.to_owned());
+    if let Some(name) = iface_name
+        && !name.is_empty()
+        && !specific_keys.iter().any(|existing| existing == name)
+    {
+        specific_keys.push(name.to_owned());
+    }
+    let driver_key = link_basename(&device_dir.join("driver")).filter(|k| !k.is_empty());
+    if !specific_keys.is_empty() || driver_key.is_some() {
+        pending.push(PendingDevice { owner: iface_name.map(str::to_owned), specific_keys, driver_key });
     }
 }
 
@@ -186,21 +202,17 @@ fn is_switch_user_port(iface: &Path) -> bool {
     fs::read_to_string(iface.join("phys_switch_id")).is_ok_and(|s| !s.trim().is_empty())
 }
 
-fn discover_device_irqs(sys_net: &Path, sys_ieee80211: &Path, proc_irq: &Path) -> DiscoveredIrqs {
+fn discover_device_irqs(netdevs: &[NetDev], sys_ieee80211: &Path, proc_irq: &Path) -> DiscoveredIrqs {
     let mut all = BTreeSet::new();
     let mut by_iface: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
-    let mut key_ifaces: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut pending = Vec::new();
 
-    if let Ok(entries) = fs::read_dir(sys_net) {
-        for entry in entries.flatten() {
-            let iface = entry.path();
-            let device = iface.join("device");
-            if !device.exists() || is_switch_user_port(&iface) {
-                continue;
-            }
-            let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
-            record_device(&device, Some(&name), &mut all, &mut key_ifaces, &mut by_iface);
+    for netdev in netdevs {
+        let device = netdev.path.join("device");
+        if !device.exists() || is_switch_user_port(&netdev.path) {
+            continue;
         }
+        record_device(&device, Some(&netdev.name), &mut all, &mut pending, &mut by_iface);
     }
 
     if let Ok(entries) = fs::read_dir(sys_ieee80211) {
@@ -209,13 +221,14 @@ fn discover_device_irqs(sys_net: &Path, sys_ieee80211: &Path, proc_irq: &Path) -
             if !device.exists() {
                 continue;
             }
-            record_device(&device, None, &mut all, &mut key_ifaces, &mut by_iface);
+            record_device(&device, None, &mut all, &mut pending, &mut by_iface);
         }
     }
 
-    if !key_ifaces.is_empty()
+    if !pending.is_empty()
         && let Ok(entries) = fs::read_dir(proc_irq)
     {
+        let mut actions = Vec::new();
         for entry in entries.flatten() {
             let Some(irq) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
             if irq == 0 {
@@ -226,12 +239,29 @@ fn discover_device_irqs(sys_net: &Path, sys_ieee80211: &Path, proc_irq: &Path) -
                 if !child.file_type().is_ok_and(|ft| ft.is_dir()) {
                     continue;
                 }
-                let Some(action) = child.file_name().to_str().map(str::to_owned) else { continue };
-                for (key, owners) in &key_ifaces {
-                    if action_matches_key(&action, key) {
-                        all.insert(irq);
-                        for owner in owners {
-                            by_iface.entry(owner.clone()).or_default().insert(irq);
+                if let Some(action) = child.file_name().to_str().map(str::to_owned) {
+                    actions.push((irq, action));
+                }
+            }
+        }
+
+        for dev in &pending {
+            let mut matched = false;
+            for (irq, action) in &actions {
+                if dev.specific_keys.iter().any(|key| action_matches_key(action, key)) {
+                    matched = true;
+                    all.insert(*irq);
+                    if let Some(owner) = &dev.owner {
+                        by_iface.entry(owner.clone()).or_default().insert(*irq);
+                    }
+                }
+            }
+            if !matched && let Some(driver) = &dev.driver_key {
+                for (irq, action) in &actions {
+                    if action_matches_key(action, driver) {
+                        all.insert(*irq);
+                        if let Some(owner) = &dev.owner {
+                            by_iface.entry(owner.clone()).or_default().insert(*irq);
                         }
                     }
                 }
@@ -279,14 +309,21 @@ fn apply_in(
     if cpus.len() <= 1 {
         return;
     }
-    let discovered = discover_device_irqs(sys_net, sys_ieee80211, proc_irq);
+    // Snapshot sys_net once so a netdev created mid-pass waits for the next
+    // RTM_NEWLINK wakeup instead of being configured with missing IRQ metadata.
+    let Ok(entries) = fs::read_dir(sys_net) else { return };
+    let netdevs: Vec<NetDev> = entries
+        .flatten()
+        .filter_map(|entry| Some(NetDev { name: entry.file_name().to_str()?.to_owned(), path: entry.path() }))
+        .collect();
+
+    let discovered = discover_device_irqs(&netdevs, sys_ieee80211, proc_irq);
     steer_irqs_in(proc_irq, cpu_order, &discovered.all, &mut state.steered_irqs);
 
     let all_mask = cpus.iter().fold(0u64, |mask, &cpu| mask | (1u64 << cpu));
-    let Ok(entries) = fs::read_dir(sys_net) else { return };
     let mut present = BTreeSet::new();
-    for entry in entries.flatten() {
-        let iface = entry.path();
+    for netdev in &netdevs {
+        let iface = &netdev.path;
         let ifindex = fs::read_to_string(iface.join("ifindex")).ok().and_then(|s| s.trim().parse::<u32>().ok());
         if let Some(index) = ifindex {
             present.insert(index);
@@ -313,7 +350,7 @@ fn apply_in(
             continue;
         }
         let Some(q) = single else { continue };
-        let exclude = entry.file_name().to_str().and_then(|name| discovered.by_iface.get(name)).map_or(0u64, |irqs| {
+        let exclude = discovered.by_iface.get(&netdev.name).map_or(0u64, |irqs| {
             irqs.iter().filter_map(|irq| state.steered_irqs.get(irq)).fold(0u64, |mask, &cpu| mask | (1u64 << cpu))
         });
         let rps_mask = if exclude != 0 && (all_mask & !exclude) != 0 { all_mask & !exclude } else { all_mask & !1 };
@@ -334,7 +371,6 @@ fn apply_in(
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
-    use std::path::PathBuf;
 
     fn temp_root(label: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("dot1os-affinity-{label}-{}", std::process::id()));
@@ -484,11 +520,15 @@ mod tests {
         // Virtual bridge must stay at rps_cpus=0.
         mk_net_dir(&sys_net, "br1", Some(10), false, &["rx-0"]);
 
-        // Two PCIe Wi-Fi radios already bound at boot before wireless netdevs appear.
+        // Two PCIe Wi-Fi radios sharing one driver, already bound at boot before wireless netdevs appear.
         let radio0 = devs.join("0000:01:00.0");
         let radio1 = devs.join("0000:02:00.0");
+        let wifi_drv = devs.join("drivers/wifi_drv");
         fs::create_dir_all(&radio0).unwrap();
         fs::create_dir_all(&radio1).unwrap();
+        fs::create_dir_all(&wifi_drv).unwrap();
+        symlink(&wifi_drv, radio0.join("driver")).unwrap();
+        symlink(&wifi_drv, radio1.join("driver")).unwrap();
         fs::write(radio0.join("irq"), "25\n").unwrap();
         fs::write(radio1.join("irq"), "26\n").unwrap();
         fs::create_dir_all(sys_wifi.join("phy0")).unwrap();
