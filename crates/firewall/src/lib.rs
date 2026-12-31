@@ -6,11 +6,13 @@
 //! It hears of all that on the bus and reads nothing from the network. Forwarding is off in
 //! the kernel until the rules are in place, and the rules stay there if this process dies.
 
+pub mod hardware;
 mod nft;
 
 use dot1os_net::{Netlink, number as port_number};
 use dot1os_sdk::common::{Enabled, Networks};
 use dot1os_sdk::{Bus, Def, Gather, Link, List, Mac, Next, Number, Object, Picture, Text, Values, choice, object};
+use hardware::Hardware;
 use nft::{Chain, ESTABLISHED, Hook, Match, NEW, RELATED, Rule, Then};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -185,11 +187,11 @@ pub fn defs() -> Vec<Def> {
 
 /// Live kernel state that port mappings and pinholes depend on.
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Runtime {
+pub struct Runtime {
     /// IPv4 addresses per Linux port name: `(addr, prefix_len)`.
-    ipv4: BTreeMap<String, Vec<(Ipv4Addr, u8)>>,
+    pub ipv4: BTreeMap<String, Vec<(Ipv4Addr, u8)>>,
     /// Global IPv6 neighbors per Linux port name: `(port, mac, addr)`.
-    neighbors6: Vec<(String, [u8; 6], Ipv6Addr)>,
+    pub neighbors6: Vec<(String, [u8; 6], Ipv6Addr)>,
 }
 
 impl Runtime {
@@ -663,29 +665,30 @@ fn read(values: &Values, runtime: &Runtime) -> (Known, Picture) {
 }
 
 impl Known {
-    /// Leaf network devices that packets pass between for the nftables flowtable.
-    /// Bridges and VLANs are expanded through sysfs `lower_*` links down to Ethernet
-    /// or DSA user ports so both ingress directions match `nft_dev_forward_path()`.
-    fn short(&self) -> Vec<String> {
-        self.short_in(Path::new("/sys/class/net"))
-    }
-
+    #[cfg(test)]
     fn short_in(&self, net: &Path) -> Vec<String> {
-        let open = self.policies.iter().filter(|(.., may)| *may);
-        // A port that is not there would spoil the whole set.
-        let policy_ports = open
-            .flat_map(|(from, to, _)| [from.clone(), to.clone()])
-            .filter(|port| net.join(port).exists())
-            .gather::<BTreeSet<_>>();
-        if policy_ports.len() < 2 {
-            return Vec::new();
-        }
-        let mut leaves = BTreeSet::new();
-        for port in policy_ports {
-            resolve_flow_port(net, &port, &mut BTreeSet::new(), &mut leaves);
-        }
-        leaves.into_iter().collect()
+        short_in(&self.policies, net)
     }
+}
+
+/// Leaf network devices that packets pass between for the nftables flowtable.
+/// Bridges and VLANs are expanded through sysfs `lower_*` links down to Ethernet
+/// or DSA user ports so both ingress directions match `nft_dev_forward_path()`.
+fn short_in(policies: &[(String, String, bool)], net: &Path) -> Vec<String> {
+    let open = policies.iter().filter(|(.., may)| *may);
+    // A port that is not there would spoil the whole set.
+    let policy_ports = open
+        .flat_map(|(from, to, _)| [from.clone(), to.clone()])
+        .filter(|port| net.join(port).exists())
+        .gather::<BTreeSet<_>>();
+    if policy_ports.len() < 2 {
+        return Vec::new();
+    }
+    let mut leaves = BTreeSet::new();
+    for port in policy_ports {
+        resolve_flow_port(net, &port, &mut BTreeSet::new(), &mut leaves);
+    }
+    leaves.into_iter().collect()
 }
 
 fn resolve_flow_port(net: &Path, port: &str, seen: &mut BTreeSet<String>, out: &mut BTreeSet<String>) {
@@ -712,9 +715,31 @@ fn resolve_flow_port(net: &Path, port: &str, seen: &mut BTreeSet<String>, out: &
     }
 }
 
+#[derive(Default)]
+struct State {
+    made: (Known, Vec<String>),
+    forwards: bool,
+}
+
+fn reconcile<H: Hardware>(values: &Values, hardware: &mut H, state: &mut State) -> io::Result<Picture> {
+    let runtime = hardware.runtime();
+    let (known, picture) = read(values, &runtime);
+    let short = hardware.flow_ports(&known.policies);
+    if (&known, &short) != (&state.made.0, &state.made.1) {
+        hardware.replace(&short, &rules(&known, short.len() > 1))?;
+        state.made = (known, short);
+    }
+    if !state.forwards && !state.made.1.is_empty() {
+        hardware.enable_forwarding()?;
+        state.forwards = true;
+    }
+    Ok(picture)
+}
+
 pub fn run() -> io::Result<()> {
+    let mut hardware = hardware::Linux;
     // Closed first, and then opened as the networks appear.
-    nft::replace(&[], &rules(&Known::default(), false))?;
+    hardware.replace(&[], &rules(&Known::default(), false))?;
     let watched = [
         FIREWALL,
         "Device.NAT.",
@@ -738,24 +763,12 @@ pub fn run() -> io::Result<()> {
         });
     }
     bus.say(FIREWALL, &Firewall { Enable: true })?;
-    let mut made = (Known::default(), Vec::new());
-    let mut forwards = false;
+    let mut state = State::default();
     loop {
         if matches!(bus.next(Duration::from_secs(30))?, Next::Check(..) | Next::Run(..)) {
             continue;
         }
-        let runtime = Runtime::from_kernel();
-        let (known, picture) = read(&bus.values, &runtime);
-        let short = known.short();
-        if (&known, &short) != (&made.0, &made.1) {
-            nft::replace(&short, &rules(&known, short.len() > 1))?;
-            made = (known, short);
-        }
-        if !forwards && !made.1.is_empty() {
-            fs::write("/proc/sys/net/ipv4/ip_forward", "1")?;
-            fs::write("/proc/sys/net/ipv6/conf/all/forwarding", "1")?;
-            forwards = true;
-        }
+        let picture = reconcile(&bus.values, &mut hardware, &mut state)?;
         bus.show(picture)?;
     }
 }
@@ -1321,5 +1334,99 @@ mod tests {
 
         sys.dev("br1", &["eth0"], false);
         assert!(known_with_policies(&[("br1", "missing0", true)]).short_in(&sys.0).is_empty());
+    }
+
+    #[test]
+    fn simulated_backend_applies_multi_network_rules_offload_and_handles_errors() {
+        let mut values = Values::new();
+        let mut put = |path: &str, value: &str| values.insert(format!("Device.{path}"), value.into());
+        // Two WANs and two LANs with policies, NAT, DHCPv4/v6, port mapping, and IPv6 pinhole.
+        for (i, name) in [(1, "wan1"), (2, "wan2"), (3, "br1"), (4, "br2")] {
+            put(&format!("IP.Interface.{i}.Enable"), "true");
+            put(&format!("IP.Interface.{i}.Status"), "Up");
+            put(&format!("IP.Interface.{i}.Name"), name);
+        }
+        put("IP.Interface.3.IPv4Address.1.Enable", "true");
+        put("IP.Interface.3.IPv4Address.1.IPAddress", "192.168.1.1");
+        put("IP.Interface.3.IPv4Address.1.SubnetMask", "255.255.255.0");
+        put("IP.Interface.4.IPv4Address.1.Enable", "true");
+        put("IP.Interface.4.IPv4Address.1.IPAddress", "192.168.2.1");
+        put("IP.Interface.4.IPv4Address.1.SubnetMask", "255.255.255.0");
+        put("IP.Interface.3.IPv6Prefix.1.Prefix", "2001:db8:1:3::/64");
+        put("IP.Interface.3.IPv6Prefix.1.PrefixStatus", "Preferred");
+        put("IP.Interface.3.IPv6Prefix.1.Origin", "Child");
+        put("DHCPv4.Server.Pool.1.Enable", "true");
+        put("DHCPv4.Server.Pool.1.Interface", "Device.IP.Interface.3");
+        put("RouterAdvertisement.InterfaceSetting.1.Enable", "true");
+        put("RouterAdvertisement.InterfaceSetting.1.Interface", "Device.IP.Interface.3");
+        put("NAT.InterfaceSetting.1.Enable", "true");
+        put("NAT.InterfaceSetting.1.Interface", "Device.IP.Interface.1");
+        put("NAT.InterfaceSetting.2.Enable", "true");
+        put("NAT.InterfaceSetting.2.Interface", "Device.IP.Interface.2");
+        put("Firewall.Policy.1.Enable", "true");
+        put("Firewall.Policy.1.SourceInterface", "Device.IP.Interface.3");
+        put("Firewall.Policy.1.DestinationInterface", "Device.IP.Interface.1");
+        put("Firewall.Policy.1.TargetChain", "Accept");
+        put("Firewall.Policy.2.Enable", "true");
+        put("Firewall.Policy.2.SourceInterface", "Device.IP.Interface.4");
+        put("Firewall.Policy.2.DestinationInterface", "Device.IP.Interface.2");
+        put("Firewall.Policy.2.TargetChain", "Accept");
+        put("NAT.PortMapping.1.Enable", "true");
+        put("NAT.PortMapping.1.Interface", "Device.IP.Interface.1");
+        put("NAT.PortMapping.1.Protocol", "TCP");
+        put("NAT.PortMapping.1.ExternalPort", "8080");
+        put("NAT.PortMapping.1.InternalPort", "80");
+        put("NAT.PortMapping.1.InternalClient", "192.168.1.50");
+        put("Firewall.Pinhole.1.Enable", "true");
+        put("Firewall.Pinhole.1.Interface", "Device.IP.Interface.1");
+        put("Firewall.Pinhole.1.DestIP", "2001:db8:1:3::50");
+        put("Firewall.Pinhole.1.DestPort", "443");
+        put("Firewall.Pinhole.1.Protocol", "6");
+
+        let mut hw = hardware::Simulated::new(true);
+        hw.leaves.insert("br1".into(), vec!["lan1".into(), "wlan0".into()]);
+        hw.leaves.insert("br2".into(), vec!["lan2".into()]);
+        hw.runtime.ipv4.insert("wan1".into(), vec![("203.0.113.10".parse().unwrap(), 24)]);
+
+        let mut state = State::default();
+        // Error during replace leaves forwarding off and state unchanged.
+        hw.fail_replace = Some(io::ErrorKind::PermissionDenied);
+        assert_eq!(reconcile(&values, &mut hw, &mut state).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert!(!hw.forwarding_enabled);
+        assert!(!state.forwards);
+        assert!(hw.applied.is_empty());
+
+        // Clearing replace failure applies rules with HW offload, but forwarding failure still retries.
+        hw.fail_replace = None;
+        hw.fail_forwarding = Some(io::ErrorKind::ReadOnlyFilesystem);
+        let err = reconcile(&values, &mut hw, &mut state).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::ReadOnlyFilesystem);
+        assert_eq!(hw.applied.len(), 1);
+        assert_eq!(hw.applied[0].0, vec!["lan1", "lan2", "wan1", "wan2", "wlan0"]);
+        assert_eq!(hw.applied[0].2, hardware::Offload::Hardware);
+        assert!(!state.forwards);
+
+        // Next tick retries enable_forwarding without redundantly replacing identical rules.
+        hw.fail_forwarding = None;
+        let pic = reconcile(&values, &mut hw, &mut state).unwrap();
+        assert_eq!(pic.get("Device.NAT.PortMapping.1.Status"), Some("Enabled"));
+        assert_eq!(pic.get("Device.Firewall.Pinhole.1.Status"), Some("Enabled"));
+        assert_eq!(hw.applied.len(), 1);
+        assert!(hw.forwarding_enabled);
+        assert!(state.forwards);
+
+        // Software offload fallback when hardware offload is unsupported.
+        let mut sw_hw = hardware::Simulated::new(false);
+        let mut sw_state = State::default();
+        reconcile(&values, &mut sw_hw, &mut sw_state).unwrap();
+        assert_eq!(sw_hw.applied[0].2, hardware::Offload::Software);
+
+        // Empty policies result in Offload::None and keep forwarding off.
+        let mut empty_hw = hardware::Simulated::new(true);
+        let mut empty_state = State::default();
+        empty_hw.replace(&[], &rules(&Known::default(), false)).unwrap();
+        assert_eq!(empty_hw.applied[0].2, hardware::Offload::None);
+        reconcile(&Values::new(), &mut empty_hw, &mut empty_state).unwrap();
+        assert!(!empty_hw.forwarding_enabled);
     }
 }

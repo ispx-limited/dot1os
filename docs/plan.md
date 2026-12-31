@@ -43,7 +43,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 
 - 64-bit ARM target, signed Wi-Fi 6 modules, and bidirectional hardware flow offload (#156). **Done on 1 Gbps links** (multi-client 2.5G WAN test pending).
 - TR-181 LED manager (`Device.LEDs.`, #195) and mapped board LEDs. **Done.**
-- Hardware backend boundaries in `firewall` and `flash` (matching `network` and `wifi`).
+- Hardware backend boundaries in `firewall` and `flash` (matching `network` and `wifi`, #155). **Done.**
 - Multi-AP Mesh (#104 to #109): extender architecture, joining and trust, wireless backhaul, steering across APs, and dual-unit hardware tests.
 
 ### 1.0.0: Proven in real FTTx homes
