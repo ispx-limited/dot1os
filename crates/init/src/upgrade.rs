@@ -64,8 +64,8 @@ object! {
     pub config struct Key in "Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}." by Key {
         Enable: bool = "true",
         Alias: Text<64> = "",
-        /// A key on the curve P-256 as in a PEM file, on one line and without the first and the last.
-        Key: Text<128> = "",
+        /// An ML-DSA-65 (FIPS 204) or P-384 public key as in a PEM file, on one line without header or footer.
+        Key: Text<4096> = "",
     }
 }
 object! {
@@ -208,7 +208,7 @@ impl Upgrades {
             if !label::is_key(&key.Key) {
                 return Some((
                     format!("{row}Key"),
-                    "this is no key on the curve P-256 in the form of a PEM file".into(),
+                    "this is no ML-DSA-65 or P-384 key in the form of a PEM file".into(),
                 ));
             }
         }

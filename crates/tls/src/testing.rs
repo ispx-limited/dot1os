@@ -21,7 +21,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const DAY: i64 = 86400;
 
 fn key() -> PKey<Private> {
-    let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+    let group = EcGroup::from_curve_name(Nid::SECP384R1).unwrap();
     PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap()
 }
 
@@ -68,7 +68,7 @@ fn sign(
     }
     let others = others.build(&paper.x509v3_context(None, None)).unwrap();
     paper.append_extension(others).unwrap();
-    paper.sign(by.1, MessageDigest::sha256()).unwrap();
+    paper.sign(by.1, MessageDigest::sha384()).unwrap();
     paper.build()
 }
 

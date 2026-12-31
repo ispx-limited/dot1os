@@ -40,7 +40,7 @@ hide:
 <div class="ispx-guides" markdown="span">
 [**A modern CPE operating system** What it takes to keep homes connected, diagnose faults and add new services.](architecture.md){ data-icon="activity" }
 [**Build your own features** Start with the tools behind our Wi-Fi controls and diagnostics.](managers.md){ data-icon="code" }
-[**Tested routers** Compare Wi-Fi, hardware offload and recovery options.](routers.md){ data-icon="tower" }
+[**Secure by design** Post-quantum firmware signing, quantum-safe controller encryption, and zero open ports by default.](hardening.md){ data-icon="hardening" }
 [**Roadmap to 1.0** Follow the milestones from lab testing to home trials.](plan.md){ data-icon="route" }
 </div>
 

@@ -41,8 +41,9 @@ MIPS32 = mips-unknown-linux-gnu
 # 5000000 was needed for causal WAN, IPv6, and DNS fault state and events.
 # 5030000 was needed for central in-memory event replay over USP (X_ISPX-CO_ReplayEvents).
 # 5040000 was needed for TR-181 Wi-Fi Associated! and Disassociated! events.
+# 5100000 was needed for post-quantum ML-KEM TLS 1.3 and ML-DSA-65 firmware signature verification (+67 KB).
 # The smallest room for an image is 6 MB.
-LIMIT = 5040000
+LIMIT = 5100000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)

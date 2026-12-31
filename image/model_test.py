@@ -349,7 +349,7 @@ with tempfile.TemporaryDirectory() as folder:
     ]:
         done = profile(text)
         assert done.returncode and why in done.stderr, done.stderr
-    # What is signed is what the image is, and can be read again with OpenSSL alone.
+    # What is signed is what the image is, and can be verified with ML-DSA-65 or P-384.
     image = here / "image"
     image.write_bytes(b"\xd0\x0d\xfe\xed" + (100).to_bytes(4, "big") + bytes(92) + b"\xff" * 20)
     assert "Make it with pack.sh" in tool(HERE / "sign.py", image, here / "ours.pem").stderr
@@ -359,8 +359,24 @@ with tempfile.TemporaryDirectory() as folder:
     assert lines[1] == "size 100" and [line.split()[0] for line in lines[-2:]] == ["signature", "signature"], lines
     (here / "text").write_text("\n".join(lines[:-2]) + "\n")
     (here / "signature").write_bytes(base64.b64decode(lines[-1].split()[1]))
-    done = subprocess.run(["openssl", "dgst", "-sha256", "-verify", here / "ours.pem.pub", "-signature", here / "signature", here / "text"], capture_output=True)
-    assert b"Verified OK" in done.stdout, done
+    done = tool(HERE / "sign.py", "--verify", here / "ours.pem.pub", here / "text", here / "signature")
+    assert done.returncode == 0, done.stderr
+    (here / "tampered").write_text("\n".join(lines[:-2]) + "x\n")
+    assert tool(HERE / "sign.py", "--verify", here / "ours.pem.pub", here / "tampered", here / "signature").returncode != 0
+    # P-384 keys are also accepted for compatibility.
+    p384_key = here / "p384.pem"
+    p384_pub = here / "p384.pem.pub"
+    assert subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-384", "-out", p384_key], capture_output=True).returncode == 0
+    p384_pub.write_bytes(subprocess.run(["openssl", "pkey", "-in", p384_key, "-pubout"], capture_output=True, check=True).stdout)
+    assert not profile('keys = ["p384.pem.pub"]\nprovider = "isp-a"\nversion = "1.2.0"').returncode
+    p384_img = here / "p384-image"
+    p384_img.write_bytes(b"\xd0\x0d\xfe\xed" + (100).to_bytes(4, "big") + bytes(92) + b"\xff" * 20)
+    assert tool(HERE / "sign.py", "--label", 5, "1.2.0", "isp-a", p384_img).returncode == 0
+    assert tool(HERE / "sign.py", p384_img, p384_key).returncode == 0
+    p384_lines = p384_img.read_bytes()[100:].decode().splitlines()
+    (here / "p384-text").write_text("\n".join(p384_lines[:-1]) + "\n")
+    (here / "p384-sig").write_bytes(base64.b64decode(p384_lines[-1].split()[1]))
+    assert tool(HERE / "sign.py", "--verify", p384_pub, here / "p384-text", here / "p384-sig").returncode == 0
 
 # TRX image header packing matches tclinux-trx.sh (2RDH, 256-byte header, JAMCRC32, 0xff pad).
 assert "trx must be 'be' or 'le'" in run(GOOD.replace("most_bytes = 6291456", 'most_bytes = 6291456\ntrx = "xx"'))[0]

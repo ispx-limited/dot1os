@@ -107,7 +107,7 @@ flowchart LR
 
 A signature only allows an image. It installs nothing. So whoever has the key cannot do anything to a gateway without its controller.
 
-1. Make a key, once: `image/sign.py --key ours.pem`. **Keep a copy where nobody else can read it.** Gateways that know only this key can never be upgraded by a controller without it.
+1. Make a key, once: `image/sign.py --key ours.pem` (creates a FIPS 204 ML-DSA-65 keypair; ECDSA P-384 keys are also accepted for compatibility). **Keep a copy where nobody else can read it.** Gateways that know only this key can never be upgraded by a controller without it.
 2. Say so in [the profile](profile.md), with the name of the provider and a version:
 
    ```toml

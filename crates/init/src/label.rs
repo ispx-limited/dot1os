@@ -10,8 +10,10 @@
 //! signature MEUCIQ...
 //! ```
 //!
-//! A signature is over all lines before the first one, with ECDSA on the curve P-256 and SHA-256. There can be several.
+//! A signature is over all lines before the first one, with FIPS 204 ML-DSA-65 or ECDSA P-384 (SHA-384).
+//! There can be several (decision 0047).
 
+use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsa65, Signature, VerifyingKey};
 use openssl::base64::decode_block;
 use openssl::hash::{MessageDigest, hash};
 use openssl::nid::Nid;
@@ -21,8 +23,15 @@ use openssl::sign::Verifier;
 const MARK: &str = "dot1os image\n";
 const SIGNATURE: &str = "signature ";
 pub const NO_KEY: &str = "this router has no key for images, so no controller can upgrade it";
-/// Nobody needs more.
-pub const LONGEST: usize = 4096;
+/// Holds up to three base64 ML-DSA-65 signatures plus the label header.
+pub const LONGEST: usize = 16384;
+const ML_DSA_65_PK_LEN: usize = 1952;
+const ML_DSA_65_SIG_LEN: usize = 3309;
+// RFC 9881 SubjectPublicKeyInfo prefix for id-ml-dsa-65 (OID 2.16.840.1.101.3.4.3.18).
+const ML_DSA_65_SPKI_PREFIX: [u8; 22] = [
+    0x30, 0x82, 0x07, 0xb2, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x12, 0x03, 0x82,
+    0x07, 0xa1, 0x00,
+];
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Label {
@@ -60,14 +69,25 @@ pub fn read(bytes: &[u8]) -> Option<Label> {
     })
 }
 
-fn public(key: &str) -> Option<PKey<Public>> {
-    let key = PKey::public_key_from_der(&decode_block(key).ok()?).ok()?;
-    let is_ours = key.ec_key().is_ok_and(|key| key.group().curve_name() == Some(Nid::X9_62_PRIME256V1));
-    is_ours.then_some(key)
+enum KeyKind {
+    MlDsa65(Box<VerifyingKey<MlDsa65>>),
+    EcP384(PKey<Public>),
+}
+
+fn parse_key(text: &str) -> Option<KeyKind> {
+    let der = decode_block(text).ok()?;
+    if der.len() == ML_DSA_65_SPKI_PREFIX.len() + ML_DSA_65_PK_LEN && der.starts_with(&ML_DSA_65_SPKI_PREFIX) {
+        let enc = EncodedVerifyingKey::<MlDsa65>::try_from(&der[ML_DSA_65_SPKI_PREFIX.len()..]).ok()?;
+        let vk = VerifyingKey::<MlDsa65>::decode(&enc);
+        return Some(KeyKind::MlDsa65(Box::new(vk)));
+    }
+    let key = PKey::public_key_from_der(&der).ok()?;
+    let is_p384 = key.ec_key().is_ok_and(|key| key.group().curve_name() == Some(Nid::SECP384R1));
+    is_p384.then_some(KeyKind::EcP384(key))
 }
 
 pub fn is_key(text: &str) -> bool {
-    public(text).is_some()
+    parse_key(text).is_some()
 }
 
 /// The label, if one of these keys signed it and it covers `image` and (for split images) `system`.
@@ -83,14 +103,28 @@ pub fn check<'a>(
     let (signed, signatures) = text.split_at(start);
     let signatures = signatures.lines().filter_map(|line| decode_block(line.strip_prefix(SIGNATURE)?).ok());
     let signatures = signatures.take(8).collect::<Vec<_>>();
-    let keys = keys.filter_map(public).collect::<Vec<_>>();
+    let keys = keys.filter_map(parse_key).collect::<Vec<_>>();
     if keys.is_empty() {
         return Err(NO_KEY);
     }
-    let is_good = |key: &PKey<_>, signature: &[u8]| {
-        Verifier::new(MessageDigest::sha256(), key).and_then(|mut one| one.verify_oneshot(signature, signed.as_bytes()))
+    let is_good = |key: &KeyKind, signature: &[u8]| match key {
+        KeyKind::MlDsa65(vk) => {
+            if signature.len() != ML_DSA_65_SIG_LEN {
+                return false;
+            }
+            let Ok(enc) = EncodedSignature::<MlDsa65>::try_from(signature) else {
+                return false;
+            };
+            let Some(sig) = Signature::<MlDsa65>::decode(&enc) else {
+                return false;
+            };
+            vk.verify_with_context(signed.as_bytes(), b"", &sig)
+        }
+        KeyKind::EcP384(pkey) => Verifier::new(MessageDigest::sha384(), pkey)
+            .and_then(|mut one| one.verify_oneshot(signature, signed.as_bytes()))
+            .unwrap_or(false),
     };
-    if !keys.iter().any(|key| signatures.iter().any(|one| is_good(key, one).unwrap_or(false))) {
+    if !keys.iter().any(|key| signatures.iter().any(|one| is_good(key, one))) {
         return Err("the image is signed by nobody whom this router knows");
     }
     let label = read(signed.as_bytes()).ok_or("the label of the image makes no sense")?;
@@ -117,6 +151,7 @@ pub fn is_about(label: &Label, image: &[u8]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ml_dsa::{Keypair, SigningKey};
     use openssl::base64::encode_block;
     use openssl::ec::{EcGroup, EcKey};
     use openssl::pkey::Private;
@@ -124,11 +159,25 @@ mod tests {
 
     const IMAGE: &[u8] = b"an image";
 
-    fn signer() -> (PKey<Private>, String) {
-        let group = EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap();
+    enum TestKey {
+        MlDsa65(Box<SigningKey<MlDsa65>>),
+        EcP384(PKey<Private>),
+    }
+
+    fn mldsa_signer(seed_byte: u8) -> (TestKey, String) {
+        let sk = SigningKey::<MlDsa65>::from_seed(&[seed_byte; 32].into());
+        let pk_bytes = sk.verifying_key().encode();
+        let mut der = Vec::with_capacity(ML_DSA_65_SPKI_PREFIX.len() + ML_DSA_65_PK_LEN);
+        der.extend_from_slice(&ML_DSA_65_SPKI_PREFIX);
+        der.extend_from_slice(pk_bytes.as_slice());
+        (TestKey::MlDsa65(Box::new(sk)), encode_block(&der))
+    }
+
+    fn p384_signer() -> (TestKey, String) {
+        let group = EcGroup::from_curve_name(Nid::SECP384R1).unwrap();
         let key = PKey::from_ec_key(EcKey::generate(&group).unwrap()).unwrap();
         let public = encode_block(&key.public_key_to_der().unwrap());
-        (key, public)
+        (TestKey::EcP384(key), public)
     }
 
     fn lines(image: &[u8]) -> String {
@@ -137,10 +186,16 @@ mod tests {
         format!("{MARK}size {}\nsha256 {sum}\nmade 1767016800\nversion 1.2.0\nprovider isp-a\n", image.len())
     }
 
-    fn sign(lines: &str, keys: &[&PKey<Private>]) -> Vec<u8> {
-        let one = |key: &&PKey<Private>| {
-            let signature =
-                Signer::new(MessageDigest::sha256(), key).unwrap().sign_oneshot_to_vec(lines.as_bytes()).unwrap();
+    fn sign(lines: &str, keys: &[&TestKey]) -> Vec<u8> {
+        let one = |key: &&TestKey| {
+            let signature = match key {
+                TestKey::MlDsa65(sk) => {
+                    sk.expanded_key().sign_deterministic(lines.as_bytes(), b"").unwrap().encode().to_vec()
+                }
+                TestKey::EcP384(pkey) => {
+                    Signer::new(MessageDigest::sha384(), pkey).unwrap().sign_oneshot_to_vec(lines.as_bytes()).unwrap()
+                }
+            };
             format!("{SIGNATURE}{}\n", encode_block(&signature))
         };
         let mut label = format!("{lines}{}", keys.iter().map(one).collect::<String>()).into_bytes();
@@ -150,18 +205,22 @@ mod tests {
 
     #[test]
     fn whoever_is_known_may_sign_and_nobody_else() {
-        let ((ours, our_key), (other, other_key)) = (signer(), signer());
+        let ((ours, our_key), (other, other_key)) = (mldsa_signer(1), mldsa_signer(2));
+        let (p384, p384_key) = p384_signer();
         let lines = lines(IMAGE);
         let known = [our_key.as_str()];
         let label = check(IMAGE, &sign(&lines, &[&ours]), b"", known.into_iter()).unwrap();
         assert_eq!((label.made, label.version.as_str(), label.provider.as_str()), (1767016800, "1.2.0", "isp-a"));
         assert!(check(IMAGE, &sign(&lines, &[&other, &ours]), b"", known.into_iter()).is_ok(), "one of them will do");
+        assert!(check(IMAGE, &sign(&lines, &[&p384]), b"", [p384_key.as_str()].into_iter()).is_ok(), "P-384 works");
+        assert!(check(IMAGE, &sign(&lines, &[&p384, &ours]), b"", known.into_iter()).is_ok(), "dual-signed works");
         assert!(
             check(IMAGE, &sign(&lines, &[&other]), b"", [&our_key, &other_key].map(|key| key.as_str()).into_iter())
                 .is_ok()
         );
         for (label, keys, why) in [
             (sign(&lines, &[&other]), &known[..], "nobody whom"),
+            (sign(&lines, &[&p384]), &known[..], "nobody whom"),
             (lines.clone().into_bytes(), &known, "nobody signed"),
             (Vec::new(), &known, "nobody signed"),
             (format!("{lines}{SIGNATURE}AAAA\n").into_bytes(), &known, "nobody whom"),
@@ -174,7 +233,7 @@ mod tests {
 
     #[test]
     fn nothing_can_be_changed_afterwards() {
-        let (ours, key) = signer();
+        let (ours, key) = mldsa_signer(3);
         let label = sign(&lines(IMAGE), &[&ours]);
         let known = || [key.as_str()].into_iter();
         assert!(check(b"an imagE", &label, b"", known()).unwrap_err().contains("not the one"));
@@ -194,7 +253,7 @@ mod tests {
 
     #[test]
     fn split_image_verifies_kernel_and_system_payload() {
-        let (ours, key) = signer();
+        let (ours, key) = mldsa_signer(4);
         let system = b"squashfs-and-verity-tree";
         let ksum = hash(MessageDigest::sha256(), IMAGE).unwrap().iter().map(|b| format!("{b:02x}")).collect::<String>();
         let ssum =
@@ -215,7 +274,11 @@ mod tests {
 
     #[test]
     fn another_kind_of_key_is_none() {
-        assert!(is_key(&signer().1));
+        assert!(is_key(&mldsa_signer(5).1));
+        assert!(is_key(&p384_signer().1));
+        let p256 = EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap();
+        let p256 = PKey::from_ec_key(p256).unwrap();
+        assert!(!is_key(&encode_block(&p256.public_key_to_der().unwrap())));
         let other = PKey::generate_x25519().unwrap();
         assert!(!is_key(&encode_block(&other.public_key_to_der().unwrap())) && !is_key("") && !is_key("AAAA"));
     }

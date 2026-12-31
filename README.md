@@ -57,7 +57,7 @@ Clone https://github.com/ispx-limited/dot1os, read AGENTS.md and docs/plan.md, a
 
 ## Open at every boundary
 
-- **Resilient upgrades.** Every change is an atomic TR-181 commit. Signed images write to the spare flash slot and fall back after three unproved starts.
+- **Resilient and quantum-safe.** Every change is an atomic TR-181 commit. Controller links and HTTPS upgrade fetches prefer hybrid post-quantum TLS 1.3 (`ML-KEM`), and firmware images require FIPS 204 `ML-DSA-65` (or `P-384`) signatures before writing to the spare flash slot with three-boot rollback.
 - **Standard broadband stack.** Built on Linux and OpenWrt kernel/wireless drivers in [`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux), native TR-181 over USP alongside prplOS and RDK-B controllers, and unmodified [`cpecontainers`](https://github.com/cpecontainers) OCI apps.
 - **Private edge apps.** Local analytics belong in sandboxed OCI apps under explicit roles subscribers can see.
 

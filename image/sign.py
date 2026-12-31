@@ -2,30 +2,122 @@
 """Says what an image is, and signs it. A controller can only upgrade a gateway to an image that somebody signed whom the
 gateway knows. pack.sh does both, if it has a key.
 
-sign.py <image> <key>...                                             signs an image, with one key or with several.
+sign.py <image> <key>...                                               signs an image, with one key or with several.
 sign.py --label <made> <version> <provider> [--system <file>] <image>  puts what it is behind it, without a signature.
-sign.py --key <key>                                                  makes a key, and says what to put in a profile.
+sign.py --key <key>                                                    makes an ML-DSA-65 key, and says what to put in a profile.
+sign.py --verify <pub-key> <message> <signature>                       checks a raw signature against a public key.
 
-A key is a file, and is on the curve P-256. It needs `openssl` on this machine.
+Keys are FIPS 204 ML-DSA-65 (default) or ECDSA P-384 (SHA-384). Uses OpenSSL 3.5+ when it supports ML-DSA-65, and
+falls back to dot1os-sign on older OpenSSL builds.
 """
 
 import base64
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
 MARK = b"dot1os image\n"
+ML_DSA_65_OID = bytes.fromhex("0609608648016503040312")
+ML_DSA_65_SPKI_PREFIX = bytes.fromhex("308207b2300b0609608648016503040312038207a100")
+ML_DSA_65_SPKI_LEN = len(ML_DSA_65_SPKI_PREFIX) + 1952
+P384_SPKI_PREFIX = bytes.fromhex("3076301006072a8648ce3d020106052b8104002203620004")
+P384_SPKI_LEN = 120
+_HAS_OPENSSL_MLDSA = None
 
 
 def openssl(*words):
     done = subprocess.run(["openssl", *map(str, words)], capture_output=True)
     if done.returncode:
-        sys.exit(f"openssl: {done.stderr.decode(errors='replace').strip().splitlines()[-1]}")
+        lines = done.stderr.decode(errors="replace").strip().splitlines()
+        sys.exit(f"openssl: {lines[-1] if lines else 'failed'}")
     return done.stdout
+
+
+def has_openssl_mldsa():
+    global _HAS_OPENSSL_MLDSA
+    if _HAS_OPENSSL_MLDSA is None:
+        done = subprocess.run(
+            ["openssl", "list", "-signature-algorithms"],
+            capture_output=True,
+            text=True,
+        )
+        _HAS_OPENSSL_MLDSA = done.returncode == 0 and "ML-DSA-65" in done.stdout
+    return _HAS_OPENSSL_MLDSA
+
+
+def dot1os_sign_bin():
+    for candidate in (
+        REPO / "target" / "debug" / "dot1os-sign",
+        REPO / "target" / "release" / "dot1os-sign",
+    ):
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    found = shutil.which("dot1os-sign")
+    if found:
+        return found
+    done = subprocess.run(
+        ["cargo", "build", "-q", "--locked", "-p", "dot1os-sign"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode:
+        sys.exit(f"dot1os-sign build failed: {done.stderr.strip()}")
+    return str(REPO / "target" / "debug" / "dot1os-sign")
+
+
+def dot1os_sign(*words):
+    done = subprocess.run([dot1os_sign_bin(), *map(str, words)], capture_output=True)
+    if done.returncode:
+        lines = done.stderr.decode(errors="replace").strip().splitlines()
+        sys.exit(f"dot1os-sign: {lines[-1] if lines else 'failed'}")
+    return done.stdout
+
+
+def pem_der(path, expected_label=None):
+    try:
+        lines = [line.strip() for line in Path(path).read_text().splitlines() if line.strip()]
+    except (OSError, UnicodeDecodeError):
+        return None, None
+    if len(lines) < 3 or not lines[0].startswith("-----BEGIN ") or not lines[0].endswith("-----"):
+        return None, None
+    kind = lines[0][len("-----BEGIN ") : -len("-----")]
+    if lines[-1] != f"-----END {kind}-----":
+        return None, None
+    if expected_label and kind != expected_label:
+        return None, None
+    try:
+        return kind, base64.b64decode("".join(lines[1:-1]), validate=True)
+    except ValueError:
+        return None, None
+
+
+def is_mldsa65_der(der):
+    return len(der) == ML_DSA_65_SPKI_LEN and der.startswith(ML_DSA_65_SPKI_PREFIX)
+
+
+def is_p384_der(der):
+    return len(der) == P384_SPKI_LEN and der.startswith(P384_SPKI_PREFIX)
+
+
+def is_supported_pub(b64_text):
+    try:
+        der = base64.b64decode(b64_text, validate=True)
+    except ValueError:
+        return False
+    return is_mldsa65_der(der) or is_p384_der(der)
+
+
+def is_mldsa65_key_file(path):
+    _kind, der = pem_der(path)
+    return bool(der and ML_DSA_65_OID in der)
 
 
 def split(data):
@@ -46,6 +138,13 @@ def split(data):
 
 def public(key):
     """The half of a key that everybody may know, as a gateway has it: on one line."""
+    kind, der = pem_der(key)
+    if kind == "PUBLIC KEY" and der and (is_mldsa65_der(der) or is_p384_der(der)):
+        return base64.b64encode(der).decode("ascii")
+    if is_mldsa65_key_file(key):
+        if has_openssl_mldsa():
+            return "".join(openssl("pkey", "-in", key, "-pubout").decode().splitlines()[1:-1])
+        return dot1os_sign("pub", key).decode("ascii").strip()
     return "".join(openssl("pkey", "-in", key, "-pubout").decode().splitlines()[1:-1])
 
 
@@ -70,9 +169,46 @@ def sign(path, keys):
         with tempfile.NamedTemporaryFile() as text:
             text.write(signed)
             text.flush()
-            made = openssl("dgst", "-sha256", "-sign", key, text.name)
+            if is_mldsa65_key_file(key):
+                if has_openssl_mldsa():
+                    made = openssl("pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", text.name)
+                else:
+                    made = dot1os_sign("sign", key, text.name)
+            else:
+                made = openssl("dgst", "-sha384", "-sign", key, text.name)
         behind += b"signature " + base64.b64encode(made) + b"\n"
     path.write_bytes(image + behind + system)
+
+
+def verify(pub_path, msg_path, sig_path):
+    kind, der = pem_der(pub_path, "PUBLIC KEY")
+    if kind != "PUBLIC KEY" or not der:
+        sys.exit(f"{pub_path} is not a public key PEM")
+    if is_mldsa65_der(der):
+        if has_openssl_mldsa():
+            openssl("pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", pub_path, "-in", msg_path, "-sigfile", sig_path)
+        else:
+            dot1os_sign("verify", pub_path, msg_path, sig_path)
+        return
+    if is_p384_der(der):
+        openssl("dgst", "-sha384", "-verify", pub_path, "-signature", sig_path, msg_path)
+        return
+    sys.exit(f"{pub_path} is neither ML-DSA-65 nor P-384")
+
+
+def keygen(out_path):
+    if Path(out_path).exists():
+        sys.exit(f"{out_path} is there already, and gateways may need it")
+    os.umask(0o077)
+    if has_openssl_mldsa():
+        openssl("genpkey", "-algorithm", "ML-DSA-65", "-out", out_path)
+        Path(f"{out_path}.pub").write_bytes(openssl("pkey", "-in", out_path, "-pubout"))
+    else:
+        dot1os_sign("keygen", out_path)
+    print(
+        f"{out_path} signs images. Keep it, and a copy of it, where nobody else can read it: without it, no gateway that knows only this key can be upgraded."
+    )
+    print(f'{out_path}.pub is for everybody. In a profile: [images] keys = ["{Path(out_path).name}.pub"]')
 
 
 if __name__ == "__main__":
@@ -85,13 +221,9 @@ if __name__ == "__main__":
         else:
             sys.exit(__doc__)
     elif len(words) == 2 and words[0] == "--key":
-        if Path(words[1]).exists():
-            sys.exit(f"{words[1]} is there already, and gateways may need it")
-        os.umask(0o077)
-        openssl("genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256", "-out", words[1])
-        Path(f"{words[1]}.pub").write_bytes(openssl("pkey", "-in", words[1], "-pubout"))
-        print(f"{words[1]} signs images. Keep it, and a copy of it, where nobody else can read it: without it, no gateway that knows only this key can be upgraded.")
-        print(f'{words[1]}.pub is for everybody. In a profile: [images] keys = ["{Path(words[1]).name}.pub"]')
+        keygen(words[1])
+    elif len(words) == 4 and words[0] == "--verify":
+        verify(Path(words[1]), Path(words[2]), Path(words[3]))
     elif len(words) >= 2 and not words[0].startswith("--"):
         sign(Path(words[0]), words[1:])
     else:

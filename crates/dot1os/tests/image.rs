@@ -2645,7 +2645,7 @@ fn a_split_image_boots_readonly_squashfs_with_dm_verity_and_rejects_tampering() 
     );
 }
 
-/// Decision 0043: delivers a real signed split image (FIT + SquashFS/dm-verity + ECDSA P-256 label)
+/// Decision 0043: delivers a real signed split image (FIT + SquashFS/dm-verity + ML-DSA-65 label)
 /// over USP Download() and verifies `system-2` static UBI volume in mtd6 plus kernel+label in mtd3.
 #[test]
 #[ignore = "needs an emulator, see make image-test"]

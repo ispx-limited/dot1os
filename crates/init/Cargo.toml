@@ -12,6 +12,7 @@ dot1os-flash.workspace = true
 # To fetch an upgrade over HTTPS.
 dot1os-tls.workspace = true
 # To check who signed it.
+ml-dsa.workspace = true
 openssl.workspace = true
 rustix.workspace = true
 # To load signed kernel modules with finit_module (decision 0044).

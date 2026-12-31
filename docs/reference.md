@@ -229,7 +229,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DeviceInfo.VendorLogFileNumberOfEntries` | unsigned number | no | - |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Enable` | boolean | yes | `true` |
-| `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Key` | text, up to 128 | yes | - |
+| `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Key` | text, up to 4096 | yes | - |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKeyNumberOfEntries` | unsigned number | no | - |
 | `Device.Ethernet.Interface.{i}.Alias` | where the hardware is | yes | - |
 | `Device.Ethernet.Interface.{i}.MACAddress` | text, up to 17 | no | - |

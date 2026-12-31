@@ -102,7 +102,7 @@ USP over MQTT 3.1.1 over TLS where the address of the broker is `mqtts://`. Open
 | RFC | What | How it is tested |
 |---|---|---|
 | [8446](https://www.rfc-editor.org/rfc/rfc8446), [5246](https://www.rfc-editor.org/rfc/rfc5246) | TLS 1.3 and 1.2. The older ones are not spoken | Each version against a server of OpenSSL |
-| [9325](https://www.rfc-editor.org/rfc/rfc9325) | Only AES-GCM with keys made for this connection (ECDHE). No compression and no renegotiation | By its settings |
+| [9325](https://www.rfc-editor.org/rfc/rfc9325) | Only AES-GCM with forward secrecy. Prefers hybrid post-quantum ML-KEM (`SecP384r1MLKEM1024`, `X25519MLKEM768`) with `P-384` fallback ([0047](decisions/0047-post-quantum-tls-and-firmware-signing.md)). No compression and no renegotiation | By its settings |
 | [9525](https://www.rfc-editor.org/rfc/rfc9525) | The name or address that was called is in the certificate, and not only in its subject. `*` stands for one whole part of a name | Good ones, and ones for others |
 | [5280](https://www.rfc-editor.org/rfc/rfc5280) | An authority that counts vouches for it, and it is good today | In an emulated router: another authority with the same name, one that ended, one for another address, one of its own |
 

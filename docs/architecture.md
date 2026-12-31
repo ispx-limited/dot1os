@@ -52,7 +52,7 @@ InstantiatedObj = "r--n"
 CommandEvent = "r--n"
 ```
 
-- **TLS 1.2 or 1.3** (`mqtts://`) verifies the broker hostname against `authority.pem` (or bundled public roots if omitted).
+- **TLS 1.2 or 1.3** (`mqtts://`) prefers hybrid post-quantum ML-KEM key exchange (`SecP384r1MLKEM1024`, `X25519MLKEM768`) with `P-384` fallback and verifies the broker hostname against `authority.pem` (or bundled public roots if omitted).
 - **Per-gateway passwords.** Images carry a bootstrap login only; controllers rotate each gateway to a unique password verified before the old login retires.
 
 ## Managers and the bus
@@ -151,6 +151,7 @@ Full signing, verification, and rollback details live in [upgrades](upgrades.md)
 | `ppp` | The PPP manager: finds a provider over PPPoE, logs in, and gets an address. The kernel carries the traffic |
 | `pppox` | The kernel's side of PPPoE: frames to find a provider with, and a session that the kernel carries traffic over. It has unsafe code, for calls that Rust has no safe form of |
 | `sdk` | What a manager is made with: objects of the data model described once, and a bus that says only what is new |
+| `sign` | Host-only ML-DSA-65 firmware key generator and image signer |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
 | `stage1` | Stage-1 init for split images: exposes ubiblock or block slot, verifies dm-verity, mounts read-only SquashFS and execs /init. It has unsafe code for dm-ioctl, chroot and execv |
 | `time` | The time manager: asks servers what time it is over NTP, and sets the clock. That is its only right |
