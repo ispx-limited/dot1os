@@ -85,6 +85,6 @@ article .typography :is(p, li, dd) code:not(pre code) {
   }
 }
 
-#recovery {
+#troubleshooting {
   scroll-margin-top: calc(var(--header-height) + 1rem);
 }

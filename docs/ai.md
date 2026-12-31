@@ -45,13 +45,16 @@ Every choice in the repository lowers the cost of making a safe change with a co
 
 ## 2. Troubleshooting over USP
 
-An agent with the right USP permissions can already run [remote diagnostics](architecture.md#remote-diagnostics).
-It can check whether a hostname resolves, trace the route to a host and test a download from
-the gateway. The gateway runs the tests and returns the results to the controller.
+A USP controller, including a USP-capable ACS, can already run [remote diagnostics](architecture.md#remote-diagnostics).
+It can ask the gateway to resolve a hostname, trace a route or test a download. The gateway
+returns the results to the controller.
 
 [Decision 0040](decisions/0040-the-gateway-is-built-for-ai-operators.md) proposes a bridge
-between the agent and the controller, plus a way to test changes on a copy of the gateway.
-The diagram shows that proposed workflow.
+that lets AI support tools request those tests through the controller. For example, if a
+subscriber reports intermittent connectivity, the tool could compare Wi-Fi events with DNS
+and ping results to help the support team decide what to fix.
+
+The diagram shows the proposed bridge and a way to test changes on a copy of the gateway.
 
 ```mermaid
 flowchart LR

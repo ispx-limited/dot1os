@@ -13,10 +13,10 @@ hide:
 
 <p class="ispx-kicker">The first AI-native operating system for broadband gateways.</p>
 
-<p class="dot1os-summary">AI agents can diagnose Wi-Fi problems over USP without running a language model on the router. The gateway enforces what each agent can read or change.</p>
+<p class="dot1os-summary">dot1os gives your AI stack structured network events and live diagnostic results. Your AI agents can use that evidence to trace a fault, explain what happened and recommend a fix.</p>
 
 <div class="ispx-actions" markdown="span">
-[See how it recovers](#recovery)
+[See an example](#troubleshooting)
 [AI operations](ai.md)
 </div>
 
@@ -46,17 +46,19 @@ hide:
 
 </section>
 
-<section class="ispx-example" id="recovery" markdown>
+<section class="ispx-example" id="troubleshooting" markdown>
 
-## Recovery without a site visit
+## From symptom to root cause
 
-A new firewall rule can cut off the very connection your team needs to undo it.
+**“My internet keeps dropping.”**
 
-After applying a change, dot1os checks that it can still reach your controller. If the controller stops responding, the gateway restores its last working settings and reports what it undid.
+Is it Wi-Fi interference, a failing broadband connection or a DNS issue?
 
-Your team can correct the rule remotely, without asking the subscriber to reset the router.
+dot1os gives AI-powered support tools the diagnostic information they need to investigate the problem, narrow down the cause and recommend a fix.
 
-[How rollback works](architecture.md#configuration-and-commits)
+Support teams can spend less time gathering information and more time resolving faults.
+
+[Explore AI-native troubleshooting](ai.md#2-troubleshooting-over-usp)
 
 </section>
 
