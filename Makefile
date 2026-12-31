@@ -51,8 +51,9 @@ MIPS32EL = mipsel-unknown-linux-gnu
 # 5400000 was needed for EasyMesh onboarding (crates/easymesh, crates/mesh, agent_off, and mesh LED triggers; 5391556 bytes, +138 KB vs 5253492).
 # 5750000 was needed for EasyMesh 4-address WDS wireless backhaul, trimmed embedded wpa_supplicant (libwpasupplicant.a), VLAN separation, and anti-flapping (5725404 bytes, +333848 B / +326 KB vs 5391556).
 # 5880000 was needed for EasyMesh R2 AP/STA/unassociated/beacon metrics, ClientSteerer, and unified Device.Hosts correlation (5853044 bytes, +127640 B / +125 KB vs 5725404).
+# 5900000 was needed for automatic single-bridge Agent mode networking and multi-VLAN bridge FDB Controller verification (5892140 bytes, +15048 B / +15 KB vs 5877092).
 # The smallest room for an image is 6 MB.
-LIMIT = 5880000
+LIMIT = 5900000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)
@@ -71,7 +72,8 @@ arm: ## Build the program for a 32-bit ARM router, and check its size. Needs `ma
 # 6450000 was needed for EasyMesh onboarding (6424864 bytes, +132 KB vs 6293360).
 # 6960000 was needed for EasyMesh 4-address WDS wireless backhaul and trimmed embedded wpa_supplicant (6941896 bytes, +517032 B / +505 KB vs 6424864).
 # 7080000 was needed for EasyMesh R2 AP/STA/unassociated/beacon metrics, ClientSteerer, and unified Device.Hosts correlation (7057800 bytes, +115904 B / +113 KB vs 6941896).
-LIMIT_ARM64 = 7080000
+# 7100000 was needed for automatic single-bridge Agent mode networking and multi-VLAN bridge FDB Controller verification (7093320 bytes, +14032 B / +14 KB vs 7079288).
+LIMIT_ARM64 = 7100000
 STAGE1_LIMIT_ARM64 = 450000
 
 arm64: ## Build the program for a 64-bit ARM router, and check its size. Needs `make image-parts CHIPS=filogic` once

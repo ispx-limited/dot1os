@@ -343,9 +343,13 @@ EOF
 
 
 def test_wpas_symbol_isolation():
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert "for tool in ar nm ranlib objcopy strip;" in dockerfile, "Dockerfile must symlink musl-nm"
     wifi_sh = (ROOT / "image" / "tools" / "wifi.sh").read_text()
     assert "--keep-global-symbol" not in wifi_sh, "wifi.sh must not demote wpa_supplicant globals to STB_LOCAL"
     assert "--redefine-syms=wpas.syms" in wifi_sh, "wifi.sh must prefix wpa_supplicant globals via --redefine-syms"
+    assert "> wpas.nm" in wifi_sh, "wifi.sh must capture nm output without a silent shell pipe"
+    assert "[ -s wpas.syms ]" in wifi_sh, "wifi.sh must fail when wpas.syms is empty"
 
     with tempfile.TemporaryDirectory() as td:
         td = Path(td)

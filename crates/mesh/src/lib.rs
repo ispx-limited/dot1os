@@ -17,13 +17,13 @@ use dot1os_easymesh::{
     Agent, AgentAction, AuthMode, BackhaulHealth, BackhaulPath, Band, BssProfile, CandidateAp, ClientReading,
     ClientSteerAction, ClientSteerOutcome, ClientSteerer, Controller, ControllerAction, ControllerConfig,
     DEFAULT_ETH_DEBOUNCE, DEFAULT_WEAK_RCPI, EthernetDebounce, LinkMetricEntry, MAP_EXT_BACKHAUL_BSS,
-    MAP_EXT_FRONTHAUL_BSS, MAX_ETH_MTU, MSG_ASSOC_STA_LINK_METRICS_RESPONSE, MSG_BACKHAUL_STEERING_REQUEST,
-    MSG_BEACON_METRICS_RESPONSE, MSG_CLIENT_ASSOC_CONTROL_REQUEST, MSG_CLIENT_STEERING_BTM_REPORT,
-    MSG_CLIENT_STEERING_REQUEST, MSG_LINK_METRIC_RESPONSE, MSG_MULTI_AP_POLICY_CONFIG_REQUEST,
-    MSG_OPERATING_CHANNEL_REPORT, MSG_STEERING_COMPLETED, MSG_UNASSOC_STA_LINK_METRICS_QUERY,
-    MSG_UNASSOC_STA_LINK_METRICS_RESPONSE, MULTICAST_1905, MidCache, OnboardingEvent, RadioInfo, Reassembler,
-    StaLinkMetric, SteerTargetBss, TopologySteerer, UnassocStaMetric, classify_backhaul_health, cmdu,
-    generate_backhaul_passphrase, generate_backhaul_ssid, should_enter_agent, tlv::Tlv,
+    MAP_EXT_FRONTHAUL_BSS, MAX_ETH_MTU, MSG_AP_METRICS_QUERY, MSG_ASSOC_STA_LINK_METRICS_RESPONSE,
+    MSG_BACKHAUL_STEERING_REQUEST, MSG_BEACON_METRICS_RESPONSE, MSG_CLIENT_ASSOC_CONTROL_REQUEST,
+    MSG_CLIENT_STEERING_BTM_REPORT, MSG_CLIENT_STEERING_REQUEST, MSG_LINK_METRIC_RESPONSE,
+    MSG_MULTI_AP_POLICY_CONFIG_REQUEST, MSG_OPERATING_CHANNEL_REPORT, MSG_STEERING_COMPLETED,
+    MSG_UNASSOC_STA_LINK_METRICS_QUERY, MSG_UNASSOC_STA_LINK_METRICS_RESPONSE, MULTICAST_1905, MidCache,
+    OnboardingEvent, RadioInfo, Reassembler, StaLinkMetric, SteerTargetBss, TopologySteerer, UnassocStaMetric,
+    classify_backhaul_health, cmdu, generate_backhaul_passphrase, generate_backhaul_ssid, should_enter_agent, tlv::Tlv,
 };
 use dot1os_sdk::{Bus, Mac, Next, Number, Object, Picture, Time, Values, Wrong};
 use objects::{
@@ -45,6 +45,7 @@ const WATCHED: &[&str] = &[
     "Device.IP.Interface.",
     "Device.Bridging.",
     "Device.DHCPv4.Client.",
+    "Device.DHCPv6.Client.",
     "Device.DHCPv4.Server.Pool.",
     "Device.DHCPv6.Server.Pool.",
     "Device.DeviceInfo.",
@@ -58,6 +59,8 @@ const METRIC_INTERVAL: Duration = Duration::from_secs(10);
 const CLIENT_METRIC_INTERVAL: Duration = Duration::from_secs(2);
 const REMOTE_STALE_AFTER: Duration = Duration::from_secs(15);
 const UNASSOC_QUERY_INTERVAL: Duration = Duration::from_secs(4);
+const AGENT_NET_SYNC_INTERVAL: Duration = Duration::from_secs(5);
+const ETH_PROBE_INTERVAL: Duration = Duration::from_secs(2);
 const MEDIA_ETH_GBE: u16 = 0x0001;
 const MEDIA_WIFI_5G: u16 = 0x0107;
 const ASSOCIATED_EVENT: &str = "Device.WiFi.DataElements.AssociationEvent.Associated!";
@@ -304,6 +307,9 @@ struct MeshEngine {
     last_client_metric_sent: Option<Instant>,
     last_client_steer_tick: Option<Instant>,
     last_unassoc_query: Option<Instant>,
+    last_agent_net_sync: Option<Instant>,
+    last_eth_probe: Option<Instant>,
+    last_up_eth_ports: BTreeSet<String>,
     last_policy_sent: Option<(u16, String)>,
     agent_backhaul: BTreeMap<[u8; 6], AgentBackhaulInfo>,
     remote_bss: BTreeMap<[u8; 6], RemoteBssInfo>,
@@ -346,6 +352,9 @@ impl MeshEngine {
             last_client_metric_sent: None,
             last_client_steer_tick: None,
             last_unassoc_query: None,
+            last_agent_net_sync: None,
+            last_eth_probe: None,
+            last_up_eth_ports: BTreeSet::new(),
             last_policy_sent: None,
             agent_backhaul: BTreeMap::new(),
             remote_bss: BTreeMap::new(),
@@ -585,9 +594,36 @@ pub fn run() -> io::Result<()> {
             }
         }
 
-        // Agent runs Ethernet debounce (loop prevention) and sends periodic Link Metric reports.
+        // Agent auto-configures bridge/DHCP, checks Controller presence on Ethernet, runs debounce, and reports metrics.
         if engine.effective_role == Role::Agent {
-            let eth_up = is_uplink_eth_up(&bus.values);
+            if engine.last_agent_net_sync.is_none_or(|t| now.saturating_duration_since(t) >= AGENT_NET_SYNC_INTERVAL) {
+                let net_ops = build_agent_network_ops(&bus.values);
+                if !net_ops.is_empty() {
+                    engine.last_agent_net_sync = Some(now);
+                    bus.commit_local(commit_id, net_ops)?;
+                    commit_id += 1;
+                }
+            }
+            let sys_net = std::path::Path::new("/sys/class/net");
+            let (bridge_name, up_eth_devs) = up_bridged_eth_devs(&bus.values);
+            let cur_up_set: BTreeSet<String> = up_eth_devs.iter().cloned().collect();
+            let gained_eth = cur_up_set.iter().any(|d| !engine.last_up_eth_ports.contains(d));
+            engine.last_up_eth_ports = cur_up_set;
+            let eth_up = match (engine.saved.enrolled_controller, bridge_name.as_deref()) {
+                (Some(ctrl_al), Some(br)) => controller_seen_on_eth(sys_net, br, &up_eth_devs, ctrl_al)
+                    .unwrap_or_else(|| is_uplink_eth_up(&bus.values)),
+                _ => is_uplink_eth_up(&bus.values),
+            };
+            let probe_due = gained_eth
+                || engine.last_eth_probe.is_none_or(|t| now.saturating_duration_since(t) >= ETH_PROBE_INTERVAL);
+            if engine.saved.enrolled_controller.is_some() && !up_eth_devs.is_empty() && !eth_up && probe_due {
+                engine.last_eth_probe = Some(now);
+                let mid = engine.next_mid();
+                let msg = cmdu::Cmdu::new(MSG_AP_METRICS_QUERY, mid, false, Vec::new());
+                for frame in msg.encode_frames(engine.al_mac, MULTICAST_1905, MAX_ETH_MTU) {
+                    tx.send_all(&frame);
+                }
+            }
             if let Some(new_path) = engine.eth_debounce.update(eth_up, now) {
                 let mut ops = Vec::new();
                 if bus.values.contains_key("Device.WiFi.EndPoint.1.Enable") {
@@ -1839,15 +1875,204 @@ fn lookup_remote_radio_channel(channels: &RemoteRadioChannels, agent: [u8; 6], b
         .unwrap_or((115, 36))
 }
 
-fn is_uplink_eth_up(values: &Values) -> bool {
-    let wan_eth = row_prefixes(values, "Device.IP.Interface.").into_iter().find_map(|row| {
-        if values.get(&format!("{row}Alias")).is_some_and(|a| a == "internet") {
+fn primary_bridge(values: &Values) -> Option<(String, String, String)> {
+    for bridge_row in row_prefixes(values, "Device.Bridging.Bridge.") {
+        if values.get(&format!("{bridge_row}Enable")).is_some_and(|e| e == "false") {
+            continue;
+        }
+        for port_row in row_prefixes(values, &format!("{bridge_row}Port.")) {
+            if values.get(&format!("{port_row}ManagementPort")).is_some_and(|v| v == "true") {
+                let br = format!("br{}", row_index(&bridge_row));
+                return Some((bridge_row, port_row, br));
+            }
+        }
+    }
+    None
+}
+
+fn row_index(row: &str) -> &str {
+    row.trim_end_matches('.').rsplit('.').next().unwrap_or("")
+}
+
+fn active_wan_eth(values: &Values) -> Option<String> {
+    row_prefixes(values, "Device.IP.Interface.").into_iter().find_map(|row| {
+        if values.get(&format!("{row}Alias")).is_some_and(|a| a == "internet")
+            && values.get(&format!("{row}Enable")).is_none_or(|e| e != "false")
+        {
             let ll = values.get(&format!("{row}LowerLayers"))?;
             resolve_ref(values, ll)
         } else {
             None
         }
-    });
+    })
+}
+
+fn build_agent_network_ops(values: &Values) -> Vec<Op> {
+    let Some((bridge_row, mgmt_port, _)) = primary_bridge(values) else {
+        return Vec::new();
+    };
+    let Some(bridge_ip_row) = row_prefixes(values, "Device.IP.Interface.").into_iter().find(|row| {
+        values
+            .get(&format!("{row}LowerLayers"))
+            .and_then(|ll| resolve_ref(values, ll))
+            .is_some_and(|resolved| resolved == mgmt_port)
+    }) else {
+        return Vec::new();
+    };
+    let mut ops = Vec::new();
+
+    for ip_row in row_prefixes(values, "Device.IP.Interface.") {
+        if ip_row != bridge_ip_row && values.get(&format!("{ip_row}Enable")).is_none_or(|e| e != "false") {
+            ops.push(Op::Set { path: format!("{ip_row}Enable"), value: "false".into() });
+        }
+    }
+    for addr_row in row_prefixes(values, &format!("{bridge_ip_row}IPv4Address.")) {
+        if values.get(&format!("{addr_row}Enable")).is_none_or(|e| e != "false") {
+            ops.push(Op::Set { path: format!("{addr_row}Enable"), value: "false".into() });
+        }
+    }
+    let bridge_ip_target = bridge_ip_row.trim_end_matches('.');
+    if let Some(dhcp_row) = row_prefixes(values, "Device.DHCPv4.Client.").into_iter().next() {
+        let iface_matches = values
+            .get(&format!("{dhcp_row}Interface"))
+            .and_then(|r| resolve_ref(values, r))
+            .is_some_and(|r| r == bridge_ip_row);
+        if !iface_matches {
+            ops.push(Op::Set { path: format!("{dhcp_row}Interface"), value: bridge_ip_target.into() });
+        }
+        if values.get(&format!("{dhcp_row}Enable")).map(String::as_str) != Some("true") {
+            ops.push(Op::Set { path: format!("{dhcp_row}Enable"), value: "true".into() });
+        }
+    }
+    for dhcp6_row in row_prefixes(values, "Device.DHCPv6.Client.") {
+        let iface_matches = values
+            .get(&format!("{dhcp6_row}Interface"))
+            .and_then(|r| resolve_ref(values, r))
+            .is_some_and(|r| r == bridge_ip_row);
+        if !iface_matches && values.get(&format!("{dhcp6_row}Enable")).is_none_or(|e| e != "false") {
+            ops.push(Op::Set { path: format!("{dhcp6_row}Enable"), value: "false".into() });
+        }
+    }
+
+    let pvid = values.get(&format!("{mgmt_port}PVID")).filter(|s| !s.is_empty()).map(String::as_str).unwrap_or("1");
+    let vlan_row = row_prefixes(values, &format!("{bridge_row}VLAN."))
+        .into_iter()
+        .find(|vr| values.get(&format!("{vr}VLANID")).is_some_and(|v| v == pvid));
+    let ports_table = format!("{bridge_row}Port.");
+    let existing_ports: Vec<String> = row_prefixes(values, &ports_table);
+    let mut bridged_eth = BTreeSet::new();
+    let mut port_aliases = BTreeSet::new();
+    for prow in &existing_ports {
+        if let Some(alias) = values.get(&format!("{prow}Alias")) {
+            port_aliases.insert(alias.clone());
+        }
+        if let Some(ll) = values.get(&format!("{prow}LowerLayers"))
+            && let Some(resolved) = resolve_ref(values, ll)
+        {
+            bridged_eth.insert(resolved);
+        }
+    }
+    let vlan_ports_table = format!("{bridge_row}VLANPort.");
+    for eth_row in row_prefixes(values, "Device.Ethernet.Interface.") {
+        let name = values.get(&format!("{eth_row}Name")).map(String::as_str).unwrap_or("");
+        if name.is_empty() || name == "lo" || name == "eth0" {
+            continue;
+        }
+        let idx = row_index(&eth_row);
+        let port_alias = format!("agent-eth{idx}");
+        if bridged_eth.contains(&eth_row) || port_aliases.contains(&port_alias) {
+            continue;
+        }
+        let mut pvals = BTreeMap::new();
+        pvals.insert("Alias".into(), port_alias.clone());
+        pvals.insert("Enable".into(), "true".into());
+        pvals.insert("LowerLayers".into(), eth_row.trim_end_matches('.').into());
+        pvals.insert("PVID".into(), pvid.into());
+        ops.push(Op::Add { table: ports_table.clone(), number: None, values: pvals });
+        if let Some(ref vr) = vlan_row {
+            let vp_alias = format!("agent-eth{idx}-vlan");
+            let mut vpvals = BTreeMap::new();
+            vpvals.insert("Alias".into(), vp_alias);
+            vpvals.insert("Enable".into(), "true".into());
+            vpvals.insert("VLAN".into(), vr.trim_end_matches('.').into());
+            vpvals.insert("Port".into(), format!("{ports_table}[Alias==\"{port_alias}\"]"));
+            vpvals.insert("Untagged".into(), "true".into());
+            ops.push(Op::Add { table: vlan_ports_table.clone(), number: None, values: vpvals });
+        }
+    }
+    ops
+}
+
+fn read_bridge_fdb_ports_for_mac(sys_net: &std::path::Path, bridge: &str, target_mac: [u8; 6]) -> Vec<u16> {
+    let Ok(data) = fs::read(sys_net.join(bridge).join("brforward")) else {
+        return Vec::new();
+    };
+    let mut ports = Vec::new();
+    for chunk in data.as_chunks::<16>().0 {
+        if chunk[7] == 0 && chunk[..6] == target_mac {
+            let port_no = u16::from(chunk[6]) | (u16::from(chunk[12]) << 8);
+            if !ports.contains(&port_no) {
+                ports.push(port_no);
+            }
+        }
+    }
+    ports
+}
+
+fn read_brport_no(sys_net: &std::path::Path, dev: &str) -> Option<u16> {
+    let text = fs::read_to_string(sys_net.join(dev).join("brport/port_no")).ok()?;
+    let trimmed = text.trim();
+    let hex = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")).unwrap_or(trimmed);
+    u16::from_str_radix(hex, 16).ok()
+}
+
+fn up_bridged_eth_devs(values: &Values) -> (Option<String>, Vec<String>) {
+    let Some((bridge_row, mgmt_port, fallback_br)) = primary_bridge(values) else {
+        return (None, Vec::new());
+    };
+    let br_name = values.get(&format!("{mgmt_port}Name")).filter(|n| !n.is_empty()).cloned().unwrap_or(fallback_br);
+    let wan_eth = active_wan_eth(values);
+    let mut devs = Vec::new();
+    for port in row_prefixes(values, &format!("{bridge_row}Port.")) {
+        if values.get(&format!("{port}ManagementPort")).is_some_and(|v| v == "true")
+            || values.get(&format!("{port}Enable")).is_some_and(|v| v == "false")
+        {
+            continue;
+        }
+        if let Some(ll) = values.get(&format!("{port}LowerLayers"))
+            && let Some(resolved) = resolve_ref(values, ll)
+            && resolved.starts_with("Device.Ethernet.Interface.")
+            && wan_eth.as_deref() != Some(resolved.as_str())
+            && values.get(&format!("{resolved}Status")).is_some_and(|s| s == "Up")
+            && let Some(name) = values.get(&format!("{resolved}Name")).filter(|n| !n.is_empty())
+        {
+            devs.push(name.clone());
+        }
+    }
+    (Some(br_name), devs)
+}
+
+fn controller_seen_on_eth(
+    sys_net: &std::path::Path,
+    bridge: &str,
+    up_eth_devs: &[String],
+    controller_al: [u8; 6],
+) -> Option<bool> {
+    if !sys_net.join(bridge).join("brforward").exists() {
+        return None;
+    }
+    if up_eth_devs.is_empty() {
+        return Some(false);
+    }
+    let fdb_ports = read_bridge_fdb_ports_for_mac(sys_net, bridge, controller_al);
+    if fdb_ports.is_empty() {
+        return Some(false);
+    }
+    Some(up_eth_devs.iter().any(|dev| read_brport_no(sys_net, dev).is_some_and(|p| fdb_ports.contains(&p))))
+}
+
+fn is_uplink_eth_up(values: &Values) -> bool {
+    let wan_eth = active_wan_eth(values);
     let mut bridged_eth = Vec::new();
     for bridge in row_prefixes(values, "Device.Bridging.Bridge.") {
         for port in row_prefixes(values, &format!("{bridge}Port.")) {
@@ -3327,5 +3552,137 @@ IP address       HW type     Flags       HW address            Mask     Device\n
         let synced = Time(Some(1_798_750_000));
         assert_eq!(cached_op_time(&mut cache, key.clone(), synced), synced);
         assert_eq!(cached_op_time(&mut cache, key, Time(Some(1_798_750_099))), synced);
+    }
+
+    #[test]
+    fn build_agent_network_ops_converts_gateway_to_port_agnostic_extender() {
+        let mut values = Values::new();
+        values.insert("Device.Bridging.Bridge.1.Enable".into(), "true".into());
+        values.insert("Device.Bridging.Bridge.1.Port.1.ManagementPort".into(), "true".into());
+        values.insert("Device.Bridging.Bridge.1.Port.1.Alias".into(), "gateway".into());
+        values.insert("Device.Bridging.Bridge.1.Port.1.PVID".into(), "1".into());
+        values.insert("Device.Bridging.Bridge.1.Port.2.Alias".into(), "lan".into());
+        values.insert("Device.Bridging.Bridge.1.Port.2.LowerLayers".into(), "Device.Ethernet.Interface.1".into());
+        values.insert("Device.Bridging.Bridge.1.VLAN.1.VLANID".into(), "1".into());
+        values.insert("Device.Ethernet.Interface.1.Name".into(), "lan".into());
+        values.insert("Device.Ethernet.Interface.2.Name".into(), "wan".into());
+        values.insert("Device.Ethernet.Interface.3.Name".into(), "lo".into());
+        values.insert("Device.Ethernet.Interface.4.Name".into(), "eth0".into());
+        values.insert("Device.IP.Interface.1.Alias".into(), "internet".into());
+        values.insert("Device.IP.Interface.1.Enable".into(), "true".into());
+        values.insert("Device.IP.Interface.1.LowerLayers".into(), "Device.Ethernet.Interface.2".into());
+        values.insert("Device.IP.Interface.2.Alias".into(), "home".into());
+        values.insert("Device.IP.Interface.2.Enable".into(), "true".into());
+        values.insert("Device.IP.Interface.2.LowerLayers".into(), "Device.Bridging.Bridge.1.Port.1".into());
+        values.insert("Device.IP.Interface.2.IPv4Address.1.Enable".into(), "true".into());
+        values.insert("Device.DHCPv4.Client.1.Enable".into(), "true".into());
+        values.insert("Device.DHCPv4.Client.1.Interface".into(), "Device.IP.Interface.1".into());
+        values.insert("Device.DHCPv6.Client.1.Enable".into(), "true".into());
+        values.insert("Device.DHCPv6.Client.1.Interface".into(), "Device.IP.Interface.1".into());
+
+        let ops = build_agent_network_ops(&values);
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Set { path, value } if path == "Device.IP.Interface.1.Enable" && value == "false"
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Set { path, value } if path == "Device.IP.Interface.2.IPv4Address.1.Enable" && value == "false"
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Set { path, value } if path == "Device.DHCPv4.Client.1.Interface" && value == "Device.IP.Interface.2"
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Set { path, value } if path == "Device.DHCPv6.Client.1.Enable" && value == "false"
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Add { table, values, .. }
+                if table == "Device.Bridging.Bridge.1.Port."
+                    && values.get("Alias").map(String::as_str) == Some("agent-eth2")
+                    && values.get("LowerLayers").map(String::as_str) == Some("Device.Ethernet.Interface.2")
+                    && values.get("PVID").map(String::as_str) == Some("1")
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Add { table, values, .. }
+                if table == "Device.Bridging.Bridge.1.VLANPort."
+                    && values.get("Alias").map(String::as_str) == Some("agent-eth2-vlan")
+                    && values.get("VLAN").map(String::as_str) == Some("Device.Bridging.Bridge.1.VLAN.1")
+                    && values.get("Port").map(String::as_str)
+                        == Some("Device.Bridging.Bridge.1.Port.[Alias==\"agent-eth2\"]")
+                    && values.get("Untagged").map(String::as_str) == Some("true")
+        )));
+        assert!(!ops.iter().any(|op| matches!(
+            op,
+            Op::Add { values, .. }
+                if values.get("Alias").is_some_and(|a| a.contains("eth3") || a.contains("eth4"))
+        )));
+
+        // Simulate committed state and verify second pass is idempotent.
+        values.insert("Device.IP.Interface.1.Enable".into(), "false".into());
+        values.insert("Device.IP.Interface.2.IPv4Address.1.Enable".into(), "false".into());
+        values.insert("Device.DHCPv4.Client.1.Interface".into(), "Device.IP.Interface.2".into());
+        values.insert("Device.DHCPv6.Client.1.Enable".into(), "false".into());
+        values.insert("Device.Bridging.Bridge.1.Port.3.Alias".into(), "agent-eth2".into());
+        values.insert("Device.Bridging.Bridge.1.Port.3.LowerLayers".into(), "Device.Ethernet.Interface.2".into());
+        assert!(build_agent_network_ops(&values).is_empty());
+
+        // Once IP.Interface.1 is disabled, wan is a valid bridged uplink Ethernet port.
+        values.insert("Device.Ethernet.Interface.2.Status".into(), "Up".into());
+        values.insert("Device.Ethernet.Interface.1.Status".into(), "Down".into());
+        values.insert("Device.Bridging.Bridge.1.Port.3.Enable".into(), "true".into());
+        assert!(is_uplink_eth_up(&values));
+        assert_eq!(up_bridged_eth_devs(&values), (Some("br1".into()), vec!["wan".into()]));
+    }
+
+    #[test]
+    fn controller_seen_on_eth_distinguishes_controller_port_from_local_client_port() {
+        let dir = std::env::temp_dir().join(format!("dot1os-mesh-fdb-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("br1")).unwrap();
+        fs::create_dir_all(dir.join("lan/brport")).unwrap();
+        fs::create_dir_all(dir.join("bsta1/brport")).unwrap();
+        fs::write(dir.join("lan/brport/port_no"), "0x2\n").unwrap();
+        fs::write(dir.join("bsta1/brport/port_no"), "0x8\n").unwrap();
+
+        let ctrl_al = [0xd4, 0x0d, 0xab, 0xe2, 0x90, 0x66];
+        let laptop_mac = [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x01];
+        let fdb_entry = |mac: [u8; 6], port_no: u16, is_local: u8| {
+            let mut b = [0u8; 16];
+            b[..6].copy_from_slice(&mac);
+            b[6] = (port_no & 0xff) as u8;
+            b[7] = is_local;
+            b[12] = (port_no >> 8) as u8;
+            b
+        };
+        let up_eth = vec!["lan".to_string()];
+
+        // Controller MAC learned on lan -> true.
+        fs::write(dir.join("br1/brforward"), fdb_entry(ctrl_al, 2, 0)).unwrap();
+        assert_eq!(controller_seen_on_eth(&dir, "br1", &up_eth, ctrl_al), Some(true));
+
+        // Controller MAC learned on bsta1 while a laptop is on lan -> false.
+        let mut both = fdb_entry(ctrl_al, 8, 0).to_vec();
+        both.extend_from_slice(&fdb_entry(laptop_mac, 2, 0));
+        fs::write(dir.join("br1/brforward"), both).unwrap();
+        assert_eq!(controller_seen_on_eth(&dir, "br1", &up_eth, ctrl_al), Some(false));
+
+        // Controller MAC learned on both bsta1 (VLAN 20) and lan (VLAN 10) -> true.
+        let mut multi_vlan = fdb_entry(ctrl_al, 8, 0).to_vec();
+        multi_vlan.extend_from_slice(&fdb_entry(ctrl_al, 2, 0));
+        fs::write(dir.join("br1/brforward"), multi_vlan).unwrap();
+        assert_eq!(controller_seen_on_eth(&dir, "br1", &up_eth, ctrl_al), Some(true));
+
+        // Controller MAC absent from FDB -> false.
+        fs::write(dir.join("br1/brforward"), fdb_entry(laptop_mac, 2, 0)).unwrap();
+        assert_eq!(controller_seen_on_eth(&dir, "br1", &up_eth, ctrl_al), Some(false));
+
+        // Missing brforward -> None (fallback to link-up check).
+        let _ = fs::remove_file(dir.join("br1/brforward"));
+        assert_eq!(controller_seen_on_eth(&dir, "br1", &up_eth, ctrl_al), None);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -27,6 +27,7 @@
     "Device.IP.Interface.",
     "Device.Bridging.",
     "Device.DHCPv4.Client.",
+    "Device.DHCPv6.Client.",
     "Device.DHCPv4.Server.Pool.",
     "Device.DHCPv6.Server.Pool.",
     "Device.DeviceInfo."
