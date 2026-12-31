@@ -64,7 +64,8 @@ arm: ## Build the program for a 32-bit ARM router, and check its size. Needs `ma
 	@size=$$(wc -c < $(ARM)); echo "$(ARM): $$size bytes of $(LIMIT)"; test $$size -le $(LIMIT)
 	@s1=$$(wc -c < $(STAGE1)); echo "$(STAGE1): $$s1 bytes of $(STAGE1_LIMIT)"; test $$s1 -le $(STAGE1_LIMIT)
 
-LIMIT_ARM64 = 6200000
+# 6350000 was needed after the local TR-369 UDS manager and dot1oscli operator tool (6273856 bytes after #219).
+LIMIT_ARM64 = 6350000
 STAGE1_LIMIT_ARM64 = 450000
 ARM64 = target/aarch64-unknown-linux-musl/release/dot1os
 STAGE1_ARM64 = target/aarch64-unknown-linux-musl/release/dot1os-stage1
