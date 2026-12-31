@@ -7,7 +7,7 @@
 FROM rust:1-slim-trixie AS openssl
 RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
     bison ca-certificates curl flex make musl-tools perl pkg-config xz-utils >/dev/null \
-    && for tool in ar ranlib objcopy strip; do ln -s "$(command -v $tool)" /usr/local/bin/musl-$tool; done \
+    && for tool in ar nm ranlib objcopy strip; do ln -s "$(command -v $tool)" /usr/local/bin/musl-$tool; done \
     && ln -s /usr/include/linux /usr/include/asm-generic "/usr/include/$(gcc -dumpmachine)/asm" "/usr/include/$(uname -m)-linux-musl/"
 WORKDIR /build
 COPY image/tools/openssl.sh .
