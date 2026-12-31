@@ -8,7 +8,7 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> apps & broker & device & dhcp-server & dhcp & diag & firewall & network & ppp & ssh & time & usp & wifi
+        core <--> apps & broker & device & dhcp-server & dhcp & diag & firewall & led & network & ppp & ssh & time & usp & wifi
         linux[Linux: ports, radios, addresses, routes, firewall, NAT]
         firewall & network & ppp & wifi -->|set up| linux
     end
@@ -363,6 +363,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `hostapd` | hostapd, as a part of the program, so that both have one copy of OpenSSL. It has unsafe code, for the one call that starts it |
 | `init` | The first program: mounts, signed kernel modules, the watchdog, and the proof of a good start |
 | `jail` | Linux container isolation: namespaces, mounts, cgroup v2, capabilities and seccomp. It has unsafe code for kernel calls that Rust has no safe form of |
+| `led` | TR-181 LED manager over Linux /sys/class/leds |
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
 | `net` | How to talk to the kernel, the calls that change ports, bridges, VLANs, addresses and routes, and the state of a port |
 | `network` | The network manager: ports, VLANs, bridges, IP interfaces, addresses and routes, any number of each |

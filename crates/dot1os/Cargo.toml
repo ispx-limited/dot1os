@@ -17,6 +17,7 @@ dot1os-diag.workspace = true
 dot1os-firewall.workspace = true
 dot1os-hostapd.workspace = true
 dot1os-init.workspace = true
+dot1os-led.workspace = true
 dot1os-management.workspace = true
 dot1os-network.workspace = true
 dot1os-ppp.workspace = true

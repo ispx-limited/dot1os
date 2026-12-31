@@ -50,8 +50,8 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 2.84 s | 5.04 s | 3.0 s and 5.2 s |
-| Memory in use, kernel included | 15 MB | 14 MB | 16 MB and 14 MB |
+| From the start of the kernel to managed and open to SSH | 3.10 s | 5.15 s | 3.3 s and 5.2 s |
+| Memory in use, kernel included | 16 MB | 15 MB | 17 MB and 15 MB |
 
 The +0.56 s (WHW03 V2 speed) and +1.21 s (`small`) increase over the module-free kernel comes from synchronous SHA-256 signature verification (RSA-4096) and loading of 1.1 MB of signed OpenWrt `backports-6.18.67` wireless modules at boot on one emulated core ([0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)).
 

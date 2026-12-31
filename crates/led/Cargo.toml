@@ -1,0 +1,13 @@
+[package]
+name = "dot1os-led"
+description = "TR-181 LED manager over Linux /sys/class/leds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-sdk.workspace = true
+
+[lints]
+workspace = true
