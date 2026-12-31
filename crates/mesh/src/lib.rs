@@ -307,6 +307,7 @@ struct MeshEngine {
     last_policy_sent: Option<(u16, String)>,
     agent_backhaul: BTreeMap<[u8; 6], AgentBackhaulInfo>,
     remote_bss: BTreeMap<[u8; 6], RemoteBssInfo>,
+    remote_radio_channels: BTreeMap<([u8; 6], [u8; 6]), (u8, u8)>,
     remote_stas: BTreeMap<[u8; 6], RemoteStaInfo>,
     remote_unassoc: BTreeMap<([u8; 6], [u8; 6]), UnassocObs>,
     local_unassoc: BTreeMap<([u8; 6], [u8; 6]), UnassocObs>,
@@ -348,6 +349,7 @@ impl MeshEngine {
             last_policy_sent: None,
             agent_backhaul: BTreeMap::new(),
             remote_bss: BTreeMap::new(),
+            remote_radio_channels: BTreeMap::new(),
             remote_stas: BTreeMap::new(),
             remote_unassoc: BTreeMap::new(),
             local_unassoc: BTreeMap::new(),
@@ -754,8 +756,9 @@ pub fn run() -> io::Result<()> {
         }
         if !local_row.is_empty() {
             for (place, _band) in read_radio_places(&bus.values) {
+                let raw = place.strip_prefix("cpe-").unwrap_or(&place);
                 if !radio_rows.contains_key(&place)
-                    && let Some(row) = bus.find(&format!("{local_row}Radio."), &place)?
+                    && let Some(row) = bus.find(&format!("{local_row}Radio."), raw)?
                 {
                     radio_rows.insert(place, row);
                 }
@@ -989,14 +992,8 @@ fn apply_controller_actions(
                         }
                     }
                 }
-                OnboardingEvent::OperatingChannel { agent, classes, .. } => {
-                    if let Some(&(op_class, channel)) = classes.first() {
-                        for info in engine.remote_bss.values_mut().filter(|b| b.al_mac == agent) {
-                            info.op_class = op_class;
-                            info.channel = channel;
-                            info.updated = now;
-                        }
-                    }
+                OnboardingEvent::OperatingChannel { agent, ruid, classes } => {
+                    apply_operating_channel(engine, agent, ruid, &classes, now);
                 }
                 OnboardingEvent::ApMetricsQuery { requester, mid } => {
                     send_local_ap_metrics(engine, &bus.values, tx, requester, Some(mid));
@@ -1006,12 +1003,13 @@ fn apply_controller_actions(
                 }
                 OnboardingEvent::ApMetricsReport { agent, bssid, channel_util, sta_count } => {
                     let default_ssid = default_fronthaul_ssid(&bus.values, &engine.last_profiles);
+                    let (op_class, channel) = lookup_remote_radio_channel(&engine.remote_radio_channels, agent, bssid);
                     let entry = engine.remote_bss.entry(bssid).or_insert_with(|| RemoteBssInfo {
                         al_mac: agent,
                         bssid,
                         ssid: default_ssid,
-                        op_class: 115,
-                        channel: 36,
+                        op_class,
+                        channel,
                         channel_util,
                         sta_count,
                         updated: now,
@@ -1036,12 +1034,14 @@ fn apply_controller_actions(
                             },
                         );
                         let default_ssid = default_fronthaul_ssid(&bus.values, &engine.last_profiles);
+                        let (op_class, channel) =
+                            lookup_remote_radio_channel(&engine.remote_radio_channels, agent, m.bssid);
                         engine.remote_bss.entry(m.bssid).or_insert_with(|| RemoteBssInfo {
                             al_mac: agent,
                             bssid: m.bssid,
                             ssid: default_ssid,
-                            op_class: 115,
-                            channel: 36,
+                            op_class,
+                            channel,
                             channel_util: 0,
                             sta_count: 1,
                             updated: now,
@@ -1366,7 +1366,7 @@ fn publish(
         let Some(radio_row) = radio_row else { continue };
         if let Some(mut op) = read_current_op_class(&bus.values, &radio_row) {
             let key = (rrow.clone(), op.Class.0 as u8, op.Channel.0 as u8);
-            op.TimeStamp = *engine.op_class_ts.entry(key).or_insert_with(Time::now);
+            op.TimeStamp = cached_op_time(&mut engine.op_class_ts, key, Time::now());
             pic.say(&format!("{rrow}CurrentOperatingClassProfile.1."), &op);
         }
         for (srow, ssid_name, bssid, port_name) in read_ssids_on_radio(&bus.values, &radio_row) {
@@ -1485,7 +1485,7 @@ fn publish(
             let Some(rrow) = remote_radio_rows.get(&(mac, binfo.bssid)).cloned() else { continue };
             pic.say(&rrow, &objects::NodeRadioId { ID: base64(&binfo.bssid).as_str().into() });
             let op_key = (rrow.clone(), binfo.op_class, binfo.channel);
-            let op_ts = *engine.op_class_ts.entry(op_key).or_insert_with(Time::now);
+            let op_ts = cached_op_time(&mut engine.op_class_ts, op_key, Time::now());
             pic.say(
                 &format!("{rrow}CurrentOperatingClassProfile.1."),
                 &CurrentOpClass {
@@ -1609,7 +1609,12 @@ fn discover_ports(values: &Values, include_wan: bool) -> Vec<(String, u32, [u8; 
     } else {
         row_prefixes(values, "Device.IP.Interface.").into_iter().find_map(|row| {
             let alias = values.get(&format!("{row}Alias"))?;
-            if alias == "internet" { values.get(&format!("{row}LowerLayers")).cloned() } else { None }
+            if alias == "internet" {
+                let ll = values.get(&format!("{row}LowerLayers"))?;
+                resolve_ref(values, ll)
+            } else {
+                None
+            }
         })
     };
     let mut bridged_eth = BTreeSet::<String>::new();
@@ -1621,8 +1626,10 @@ fn discover_ports(values: &Values, include_wan: bool) -> Vec<(String, u32, [u8; 
             {
                 mgmt_bridges.push(name.clone());
             }
-            if let Some(ll) = values.get(&format!("{port}LowerLayers")) {
-                let norm = ll.trim_end_matches('.');
+            if let Some(ll) = values.get(&format!("{port}LowerLayers"))
+                && let Some(resolved) = resolve_ref(values, ll)
+            {
+                let norm = resolved.trim_end_matches('.');
                 if norm.starts_with("Device.Ethernet.Interface.") {
                     bridged_eth.insert(norm.to_string());
                 }
@@ -1784,13 +1791,86 @@ fn build_vlan_separation_ops(values: &Values, primary_vlan: u16, ssid_vlans: &[(
     ops
 }
 
-fn is_uplink_eth_up(values: &Values) -> bool {
-    for row in row_prefixes(values, "Device.Ethernet.Interface.") {
-        if values.get(&format!("{row}Name")).is_some_and(|n| n == "eth1") {
-            return values.get(&format!("{row}Status")).is_some_and(|s| s == "Up");
+fn resolve_ref(values: &Values, reference: &str) -> Option<String> {
+    let trimmed = reference.trim().trim_end_matches('.');
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Some((prefix, rest)) = trimmed.split_once(".[")
+        && let Some(expr) = rest.strip_suffix(']')
+        && let Some((field, val_raw)) = expr.split_once("==")
+        && let Some(val) = val_raw.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+    {
+        let table = format!("{prefix}.");
+        return row_prefixes(values, &table)
+            .into_iter()
+            .find(|row| values.get(&format!("{row}{field}")).is_some_and(|v| v == val));
+    }
+    Some(format!("{trimmed}."))
+}
+
+fn cached_op_time(cache: &mut BTreeMap<(String, u8, u8), Time>, key: (String, u8, u8), now: Time) -> Time {
+    let entry = cache.entry(key).or_insert(now);
+    if entry.0.is_none() && now.0.is_some() {
+        *entry = now;
+    }
+    *entry
+}
+
+fn apply_operating_channel(engine: &mut MeshEngine, agent: [u8; 6], ruid: [u8; 6], classes: &[(u8, u8)], now: Instant) {
+    let Some(&(op_class, channel)) = classes.first() else { return };
+    engine.remote_radio_channels.insert((agent, ruid), (op_class, channel));
+    for info in engine.remote_bss.values_mut().filter(|b| b.al_mac == agent) {
+        if info.bssid == ruid || info.bssid[1..] == ruid[1..] {
+            info.op_class = op_class;
+            info.channel = channel;
+            info.updated = now;
         }
     }
-    false
+}
+
+type RemoteRadioChannels = BTreeMap<([u8; 6], [u8; 6]), (u8, u8)>;
+
+fn lookup_remote_radio_channel(channels: &RemoteRadioChannels, agent: [u8; 6], bssid: [u8; 6]) -> (u8, u8) {
+    channels
+        .get(&(agent, bssid))
+        .copied()
+        .or_else(|| channels.iter().find(|((a, r), _)| *a == agent && r[1..] == bssid[1..]).map(|(_, v)| *v))
+        .unwrap_or((115, 36))
+}
+
+fn is_uplink_eth_up(values: &Values) -> bool {
+    let wan_eth = row_prefixes(values, "Device.IP.Interface.").into_iter().find_map(|row| {
+        if values.get(&format!("{row}Alias")).is_some_and(|a| a == "internet") {
+            let ll = values.get(&format!("{row}LowerLayers"))?;
+            resolve_ref(values, ll)
+        } else {
+            None
+        }
+    });
+    let mut bridged_eth = Vec::new();
+    for bridge in row_prefixes(values, "Device.Bridging.Bridge.") {
+        for port in row_prefixes(values, &format!("{bridge}Port.")) {
+            if values.get(&format!("{port}ManagementPort")).is_some_and(|v| v == "true")
+                || values.get(&format!("{port}Enable")).is_some_and(|v| v == "false")
+            {
+                continue;
+            }
+            if let Some(ll) = values.get(&format!("{port}LowerLayers"))
+                && let Some(resolved) = resolve_ref(values, ll)
+                && resolved.starts_with("Device.Ethernet.Interface.")
+                && wan_eth.as_deref() != Some(resolved.as_str())
+            {
+                bridged_eth.push(resolved);
+            }
+        }
+    }
+    if !bridged_eth.is_empty() {
+        return bridged_eth.iter().any(|row| values.get(&format!("{row}Status")).is_some_and(|s| s == "Up"));
+    }
+    row_prefixes(values, "Device.Ethernet.Interface.").into_iter().any(|row| {
+        wan_eth.as_deref() != Some(row.as_str()) && values.get(&format!("{row}Status")).is_some_and(|s| s == "Up")
+    })
 }
 
 fn read_agent_uplink_metrics(values: &Values, path: BackhaulPath) -> (u8, u32, Option<[u8; 6]>) {
@@ -1828,12 +1908,11 @@ fn read_netdev_stats(dev: &str) -> (u64, u64, u64, u64, u32, u32) {
 }
 
 fn read_ssid_multi_ap(values: &Values, ssid_row: &str) -> u8 {
+    let target = format!("{}.", ssid_row.trim_end_matches('.'));
     row_prefixes(values, "Device.WiFi.AccessPoint.")
         .into_iter()
         .find(|ap| {
-            values
-                .get(&format!("{ap}SSIDReference"))
-                .is_some_and(|r| r.trim_end_matches('.') == ssid_row.trim_end_matches('.'))
+            values.get(&format!("{ap}SSIDReference")).and_then(|r| resolve_ref(values, r)).is_some_and(|r| r == target)
         })
         .and_then(|ap| values.get(&format!("{ap}X_ISPX-CO_MultiAP")))
         .and_then(|v| v.parse::<u8>().ok())
@@ -1868,9 +1947,7 @@ fn read_radios(values: &Values) -> Vec<RadioInfo> {
         let ruid = row_prefixes(values, "Device.WiFi.SSID.")
             .into_iter()
             .find(|s| {
-                values
-                    .get(&format!("{s}LowerLayers"))
-                    .is_some_and(|l| l.trim_end_matches('.') == row.trim_end_matches('.'))
+                values.get(&format!("{s}LowerLayers")).and_then(|l| resolve_ref(values, l)).is_some_and(|l| l == row)
             })
             .and_then(|s| values.get(&format!("{s}BSSID")).and_then(|m| Mac::parse(m)))
             .map(|m| m.0)
@@ -1888,7 +1965,7 @@ fn sync_controller_backhaul_ops(values: &Values, bh_ssid: &str, bh_pass: &str) -
         .or_else(|| aps.iter().find(|ap| values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "3")));
     let Some(ap) = target else { return Vec::new() };
     let Some(ssid_ref) = values.get(&format!("{ap}SSIDReference")) else { return Vec::new() };
-    let ssid_row = format!("{}.", ssid_ref.trim_end_matches('.'));
+    let Some(ssid_row) = resolve_ref(values, ssid_ref) else { return Vec::new() };
     let mut ops = Vec::new();
     let is_dedicated = values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "1");
     if is_dedicated {
@@ -1921,10 +1998,10 @@ fn read_bss_profiles(values: &Values) -> Vec<BssProfile> {
             continue;
         }
         let Some(ssid_ref) = values.get(&format!("{ap}SSIDReference")) else { continue };
-        let ssid_row = format!("{}.", ssid_ref.trim_end_matches('.'));
+        let Some(ssid_row) = resolve_ref(values, ssid_ref) else { continue };
         let Some(ssid) = values.get(&format!("{ssid_row}SSID")).filter(|s| !s.is_empty()) else { continue };
         let Some(radio_ref) = values.get(&format!("{ssid_row}LowerLayers")) else { continue };
-        let radio_row = format!("{}.", radio_ref.trim_end_matches('.'));
+        let Some(radio_row) = resolve_ref(values, radio_ref) else { continue };
         let band_name = values.get(&format!("{radio_row}OperatingFrequencyBand")).map(String::as_str).unwrap_or("");
         let Some(band) = Band::from_name(band_name) else { continue };
         let mode = values.get(&format!("{ap}Security.ModeEnabled")).map(String::as_str).unwrap_or("");
@@ -1980,14 +2057,14 @@ fn build_agent_wifi_ops(values: &Values, profiles: &[BssProfile]) -> Vec<Op> {
                 return false;
             }
             let Some(ssid_ref) = values.get(&format!("{ap}SSIDReference")) else { return false };
-            let ssid_row = format!("{}.", ssid_ref.trim_end_matches('.'));
+            let Some(ssid_row) = resolve_ref(values, ssid_ref) else { return false };
             let Some(radio_ref) = values.get(&format!("{ssid_row}LowerLayers")) else { return false };
-            let radio_row = format!("{}.", radio_ref.trim_end_matches('.'));
+            let Some(radio_row) = resolve_ref(values, radio_ref) else { return false };
             values.get(&format!("{radio_row}OperatingFrequencyBand")).is_some_and(|b| b == profile.band.as_name())
         });
         let Some(ap) = matching_ap else { continue };
         used_aps.insert(ap.clone());
-        let ssid_row = format!("{}.", values[&format!("{ap}SSIDReference")].trim_end_matches('.'));
+        let Some(ssid_row) = resolve_ref(values, &values[&format!("{ap}SSIDReference")]) else { continue };
         if values.get(&format!("{ssid_row}Enable")).map(String::as_str) != Some("true") {
             ops.push(Op::Set { path: format!("{ssid_row}Enable"), value: "true".into() });
         }
@@ -2026,20 +2103,17 @@ fn radio_mac(values: &Values, place: &str) -> Option<[u8; 6]> {
     row_prefixes(values, "Device.WiFi.SSID.")
         .into_iter()
         .find(|s| {
-            values
-                .get(&format!("{s}LowerLayers"))
-                .is_some_and(|l| l.trim_end_matches('.') == radio_row.trim_end_matches('.'))
+            values.get(&format!("{s}LowerLayers")).and_then(|l| resolve_ref(values, l)).is_some_and(|l| l == radio_row)
         })
         .and_then(|s| values.get(&format!("{s}BSSID")).and_then(|m| Mac::parse(m)))
         .map(|m| m.0)
 }
 
 fn read_ssids_on_radio(values: &Values, radio_row: &str) -> Vec<(String, String, Mac, String)> {
+    let target = format!("{}.", radio_row.trim_end_matches('.'));
     let mut out = Vec::new();
     for srow in row_prefixes(values, "Device.WiFi.SSID.") {
-        if !values
-            .get(&format!("{srow}LowerLayers"))
-            .is_some_and(|l| l.trim_end_matches('.') == radio_row.trim_end_matches('.'))
+        if !values.get(&format!("{srow}LowerLayers")).and_then(|l| resolve_ref(values, l)).is_some_and(|l| l == target)
         {
             continue;
         }
@@ -2109,10 +2183,9 @@ fn local_associated_macs(values: &Values) -> BTreeSet<[u8; 6]> {
 }
 
 fn find_ap_for_ssid(values: &Values, ssid_row: &str) -> Option<String> {
+    let target = format!("{}.", ssid_row.trim_end_matches('.'));
     row_prefixes(values, "Device.WiFi.AccessPoint.").into_iter().find(|ap| {
-        values
-            .get(&format!("{ap}SSIDReference"))
-            .is_some_and(|r| r.trim_end_matches('.') == ssid_row.trim_end_matches('.'))
+        values.get(&format!("{ap}SSIDReference")).and_then(|r| resolve_ref(values, r)).is_some_and(|r| r == target)
     })
 }
 
@@ -2147,11 +2220,11 @@ fn default_fronthaul_ssid(values: &Values, profiles: &[BssProfile]) -> String {
         if values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "1") {
             continue;
         }
-        if let Some(ssid_ref) = values.get(&format!("{ap}SSIDReference")) {
-            let srow = format!("{}.", ssid_ref.trim_end_matches('.'));
-            if let Some(ssid) = values.get(&format!("{srow}SSID")).filter(|s| !s.is_empty()) {
-                return ssid.clone();
-            }
+        if let Some(ssid_ref) = values.get(&format!("{ap}SSIDReference"))
+            && let Some(srow) = resolve_ref(values, ssid_ref)
+            && let Some(ssid) = values.get(&format!("{srow}SSID")).filter(|s| !s.is_empty())
+        {
+            return ssid.clone();
         }
     }
     String::new()
@@ -3139,5 +3212,120 @@ IP address       HW type     Flags       HW address            Mask     Device\n
         assert_eq!(resolve_bridge_or_port(&dir, "eth3"), "br1");
         assert_eq!(resolve_bridge_or_port(&dir, "eth4"), "eth4");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn is_uplink_eth_up_checks_bridged_ethernet_ports_not_hardcoded_eth1() {
+        let mut values = Values::new();
+        values.insert("Device.IP.Interface.1.Alias".into(), "internet".into());
+        values.insert("Device.IP.Interface.1.LowerLayers".into(), "Device.Ethernet.Interface.2".into());
+        values.insert("Device.Ethernet.Interface.1.Name".into(), "lan".into());
+        values.insert("Device.Ethernet.Interface.1.Alias".into(), "cpe-LAN".into());
+        values.insert("Device.Ethernet.Interface.1.Status".into(), "Up".into());
+        values.insert("Device.Ethernet.Interface.2.Name".into(), "wan".into());
+        values.insert("Device.Ethernet.Interface.2.Status".into(), "Up".into());
+        values.insert("Device.Bridging.Bridge.1.Port.1.ManagementPort".into(), "true".into());
+        values.insert("Device.Bridging.Bridge.1.Port.2.Enable".into(), "true".into());
+        values.insert(
+            "Device.Bridging.Bridge.1.Port.2.LowerLayers".into(),
+            "Device.Ethernet.Interface.[Alias==\"cpe-LAN\"]".into(),
+        );
+        assert!(is_uplink_eth_up(&values));
+
+        values.insert("Device.Ethernet.Interface.1.Status".into(), "Down".into());
+        assert!(!is_uplink_eth_up(&values));
+
+        // Matches real Velop references using [Name=="lan"] and [Name=="wan"].
+        values.insert("Device.IP.Interface.1.LowerLayers".into(), "Device.Ethernet.Interface.[Name==\"wan\"]".into());
+        values.insert(
+            "Device.Bridging.Bridge.1.Port.2.LowerLayers".into(),
+            "Device.Ethernet.Interface.[Name==\"lan\"]".into(),
+        );
+        values.insert("Device.Ethernet.Interface.1.Status".into(), "Up".into());
+        assert!(is_uplink_eth_up(&values));
+        values.insert("Device.Ethernet.Interface.1.Status".into(), "Down".into());
+        assert!(!is_uplink_eth_up(&values));
+    }
+
+    #[test]
+    fn agent_wifi_ops_resolves_alias_ssid_references() {
+        let mut values = Values::new();
+        values.insert("Device.WiFi.Radio.1.OperatingFrequencyBand".into(), "2.4GHz".into());
+        values.insert("Device.WiFi.SSID.1.Alias".into(), "main1".into());
+        values.insert("Device.WiFi.SSID.1.LowerLayers".into(), "Device.WiFi.Radio.1".into());
+        values.insert("Device.WiFi.SSID.1.SSID".into(), "old".into());
+        values.insert("Device.WiFi.AccessPoint.1.Enable".into(), "true".into());
+        values.insert("Device.WiFi.AccessPoint.1.SSIDReference".into(), "Device.WiFi.SSID.[Alias==\"main1\"]".into());
+        values.insert("Device.WiFi.AccessPoint.1.X_ISPX-CO_MultiAP".into(), "2".into());
+        values.insert("Device.WiFi.AccessPoint.1.Security.ModeEnabled".into(), "WPA3-Personal".into());
+        let profiles = vec![BssProfile {
+            band: Band::Ghz24,
+            ssid: "dot1os-cudy".into(),
+            auth: AuthMode::Wpa3,
+            passphrase: "secret-passphrase".into(),
+            map_ext: MAP_EXT_FRONTHAUL_BSS,
+        }];
+        let ops = build_agent_wifi_ops(&values, &profiles);
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Set { path, value } if path == "Device.WiFi.SSID.1.SSID" && value == "dot1os-cudy"
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Set { path, value } if path == "Device.WiFi.AccessPoint.1.Security.SAEPassphrase" && value == "secret-passphrase"
+        )));
+    }
+
+    #[test]
+    fn operating_channel_matches_per_radio_ruid() {
+        let agent = [0x24, 0xf5, 0xa2, 0xbf, 0x01, 0x09];
+        let ruid_2g = [0x22, 0xf5, 0xa2, 0xbf, 0x01, 0x0a];
+        let ruid_5g = [0x2a, 0xf5, 0xa2, 0xbf, 0x01, 0x0b];
+        let now = Instant::now();
+        let mut engine = MeshEngine::new([0xd4, 0x0d, 0xab, 0xe2, 0x90, 0x66], SavedState::default());
+        engine.remote_bss.insert(
+            ruid_2g,
+            RemoteBssInfo {
+                al_mac: agent,
+                bssid: ruid_2g,
+                ssid: "dot1os-cudy".into(),
+                op_class: 115,
+                channel: 36,
+                channel_util: 0,
+                sta_count: 0,
+                updated: now,
+            },
+        );
+        engine.remote_bss.insert(
+            ruid_5g,
+            RemoteBssInfo {
+                al_mac: agent,
+                bssid: ruid_5g,
+                ssid: "dot1os-cudy".into(),
+                op_class: 115,
+                channel: 36,
+                channel_util: 0,
+                sta_count: 0,
+                updated: now,
+            },
+        );
+        apply_operating_channel(&mut engine, agent, ruid_2g, &[(81, 11)], now);
+        apply_operating_channel(&mut engine, agent, ruid_5g, &[(115, 40)], now);
+        assert_eq!((engine.remote_bss[&ruid_2g].op_class, engine.remote_bss[&ruid_2g].channel), (81, 11));
+        assert_eq!((engine.remote_bss[&ruid_5g].op_class, engine.remote_bss[&ruid_5g].channel), (115, 40));
+        assert_eq!(
+            lookup_remote_radio_channel(&engine.remote_radio_channels, agent, [0x2e, 0xf5, 0xa2, 0xbf, 0x01, 0x0a]),
+            (81, 11)
+        );
+    }
+
+    #[test]
+    fn cached_op_time_refreshes_after_ntp_sync() {
+        let mut cache = BTreeMap::new();
+        let key = ("Device.1.Radio.1.".into(), 81, 11);
+        assert_eq!(cached_op_time(&mut cache, key.clone(), Time(None)), Time(None));
+        let synced = Time(Some(1_798_750_000));
+        assert_eq!(cached_op_time(&mut cache, key.clone(), synced), synced);
+        assert_eq!(cached_op_time(&mut cache, key, Time(Some(1_798_750_099))), synced);
     }
 }
