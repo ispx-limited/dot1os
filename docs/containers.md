@@ -1,6 +1,6 @@
 # dot1os in a container
 
-A whole router in a container of 8 MB: PPPoE, DHCP, IPv6, VLANs, NAT and the firewall, managed over USP. It runs the same control plane as a real router, built for labs and tests.
+A whole router in a container of 10 MB: PPPoE, DHCP, IPv6, VLANs, NAT, the firewall, and Wi-Fi (with embedded `hostapd`), managed over USP. It runs the same control plane as a real router, built for labs and tests.
 
 ```bash
 make router
@@ -26,6 +26,9 @@ scripts/lab.sh pppoe down
 | `pppoe` | PPPoE with CHAP on VLAN 101, full packets of 1500 bytes, and IPv6 on the same link |
 | `two-routers` | The same as `dhcp`. The home has a second router in it, with a home of its own |
 | `diag` | An `away` host behind `isp`, verifying IPv4 and IPv6 ping, 2-hop traceroute, DNS lookup, TR-143 HTTP speed tests, and redacted `VendorLogFile` upload |
+| `wifi` | Two dot1os routers and three phones over virtual `mac80211_hwsim` radios, verifying WPA3, online traffic, live signal attenuation, and band steering from 5 GHz to 2.4 GHz |
+
+Labs with a `radios.json` manifest (such as `wifi`) require root (`sudo`) to load `mac80211_hwsim` and manage virtual radios. `scripts/lab.sh` starts `scripts/hwsim.py` inside a private network namespace (`netgroup`) so parallel labs never interfere, adjusts per-link signal strength in dBm over a local Unix socket instead of `wmediumd` (which is minimally maintained and absent from Debian/Ubuntu packages), and destroys every virtual radio on teardown.
 
 `make labs` starts each of them, does what a home does, and takes it away. A lab is a folder in `labs`: a file for containerlab, what the
 provider runs, and for each router a folder with a `router.toml`, which says what is different about it. If it has a `check.sh`, that is tried as well.
@@ -55,5 +58,5 @@ topology:
 - **Without containerlab**, `docker run --privileged` starts it. It has to be allowed to change its own network. Ports can come later.
 - **What it is told is in `/var/lib/dot1os`.** Mount something there to keep it for the next container.
 
-**What it does not show**: our own kernel, how long a router takes to start, its speed, setting the clock, flash, upgrades and Wi-Fi. These are tested in
+**What it does not show**: our own kernel, how long a router takes to start, its speed, setting the clock, flash, and upgrades. These are tested in
 [emulated routers](architecture.md#where-a-change-is-tested) and on real ones.

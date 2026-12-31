@@ -17,6 +17,7 @@ lint: ## Check the documents, kernel branch parity, the format and the code
 test: ## Run every test
 	cargo test --locked
 	python3 scripts/home_test.py
+	python3 scripts/hwsim_test.py
 	python3 image/model_test.py
 	python3 image/cache_test.py
 

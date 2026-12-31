@@ -1,0 +1,25 @@
+# Second dot1os router with its own Wi-Fi network (Second) behind the gateway.
+# [radios] is added dynamically by scripts/lab.sh from target/labs/wifi/radios.json.
+[start]
+"LocalAgent.X_ISPX-CO_LocalCLIEnable" = true
+"IP.Interface.2.IPv4Address.1" = { IPAddress = "192.168.2.1" }
+"WiFi.SSID.1" = { Alias = "second-2g", LowerLayers = "WiFi.Radio.1", SSID = "Second" }
+"WiFi.SSID.2" = { Alias = "second-5g", LowerLayers = "WiFi.Radio.2", SSID = "Second" }
+"Bridging.Bridge.1.Port.6" = { Alias = "wifi-2g", LowerLayers = "WiFi.SSID.1" }
+"Bridging.Bridge.1.Port.7" = { Alias = "wifi-5g", LowerLayers = "WiFi.SSID.2" }
+
+[start."DHCPv4.Server.Pool.1"]
+MinAddress = "192.168.2.100"
+MaxAddress = "192.168.2.249"
+
+[start."WiFi.AccessPoint.1"]
+Alias = "second-2g"
+SSIDReference = "WiFi.SSID.1"
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "second-password"
+
+[start."WiFi.AccessPoint.2"]
+Alias = "second-5g"
+SSIDReference = "WiFi.SSID.2"
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "second-password"
