@@ -39,11 +39,16 @@ restore() {
         [ -n "$name" ] || continue
         dir="$LEDS_DIR/$name"
         [ -d "$dir" ] || continue
-        if [ -n "$trig" ] && [ -w "$dir/trigger" ]; then
+        # On Linux, writing brightness=0 after setting a trigger clears the trigger back to none.
+        if [ -n "$trig" ] && [ "$trig" != "none" ] && [ -w "$dir/trigger" ]; then
             printf '%s' "$trig" > "$dir/trigger" 2>/dev/null || true
-        fi
-        if [ -n "$bright" ] && [ -w "$dir/brightness" ]; then
-            printf '%s' "$bright" > "$dir/brightness" 2>/dev/null || true
+        else
+            if [ -n "$trig" ] && [ -w "$dir/trigger" ]; then
+                printf '%s' "$trig" > "$dir/trigger" 2>/dev/null || true
+            fi
+            if [ -n "$bright" ] && [ -w "$dir/brightness" ]; then
+                printf '%s' "$bright" > "$dir/brightness" 2>/dev/null || true
+            fi
         fi
     done < "$STATE"
     rm -f "$STATE" "$OUT"
@@ -90,7 +95,18 @@ while IFS='|' read -r name trig bright; do
     max=$(cat "$dir/max_brightness" 2>/dev/null || printf '1')
     [ -n "$max" ] || max=1
 
-    if [ -w "$dir/brightness" ]; then
+    has_timer=0
+    if [ -r "$dir/trigger" ]; then
+        trigs=$(cat "$dir/trigger" 2>/dev/null || true)
+        case " $trigs " in
+            *" timer "*|*" [timer] "*) has_timer=1 ;;
+        esac
+    fi
+    if [ "$has_timer" -eq 1 ] && [ -w "$dir/trigger" ]; then
+        printf 'timer' > "$dir/trigger" 2>/dev/null || true
+        [ -w "$dir/delay_on" ] && printf '150' > "$dir/delay_on" 2>/dev/null || true
+        [ -w "$dir/delay_off" ] && printf '150' > "$dir/delay_off" 2>/dev/null || true
+    elif [ -w "$dir/brightness" ]; then
         printf '%s' "$max" > "$dir/brightness" 2>/dev/null || true
     fi
 
@@ -114,6 +130,9 @@ while IFS='|' read -r name trig bright; do
         fi
     fi
 
+    if [ -w "$dir/trigger" ]; then
+        printf 'none' > "$dir/trigger" 2>/dev/null || true
+    fi
     if [ -w "$dir/brightness" ]; then
         printf '0' > "$dir/brightness" 2>/dev/null || true
     fi
