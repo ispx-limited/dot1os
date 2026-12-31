@@ -32,7 +32,7 @@ Back to [routers](../routers.md) and [goals](../goals.md#measured).
 
 ## Open findings and remaining work
 
-- **Persistent flash layout and OTA**: not written to flash yet. Stock flash keeps a `1.81 MB` `recovery` partition at `0xe30000`; decide whether to preserve it before defining `[flash]`.
+- **Persistent flash layout and OTA**: stock's `1.81 MiB` `recovery` partition (`0xe30000..0x1000000`) is preserved as `read-only` in `dot1os-linux` `mt7621-6.12.122-3`, bounding `firmware` to `0x50000..0xe30000` (`13.875 MiB`, matching `most_bytes = 14548992` in `router.toml`). This validation unit stays RAM-boot only with no flash writes; if persistent flashing is enabled later, carve `0x50000..0xe30000` into a `13.375 MiB` `firmware` partition and a `512 KB` (8 eraseblock) `state` partition.
 - **Wi-Fi client throughput**: not measured yet (the bench host's only wireless interface is its management link).
 - **`wifi1`/`wifi2` RPS mask**: dynamically created `wifi1` and `wifi2` interfaces show `rps_cpus=0` (Ethernet and DSA ports have `rps_cpus=e`).
 - **Harmless boot log line**: kernel prints `Problem parsing in-kernel X.509 certificate list` once at boot before `cfg80211` loads regulatory database certificates cleanly.
