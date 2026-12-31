@@ -9,6 +9,9 @@ use std::io;
 pub trait Transport {
     fn sync_ports(&mut self, ports: &[(String, u32, [u8; 6])]);
     fn send_all(&self, frame: &[u8]);
+    fn send_on(&self, _ifindex: u32, frame: &[u8]) {
+        self.send_all(frame);
+    }
     fn recv(&mut self) -> Vec<([u8; 6], Vec<u8>)>;
     fn first_mac(&self) -> Option<[u8; 6]>;
 }
@@ -60,6 +63,17 @@ impl Transport for LinuxTransport {
                 let _ = wire.send(&out);
             }
         }
+    }
+
+    fn send_on(&self, ifindex: u32, frame: &[u8]) {
+        if ifindex != 0
+            && frame.len() >= 14
+            && let Ok(wire) = Wire::open(ifindex, ETH_TYPE_1905)
+        {
+            let _ = wire.send(frame);
+            return;
+        }
+        self.send_all(frame);
     }
 
     fn recv(&mut self) -> Vec<([u8; 6], Vec<u8>)> {

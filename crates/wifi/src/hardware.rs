@@ -132,6 +132,11 @@ pub trait Hardware {
         Ok(())
     }
 
+    /// Executes one controller-directed `wpa_supplicant` command on a backhaul STA endpoint.
+    fn exec_ep_cmd(&mut self, _row: &str, _cmd: &str) -> io::Result<()> {
+        Ok(())
+    }
+
     /// Whom to ask about a device that is connected.
     fn about(&mut self) -> &mut dyn About;
 

@@ -4675,8 +4675,13 @@
             "OperatingClass",
             "Channel",
             "DisassocImminent",
-            "DisassocTimer"
+            "DisassocTimer",
+            "PhyType"
           ],
+          "output": []
+        },
+        "X_ISPX-CO_WpsPbc()": {
+          "input": [],
           "output": []
         }
       },
@@ -5613,6 +5618,12 @@
     },
     "Device.WiFi.EndPoint.{i}.": {
       "checks": true,
+      "commands": {
+        "X_ISPX-CO_WpsPbc()": {
+          "input": [],
+          "output": []
+        }
+      },
       "creatable": true,
       "keys": [
         "Alias",

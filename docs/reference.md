@@ -639,7 +639,8 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.AccessPoint.{i}.X_ISPX-CO_AssocControl()` | command that takes `MACAddress`, `Block` and gives nothing | no | - |
 | `Device.WiFi.AccessPoint.{i}.X_ISPX-CO_MultiAP` | number, 0 to 3 | yes | `0` |
 | `Device.WiFi.AccessPoint.{i}.X_ISPX-CO_ReqBeacon()` | command that takes `MACAddress`, `OperatingClass`, `Channel`, `SSID` and gives nothing | no | - |
-| `Device.WiFi.AccessPoint.{i}.X_ISPX-CO_Steer()` | command that takes `MACAddress`, `TargetBSSID`, `OperatingClass`, `Channel`, `DisassocImminent`, `DisassocTimer` and gives nothing | no | - |
+| `Device.WiFi.AccessPoint.{i}.X_ISPX-CO_Steer()` | command that takes `MACAddress`, `TargetBSSID`, `OperatingClass`, `Channel`, `DisassocImminent`, `DisassocTimer`, `PhyType` and gives nothing | no | - |
+| `Device.WiFi.AccessPoint.{i}.X_ISPX-CO_WpsPbc()` | command that takes nothing and gives nothing | no | - |
 | `Device.WiFi.AccessPointNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.DataElements.AssociationEvent.Associated!` | event with `BSSID`, `MACAddress`, `StatusCode`, `TimeStamp` | no | - |
 | `Device.WiFi.DataElements.DisassociationEvent.Disassociated!` | event with `BSSID`, `MACAddress`, `ReasonCode`, `TimeStamp` | no | - |
@@ -770,6 +771,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.EndPoint.{i}.SignalStrength` | number, -200 to 0 | no | - |
 | `Device.WiFi.EndPoint.{i}.Status` | one of `Disabled`, `Enabled`, `Error_Misconfigured`, `Error` | no | - |
 | `Device.WiFi.EndPoint.{i}.X_ISPX-CO_TargetBSSID` | MAC address | yes | - |
+| `Device.WiFi.EndPoint.{i}.X_ISPX-CO_WpsPbc()` | command that takes nothing and gives nothing | no | - |
 | `Device.WiFi.EndPointNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.NeighboringWiFiDiagnostic()` | command that takes nothing and gives `Status`, `Result.{i}.Radio`, `Result.{i}.SSID`, `Result.{i}.BSSID`, `Result.{i}.Mode`, `Result.{i}.Channel`, `Result.{i}.SignalStrength`, `Result.{i}.SecurityModeEnabled`, `Result.{i}.OperatingFrequencyBand`, `Result.{i}.OperatingStandards`, `Result.{i}.OperatingChannelBandwidth`, `Result.{i}.BeaconPeriod` | no | - |
 | `Device.WiFi.Radio.{i}.Alias` | where the hardware is | yes | - |

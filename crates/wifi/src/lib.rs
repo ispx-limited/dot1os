@@ -189,7 +189,8 @@ fn run_ap_command(wifi: &mut Wifi, values: &Values, path: &str, args: &Values) -
         let channel: u8 = args.get("Channel").and_then(|s| s.parse().ok()).unwrap_or(0);
         let imminent = args.get("DisassocImminent").is_some_and(|s| s == "true");
         let timer: u16 = args.get("DisassocTimer").and_then(|s| s.parse().ok()).unwrap_or(0);
-        let (_, cmd) = linux::conf::btm_req(&port, sta, target, op_class, channel, imminent, timer);
+        let phy_type: Option<u8> = args.get("PhyType").and_then(|s| s.parse().ok());
+        let (_, cmd) = linux::conf::btm_req(&port, sta, target, op_class, channel, imminent, timer, phy_type);
         wifi.hardware.exec_ap_cmd(&port, &cmd).map_err(|e| e.to_string())?;
         Ok(Picture::default())
     } else if let Some(ap_row) = path.strip_suffix("X_ISPX-CO_AssocControl()") {
@@ -211,6 +212,17 @@ fn run_ap_command(wifi: &mut Wifi, values: &Values, path: &str, args: &Values) -
         let ssid = args.get("SSID").map(String::as_str).unwrap_or("");
         let (_, cmd) = linux::conf::req_beacon(&port, sta, op_class, channel, ssid);
         wifi.hardware.exec_ap_cmd(&port, &cmd).map_err(|e| e.to_string())?;
+        Ok(Picture::default())
+    } else if let Some(ap_row) =
+        path.starts_with("Device.WiFi.AccessPoint.").then(|| path.strip_suffix("X_ISPX-CO_WpsPbc()")).flatten()
+    {
+        let port = ap_port(wifi, ap_row)?;
+        wifi.hardware.exec_ap_cmd(&port, "WPS_PBC").map_err(|e| e.to_string())?;
+        Ok(Picture::default())
+    } else if let Some(ep_row) =
+        path.starts_with("Device.WiFi.EndPoint.").then(|| path.strip_suffix("X_ISPX-CO_WpsPbc()")).flatten()
+    {
+        wifi.hardware.exec_ep_cmd(ep_row, "WPS_PBC multi_ap=1").map_err(|e| e.to_string())?;
         Ok(Picture::default())
     } else {
         Err("unknown wifi command".into())

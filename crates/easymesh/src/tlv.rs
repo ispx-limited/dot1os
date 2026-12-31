@@ -16,6 +16,7 @@ pub const TLV_AUTOCONFIG_FREQ_BAND: u8 = 0x0e;
 pub const TLV_SUPPORTED_ROLE: u8 = 0x0f;
 pub const TLV_SUPPORTED_FREQ_BAND: u8 = 0x10;
 pub const TLV_WSC: u8 = 0x11;
+pub const TLV_DEVICE_IDENTIFICATION: u8 = 0x15;
 pub const TLV_SUPPORTED_SERVICE: u8 = 0x80;
 pub const TLV_SEARCHED_SERVICE: u8 = 0x81;
 pub const TLV_AP_RADIO_IDENTIFIER: u8 = 0x82;
@@ -35,7 +36,12 @@ pub const TLV_BACKHAUL_STEERING_RESPONSE: u8 = 0x9f;
 pub const TLV_MULTIAP_PROFILE: u8 = 0xb3;
 pub const TLV_DEFAULT_8021Q_SETTINGS: u8 = 0xb5;
 pub const TLV_TRAFFIC_SEPARATION_POLICY: u8 = 0xb6;
+pub const TLV_AKM_SUITE_CAPABILITIES: u8 = 0xcc;
 pub const TLV_BACKHAUL_BSS_CONFIGURATION: u8 = 0xd0;
+
+pub const MEDIA_ETH_GBE: u16 = 0x0001;
+pub const MEDIA_WIFI_5G_AC: u16 = 0x0105;
+pub const MEDIA_WIFI_5G_AX: u16 = 0x0107;
 
 pub const ROLE_REGISTRAR: u8 = 0x00;
 
@@ -288,6 +294,15 @@ pub enum Tlv {
         default_pcp: u8,
     },
     TrafficSeparationPolicy(Vec<(String, u16)>),
+    DeviceIdentification {
+        friendly_name: String,
+        manufacturer: String,
+        model: String,
+    },
+    AkmSuiteCapabilities {
+        backhaul: Vec<[u8; 4]>,
+        fronthaul: Vec<[u8; 4]>,
+    },
     BackhaulBssConfiguration {
         bssid: [u8; 6],
         flags: u8,
@@ -535,6 +550,28 @@ impl Tlv {
                     v.extend_from_slice(&vid.to_be_bytes());
                 }
                 RawTlv { kind: TLV_TRAFFIC_SEPARATION_POLICY, value: v }
+            }
+            Tlv::DeviceIdentification { friendly_name, manufacturer, model } => {
+                let mut v = Vec::with_capacity(192);
+                for s in [friendly_name, manufacturer, model] {
+                    let mut buf = [0u8; 64];
+                    let n = s.len().min(64);
+                    buf[..n].copy_from_slice(&s.as_bytes()[..n]);
+                    v.extend_from_slice(&buf);
+                }
+                RawTlv { kind: TLV_DEVICE_IDENTIFICATION, value: v }
+            }
+            Tlv::AkmSuiteCapabilities { backhaul, fronthaul } => {
+                let mut v = Vec::with_capacity(2 + (backhaul.len() + fronthaul.len()) * 4);
+                v.push(backhaul.len() as u8);
+                for sel in backhaul {
+                    v.extend_from_slice(sel);
+                }
+                v.push(fronthaul.len() as u8);
+                for sel in fronthaul {
+                    v.extend_from_slice(sel);
+                }
+                RawTlv { kind: TLV_AKM_SUITE_CAPABILITIES, value: v }
             }
             Tlv::BackhaulBssConfiguration { bssid, flags } => {
                 let mut v = Vec::with_capacity(7);
@@ -842,12 +879,43 @@ impl Tlv {
                 }
                 Tlv::TrafficSeparationPolicy(entries)
             }
+            TLV_DEVICE_IDENTIFICATION if v.len() == 192 => Tlv::DeviceIdentification {
+                friendly_name: decode_fixed_cstr(&v[0..64]),
+                manufacturer: decode_fixed_cstr(&v[64..128]),
+                model: decode_fixed_cstr(&v[128..192]),
+            },
+            TLV_AKM_SUITE_CAPABILITIES => {
+                let Some((backhaul, rest)) = parse_suite_list(v) else {
+                    return Tlv::Unknown(raw.clone());
+                };
+                let Some((fronthaul, tail)) = parse_suite_list(rest) else {
+                    return Tlv::Unknown(raw.clone());
+                };
+                if !tail.is_empty() {
+                    return Tlv::Unknown(raw.clone());
+                }
+                Tlv::AkmSuiteCapabilities { backhaul, fronthaul }
+            }
             TLV_BACKHAUL_BSS_CONFIGURATION if v.len() == 7 => {
                 Tlv::BackhaulBssConfiguration { bssid: v[0..6].try_into().unwrap(), flags: v[6] }
             }
             _ => Tlv::Unknown(raw.clone()),
         }
     }
+}
+
+fn decode_fixed_cstr(buf: &[u8]) -> String {
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    String::from_utf8_lossy(&buf[..end]).into_owned()
+}
+
+fn parse_suite_list(v: &[u8]) -> Option<(Vec<[u8; 4]>, &[u8])> {
+    let count = *v.first()? as usize;
+    let bytes = count.checked_mul(4)?;
+    let body = v.get(1..1 + bytes)?;
+    let rest = &v[1 + bytes..];
+    let suites = body.as_chunks::<4>().0.to_vec();
+    Some((suites, rest))
 }
 
 fn encode_link_metric(al_mac: &[u8; 6], neighbor_al: &[u8; 6], entries: &[LinkMetricEntry]) -> Vec<u8> {
@@ -970,6 +1038,15 @@ mod tests {
             },
             Tlv::Default8021QSettings { primary_vlan_id: 10, default_pcp: 0 },
             Tlv::TrafficSeparationPolicy(vec![("Main".into(), 10), ("Guest".into(), 20)]),
+            Tlv::DeviceIdentification {
+                friendly_name: "WHW03 V2".into(),
+                manufacturer: "Linksys".into(),
+                model: "WHW03 V2".into(),
+            },
+            Tlv::AkmSuiteCapabilities {
+                backhaul: vec![[0x00, 0x0f, 0xac, 0x08]],
+                fronthaul: vec![[0x00, 0x0f, 0xac, 0x02], [0x00, 0x0f, 0xac, 0x08]],
+            },
             Tlv::BackhaulBssConfiguration { bssid: [0x02, 0, 0, 0, 1, 9], flags: 0x40 },
             Tlv::TxLinkMetric {
                 al_mac: [0x02, 0, 0, 0, 2, 0],
@@ -999,5 +1076,8 @@ mod tests {
             let decoded = Tlv::decode(&item.encode());
             assert_eq!(decoded, item);
         }
+        // Truncated AkmSuiteCapabilities falls back cleanly to Unknown.
+        let bad = RawTlv { kind: TLV_AKM_SUITE_CAPABILITIES, value: vec![2, 0, 0x0f, 0xac, 0x08] };
+        assert_eq!(Tlv::decode(&bad), Tlv::Unknown(bad));
     }
 }

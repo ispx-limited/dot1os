@@ -153,6 +153,15 @@ pub fn network(network: &Network, air: &OnAir, first: bool, found: &Found) -> St
         if network.multi_ap == 1 || network.multi_ap == 3 {
             set("wds_sta", "1");
         }
+        if network.multi_ap == 2
+            && let Some((bh_ssid, bh_pass)) = &network.backhaul_wps
+        {
+            set("wps_state", "2");
+            set("config_methods", "virtual_push_button physical_push_button");
+            set("wps_cred_add_sae", "1");
+            set("multi_ap_backhaul_ssid", &format!("\"{bh_ssid}\""));
+            set("multi_ap_backhaul_wpa_passphrase", bh_pass);
+        }
     }
     if let Some(most) = network.most {
         set("max_num_sta", &most.to_string());
@@ -218,6 +227,15 @@ pub fn can(about: &str) -> Can {
     }
 }
 
+fn default_phy_type(op_class: u8) -> u8 {
+    match op_class {
+        81..=84 => 7,    // 2.4 GHz HT
+        115..=130 => 9,  // 5 GHz VHT
+        131..=137 => 14, // 6 GHz HE
+        _ => 7,
+    }
+}
+
 /// How hostapd is told of a step of a move, and by which port.
 pub fn step(act: &Act) -> (&str, String) {
     match act {
@@ -231,12 +249,17 @@ pub fn step(act: &Act) -> (&str, String) {
                 (5000..5900, _) => 124,
                 _ => 131,
             };
+            let phy = default_phy_type(class);
             // In units of 102.4 ms.
             let notice = ASKED.as_millis() / 102;
-            let end = if *force { format!(" disassoc_imminent=1 disassoc_timer={notice}") } else { String::new() };
-            // Where to go: its address, nothing special about it, the kind of channel, and the channel.
-            let to = format!("neighbor={mac},0x0000,{class},{},7,0301ff", to.channel);
-            (port, format!("BSS_TM_REQ {who} pref=1 abridged=1 valid_int=255{end} {to}"))
+            let (mbo, end) = if *force {
+                (" mbo=0:100:0", format!(" disassoc_imminent=1 disassoc_timer={notice}"))
+            } else {
+                (" mbo=0:0:0", String::new())
+            };
+            // BSSID info 0x8f: reachable, same security, key scope, and RRM enabled.
+            let to = format!("neighbor={mac},0x0000008f,{class},{},{phy},0301ff", to.channel);
+            (port, format!("BSS_TM_REQ {who} pref=1 abridged=1 valid_int=255{mbo}{end} {to}"))
         }
         Act::KeepOff { port, who } => (port, format!("DENY_ACL ADD_MAC {who}")),
         Act::LetBack { port, who } => (port, format!("DENY_ACL DEL_MAC {who}")),
@@ -245,6 +268,7 @@ pub fn step(act: &Act) -> (&str, String) {
 }
 
 /// Formats a `hostapd` `BSS_TM_REQ` control command for Controller-directed steering.
+#[allow(clippy::too_many_arguments)]
 pub fn btm_req(
     port: &str,
     who: Mac,
@@ -253,11 +277,16 @@ pub fn btm_req(
     channel: u8,
     disassoc_imminent: bool,
     disassoc_timer: u16,
+    phy_type: Option<u8>,
 ) -> (&str, String) {
-    let end =
-        if disassoc_imminent { format!(" disassoc_imminent=1 disassoc_timer={disassoc_timer}") } else { String::new() };
-    let to = format!("neighbor={target_bssid},0x0000,{op_class},{channel},7,0301ff");
-    (port, format!("BSS_TM_REQ {who} pref=1 abridged=1 valid_int=255{end} {to}"))
+    let phy = phy_type.unwrap_or_else(|| default_phy_type(op_class));
+    let (mbo, end) = if disassoc_imminent {
+        (" mbo=0:100:0", format!(" disassoc_imminent=1 disassoc_timer={disassoc_timer}"))
+    } else {
+        (" mbo=0:0:0", String::new())
+    };
+    let to = format!("neighbor={target_bssid},0x0000008f,{op_class},{channel},{phy},0301ff");
+    (port, format!("BSS_TM_REQ {who} pref=1 abridged=1 valid_int=255{mbo}{end} {to}"))
 }
 
 /// Formats a `hostapd` `REQ_BEACON` command (IEEE 802.11k passive/active beacon report).
@@ -372,18 +401,49 @@ mod tests {
     fn formats_btm_req_and_req_beacon_commands() {
         let sta = Mac([0x02, 0x00, 0x00, 0x00, 0x09, 0x01]);
         let target = Mac([0x02, 0x00, 0x00, 0x00, 0x02, 0x02]);
-        let (port, cmd) = btm_req("wifi1", sta, target, 115, 36, false, 0);
+        let (port, cmd) = btm_req("wifi1", sta, target, 115, 36, false, 0, None);
         assert_eq!(port, "wifi1");
         assert_eq!(
             cmd,
-            "BSS_TM_REQ 02:00:00:00:09:01 pref=1 abridged=1 valid_int=255 neighbor=02:00:00:00:02:02,0x0000,115,36,7,0301ff"
+            "BSS_TM_REQ 02:00:00:00:09:01 pref=1 abridged=1 valid_int=255 mbo=0:0:0 neighbor=02:00:00:00:02:02,0x0000008f,115,36,9,0301ff"
         );
-        let (_, forced) = btm_req("wifi1", sta, target, 115, 36, true, 49);
-        assert!(forced.contains("disassoc_imminent=1 disassoc_timer=49"));
+        let (_, forced) = btm_req("wifi1", sta, target, 128, 153, true, 49, Some(14));
+        assert!(forced.contains("mbo=0:100:0 disassoc_imminent=1 disassoc_timer=49"));
+        assert!(forced.contains("neighbor=02:00:00:00:02:02,0x0000008f,128,153,14,0301ff"));
 
         let (_, empty_ssid) = req_beacon("wifi1", sta, 115, 36, "");
         assert_eq!(empty_ssid, "REQ_BEACON 02:00:00:00:09:01 req_mode=00 7324000000640100ffffffffffff");
         let (_, with_ssid) = req_beacon("wifi1", sta, 115, 36, "Main");
         assert_eq!(with_ssid, "REQ_BEACON 02:00:00:00:09:01 req_mode=00 7324000000640100ffffffffffff00044d61696e");
+    }
+
+    #[test]
+    fn renders_wps_backhaul_creds_on_fronthaul_multi_ap_bss() {
+        let found = Found {
+            device: 0,
+            part: None,
+            name: "phy0".into(),
+            place: "phy0".into(),
+            mac: [0x02, 0, 0, 0, 1, 1],
+            bands: Vec::new(),
+            most: 4,
+            most_stations: None,
+            gcmp_256: false,
+        };
+        let air = OnAir { country: "GB".into(), width: 80, ..OnAir::default() };
+        let net = Network {
+            device: "wifi1".into(),
+            name: "Home".into(),
+            shown: true,
+            wpa3: Some("secret-pass".into()),
+            multi_ap: 2,
+            backhaul_wps: Some(("deadbeef12345678".into(), "random-bh-pass".into())),
+            ..Network::default()
+        };
+        let conf = network(&net, &air, true, &found);
+        assert!(conf.contains("wps_state=2"));
+        assert!(conf.contains("wps_cred_add_sae=1"));
+        assert!(conf.contains("multi_ap_backhaul_ssid=\"deadbeef12345678\""));
+        assert!(conf.contains("multi_ap_backhaul_wpa_passphrase=random-bh-pass"));
     }
 }

@@ -207,6 +207,8 @@ pub const LOOK_AROUND: &str = "Device.WiFi.NeighboringWiFiDiagnostic()";
 pub const STEER_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_Steer()";
 pub const ASSOC_CONTROL_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_AssocControl()";
 pub const REQ_BEACON_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_ReqBeacon()";
+pub const AP_WPS_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_WpsPbc()";
+pub const EP_WPS_CMD: &str = "Device.WiFi.EndPoint.{i}.X_ISPX-CO_WpsPbc()";
 
 object! {
     pub status struct SteerArgs in "" {
@@ -216,6 +218,7 @@ object! {
         Channel: Number<0, 255>,
         DisassocImminent: bool,
         DisassocTimer: Number<0, 65535>,
+        PhyType: Option<Number<0, 255>>,
     }
 }
 
@@ -245,6 +248,8 @@ pub fn defs() -> Vec<Def> {
     defs.push(command(STEER_CMD, &SteerArgs::defs(), &[]));
     defs.push(command(ASSOC_CONTROL_CMD, &AssocControlArgs::defs(), &[]));
     defs.push(command(REQ_BEACON_CMD, &ReqBeaconArgs::defs(), &[]));
+    defs.push(command(AP_WPS_CMD, &[], &[]));
+    defs.push(command(EP_WPS_CMD, &[], &[]));
     defs.extend([crate::associations::defs(), crate::refusals::defs(), crate::history::defs()].concat());
     defs.extend(Stats::defs().into_iter().filter(|def| def.path.starts_with("Device.WiFi.")));
     defs

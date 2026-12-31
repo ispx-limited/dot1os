@@ -52,8 +52,9 @@ MIPS32EL = mipsel-unknown-linux-gnu
 # 5750000 was needed for EasyMesh 4-address WDS wireless backhaul, trimmed embedded wpa_supplicant (libwpasupplicant.a), VLAN separation, and anti-flapping (5725404 bytes, +333848 B / +326 KB vs 5391556).
 # 5880000 was needed for EasyMesh R2 AP/STA/unassociated/beacon metrics, ClientSteerer, and unified Device.Hosts correlation (5853044 bytes, +127640 B / +125 KB vs 5725404).
 # 5900000 was needed for automatic single-bridge Agent mode networking and multi-VLAN bridge FDB Controller verification (5892140 bytes, +15048 B / +15 KB vs 5877092).
-# The smallest room for an image is 6 MB.
-LIMIT = 5900000
+# 6200000 was needed for EasyMesh upstream audit fixes: hostapd CONFIG_MBO=y and CONFIG_WPS=y, libwpasupplicant.a CONFIG_WPS=y and CONFIG_CTRL_IFACE=y, and mesh steering/resilience fixes (6170764 bytes, +278624 B / +272 KB vs 5892140).
+# The smallest room for an image is 6 MiB (6291456 bytes).
+LIMIT = 6200000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)
@@ -73,7 +74,8 @@ arm: ## Build the program for a 32-bit ARM router, and check its size. Needs `ma
 # 6960000 was needed for EasyMesh 4-address WDS wireless backhaul and trimmed embedded wpa_supplicant (6941896 bytes, +517032 B / +505 KB vs 6424864).
 # 7080000 was needed for EasyMesh R2 AP/STA/unassociated/beacon metrics, ClientSteerer, and unified Device.Hosts correlation (7057800 bytes, +115904 B / +113 KB vs 6941896).
 # 7100000 was needed for automatic single-bridge Agent mode networking and multi-VLAN bridge FDB Controller verification (7093320 bytes, +14032 B / +14 KB vs 7079288).
-LIMIT_ARM64 = 7100000
+# 7520000 was needed for EasyMesh upstream audit fixes: hostapd CONFIG_MBO=y and CONFIG_WPS=y, libwpasupplicant.a CONFIG_WPS=y and CONFIG_CTRL_IFACE=y, and mesh steering/resilience fixes (7506936 bytes, +413616 B / +404 KB vs 7093320).
+LIMIT_ARM64 = 7520000
 STAGE1_LIMIT_ARM64 = 450000
 
 arm64: ## Build the program for a 64-bit ARM router, and check its size. Needs `make image-parts CHIPS=filogic` once

@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use std::fs::{self, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::net::UnixDatagram;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -76,6 +77,26 @@ impl Client {
         }
     }
 
+    pub fn send_cmd(&self, cmd: &str) -> io::Result<()> {
+        let own = PathBuf::from(FOLDER).join(format!("ask-{}", self.device));
+        let _ = fs::remove_file(&own);
+        let socket = UnixDatagram::bind(&own)?;
+        socket.set_read_timeout(Some(Duration::from_secs(1)))?;
+        let target = PathBuf::from(FOLDER).join(&self.device);
+        socket.send_to(cmd.as_bytes(), &target)?;
+        let mut answer = vec![0u8; 1024];
+        let length = socket.recv(&mut answer)?;
+        let _ = fs::remove_file(&own);
+        if answer[..length].starts_with(b"OK") {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!(
+                "wpa_supplicant refused {cmd}: {}",
+                String::from_utf8_lossy(&answer[..length]).trim()
+            )))
+        }
+    }
+
     pub fn stop(mut self) {
         if let Some(pid) = Pid::from_raw(self.child.id() as i32) {
             let _ = kill_process(pid, Signal::TERM);
@@ -97,7 +118,11 @@ impl Client {
 
 pub fn render_config(plan: &EndPointPlan) -> String {
     let mut out = String::new();
+    let _ = writeln!(out, "ctrl_interface={FOLDER}");
     let _ = writeln!(out, "sae_pwe=2");
+    if plan.ssid.is_empty() || plan.ssid == "unconfigured" {
+        return out;
+    }
     let _ = writeln!(out, "network={{");
     let hex_ssid: String = plan.ssid.bytes().map(|b| format!("{b:02x}")).collect();
     let _ = writeln!(out, "    ssid={hex_ssid}");
