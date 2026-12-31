@@ -171,7 +171,7 @@ header kbd {
 }
 
 article {
-  max-width: 75rem;
+  max-width: 85rem;
   color: var(--ispx-body);
   padding-inline: clamp(1rem, 3vw, 3rem);
 }
@@ -570,7 +570,7 @@ article:has(.ispx-home) + div,
 }
 
 article:has(.ispx-home) {
-  max-width: 76rem;
+  max-width: 90rem;
   padding-inline: clamp(1rem, 3vw, 3rem);
   padding-block: 1.25rem 3rem;
 }
