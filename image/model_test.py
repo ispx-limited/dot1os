@@ -134,11 +134,60 @@ for old, new, line, why in [
     ('"IP.Interface.10" =', '"IP.Interface.11" =', 20, "is inside IP.Interface.10"),
     ('"WiFi.SSID.6" =', '"WiFi.SSID" =', 22, "is not a row"),
     ('"WiFi.SSID.6" =', '"WiFi.Name.6" =', 22, "no table WiFi.Name."),
-    ('"WiFi.SSID.6" =', '"WiFi.Radio.7" =', 22, "belongs in [ports] or [radios]"),
+    ('"WiFi.SSID.6" =', '"WiFi.Radio.7" =', 22, "belongs in [ports], [radios] or [leds]"),
 ]:
     assert old in GOOD, old
     said, _, _ = run(GOOD.replace(old, new, 1))
     assert why in said and (f"router.toml:{line}: " in said or "line " in why), f"{new}: {said}"
+
+# LEDs are hardware rows in [leds], while CycleElement rows may live in [start].
+LEDS_MODEL = GOOD.replace(
+    "[image]",
+    '[leds]\n1 = { label = "power", at = "green:power", Name = "Power", X_ISPX-CO_Trigger = "default-on" }\n'
+    '2 = { label = "wan", at = "blue:wan", Name = "WAN", X_ISPX-CO_Trigger = "wan" }\n\n[image]',
+).replace(
+    '"X_02D105_Lights.1" = { Colour = "green" }',
+    '"X_02D105_Lights.1" = { Colour = "green" }\n"LEDs.LED.1.CycleElement.1" = { Alias = "boot", Order = 1, Duration = 200 }',
+)
+said, rows, _ = run(LEDS_MODEL)
+assert not said, said
+assert rows["Device.LEDs.LED.1"]["place"] == "green:power"
+assert rows["Device.LEDs.LED.1"]["values"] == {
+    "Alias": "cpe-power",
+    "Name": "Power",
+    "X_ISPX-CO_Trigger": "default-on",
+}
+assert rows["Device.LEDs.LED.2"]["place"] == "blue:wan"
+assert rows["Device.LEDs.LED.1.CycleElement.1"]["values"]["Alias"] == "boot"
+said, _, _ = run(LEDS_MODEL + '\n"LEDs.LED.3" = { Name = "Bad" }\n')
+assert "belongs in [ports], [radios] or [leds]" in said, said
+
+# diag-leds walks LEDs, prints a [leds] block, and restores saved triggers and brightness.
+with tempfile.TemporaryDirectory() as folder:
+    led_root = Path(folder)
+    for name, max_b, trig, bright in [
+        ("green:power", "255", "none [default-on] timer\n", "255"),
+        ("blue:wan", "1", "[none] default-on netdev\n", "0"),
+    ]:
+        d = led_root / name
+        d.mkdir()
+        (d / "max_brightness").write_text(f"{max_b}\n")
+        (d / "trigger").write_text(trig)
+        (d / "brightness").write_text(f"{bright}\n")
+    done = subprocess.run(
+        ["sh", str(HERE / "diag" / "leds.sh"), "--auto", "0"],
+        env={**os.environ, "LEDS_DIR": str(led_root)},
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "[leds]" in done.stdout
+    assert 'at = "green:power"' in done.stdout
+    assert 'at = "blue:wan"' in done.stdout
+    assert (led_root / "green:power" / "trigger").read_text().strip() == "default-on"
+    assert (led_root / "green:power" / "brightness").read_text().strip() == "255"
+    assert (led_root / "blue:wan" / "trigger").read_text().strip() == "none"
+    assert (led_root / "blue:wan" / "brightness").read_text().strip() == "0"
 
 # The example that people begin with is right.
 page = (HERE.parent / "docs" / "routers.md").read_text()

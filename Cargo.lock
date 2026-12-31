@@ -38,6 +38,7 @@ dependencies = [
  "dot1os-firewall",
  "dot1os-hostapd",
  "dot1os-init",
+ "dot1os-led",
  "dot1os-management",
  "dot1os-network",
  "dot1os-ppp",
@@ -169,6 +170,13 @@ dependencies = [
  "dot1os-net",
  "libc",
  "rustix",
+]
+
+[[package]]
+name = "dot1os-led"
+version = "0.0.0"
+dependencies = [
+ "dot1os-sdk",
 ]
 
 [[package]]

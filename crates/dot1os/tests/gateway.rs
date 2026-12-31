@@ -2240,3 +2240,142 @@ fn diagnostics_and_redacted_in_memory_logs() {
     http_srv.join().unwrap();
     let _ = gateway.0.kill();
 }
+
+#[test]
+fn leds_discovery_control_and_role_enforcement() {
+    let leds_dir = state("leds-sysfs");
+    let pwr = leds_dir.join("green:power");
+    let wan = leds_dir.join("blue:wan");
+    std::fs::create_dir_all(&pwr).unwrap();
+    std::fs::create_dir_all(&wan).unwrap();
+    std::fs::write(pwr.join("max_brightness"), "255\n").unwrap();
+    std::fs::write(pwr.join("brightness"), "255\n").unwrap();
+    std::fs::write(pwr.join("trigger"), "[default-on] none heartbeat\n").unwrap();
+    std::fs::write(wan.join("max_brightness"), "1\n").unwrap();
+    std::fs::write(wan.join("brightness"), "0\n").unwrap();
+    std::fs::write(wan.join("trigger"), "[none] default-on netdev\n").unwrap();
+
+    let main_broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let guest_broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("leds");
+    std::fs::create_dir_all(&state).unwrap();
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+    let row = |table: &str, number: u32, values: &str| {
+        format!(r#"{{"table": "Device.{table}.", "number": {number}, "values": {{{values}}}}}"#)
+    };
+    let role = |r: u32, n: u32, targets: &str, may: &str| {
+        let rights =
+            ["Param", "Obj", "InstantiatedObj", "CommandEvent"].map(|name| format!(r#""{name}": "{may}""#)).join(", ");
+        let values = format!(r#""Enable": "true", "Order": "{n}", "Targets": "{targets}", {rights}"#);
+        row(&format!("LocalAgent.ControllerTrust.Role.{r}.Permission"), n, &values)
+    };
+    let main_port = main_broker.local_addr().unwrap().port();
+    let guest_port = guest_broker.local_addr().unwrap().port();
+    let rows = [
+        row(
+            "MQTT.Client",
+            1,
+            &format!(r#""BrokerAddress": "127.0.0.1", "BrokerPort": "{main_port}", "TransportProtocol": "TLS""#),
+        ),
+        row(
+            "MQTT.Client",
+            2,
+            &format!(r#""BrokerAddress": "127.0.0.1", "BrokerPort": "{guest_port}", "TransportProtocol": "TCP/IP""#),
+        ),
+        row("LocalAgent.ControllerTrust.Role", 1, r#""Name": "Admin", "Enable": "true""#),
+        row("LocalAgent.ControllerTrust.Role", 2, r#""Name": "Viewer", "Enable": "true""#),
+        role(1, 1, "Device.", "rwxn"),
+        role(2, 1, "Device.LEDs.", "r--n"),
+        row(
+            "LocalAgent.Controller",
+            1,
+            r#""EndpointID": "self::test", "AssignedRole": "Device.LocalAgent.ControllerTrust.Role.1""#,
+        ),
+        row(
+            "LocalAgent.Controller",
+            2,
+            r#""EndpointID": "self::viewer", "AssignedRole": "Device.LocalAgent.ControllerTrust.Role.2""#,
+        ),
+        row("LocalAgent.Controller.1.MTP", 1, r#""MQTT.Reference": "Device.MQTT.Client.1""#),
+        row("LocalAgent.Controller.2.MTP", 1, r#""MQTT.Reference": "Device.MQTT.Client.2""#),
+    ];
+    std::fs::write(state.join("first.json"), format!("[{}]", rows.join(","))).unwrap();
+
+    let unused = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut cmd = command("mqtts://", &unused, &state, Path::new("/nowhere"), &authority);
+    let _gateway = Gateway(cmd.env("DOT1OS_LEDS", &leds_dir).spawn().unwrap());
+    let mut admin = Controller::accept(&main_broker, "os::02D105-T1");
+    let mut viewer = Controller::accept_open(&guest_broker, "os::02D105-T1", "self::viewer");
+    admin.message();
+    admin.message();
+    viewer.message();
+
+    let wait_for = |ctrl: &mut Controller, path: &str, want: &str| {
+        let soon = Instant::now();
+        while ctrl.read(path) != want {
+            assert!(soon.elapsed() < Duration::from_secs(5), "{path} stayed {:?}, wanted {want:?}", ctrl.read(path));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    wait_for(&mut admin, "Device.LEDs.LEDNumberOfEntries", "2");
+    wait_for(&mut admin, "Device.LEDs.LED.1.Status", "InUse");
+    wait_for(&mut admin, "Device.LEDs.LED.2.Status", "InUse");
+    assert_eq!(admin.read("Device.LEDs.LED.1.ControllingPeripheral"), "blue:wan");
+    assert_eq!(admin.read("Device.LEDs.LED.2.ControllingPeripheral"), "green:power");
+    assert_eq!(admin.read("Device.LEDs.LED.2.MaxBrightness"), "255");
+
+    // Viewer role may read Device.LEDs. but may not modify it or add CycleElement rows.
+    let refused = dig(&viewer.set_in("Device.LEDs.LED.2.", "Enable", "false"), &[3]);
+    assert_eq!(get(&fields(&refused).unwrap(), 1), Some(Value::Fixed32(7006)));
+    let refused_add = viewer.add(&[(
+        "LEDs.LED.2.CycleElement.".to_string(),
+        vec![("Alias", "deny".to_string()), ("Order", "1".to_string())],
+    )]);
+    assert!(!String::from_utf8_lossy(&refused_add).contains("CycleElement.1"), "viewer added cycle: {refused_add:?}");
+
+    // Global BrightnessLimiter scales PWM green:power brightness to 128.
+    admin.set_in("Device.LEDs.", "BrightnessLimiter", "50");
+    let soon = Instant::now();
+    while std::fs::read_to_string(pwr.join("brightness")).unwrap_or_default().trim() != "128" {
+        assert!(soon.elapsed() < Duration::from_secs(5), "brightness did not scale to 128");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Two-step cycle runs and returns cleanly to InUse.
+    admin.add(&[
+        (
+            "LEDs.LED.2.CycleElement.".to_string(),
+            vec![
+                ("Alias", "on".to_string()),
+                ("Order", "1".to_string()),
+                ("Color", "ffffff".to_string()),
+                ("Duration", "150".to_string()),
+                ("Brightness", "100".to_string()),
+            ],
+        ),
+        (
+            "LEDs.LED.2.CycleElement.".to_string(),
+            vec![
+                ("Alias", "off".to_string()),
+                ("Order", "2".to_string()),
+                ("Color", "000000".to_string()),
+                ("Duration", "150".to_string()),
+                ("Brightness", "100".to_string()),
+            ],
+        ),
+    ]);
+    admin.set_in("Device.LEDs.LED.2.", "CyclePeriodRepetitions", "1");
+    wait_for(&mut admin, "Device.LEDs.LED.2.Status", "Controlled");
+    wait_for(&mut admin, "Device.LEDs.LED.2.Status", "InUse");
+    assert_eq!(std::fs::read_to_string(pwr.join("brightness")).unwrap().trim(), "128");
+
+    // Disabling sets Status to Disabled and turns brightness off.
+    admin.set_in("Device.LEDs.LED.2.", "Enable", "false");
+    wait_for(&mut admin, "Device.LEDs.LED.2.Status", "Disabled");
+    assert_eq!(std::fs::read_to_string(pwr.join("brightness")).unwrap().trim(), "0");
+    admin.set_in("Device.LEDs.LED.2.", "Enable", "true");
+    wait_for(&mut admin, "Device.LEDs.LED.2.Status", "InUse");
+
+    let _ = std::fs::remove_dir_all(&leds_dir);
+}

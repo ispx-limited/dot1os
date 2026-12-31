@@ -1,0 +1,12 @@
+{
+  "name": "led",
+  "user": 113,
+  "owns": ["Device.LEDs."],
+  "reads": [
+    "Device.LEDs.",
+    "Device.IP.Interface.",
+    "Device.Ethernet.Interface.",
+    "Device.WiFi.Radio."
+  ],
+  "settings": ["DOT1OS_LEDS"]
+}

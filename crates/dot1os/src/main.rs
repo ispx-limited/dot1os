@@ -24,7 +24,7 @@ fn main() -> ExitCode {
     let result = match name.as_str() {
         "core" => core(),
         "parts" => {
-            print!("{}", parts(dot1os_network::sockets(), dot1os_wifi::radios()));
+            print!("{}", parts(dot1os_network::sockets(), dot1os_wifi::radios(), dot1os_led::leds()));
             Ok(())
         }
         dot1os_wifi::HOSTAPD => dot1os_hostapd::run(std::env::args().skip(2)),
@@ -59,8 +59,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// The sockets and radios of this router, as the file of its model has them.
-fn parts(sockets: Vec<(String, String)>, radios: Vec<(String, Vec<String>)>) -> String {
+/// The sockets, radios and LEDs of this router, as the file of its model has them.
+fn parts(sockets: Vec<(String, String)>, radios: Vec<(String, Vec<String>)>, leds: Vec<(String, u32)>) -> String {
     let mut out =
         String::from("# What is in this router. Give each socket the label that is printed beside it.\n[ports]\n");
     for (index, (name, at)) in sockets.iter().enumerate() {
@@ -69,6 +69,12 @@ fn parts(sockets: Vec<(String, String)>, radios: Vec<(String, Vec<String>)>) -> 
     out += "\n[radios]\n";
     for (index, (at, bands)) in radios.iter().enumerate() {
         out += &format!("{} = {{ at = \"{at}\" }} # {}\n", index + 1, bands.join(", "));
+    }
+    if !leds.is_empty() {
+        out += "\n[leds]\n";
+        for (index, (name, max)) in leds.iter().enumerate() {
+            out += &format!("{} = {{ at = \"{name}\" }} # max {max}\n", index + 1);
+        }
     }
     out
 }

@@ -165,6 +165,8 @@ printf '/bin/sh\n' > "$work/shells"
     if [ "$mode" = diag ]; then
         cp "$here/image/diag/capture.sh" "$work/diag-capture"
         echo "file /bin/diag-capture /work/diag-capture 755 0 0"
+        cp "$here/image/diag/leds.sh" "$work/diag-leds"
+        echo "file /bin/diag-leds /work/diag-leds 755 0 0"
     fi
 } > "$work/files"
 if [ "${4:-}" = quick ]; then
