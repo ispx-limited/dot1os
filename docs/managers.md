@@ -107,6 +107,7 @@ then JSON, up to 1 MB. When the socket closes, the core has gone, and so should 
 | `{"Ran": {"id": 7, "values": {"Lamp.4.Times": "3"}}}` | A command is done, and this is what it gave. If it could not be, `wrong` says why |
 | `{"Withdraw": {"prefixes": ["Device.X.2."]}}` | Status that is gone, such as the row of a client that left |
 | `{"Checked": {"id": 7, "wrong": null}}` | A change is right. If not, `wrong` is `[path, why]`, and the controller sees why |
+| `{"Validate": {"id": 7, "ops": [...]}}` | Checks a proposed commit without applying, saving, or announcing it (requires `commits: true`). The answer is a `Validated` |
 | `{"Register": {"prefix": "Device.X_APP.", "defs": [...], "creatable": [...]}}` | Registers a dynamic USP Service subtree (requires `services: true`). Never saved |
 | `{"Deregister": {"prefix": "Device.X_APP."}}` | Removes a dynamic USP Service subtree |
 | `{"ServiceRows": {"created": [...], "deleted": [...]}}` | Announces rows created (with unique keys) or deleted inside a dynamic service subtree |
@@ -148,6 +149,7 @@ change its settings but not add or delete it.
 | `{"Rows": {"new": ["Device.X.4."], "gone": []}}` | Rows that came or went under what you watch. The values of a new one were in the `Changed` before |
 | `{"Event": {"path": "Device.X.Rang!", "values": {...}}}` | Something happened under what you watch |
 | `{"Check": {"id": 7, "values": {...}}}` | A change that somebody wants, before it is accepted. Answer within two seconds |
+| `{"Validated": {"id": 7, "valid": true, "managers": [...], "reachability_trial": false, "refusals": []}}` | Result of a dry-run `Validate`, listing owning managers and whether a real commit starts a reachability trial, or every refusal with its operation index, path, and reason |
 | `{"Run": {"id": 7, "path": "Device.X.Blink()", "values": {"Times": "3"}}}` | Somebody wants this command done. Answer with `Ran`, now or later. It fails if you stop, or after five minutes, or after what the command says is its longest |
 | `{"Prove": {"id": 7}}` | For one that commits. A change that it asked for may have cut the gateway off. Say `{"Proved": {"id": 7}}` once the controller answers, or the change is undone |
 | `{"Undone": {"paths": ["Device.X.Colour"]}}` | That happened, and these are as they were |

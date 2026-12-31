@@ -185,6 +185,7 @@ pub enum Op {
         /// The number that the row has to have. Only a model may say so.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         number: Option<u32>,
+        #[serde(default)]
         values: BTreeMap<String, String>,
     },
     Delete {
@@ -214,6 +215,24 @@ pub enum Reason {
     InUse,
     /// Another row of the table has this name.
     Taken,
+}
+
+impl Reason {
+    /// Stable snake_case name for wire and diagnostic outputs.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Reason::UnknownPath => "unknown_path",
+            Reason::NotWritable => "not_writable",
+            Reason::BadValue => "bad_value",
+            Reason::TooMany => "too_many",
+            Reason::NotSaved => "not_saved",
+            Reason::Refused => "refused",
+            Reason::NoAnswer => "no_answer",
+            Reason::NoSuchRow => "no_such_row",
+            Reason::InUse => "in_use",
+            Reason::Taken => "taken",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -295,6 +314,11 @@ pub enum Say {
         ops: Vec<Op>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
+    },
+    /// Asks the core to validate a proposed commit without applying, saving, or announcing it.
+    Validate {
+        id: u64,
+        ops: Vec<Op>,
     },
     /// Has the owner of a command do it. For a manager that may commit. The answer is a `Ran`
     /// with this id, whenever it is done.
@@ -384,6 +408,17 @@ pub enum Hear {
     /// For each operation of the commit, the path it touched, or why none of
     /// it was applied.
     Committed { id: u64, result: Result<Vec<String>, Refusal> },
+    /// Result of a dry-run `Say::Validate`.
+    Validated {
+        id: u64,
+        valid: bool,
+        #[serde(default)]
+        managers: Vec<String>,
+        #[serde(default)]
+        reachability_trial: bool,
+        #[serde(default)]
+        refusals: Vec<Refusal>,
+    },
     /// A dynamic USP Service subtree is now live under a watched prefix.
     Service { prefix: String, defs: Vec<Def>, creatable: Vec<String> },
     /// A dynamic USP Service subtree is no longer live.
@@ -491,6 +526,37 @@ mod tests {
         let mut wire = Vec::new();
         send(&mut wire, &said).unwrap();
         assert_eq!(receive::<Say>(&mut wire.as_slice()).unwrap(), said);
+
+        let validate = Say::Validate {
+            id: 9,
+            ops: vec![Op::Add { table: "Device.X.".into(), number: None, values: BTreeMap::new() }],
+        };
+        let mut wire = Vec::new();
+        send(&mut wire, &validate).unwrap();
+        assert_eq!(receive::<Say>(&mut wire.as_slice()).unwrap(), validate);
+        let add_no_values: Op = serde_json::from_str(r#"{"Add":{"table":"Device.X."}}"#).unwrap();
+        assert_eq!(add_no_values, Op::Add { table: "Device.X.".into(), number: None, values: BTreeMap::new() });
+
+        let validated = Hear::Validated {
+            id: 9,
+            valid: false,
+            managers: vec![],
+            reachability_trial: false,
+            refusals: vec![Refusal { op: 0, path: "Device.X.".into(), reason: Reason::BadValue, why: "bad".into() }],
+        };
+        let mut wire = Vec::new();
+        send(&mut wire, &validated).unwrap();
+        assert_eq!(receive::<Hear>(&mut wire.as_slice()).unwrap(), validated);
+        assert_eq!(Reason::UnknownPath.as_str(), "unknown_path");
+        assert_eq!(Reason::NotWritable.as_str(), "not_writable");
+        assert_eq!(Reason::BadValue.as_str(), "bad_value");
+        assert_eq!(Reason::TooMany.as_str(), "too_many");
+        assert_eq!(Reason::NotSaved.as_str(), "not_saved");
+        assert_eq!(Reason::Refused.as_str(), "refused");
+        assert_eq!(Reason::NoAnswer.as_str(), "no_answer");
+        assert_eq!(Reason::NoSuchRow.as_str(), "no_such_row");
+        assert_eq!(Reason::InUse.as_str(), "in_use");
+        assert_eq!(Reason::Taken.as_str(), "taken");
     }
 
     #[test]

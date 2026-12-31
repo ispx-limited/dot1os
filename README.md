@@ -38,7 +38,7 @@ flowchart LR
 - **Typed state over USP.** Wi-Fi steering history, join refusals, `X_ISPX-CO_ChangeUndone!`, remote TR-181 diagnostics, and redacted `VendorLogFile` logs work today. Causal WAN, IPv6, and DNS fault records are planned for 0.2.0.
 - **Router-enforced permissions.** Every AI tool connects as a normal USP controller with a scoped `ControllerTrust.Role`. Sensitive paths (`Controller.`, `ControllerTrust.`, `X_ISPX-CO_ImageKey.`) stay hard-denied.
 - **8 MB digital twins.** `dot1os-router` runs the same control plane in a container today so changes can be tested before touching a subscriber's home.
-- **90-second self-undo.** Any link-affecting change that cuts off the controller reverts automatically and reports what was undone. Preflight dry-run checks are proposed for 0.2.0.
+- **Preflight checks and 90-second self-undo.** Controllers can dry-run multi-row changes with `Device.LocalAgent.X_ISPX-CO_Validate()` before committing, and any link-affecting change that cuts off the controller reverts automatically and reports what was undone.
 
 See [AI-first guide](docs/ai.md) for what works now and what is proposed.
 
@@ -151,9 +151,9 @@ Managers never talk to each other. They share state through `core`, and packet f
 
 | Stage | Focus |
 |---|---|
-| Works now | Split read-only SquashFS + `dm-verity` slots, VLANs, NAT, firewall, port forwarding, IPv6 pinholes, DHCPv4/v6 (RFC 9818), DNS relay, PPPoE, NTPv4, WPA3 Wi-Fi with steering, multi-controller USP over TLS with roles, signed A/B upgrades, 90 s rollback, remote diagnostics, OCI apps, hardware flow offload, LED management, 8 MB containerlab router |
+| Works now | Split read-only SquashFS + `dm-verity` slots, VLANs, NAT, firewall, port forwarding, IPv6 pinholes, DHCPv4/v6 (RFC 9818), DNS relay, PPPoE, NTPv4, WPA3 Wi-Fi with steering, multi-controller USP over TLS with roles, signed A/B upgrades, preflight dry-run validation, 90 s rollback, remote diagnostics, OCI apps, hardware flow offload, LED management, 8 MB containerlab router |
 | 0.1.0 | Automated CI checks, public repository readiness |
-| 0.2.0 | Subscriber role layer, provider interop, causal fault records, preflight dry-run checks, JSON schema export, USP-to-MCP bridge |
+| 0.2.0 | Subscriber role layer, provider interop, causal fault records, JSON schema export, USP-to-MCP bridge |
 | 0.3.0 | Backend traits for `firewall` and `flash`, multi-client 2.5G WAN validation, multi-AP Mesh |
 | 1.0.0 | 20 restarts with power cuts, second 2.5G FTTx model, 30-day multi-home soak |
 | After 1.0 | 10G FTTx, Wi-Fi 7 MLO, per-gateway certificates, isolated PON gateway managers |

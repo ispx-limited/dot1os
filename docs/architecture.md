@@ -23,6 +23,7 @@ flowchart TB
 
 All gateway state is declarative TR-181 configuration. Every change applies as an atomic commit: validated against the schema and owning managers, applied together, and persisted off the main thread.
 
+- **Preflight dry-run validation.** `Device.LocalAgent.X_ISPX-CO_Validate()` checks a proposed multi-row change against roles, schema rules, references, and owning manager `Check` hooks without applying changes, writing to flash, or announcing updates. It reports owning managers and whether applying the change starts a reachability trial, or returns every refusal with its path and reason.
 - **Defaults follow the image.** Unmodified rows from a board model or provider profile update automatically on upgrade; operator-changed rows stay untouched.
 - **90-second self-undo.** Changes to link-affecting settings (`network`, `firewall`, `dhcp`) run on trial. If the gateway cannot reach its controller within 90 seconds, it automatically reverts to the last proven configuration and emits `Device.LocalAgent.X_ISPX-CO_ChangeUndone!`.
 

@@ -311,6 +311,11 @@ impl Line {
         self.send(&Say::Commit { id, ops, owner: Some(owner) })
     }
 
+    /// Asks the core to validate a proposed change without applying, saving, or announcing it.
+    pub fn validate(&mut self, id: u64, ops: Vec<Op>) -> io::Result<()> {
+        self.send(&Say::Validate { id, ops })
+    }
+
     /// Registers a dynamic USP Service subtree owned by this manager.
     pub fn register_service(&mut self, prefix: String, defs: Vec<Def>, creatable: Vec<String>) -> io::Result<()> {
         self.send(&Say::Register { prefix, defs, creatable })
