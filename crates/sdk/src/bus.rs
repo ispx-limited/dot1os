@@ -316,6 +316,11 @@ impl Line {
         self.send(&Say::Validate { id, ops })
     }
 
+    /// Asks the core for buffered events within an optional UTC second window.
+    pub fn replay(&mut self, id: u64, since: Option<u64>, until: Option<u64>) -> io::Result<()> {
+        self.send(&Say::Replay { id, since, until })
+    }
+
     /// Registers a dynamic USP Service subtree owned by this manager.
     pub fn register_service(&mut self, prefix: String, defs: Vec<Def>, creatable: Vec<String>) -> io::Result<()> {
         self.send(&Say::Register { prefix, defs, creatable })

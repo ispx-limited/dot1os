@@ -6,6 +6,7 @@
 //! fills its queue and is restarted, and nobody else notices.
 
 mod log;
+mod replay;
 mod store;
 
 use dot1os_bus::{Def, Gather, Hear, Kind, Op, Reason, Refusal, Say, receive, rows, send, template, under};
@@ -356,6 +357,8 @@ struct Core {
     secrets: BTreeSet<String>,
     /// Log lines buffered until a manager with `logs: true` sends `Say::Own`.
     early_logs: VecDeque<(String, u64, String)>,
+    /// Bounded in-memory ring of recent typed events for replay queries.
+    replay: replay::EventRing,
 }
 
 /// Runs until the process is stopped. `program` is started once for each
@@ -418,6 +421,7 @@ pub fn run(
         proxies: 0,
         secrets: BTreeSet::new(),
         early_logs: VecDeque::new(),
+        replay: replay::EventRing::new(dot1os_clock::read().as_secs()),
     };
     for index in 0..count {
         core.start(index);
@@ -786,6 +790,14 @@ impl Core {
         let undone = self.store.is_back();
         self.store.prove();
         if let Some(trial) = self.trial.take().filter(|_| undone) {
+            let mut values = BTreeMap::new();
+            values.insert("Paths".into(), trial.paths.join(","));
+            self.replay.push(
+                "core",
+                dot1os_clock::read().as_secs(),
+                "Device.LocalAgent.X_ISPX-CO_ChangeUndone!".into(),
+                values,
+            );
             self.tell(trial.by, Hear::Undone { paths: trial.paths.clone() });
             if trial.maker != trial.by {
                 self.tell(trial.maker, Hear::Undone { paths: trial.paths });
@@ -1000,6 +1012,11 @@ impl Core {
                 if !static_ok && !dynamic_ok {
                     return self.log_core(format!("core: {name} may not say {path}"));
                 }
+                let mut scrubbed = BTreeMap::new();
+                for (key, value) in &values {
+                    scrubbed.insert(key.clone(), self.scrub(value));
+                }
+                self.replay.push(&name, dot1os_clock::read().as_secs(), path.clone(), scrubbed);
                 for watcher in self.running.keys().copied().filter(|watcher| *watcher != index).collect::<Vec<_>>() {
                     if self.running[&watcher].watches.iter().any(|prefix| under(&path, prefix)) {
                         self.tell(watcher, Hear::Event { path: path.clone(), values: values.clone() });
@@ -1069,6 +1086,14 @@ impl Core {
                     return self.cut(index);
                 }
                 self.asked.push_back(Asked { by: index, id, ops, owner: None, dry_run: true });
+            }
+            Say::Replay { id, since, until } => {
+                if !manager.commits {
+                    self.log_core(format!("core: {name} may not replay events"));
+                    return self.cut(index);
+                }
+                let (buffer_start, events) = self.replay.query(since, until);
+                self.tell(index, Hear::Replayed { id, buffer_start, events });
             }
             Say::Run { id, path, values } => {
                 if !manager.commits {
@@ -1487,6 +1512,7 @@ mod tests {
             proxies: 0,
             secrets: BTreeSet::new(),
             early_logs: VecDeque::new(),
+            replay: replay::EventRing::new(0),
         };
         let heard = [0, 1].map(|index| {
             let (queue, heard) = sync_channel(QUEUE);

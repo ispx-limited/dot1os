@@ -17,6 +17,8 @@ const LAST_WAIT: Duration = Duration::from_secs(30);
 /// What a password is told as.
 const HIDDEN: &str = "";
 
+type ReplayJob = (u64, Running, Option<u64>, Option<u64>, String);
+
 /// What has to be done after an event.
 #[derive(Default)]
 pub struct Work {
@@ -29,6 +31,8 @@ pub struct Work {
     pub runs: Vec<(u64, Running, String)>,
     /// Dry-run validations to send to core, with the endpoint of whoever asked.
     pub validations: Vec<(u64, Running, Vec<Op>, String)>,
+    /// Event replay queries to send to core, with the endpoint of whoever asked.
+    pub replays: Vec<ReplayJob>,
     pub done: Vec<u64>,
     pub proved: Option<u64>,
     /// Brokers whose connection is of no use, and has to be made again.
@@ -109,6 +113,9 @@ impl Group {
         work.runs.extend(out.runs.into_iter().map(|(number, run)| (number, run, controller.clone())));
         work.validations
             .extend(out.validations.into_iter().map(|(number, run, ops)| (number, run, ops, controller.clone())));
+        work.replays.extend(
+            out.replays.into_iter().map(|(number, run, since, until)| (number, run, since, until, controller.clone())),
+        );
         work.done.extend(out.done);
         if out.proved.is_some() && !self.is_managed && self.was_managed {
             eprintln!("usp: with this change nobody may change the roles any more, so it is not kept");
@@ -187,6 +194,15 @@ impl Group {
                     self.with(index, &mut work, |agent| {
                         agent.validated(&run, &op_map, *valid, managers, *reachability_trial, refusals)
                     });
+                }
+                return (work, false);
+            }
+            Hear::Replayed { id, buffer_start, events } => {
+                if let Some((index, (run, refs))) =
+                    self.each.iter_mut().enumerate().find_map(|(i, each)| Some((i, each.agent.take_replay(*id)?)))
+                {
+                    work.done.push(*id);
+                    self.with(index, &mut work, |agent| agent.replayed(&run, &refs, *buffer_start, events));
                 }
                 return (work, false);
             }
@@ -641,5 +657,30 @@ mod tests {
             .0;
         assert_eq!(topics(&out), [(ONE, "usp/v1/controller/os::gateway")]);
         assert_eq!(out.done, [vid]);
+    }
+
+    #[test]
+    fn replay_result_goes_only_to_the_controller_that_asked() {
+        let mut group = group();
+        group.up(ONE);
+        group.up(TWO);
+        for (idx, recipient) in [(3, 1), (4, 2)] {
+            let id = format!("{SUBSCRIPTIONS}{idx}.");
+            group.hear(values(&format!(
+                "{id}ID=r{idx} {id}Enable=true {id}NotifType=OperationComplete {id}ReferenceList={} {id}Recipient=Device.LocalAgent.Controller.{recipient}",
+                crate::usp::REPLAY_EVENTS
+            )));
+        }
+        let work = group.record(
+            ONE,
+            &ask("self::main", 7, |w| {
+                w.str(1, crate::usp::REPLAY_EVENTS).str(2, "rk").bool(3, true);
+            }),
+        );
+        assert_eq!(work.replays.len(), 1);
+        let rid = work.replays[0].0;
+        let out = group.hear(Hear::Replayed { id: rid, buffer_start: 100, events: vec![] }).0;
+        assert_eq!(topics(&out), [(ONE, "usp/v1/controller/os::gateway")]);
+        assert_eq!(out.done, [rid]);
     }
 }

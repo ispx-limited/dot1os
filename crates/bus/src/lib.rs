@@ -276,6 +276,18 @@ pub fn hex_decode(hex: &str) -> Vec<u8> {
     out
 }
 
+/// One buffered event returned by a replay query.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayedEvent {
+    pub seq: u64,
+    pub first_time: u64,
+    pub last_time: u64,
+    pub count: u32,
+    pub path: String,
+    #[serde(default)]
+    pub values: BTreeMap<String, String>,
+}
+
 /// What a manager says to the core.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Say {
@@ -319,6 +331,14 @@ pub enum Say {
     Validate {
         id: u64,
         ops: Vec<Op>,
+    },
+    /// Asks the core for buffered events within an optional UTC second window.
+    Replay {
+        id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<u64>,
     },
     /// Has the owner of a command do it. For a manager that may commit. The answer is a `Ran`
     /// with this id, whenever it is done.
@@ -418,6 +438,13 @@ pub enum Hear {
         reachability_trial: bool,
         #[serde(default)]
         refusals: Vec<Refusal>,
+    },
+    /// Result of a `Say::Replay` query.
+    Replayed {
+        id: u64,
+        buffer_start: u64,
+        #[serde(default)]
+        events: Vec<ReplayedEvent>,
     },
     /// A dynamic USP Service subtree is now live under a watched prefix.
     Service { prefix: String, defs: Vec<Def>, creatable: Vec<String> },
@@ -547,6 +574,27 @@ mod tests {
         let mut wire = Vec::new();
         send(&mut wire, &validated).unwrap();
         assert_eq!(receive::<Hear>(&mut wire.as_slice()).unwrap(), validated);
+
+        let replay = Say::Replay { id: 12, since: Some(100), until: None };
+        let mut wire = Vec::new();
+        send(&mut wire, &replay).unwrap();
+        assert_eq!(receive::<Say>(&mut wire.as_slice()).unwrap(), replay);
+
+        let replayed = Hear::Replayed {
+            id: 12,
+            buffer_start: 90,
+            events: vec![ReplayedEvent {
+                seq: 3,
+                first_time: 100,
+                last_time: 105,
+                count: 2,
+                path: "Device.X.Rang!".into(),
+                values: [("Name".into(), "bell".into())].into(),
+            }],
+        };
+        let mut wire = Vec::new();
+        send(&mut wire, &replayed).unwrap();
+        assert_eq!(receive::<Hear>(&mut wire.as_slice()).unwrap(), replayed);
         assert_eq!(Reason::UnknownPath.as_str(), "unknown_path");
         assert_eq!(Reason::NotWritable.as_str(), "not_writable");
         assert_eq!(Reason::BadValue.as_str(), "bad_value");

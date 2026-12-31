@@ -2406,6 +2406,19 @@
     },
     "Device.LocalAgent.": {
       "commands": {
+        "X_ISPX-CO_ReplayEvents()": {
+          "input": [
+            "Since",
+            "Until",
+            "ReferenceList"
+          ],
+          "output": [
+            "BufferStart",
+            "EventCount",
+            "Truncated",
+            "Events"
+          ]
+        },
         "X_ISPX-CO_Validate()": {
           "input": [
             "Operations"

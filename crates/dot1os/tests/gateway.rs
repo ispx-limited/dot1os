@@ -2587,3 +2587,204 @@ fn preflight_validation_checks_without_applying() {
     assert_eq!(admin.read("Device.MQTT.Client.1.BrokerPort"), before_port);
     assert_eq!(admin.read("Device.LocalAgent.SubscriptionNumberOfEntries"), before_subs);
 }
+
+#[test]
+fn event_replay_returns_buffered_events_with_role_and_prefix_filtering() {
+    use dot1os_management::usp::pb::map;
+
+    let maker = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/maker");
+    let mgr_dir = state("replay-mgr");
+    std::fs::create_dir_all(&mgr_dir).unwrap();
+    let file = std::fs::read_to_string(maker.join("lights.json")).unwrap();
+    std::fs::write(mgr_dir.join("lights.json"), file.replace('@', maker.to_str().unwrap())).unwrap();
+
+    let brokers = [(); 2].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+    let [admin_broker, limited_broker] = &brokers;
+    let st = state("replay");
+    std::fs::create_dir_all(&st).unwrap();
+    let row = |table: &str, number: u32, values: &str| {
+        format!(r#"{{"table": "Device.{table}.", "number": {number}, "values": {{{values}}}}}"#)
+    };
+    let client = |number: u32, broker: &TcpListener, proto: &str| {
+        let port = broker.local_addr().unwrap().port();
+        row(
+            "MQTT.Client",
+            number,
+            &format!(r#""BrokerAddress": "127.0.0.1", "BrokerPort": "{port}", "TransportProtocol": "{proto}""#),
+        )
+    };
+    let perm = |role: u32, order: u32, targets: &str, param: &str, obj: &str, inst: &str, cmd: &str| {
+        let values = format!(
+            r#""Enable": "true", "Order": "{order}", "Targets": "{targets}", "Param": "{param}", "Obj": "{obj}", "InstantiatedObj": "{inst}", "CommandEvent": "{cmd}""#
+        );
+        row(&format!("LocalAgent.ControllerTrust.Role.{role}.Permission"), order, &values)
+    };
+    let rows = [
+        client(1, admin_broker, "TLS"),
+        client(2, limited_broker, "TCP/IP"),
+        row("LocalAgent.ControllerTrust.Role", 1, r#""Name": "Admin", "Enable": "true""#),
+        row("LocalAgent.ControllerTrust.Role", 2, r#""Name": "Limited", "Enable": "true""#),
+        perm(1, 1, "Device.", "rwxn", "rwxn", "rwxn", "rwxn"),
+        perm(2, 1, "Device.", "r---", "r---", "r---", "r---"),
+        perm(2, 2, "Device.LocalAgent.", "r--n", "r--n", "r--n", "r--n"),
+        perm(2, 3, "Device.LocalAgent.X_ISPX-CO_ReplayEvents()", "----", "----", "----", "r-xn"),
+        perm(2, 4, "Device.LocalAgent.Subscription.", "rwxn", "rwxn", "rwxn", "----"),
+        row(
+            "LocalAgent.Controller",
+            1,
+            r#""EndpointID": "self::test", "AssignedRole": "Device.LocalAgent.ControllerTrust.Role.1""#,
+        ),
+        row(
+            "LocalAgent.Controller",
+            2,
+            r#""EndpointID": "self::limited", "AssignedRole": "Device.LocalAgent.ControllerTrust.Role.2""#,
+        ),
+        row("LocalAgent.Controller.1.MTP", 1, r#""MQTT.Reference": "Device.MQTT.Client.1""#),
+        row("LocalAgent.Controller.2.MTP", 1, r#""MQTT.Reference": "Device.MQTT.Client.2""#),
+    ];
+    std::fs::write(st.join("first.json"), format!("[{}]", rows.join(","))).unwrap();
+
+    let unused = TcpListener::bind("127.0.0.1:0").unwrap();
+    let _gateway = start_with(&unused, &st, &mgr_dir);
+    let mut admin = Controller::accept(admin_broker, "os::02D105-T1");
+    let mut limited = Controller::accept_open(limited_broker, "os::02D105-T1", "self::limited");
+    admin.message();
+    admin.message();
+    limited.message();
+
+    let colour = "Device.DeviceInfo.X_02D105_Colour";
+    let shows = "Device.DeviceInfo.X_02D105_Shows";
+    let soon = Instant::now();
+    while admin
+        .ask(1, |w| {
+            w.str(1, colour);
+        })
+        .windows(5)
+        .all(|part| part != b"white")
+    {
+        assert!(soon.elapsed() < Duration::from_secs(5), "lights manager did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    for (controller, sub_id) in [(&mut admin, "rep-admin"), (&mut limited, "rep-limited")] {
+        let sub = [
+            ("ID", sub_id),
+            ("NotifType", "OperationComplete"),
+            ("ReferenceList", "Device.LocalAgent.X_ISPX-CO_ReplayEvents()"),
+            ("Enable", "true"),
+        ]
+        .map(|(k, v)| (k, v.to_string()))
+        .to_vec();
+        let ans = controller.add(&[("LocalAgent.Subscription.".to_string(), sub)]);
+        assert!(dig(&ans, &[3]).is_empty(), "{sub_id}: {}", String::from_utf8_lossy(&ans));
+    }
+
+    // Trigger Broke! twice before any Event subscription exists.
+    let wait_shows = |controller: &mut Controller, want: &str| {
+        let deadline = Instant::now();
+        while controller.read(shows) != want {
+            assert!(deadline.elapsed() < Duration::from_secs(5), "lights did not show {want}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    admin.set_in("Device.DeviceInfo.", "X_02D105_Colour", "night");
+    wait_shows(&mut admin, "night");
+    admin.set_in("Device.DeviceInfo.", "X_02D105_Colour", "green");
+    wait_shows(&mut admin, "green");
+    admin.set_in("Device.DeviceInfo.", "X_02D105_Colour", "night");
+    wait_shows(&mut admin, "night");
+    std::thread::sleep(Duration::from_millis(50));
+
+    let cfg_path = st.join("config.json");
+    let config_before = std::fs::read(&cfg_path).unwrap();
+
+    let replay =
+        |controller: &mut Controller, sub_id: &str, key: &str, args: &[(&str, &str)]| -> Vec<(String, String)> {
+            let ans = controller.ask(7, |w| {
+                w.str(1, "Device.LocalAgent.X_ISPX-CO_ReplayEvents()").str(2, key).bool(3, true);
+                for (k, v) in args {
+                    w.entry(4, k, v);
+                }
+            });
+            assert!(dig(&ans, &[3]).is_empty(), "{key}: {}", String::from_utf8_lossy(&ans));
+            for _ in 0..10 {
+                let msg = controller.message();
+                if text(&msg, &[1, 8, 1]) == sub_id {
+                    assert!(text(&msg, &[1, 8, 7, 5, 2]).is_empty(), "{key} failed: {}", text(&msg, &[1, 8, 7, 5, 2]));
+                    let out = dig(&msg, &[1, 8, 7, 4]);
+                    return map(&fields(&out).unwrap(), 1)
+                        .into_iter()
+                        .map(|(k, v)| (k.to_string(), v.to_string()))
+                        .collect();
+                }
+            }
+            panic!("did not receive OperationComplete for {key}");
+        };
+    let get_val = |pairs: &[(String, String)], key: &str| -> String {
+        pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default()
+    };
+
+    // 1. Empty ReferenceList returns all permitted events including the collapsed Broke! event.
+    let all = replay(&mut admin, "rep-admin", "r1", &[]);
+    assert_eq!(get_val(&all, "Truncated"), "false", "{all:?}");
+    assert!(get_val(&all, "BufferStart").ends_with('Z'), "{all:?}");
+    let all_json: serde_json::Value = serde_json::from_str(&get_val(&all, "Events")).unwrap();
+    let broke = all_json
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|ev| ev["path"] == "Device.X_02D105_Lamps.Broke!")
+        .expect("missing Broke! event");
+    assert_eq!(broke["values"]["Name"], "disco");
+    assert_eq!(broke["count"], 2);
+    assert!(broke["seq"].as_u64().unwrap() >= 1);
+
+    // 2. Prefix filtering.
+    let wifi = replay(&mut admin, "rep-admin", "r2", &[("ReferenceList", "Device.WiFi.")]);
+    assert_eq!(get_val(&wifi, "EventCount"), "0", "{wifi:?}");
+    assert_eq!(get_val(&wifi, "Events"), "[]", "{wifi:?}");
+    let lamps = replay(&mut admin, "rep-admin", "r3", &[("ReferenceList", "Device.X_02D105_Lamps.")]);
+    assert_eq!(get_val(&lamps, "EventCount"), "1", "{lamps:?}");
+
+    // 3. Time-window filtering.
+    let future = replay(&mut admin, "rep-admin", "r4", &[("Since", "2099-01-01T00:00:00Z")]);
+    assert_eq!(get_val(&future, "EventCount"), "0", "{future:?}");
+    let past = replay(&mut admin, "rep-admin", "r5", &[("Until", "2000-01-01T00:00:00Z")]);
+    assert_eq!(get_val(&past, "EventCount"), "0", "{past:?}");
+    let window =
+        replay(&mut admin, "rep-admin", "r6", &[("Since", "2000-01-01T00:00:00Z"), ("Until", "2099-01-01T00:00:00Z")]);
+    assert_eq!(get_val(&window, "EventCount"), "1", "{window:?}");
+
+    // 4. Role filtering hides events without Notify permission.
+    let denied = replay(&mut limited, "rep-limited", "r7", &[]);
+    assert_eq!(get_val(&denied, "EventCount"), "0", "{denied:?}");
+    assert_eq!(get_val(&denied, "Events"), "[]", "{denied:?}");
+
+    // Zero flash writes during replay queries.
+    assert_eq!(std::fs::read(&cfg_path).unwrap(), config_before, "config.json changed during event replay");
+
+    // 5. Live TR-369 Event subscription still delivers normally.
+    let live_sub = [
+        ("ID", "live-broke"),
+        ("NotifType", "Event"),
+        ("ReferenceList", "Device.X_02D105_Lamps.Broke!"),
+        ("Enable", "true"),
+    ]
+    .map(|(k, v)| (k, v.to_string()))
+    .to_vec();
+    let ans = admin.add(&[("LocalAgent.Subscription.".to_string(), live_sub)]);
+    assert!(dig(&ans, &[3]).is_empty(), "live-broke: {}", String::from_utf8_lossy(&ans));
+    admin.set_in("Device.DeviceInfo.", "X_02D105_Colour", "green");
+    wait_shows(&mut admin, "green");
+    admin.set_in("Device.DeviceInfo.", "X_02D105_Colour", "night");
+    let mut saw_live = false;
+    for _ in 0..10 {
+        let msg = admin.message();
+        if text(&msg, &[1, 8, 1]) == "live-broke" {
+            assert_eq!(text(&msg, &[1, 8, 3, 2]), "Broke!");
+            saw_live = true;
+            break;
+        }
+    }
+    assert!(saw_live, "did not receive live Broke! event notification");
+}

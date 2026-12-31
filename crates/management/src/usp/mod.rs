@@ -16,7 +16,8 @@ pub mod uds;
 
 use agent::Running;
 use dot1os_sdk::{
-    Bus, Def, Gather, Hear, Link, List, Number, Object, Op, Secret, Text, Word, choice, command, event, object, tables,
+    Bus, Def, Gather, Hear, Link, List, Number, Object, Op, Secret, Text, Time, Word, choice, command, event, object,
+    tables,
 };
 use dot1os_tls::{Authorities, Papers};
 use group::{Group, Wanted, Work};
@@ -37,6 +38,7 @@ const ROLES: &str = "Device.LocalAgent.ControllerTrust.Role.";
 const BOOTS: &str = "usp.Controller.";
 const CHANGE_UNDONE: &str = "Device.LocalAgent.X_ISPX-CO_ChangeUndone!";
 pub(crate) const VALIDATE: &str = "Device.LocalAgent.X_ISPX-CO_Validate()";
+pub(crate) const REPLAY_EVENTS: &str = "Device.LocalAgent.X_ISPX-CO_ReplayEvents()";
 /// How long a change has to do its harm, before an answer of the controller proves anything.
 const HARM: Duration = Duration::from_secs(3);
 /// How long the controller has to answer before it is tried in another way.
@@ -213,6 +215,19 @@ impl Usp {
             self.bus.say(&row, &request)?;
             self.group.model.put(&row, &request);
             self.bus.validate(id, ops)?;
+        }
+        for (id, Running { command, key, .. }, since, until, originator) in work.replays {
+            let request = Request {
+                Alias: format!("cpe-{id}").as_str().into(),
+                Originator: originator.as_str().into(),
+                Command: command.as_str().into(),
+                CommandKey: key.as_str().into(),
+                Status: Progress::Active,
+            };
+            let row = format!("{REQUESTS}{id}.");
+            self.bus.say(&row, &request)?;
+            self.group.model.put(&row, &request);
+            self.bus.replay(id, since, until)?;
         }
         for id in work.done {
             let row = format!("{REQUESTS}{id}.");
@@ -459,6 +474,23 @@ object! {
     }
 }
 
+object! {
+    pub status struct ReplayInput in "" {
+        Since: Text<32>,
+        Until: Text<32>,
+        ReferenceList: Text<16384>,
+    }
+}
+
+object! {
+    pub status struct ReplayOutput in "" {
+        BufferStart: Time,
+        EventCount: u32,
+        Truncated: bool,
+        Events: Text<65536>,
+    }
+}
+
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
     [
@@ -478,6 +510,7 @@ pub fn defs() -> Vec<Def> {
         vec![
             event(CHANGE_UNDONE, &[Undone::FIELDS]),
             command(VALIDATE, &ValidateInput::defs(), &[ValidateOutput::defs(), ValidateRefusal::defs()].concat()),
+            command(REPLAY_EVENTS, &ReplayInput::defs(), &ReplayOutput::defs()),
         ],
     ]
     .concat()

@@ -382,6 +382,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.Subscription.{i}.TimeToLive` | unsigned number | yes | `0` |
 | `Device.LocalAgent.SubscriptionNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.X_ISPX-CO_ChangeUndone!` | event with `Paths` | no | - |
+| `Device.LocalAgent.X_ISPX-CO_ReplayEvents()` | command that takes `Since`, `Until`, `ReferenceList` and gives `BufferStart`, `EventCount`, `Truncated`, `Events` | no | - |
 | `Device.LocalAgent.X_ISPX-CO_Validate()` | command that takes `Operations` and gives `Valid`, `Managers`, `ReachabilityTrial`, `Refusals.{i}.Op`, `Refusals.{i}.Path`, `Refusals.{i}.Reason`, `Refusals.{i}.Why` | no | - |
 | `Device.MQTT.Client.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.MQTT.Client.{i}.BrokerAddress` | text, up to 256 | yes | - |
