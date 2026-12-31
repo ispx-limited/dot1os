@@ -18,13 +18,16 @@ const REFUSED: u32 = 4242;
 /// And this one is of the networks of routers at home.
 const DELEGATED: u32 = 4243;
 /// As long as a computer at home can think that an address is good (RFC 9096, 4).
-const GONE: Duration = Duration::from_secs(5400);
+pub(crate) const GONE: Duration = Duration::from_secs(5400);
 const RESOLVER: &str = "/etc/resolv.conf";
 
 pub trait Hardware {
     /// Makes everything as in the picture, whatever there was before, and takes away what is
     /// not in it. It goes on after a fault, and says for each port what did not work.
     fn make(&mut self, picture: &Picture) -> BTreeMap<String, String>;
+
+    /// Keeps the way to a deprecated prefix so senders receive an ICMPv6 policy error (RFC 7084, L-14).
+    fn keep_gone(&mut self, _device: &str, _prefix: Ipv6Addr, _until: Instant) {}
 
     /// Is called now and then, for what ends by itself.
     fn tidy(&mut self) {}
@@ -349,6 +352,14 @@ impl Hardware for Linux {
             }
         }
         wrong
+    }
+
+    fn keep_gone(&mut self, device: &str, prefix: Ipv6Addr, until: Instant) {
+        if let Some((_, _, existing)) = self.gone.iter_mut().find(|(d, p, _)| d == device && *p == prefix) {
+            *existing = (*existing).max(until);
+        } else {
+            self.gone.push((device.to_string(), prefix, until));
+        }
     }
 
     fn tidy(&mut self) {

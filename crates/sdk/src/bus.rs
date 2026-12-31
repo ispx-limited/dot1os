@@ -90,6 +90,8 @@ pub struct Line {
     places: BTreeMap<(String, String), Option<String>>,
     /// Persisted app commits waiting for the manager to drain.
     app_commits: Vec<(String, u64)>,
+    /// Small runtime-state record remembered across restarts.
+    remembered: String,
 }
 
 /// What something that was heard comes to.
@@ -254,6 +256,7 @@ impl Line {
             numbers: BTreeMap::new(),
             places: BTreeMap::new(),
             app_commits: Vec::new(),
+            remembered: String::new(),
         };
         line.send(&Say::Own { defs, first_rows })?;
         line.send(&Say::Watch { prefixes: watch.iter().map(|prefix| prefix.to_string()).collect() })?;
@@ -285,6 +288,10 @@ impl Line {
                 self.app_commits.push((owner, bytes));
                 Taken::Changed
             }
+            Hear::Remembered { value } => {
+                self.remembered = value;
+                Taken::Nothing
+            }
             Hear::Log { source, time, line } => Taken::Log { source, time, line },
             _ => Taken::Nothing,
         }
@@ -293,6 +300,21 @@ impl Line {
     /// Drains app-attributed configuration commits persisted since the last call.
     pub fn take_app_commits(&mut self) -> Vec<(String, u64)> {
         std::mem::take(&mut self.app_commits)
+    }
+
+    /// Returns the runtime-state record restored by core at startup.
+    pub fn remembered(&self) -> &str {
+        &self.remembered
+    }
+
+    /// Persists a small runtime-state record across restarts, sending nothing when unchanged.
+    pub fn remember(&mut self, value: impl Into<String>) -> io::Result<()> {
+        let value = value.into();
+        if value == self.remembered {
+            return Ok(());
+        }
+        self.remembered = value.clone();
+        self.send(&Say::Remember { value })
     }
 
     /// Says whether a change can be.
@@ -747,5 +769,21 @@ mod tests {
         send(&mut core, &Hear::Check { id: 4, values: one("blue") }).unwrap();
         assert_eq!(bus.moment().unwrap(), (false, vec![8]));
         assert!(matches!(bus.next(Duration::from_secs(5)).unwrap(), Next::Check(4, _)));
+    }
+
+    #[test]
+    fn runtime_state_is_captured_before_begin_and_deduped() {
+        let (mut bus, mut core) = core();
+        send(&mut core, &Hear::Remembered { value: "a=1\n".into() }).unwrap();
+        send(&mut core, &Hear::Known { defs: Vec::new() }).unwrap();
+        send(&mut core, &Hear::Changed { values: BTreeMap::new() }).unwrap();
+        bus.begin().unwrap();
+        assert_eq!(bus.remembered(), "a=1\n");
+        bus.remember("a=1\n").unwrap();
+        core.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        assert!(receive::<Say>(&mut core).is_err(), "unchanged value must send nothing");
+        bus.remember("a=2\n").unwrap();
+        assert_eq!(receive::<Say>(&mut core).unwrap(), Say::Remember { value: "a=2\n".into() });
+        assert_eq!(bus.remembered(), "a=2\n");
     }
 }

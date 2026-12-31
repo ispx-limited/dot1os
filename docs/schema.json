@@ -2205,6 +2205,14 @@
           "type": "text",
           "writable": false
         },
+        "PrefixStatus": {
+          "type": "choice",
+          "values": [
+            "Preferred",
+            "Deprecated"
+          ],
+          "writable": false
+        },
         "X_ISPX-CO_Excluded": {
           "max": 43,
           "type": "text",

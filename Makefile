@@ -44,8 +44,9 @@ MIPS32 = mips-unknown-linux-gnu
 # 5100000 was needed for post-quantum ML-KEM TLS 1.3 and ML-DSA-65 firmware signature verification (+67 KB).
 # 5120000 was needed for dual-slot TRX, eraseblock boot flags, and single-slot atomic UBI OTA (+14 KB).
 # 5240000 was needed for the local TR-369 UDS manager and unified dot1oscli operator tool (+107 KB).
+# 5270000 was needed for core runtime state and RFC 9096 IPv6 prefix persistence (+30 KB).
 # The smallest room for an image is 6 MB.
-LIMIT = 5240000
+LIMIT = 5270000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)

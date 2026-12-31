@@ -79,6 +79,7 @@ object! {
 object! {
     pub view struct Prefix in "Device.IP.Interface.{i}.IPv6Prefix.{i}." {
         Prefix: Text<43>,
+        PrefixStatus: Text<16>,
         Origin: Text<16>,
         Excluded as "X_ISPX-CO_Excluded": Text<43>,
         PreferredUntil as "X_ISPX-CO_PreferredUntil": Option<u64>,
@@ -117,6 +118,8 @@ pub struct Until {
 struct News {
     mac: Option<[u8; 6]>,
     prefix: Option<Until>,
+    /// Prefixes restored as deprecated after a restart (RFC 9096, 3.5).
+    deprecated: Vec<Ipv6Addr>,
     /// All of what the provider gave, which is reached through the gateway.
     given: Vec<Until>,
     router: bool,
@@ -160,14 +163,20 @@ impl Announcer {
         let is_new = |old: &Option<Until>, new: &Option<Until>| {
             old.as_ref().map(|old| old.address) != new.as_ref().map(|new| new.address)
         };
-        let changed = is_new(&self.news.prefix, &news.prefix)
+        let mut changed = is_new(&self.news.prefix, &news.prefix)
             || (self.news.router, self.news.addresses, self.news.more, &self.news.dns)
                 != (news.router, news.addresses, news.more, &news.dns);
         if let Some(gone) = self.news.prefix.take().filter(|_| is_new(&self.news.prefix, &news.prefix)) {
             self.old.push((gone.address, now + Duration::from_secs(VALID)));
         }
+        let current = news.prefix.as_ref().map(|prefix| prefix.address);
+        for old in &news.deprecated {
+            if Some(*old) != current && self.old.iter().all(|(have, _)| have != old) {
+                self.old.push((*old, now + Duration::from_secs(VALID)));
+                changed = true;
+            }
+        }
         self.news = news;
-        let current = self.news.prefix.as_ref().map(|prefix| prefix.address);
         self.old.retain(|(old, _)| Some(*old) != current);
         if changed {
             self.first = FIRST;
@@ -383,12 +392,23 @@ impl Home {
             let (address, length) = prefix.Prefix.split_once('/')?;
             let (address, length) = (address.parse().ok()?, length.parse().ok()?);
             let until = Until { address, length, preferred: prefix.PreferredUntil?, valid: prefix.ValidUntil? };
-            Some((row, prefix.Origin.0, until, prefix.Excluded.0))
+            Some((row, prefix.Origin.0, prefix.PrefixStatus.0, until, prefix.Excluded.0))
         });
         let prefixes = prefixes.collect::<Vec<_>>();
         let of = |origin: &str, above: &str| {
-            let found = prefixes.iter().filter(move |(row, from, ..)| from == origin && row.starts_with(above));
-            found.map(|(_, _, until, _)| until.clone()).collect::<Vec<_>>()
+            let found = prefixes.iter().filter(move |(row, from, state, ..)| {
+                from == origin && state != "Deprecated" && row.starts_with(above)
+            });
+            found.map(|(_, _, _, until, _)| until.clone()).collect::<Vec<_>>()
+        };
+        let deprecated_of = |above: &str| {
+            prefixes
+                .iter()
+                .filter(move |(row, from, state, ..)| {
+                    from == "Child" && state == "Deprecated" && row.starts_with(above)
+                })
+                .map(|(_, _, _, until, _)| until.address)
+                .collect::<Vec<_>>()
         };
         self.home_prefixes = of("Child", "").into_iter().map(|u| (u.address, u.length)).collect();
 
@@ -451,6 +471,7 @@ impl Home {
                         let news = News {
                             mac: dot1os_sdk::Mac::parse(&address.unwrap_or_default()).map(|mac| mac.0),
                             prefix,
+                            deprecated: deprecated_of(&network),
                             given: of("PrefixDelegation", ""),
                             router,
                             dns: dns_for,
@@ -562,6 +583,7 @@ mod tests {
         News {
             mac: Some([2, 0xd1, 5, 0, 0, 1]),
             prefix: Some(until(prefix, 10_000, 20_000)),
+            deprecated: Vec::new(),
             given: vec![until("2001:db8:1::/56", 10_000, 20_000)],
             router: true,
             addresses: false,
@@ -695,5 +717,20 @@ mod tests {
         assert_eq!(home.offers["Device.DHCPv6.Server.Pool.1."].dns, ["2001:db8:1:3::1".parse::<Ipv6Addr>().unwrap()]);
         home.follow(&values, false, &|_| true);
         assert_eq!(home.offers["Device.DHCPv6.Server.Pool.1."].dns, ["2001:db8:80::80".parse::<Ipv6Addr>().unwrap()]);
+    }
+
+    #[test]
+    fn fresh_announcer_deprecates_restored_old_prefixes_immediately() {
+        let now = Instant::now();
+        let mut one = Announcer::new(1, now);
+        one.follow(News { deprecated: vec!["2001:db8:1:2::".parse().unwrap()], ..news("2001:db8:2:2::/64") }, now);
+        assert!(one.due() <= now, "must announce immediately after reboot with deprecated prefix");
+        let both = [("2001:db8:2:2::".to_string(), 5400, 2700), ("2001:db8:1:2::".into(), 0, 0)];
+        assert_eq!(prefixes(&one.write(1000)), both);
+
+        let mut two = Announcer::new(2, now);
+        two.follow(News { deprecated: vec!["2001:db8:1:3::".parse().unwrap()], ..news("2001:db8:2:3::/64") }, now);
+        let both2 = [("2001:db8:2:3::".to_string(), 5400, 2700), ("2001:db8:1:3::".into(), 0, 0)];
+        assert_eq!(prefixes(&two.write(1000)), both2);
     }
 }

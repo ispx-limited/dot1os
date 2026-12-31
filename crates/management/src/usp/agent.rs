@@ -434,7 +434,11 @@ impl Agent {
                 }
             }
             // It does not ask for these.
-            Hear::Check { .. } | Hear::Place { .. } | Hear::Run { .. } | Hear::AppCommit { .. } => {}
+            Hear::Check { .. }
+            | Hear::Place { .. }
+            | Hear::Run { .. }
+            | Hear::AppCommit { .. }
+            | Hear::Remembered { .. } => {}
             // The group finds out whose it is.
             Hear::Ran { .. } | Hear::Validated { .. } | Hear::Replayed { .. } | Hear::Log { .. } => {}
             Hear::Committed { id, result } => {
