@@ -425,6 +425,7 @@ object! {
         Alias: Text<64> = "",
         Enable: bool = "false",
         ID: Text<64> = "",
+        NotifExpiration: u32 = "0",
         NotifType: Text<32> = "",
         NotifRetry: bool = "false",
         Persistent: bool = "false",

@@ -2788,3 +2788,31 @@ fn event_replay_returns_buffered_events_with_role_and_prefix_filtering() {
     }
     assert!(saw_live, "did not receive live Broke! event notification");
 }
+
+#[test]
+fn subscription_accepts_notif_expiration() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("sub-notif-expiration");
+    std::fs::create_dir_all(&state).unwrap();
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+    let _gateway = Gateway(command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority).spawn().unwrap());
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+
+    let sub = [
+        ("ID", "herder-sub"),
+        ("Enable", "true"),
+        ("NotifType", "OperationComplete"),
+        ("NotifRetry", "false"),
+        ("NotifExpiration", "0"),
+        ("Persistent", "true"),
+        ("ReferenceList", "Device."),
+    ]
+    .map(|(k, v)| (k, v.to_string()))
+    .to_vec();
+    let ans = controller.add(&[("LocalAgent.Subscription.".to_string(), sub)]);
+    assert!(dig(&ans, &[3]).is_empty(), "add subscription failed: {}", String::from_utf8_lossy(&ans));
+    assert_eq!(controller.read("Device.LocalAgent.Subscription.2.NotifExpiration"), "0");
+}
