@@ -15,12 +15,15 @@ pub mod slot;
 mod upgrade;
 
 use dot1os_sdk::{Bus, Gather, Next};
+use rustix::io::Errno;
 use rustix::mount::{MountFlags, mount};
+use rustix::net::{AddressFamily, RecvFlags, SocketFlags, SocketType, bind, netlink, recv, socket_with};
 use rustix::process::{WaitOptions, wait};
 use rustix::system::{RebootCommand, reboot};
 use std::collections::BTreeSet;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -117,10 +120,8 @@ pub fn run() -> ! {
     // Allow unprivileged ping sockets (used by sandboxed apps with ShareParentNetwork).
     let _ = fs::write("/proc/sys/net/ipv4/ping_group_range", "0 2147483647");
     let _ = fs::write("/proc/sys/kernel/hostname", "dot1os");
-    enable_rps_in(
-        Path::new("/sys/class/net"),
-        fs::read_to_string("/sys/devices/system/cpu/online").map_or(1, |s| online_cpus(&s)),
-    );
+    let cpus = fs::read_to_string("/sys/devices/system/cpu/online").map_or(1, |s| online_cpus(&s));
+    watch_rps(cpus);
     let console = settings.iter().any(|(name, value)| name == "DOT1OS_CONSOLE" && value == "yes");
     let (mut core, mut shell) = (None, None);
     loop {
@@ -257,13 +258,52 @@ fn online_cpus(text: &str) -> usize {
     })
 }
 
-/// Spreads receive packet processing across secondary CPUs on multi-core
-/// hardware when a physical NIC has only one receive queue.
-fn enable_rps_in(sys_net: &Path, cpus: usize) {
+const RTMGRP_LINK: u32 = 1;
+
+fn open_link_watcher() -> io::Result<OwnedFd> {
+    let socket = socket_with(AddressFamily::NETLINK, SocketType::RAW, SocketFlags::CLOEXEC, None)?;
+    bind(&socket, &netlink::SocketAddrNetlink::new(0, RTMGRP_LINK))?;
+    Ok(socket)
+}
+
+/// Applies RPS on boot and on subsequent link events so dynamically created
+/// interfaces (such as `wifi*`) receive the same mask as boot-time NICs.
+fn watch_rps(cpus: usize) {
     if cpus <= 1 {
         return;
     }
-    let mut mask = ((1u64 << cpus.min(64)) - 1) & !1;
+    let watcher = open_link_watcher();
+    let mut applied = BTreeSet::new();
+    enable_rps_in(Path::new("/sys/class/net"), cpus, &mut applied);
+    match watcher {
+        Ok(socket) => {
+            thread::spawn(move || {
+                let mut buf = [0u8; 512];
+                loop {
+                    match recv(&socket, &mut buf[..], RecvFlags::empty()) {
+                        Ok(_) | Err(Errno::NOBUFS | Errno::INTR) => {
+                            enable_rps_in(Path::new("/sys/class/net"), cpus, &mut applied);
+                        }
+                        Err(error) => {
+                            eprintln!("init: rps watcher stopped: {error}");
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+        Err(error) => eprintln!("init: rps watcher unavailable: {error}"),
+    }
+}
+
+/// Spreads receive packet processing across secondary CPUs on multi-core
+/// hardware when a physical NIC has only one receive queue. Tracks applied
+/// `ifindex` values so later manual overrides are left untouched.
+fn enable_rps_in(sys_net: &Path, cpus: usize, applied: &mut BTreeSet<u32>) {
+    if cpus <= 1 {
+        return;
+    }
+    let mut mask = (if cpus >= 64 { u64::MAX } else { (1u64 << cpus) - 1 }) & !1;
     let mut buf = [0u8; 16];
     let mut i = buf.len();
     while mask != 0 {
@@ -274,8 +314,16 @@ fn enable_rps_in(sys_net: &Path, cpus: usize) {
     }
     let hex = &buf[i..];
     let Ok(entries) = fs::read_dir(sys_net) else { return };
+    let mut present = BTreeSet::new();
     for entry in entries.flatten() {
         let iface = entry.path();
+        let ifindex = fs::read_to_string(iface.join("ifindex")).ok().and_then(|s| s.trim().parse::<u32>().ok());
+        if let Some(index) = ifindex {
+            present.insert(index);
+            if applied.contains(&index) {
+                continue;
+            }
+        }
         if !iface.join("device").exists() {
             continue;
         }
@@ -291,10 +339,15 @@ fn enable_rps_in(sys_net: &Path, cpus: usize) {
                 single = Some(queue.path());
             }
         }
-        if !many && let Some(q) = single {
-            let _ = fs::write(q.join("rps_cpus"), hex);
+        if !many
+            && let Some(q) = single
+            && fs::write(q.join("rps_cpus"), hex).is_ok()
+            && let Some(index) = ifindex
+        {
+            applied.insert(index);
         }
     }
+    applied.retain(|id| present.contains(id));
 }
 
 /// Returns the deadline for proving a start when `DOT1OS_PROOF` is configured.
@@ -444,15 +497,69 @@ mod tests {
         assert_eq!(online_cpus("0-3\n"), 4);
         assert_eq!(online_cpus("0,2-3"), 3);
 
-        enable_rps_in(&root, 1);
+        enable_rps_in(&root, 1, &mut BTreeSet::new());
         assert_eq!(fs::read_to_string(root.join("single/queues/rx-0/rps_cpus")).unwrap(), "0");
 
-        enable_rps_in(&root, 4);
+        enable_rps_in(&root, 4, &mut BTreeSet::new());
         assert_eq!(fs::read_to_string(root.join("single/queues/rx-0/rps_cpus")).unwrap(), "e");
         assert_eq!(fs::read_to_string(root.join("multi/queues/rx-0/rps_cpus")).unwrap(), "0");
         assert_eq!(fs::read_to_string(root.join("multi/queues/rx-1/rps_cpus")).unwrap(), "0");
         assert_eq!(fs::read_to_string(root.join("virtual/queues/rx-0/rps_cpus")).unwrap(), "0");
 
+        enable_rps_in(&root, 64, &mut BTreeSet::new());
+        assert_eq!(fs::read_to_string(root.join("single/queues/rx-0/rps_cpus")).unwrap(), "fffffffffffffffe");
+
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn enable_rps_applies_to_dynamic_wifi_interfaces_and_respects_overrides() {
+        let root = std::env::temp_dir().join(format!("dot1os-rps-dynamic-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mk = |name: &str, ifindex: u32, device: bool| {
+            let dir = root.join(name);
+            fs::create_dir_all(dir.join("queues/rx-0")).unwrap();
+            fs::write(dir.join("ifindex"), ifindex.to_string()).unwrap();
+            if device {
+                fs::create_dir_all(dir.join("device")).unwrap();
+            }
+            fs::write(dir.join("queues/rx-0/rps_cpus"), "0").unwrap();
+        };
+        let mut applied = BTreeSet::new();
+
+        mk("eth0", 2, true);
+        enable_rps_in(&root, 4, &mut applied);
+        assert_eq!(fs::read_to_string(root.join("eth0/queues/rx-0/rps_cpus")).unwrap(), "e");
+        assert!(applied.contains(&2));
+
+        // Simulate an operator override on an already configured interface.
+        fs::write(root.join("eth0/queues/rx-0/rps_cpus"), "4").unwrap();
+
+        mk("wifi1", 8, true);
+        mk("wifi2", 9, true);
+        mk("br1", 10, false);
+        enable_rps_in(&root, 4, &mut applied);
+        assert_eq!(fs::read_to_string(root.join("wifi1/queues/rx-0/rps_cpus")).unwrap(), "e");
+        assert_eq!(fs::read_to_string(root.join("wifi2/queues/rx-0/rps_cpus")).unwrap(), "e");
+        assert_eq!(fs::read_to_string(root.join("br1/queues/rx-0/rps_cpus")).unwrap(), "0");
+        assert_eq!(fs::read_to_string(root.join("eth0/queues/rx-0/rps_cpus")).unwrap(), "4");
+
+        fs::remove_dir_all(root.join("wifi1")).unwrap();
+        enable_rps_in(&root, 4, &mut applied);
+        assert!(!applied.contains(&8));
+
+        mk("wifi1", 11, true);
+        enable_rps_in(&root, 4, &mut applied);
+        assert_eq!(fs::read_to_string(root.join("wifi1/queues/rx-0/rps_cpus")).unwrap(), "e");
+        assert!(applied.contains(&11));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn open_link_watcher_sets_cloexec() {
+        let fd = open_link_watcher().unwrap();
+        assert!(rustix::io::fcntl_getfd(&fd).unwrap().contains(rustix::io::FdFlags::CLOEXEC));
     }
 }
