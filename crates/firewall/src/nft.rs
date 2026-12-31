@@ -102,21 +102,30 @@ pub struct Chain {
     pub rules: Vec<Rule>,
 }
 
+/// Flowtable mode chosen when applying rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Offload {
+    None,
+    Software,
+    Hardware,
+}
+
 /// Puts these in the place of whatever this program put there before. `short` names
 /// the ports that have a short way between them. They must exist, and connections that
 /// took it are looked at by the new rules. Tries hardware flow offload first and falls
 /// back to a software flowtable when the kernel or NIC does not support it.
-pub fn replace(short: &[String], chains: &[Chain]) -> io::Result<()> {
+pub fn replace(short: &[String], chains: &[Chain]) -> io::Result<Offload> {
     if !short.is_empty() {
         let (hw_batch, hw_count) = batch(short, chains, true);
         match Talk::open(Some(NETFILTER))?.ask_together(&hw_batch, hw_count) {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(Offload::Hardware),
             Err(error) if is_hw_offload_unsupported(&error) => {}
             Err(error) => return Err(error),
         }
     }
     let (batch, count) = batch(short, chains, false);
-    Talk::open(Some(NETFILTER))?.ask_together(&batch, count)
+    Talk::open(Some(NETFILTER))?.ask_together(&batch, count)?;
+    Ok(if short.is_empty() { Offload::None } else { Offload::Software })
 }
 
 fn is_hw_offload_unsupported(error: &io::Error) -> bool {

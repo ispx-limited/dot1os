@@ -1,16 +1,14 @@
 //! Raw flash, as the kernel shows it. A part of it is read freely, written one
 //! page at a time, and written again only after it was erased.
 
+pub mod hardware;
 pub mod ubi;
 
-use std::fs::{self, File, OpenOptions};
+use hardware::{Hardware, Linux};
 use std::io;
-use std::os::unix::fs::FileExt;
-use std::path::{Path, PathBuf};
 
 pub struct Part {
-    folder: PathBuf,
-    device: File,
+    backend: Box<dyn Hardware>,
     pub size: u32,
     /// The smallest piece that can be written.
     pub page: u32,
@@ -21,103 +19,41 @@ pub struct Part {
 impl Part {
     /// Opens the part with this name. It is an error if there are two.
     pub fn open(name: &str) -> io::Result<Part> {
-        Part::open_for(name, true)
+        Ok(Part::on(Linux::open(name, true)?))
     }
 
     /// The same for a part that is never written, such as one that the kernel does not let anybody write.
     pub fn open_to_read(name: &str) -> io::Result<Part> {
-        Part::open_for(name, false)
+        Ok(Part::on(Linux::open(name, false)?))
     }
 
-    fn open_for(name: &str, write: bool) -> io::Result<Part> {
-        let mut found = None;
-        for entry in fs::read_dir("/sys/class/mtd")? {
-            let folder = entry?.path();
-            let device = folder.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_string();
-            // Each has a second device that can only be read, such as `mtd0ro`.
-            if device.ends_with("ro") || read(&folder, "name")? != name {
-                continue;
-            }
-            if found.replace((folder, device)).is_some() {
-                return Err(io::Error::other(format!("two parts of the flash are called {name}")));
-            }
-        }
-        let (folder, device) =
-            found.ok_or_else(|| io::Error::other(format!("no part of the flash is called {name}")))?;
-        let number = |file| read(&folder, file)?.parse().map_err(|_| io::Error::from(io::ErrorKind::InvalidData));
-        Ok(Part {
-            device: OpenOptions::new().read(true).write(write).open(Path::new("/dev").join(device))?,
-            size: number("size")?,
-            page: number("writesize")?,
-            block: number("erasesize")?,
-            folder,
-        })
+    /// Wraps any flash backend (Linux MTD or simulated).
+    pub fn on(backend: impl Hardware + 'static) -> Part {
+        let (page, block, size) = backend.shape();
+        Part { backend: Box::new(backend), size, page, block }
     }
 
     /// How many blocks are worn out. Some kinds of flash cannot say, and have none.
     pub fn bad_blocks(&self) -> io::Result<u32> {
-        match read(&self.folder, "bad_blocks") {
-            Ok(count) => count.parse().map_err(|_| io::ErrorKind::InvalidData.into()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
-            Err(error) => Err(error),
-        }
+        self.backend.bad_blocks()
     }
 
     pub fn read(&self, at: u32, into: &mut [u8]) -> io::Result<()> {
-        self.device.read_exact_at(into, at.into())
+        self.backend.read(at, into)
     }
 
     pub fn write(&self, at: u32, bytes: &[u8]) -> io::Result<()> {
-        self.device.write_all_at(bytes, at.into())
+        self.backend.write(at, bytes)
     }
 
     /// Erases whole blocks. Everything in them becomes 0xff.
-    #[allow(unsafe_code)]
     pub fn erase(&self, at: u32, length: u32) -> io::Result<()> {
-        use rustix::ioctl::{Setter, ioctl, opcode};
-        /// `struct erase_info_user` of `mtd/mtd-abi.h`.
-        #[repr(C)]
-        struct EraseInfo {
-            start: u32,
-            length: u32,
-        }
-        const MEMERASE: rustix::ioctl::Opcode = opcode::write::<EraseInfo>(b'M', 2);
-        let info = EraseInfo { start: at, length };
-        // SAFETY: MEMERASE reads one `erase_info_user` and writes nothing back, and
-        // `EraseInfo` has its layout. The kernel checks the range against the device
-        // that is open, so it cannot reach another part.
-        unsafe { ioctl(&self.device, Setter::<MEMERASE, EraseInfo>::new(info))? };
-        Ok(())
+        self.backend.erase(at, length)
     }
 
     /// Returns whether the eraseblock starting at `at` is marked bad by the flash driver.
-    #[allow(unsafe_code)]
     pub fn is_bad(&self, at: u32) -> io::Result<bool> {
-        use rustix::ioctl::{Ioctl, IoctlOutput, Opcode, ioctl, opcode};
-        use std::os::raw::c_void;
-        const MEMGETBADBLOCK: Opcode = opcode::write::<i64>(b'M', 11);
-        struct GetBadBlock(i64);
-        // SAFETY: `MEMGETBADBLOCK` matches `_IOW('M', 11, __kernel_loff_t)`, reads one `i64`
-        // offset, and returns 0 (good), 1 (bad), or a negative errno without writing back.
-        unsafe impl Ioctl for GetBadBlock {
-            type Output = i32;
-            const IS_MUTATING: bool = false;
-            fn opcode(&self) -> Opcode {
-                MEMGETBADBLOCK
-            }
-            fn as_ptr(&mut self) -> *mut c_void {
-                (&mut self.0 as *mut i64).cast()
-            }
-            unsafe fn output_from_ptr(out: IoctlOutput, _extract_output: *mut c_void) -> rustix::io::Result<i32> {
-                Ok(out)
-            }
-        }
-        // SAFETY: `GetBadBlock` implements `Ioctl` for `MEMGETBADBLOCK` with an initialized `i64` offset.
-        match unsafe { ioctl(&self.device, GetBadBlock(i64::from(at))) } {
-            Ok(val) => Ok(val > 0),
-            Err(err) if err == rustix::io::Errno::OPNOTSUPP || err == rustix::io::Errno::NOSYS => Ok(false),
-            Err(err) => Err(err.into()),
-        }
+        self.backend.is_bad(at)
     }
 
     /// Erases every good eraseblock in this partition, skipping factory or worn bad blocks.
@@ -156,15 +92,16 @@ static SUMS: [u32; 256] = {
     sums
 };
 
-fn read(folder: &Path, file: &str) -> io::Result<String> {
-    Ok(fs::read_to_string(folder.join(file))?.trim().to_string())
-}
-
 /// Reads the slot digit (`b'1'` or `b'2'`) from either an eraseblock boot flag (`eb<idx>:<off>:01`)
 /// or a CRC-32 U-Boot environment key.
 pub fn read_slot(part_name: &str, spec: &str) -> io::Result<u8> {
+    let part = Part::open_to_read(part_name)?;
+    read_slot_from(&part, spec)
+}
+
+/// Reads the slot digit from an already-opened partition.
+pub fn read_slot_from(part: &Part, spec: &str) -> io::Result<u8> {
     if let Some((eb_idx, byte_off)) = parse_eb_spec(spec) {
-        let part = Part::open_to_read(part_name)?;
         let eb_start =
             eb_idx.checked_mul(part.block).ok_or_else(|| io::Error::other("boot flag eraseblock offset overflows"))?;
         let eb_end =
@@ -176,7 +113,7 @@ pub fn read_slot(part_name: &str, spec: &str) -> io::Result<u8> {
         part.read(eb_start + byte_off as u32, &mut flag)?;
         return decode_eb_flag(flag[0]);
     }
-    read_uboot_slot(part_name, spec)
+    read_uboot_slot_from(part, spec)
 }
 
 /// Parses an eraseblock boot-flag specification of the form `eb<idx>:<off>:01`.
@@ -204,6 +141,11 @@ pub fn decode_eb_flag(byte: u8) -> io::Result<u8> {
 /// Reads the slot digit (`b'1'` or `b'2'`) from a CRC-32 U-Boot environment partition.
 pub fn read_uboot_slot(part_name: &str, key: &str) -> io::Result<u8> {
     let part = Part::open_to_read(part_name)?;
+    read_uboot_slot_from(&part, key)
+}
+
+/// Reads the slot digit from an already-opened U-Boot environment partition.
+pub fn read_uboot_slot_from(part: &Part, key: &str) -> io::Result<u8> {
     let mut bytes = vec![0u8; 16384.min(part.size as usize)];
     part.read(0, &mut bytes)?;
     parse_uboot_slot(&bytes, key)
@@ -228,6 +170,7 @@ pub fn parse_uboot_slot(bytes: &[u8], key: &str) -> io::Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[test]
     fn parses_uboot_slot_setting() {
@@ -254,5 +197,113 @@ mod tests {
         assert_eq!(decode_eb_flag(b'1').unwrap(), b'2');
         assert!(decode_eb_flag(b'2').is_err());
         assert!(decode_eb_flag(0x00).is_err());
+    }
+
+    struct Shared(Arc<hardware::Simulated>);
+
+    impl Hardware for Shared {
+        fn shape(&self) -> (u32, u32, u32) {
+            self.0.shape()
+        }
+        fn read(&self, at: u32, into: &mut [u8]) -> io::Result<()> {
+            self.0.read(at, into)
+        }
+        fn write(&self, at: u32, bytes: &[u8]) -> io::Result<()> {
+            self.0.write(at, bytes)
+        }
+        fn erase(&self, at: u32, length: u32) -> io::Result<()> {
+            self.0.erase(at, length)
+        }
+        fn is_bad(&self, at: u32) -> io::Result<bool> {
+            self.0.is_bad(at)
+        }
+        fn bad_blocks(&self) -> io::Result<u32> {
+            self.0.bad_blocks()
+        }
+    }
+
+    #[test]
+    fn simulated_flash_enforces_nand_rules_bad_blocks_and_errors() {
+        let sim = Arc::new(hardware::Simulated::new(16, 64, 256, true));
+        let part = Part::on(Shared(Arc::clone(&sim)));
+
+        // Page-aligned write and NAND AND-masking behavior.
+        let mut p0 = [0xffu8; 16];
+        p0[0] = 0b1111_0000;
+        part.write(0, &p0).unwrap();
+        let mut p0_more = [0xffu8; 16];
+        p0_more[0] = 0b0011_1100;
+        part.write(0, &p0_more).unwrap();
+        let mut back = [0u8; 16];
+        part.read(0, &mut back).unwrap();
+        assert_eq!(back[0], 0b0011_0000);
+
+        // Alignment and bounds refusals.
+        assert!(part.write(1, &p0).is_err());
+        assert!(part.write(0, &[0u8; 8]).is_err());
+        assert!(part.write(256, &p0).is_err());
+        assert!(part.erase(16, 64).is_err());
+        assert!(part.erase(0, 32).is_err());
+        assert!(part.erase(256, 64).is_err());
+        assert!(part.read(250, &mut [0u8; 16]).is_err());
+
+        // Bad block handling and erase_all skips bad blocks.
+        sim.mark_bad(64);
+        assert_eq!(part.bad_blocks().unwrap(), 1);
+        assert!(part.is_bad(64).unwrap());
+        assert!(!part.is_bad(0).unwrap());
+        assert!(part.write(64, &p0).is_err());
+        assert!(part.erase(64, 64).is_err());
+        part.erase_all().unwrap();
+        part.read(0, &mut back).unwrap();
+        assert_eq!(back, [0xffu8; 16]);
+        assert_eq!(sim.erases(), 3);
+
+        // Injected read/write/erase errors propagate without corrupting stored bytes.
+        part.write(0, &[0x55u8; 16]).unwrap();
+        sim.fail_next_read(io::ErrorKind::UnexpectedEof);
+        assert_eq!(part.read(0, &mut back).unwrap_err().kind(), io::ErrorKind::UnexpectedEof);
+        sim.fail_next_write(io::ErrorKind::WriteZero);
+        assert_eq!(part.write(0, &[0x00u8; 16]).unwrap_err().kind(), io::ErrorKind::WriteZero);
+        sim.fail_next_erase(io::ErrorKind::Other);
+        assert_eq!(part.erase(0, 64).unwrap_err().kind(), io::ErrorKind::Other);
+        part.read(0, &mut back).unwrap();
+        assert_eq!(back, [0x55u8; 16]);
+
+        // Read-only partition refuses writes and erases.
+        let ro = Part::on(hardware::Simulated::new(16, 64, 128, false));
+        assert_eq!(ro.write(0, &[0u8; 16]).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(ro.erase(0, 64).unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn read_slot_from_works_for_eb_flag_and_uboot_env() {
+        let sim = Arc::new(hardware::Simulated::new(16, 64, 512, true));
+        let part = Part::on(Shared(Arc::clone(&sim)));
+        assert_eq!(read_slot_from(&part, "eb5:15:01").unwrap(), b'1');
+        let mut page = [0xffu8; 16];
+        page[15] = b'0';
+        part.write(5 * 64, &page).unwrap();
+        assert_eq!(read_slot_from(&part, "eb5:15:01").unwrap(), b'1');
+        part.erase(5 * 64, 64).unwrap();
+        page[15] = b'1';
+        part.write(5 * 64, &page).unwrap();
+        assert_eq!(read_slot_from(&part, "eb5:15:01").unwrap(), b'2');
+        part.erase(5 * 64, 64).unwrap();
+        page[15] = b'X';
+        part.write(5 * 64, &page).unwrap();
+        assert!(read_slot_from(&part, "eb5:15:01").is_err());
+        assert!(read_slot_from(&part, "eb9:0:01").is_err());
+
+        // U-Boot CRC-32 env format.
+        let mut env = [0u8; 64];
+        let body = b"boot_part=2\0baudrate=115200\0";
+        env[4..4 + body.len()].copy_from_slice(body);
+        let sum = checksum(&env[4..]);
+        env[..4].copy_from_slice(&sum.to_le_bytes());
+        part.erase(0, 64).unwrap();
+        part.write(0, &env).unwrap();
+        assert_eq!(read_slot_from(&part, "boot_part").unwrap(), b'2');
+        assert!(read_slot_from(&part, "missing").is_err());
     }
 }
