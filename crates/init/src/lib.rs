@@ -91,6 +91,11 @@ const PET_EVERY: Duration = Duration::from_secs(5);
 pub fn run() -> ! {
     mounts();
     modules::load_all();
+    if let Ok(passwd) = fs::read_to_string("/etc/passwd")
+        && let Some((uid, gid)) = passwd_user(&passwd, "led")
+    {
+        chown_leds_in(Path::new("/sys/class/leds"), uid, gid);
+    }
     let mut settings = settings(&fs::read_to_string(SETTINGS).unwrap_or_default());
     let limit = proof_limit(&settings);
     thread::spawn(move || watch(limit));
@@ -179,17 +184,48 @@ fn mounts() {
         let _ = fs::set_permissions(resolv, fs::Permissions::from_mode(0o644));
     }
     if let Ok(passwd) = fs::read_to_string("/etc/passwd")
-        && let Some((uid, gid)) = passwd.lines().find_map(|line| {
-            let mut parts = line.split(':');
-            if parts.next()? == "network" {
-                let _ = parts.next();
-                Some((parts.next()?.parse::<u32>().ok()?, parts.next()?.parse::<u32>().ok()?))
-            } else {
-                None
-            }
-        })
+        && let Some((uid, gid)) = passwd_user(&passwd, "network")
     {
         let _ = std::os::unix::fs::chown(resolv, Some(uid), Some(gid));
+    }
+}
+
+fn passwd_user(passwd: &str, name: &str) -> Option<(u32, u32)> {
+    passwd.lines().find_map(|line| {
+        let mut parts = line.split(':');
+        if parts.next()? == name {
+            let _ = parts.next();
+            Some((parts.next()?.parse::<u32>().ok()?, parts.next()?.parse::<u32>().ok()?))
+        } else {
+            None
+        }
+    })
+}
+
+fn chown_leds_in(root: &Path, uid: u32, gid: u32) {
+    let Ok(entries) = fs::read_dir(root) else { return };
+    for entry in entries.flatten() {
+        let dir = entry.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        for attr in [
+            "brightness",
+            "trigger",
+            "delay_on",
+            "delay_off",
+            "device_name",
+            "link",
+            "tx",
+            "rx",
+            "invert",
+            "multi_intensity",
+        ] {
+            let file = dir.join(attr);
+            if file.exists() {
+                let _ = std::os::unix::fs::chown(file, Some(uid), Some(gid));
+            }
+        }
     }
 }
 
@@ -318,6 +354,15 @@ mod tests {
         let text = "# lab\nDOT1OS_OUI=02D105\n\nOTHER = a=b \nnonsense\n";
         let expected = [("DOT1OS_OUI", "02D105"), ("OTHER", "a=b")];
         assert_eq!(settings(text), expected.map(|(name, value)| (name.to_string(), value.to_string())));
+    }
+
+    #[test]
+    fn passwd_user_parses_uid_and_gid() {
+        let text = "root:x:0:0::/:/bin/sh\nnetwork:x:106:106::/:/bin/false\nled:x:113:113::/:/bin/false\n";
+        assert_eq!(passwd_user(text, "network"), Some((106, 106)));
+        assert_eq!(passwd_user(text, "led"), Some((113, 113)));
+        assert_eq!(passwd_user(text, "missing"), None);
+        chown_leds_in(Path::new("/nonexistent/dot1os-leds-test"), 113, 113);
     }
 
     #[test]

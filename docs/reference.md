@@ -40,6 +40,7 @@ that reads it.
 | `DOT1OS_USP_CERTIFICATE` | usp | For TLS: a file with the gateway's own certificate and its key, to show to the broker. None is shown if not set. |
 | `DOT1OS_APPS` | apps, broker | Where app images and saved data are kept: a folder, or `ubi:` and a part of the flash. Enables `Device.SoftwareModules.` and the USP Broker when set. |
 | `DOT1OS_FLASH_CYCLES` | apps | Rated erase cycles of the apps flash part, used to compute the shared daily flash write budget. Defaults to 100000 on UBI and 10000 on a folder. |
+| `DOT1OS_LEDS` | led | Folder of LED sysfs entries, for testing. Defaults to /sys/class/leds. |
 
 ## Data model
 
@@ -270,6 +271,32 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.IP.Interface.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
 | `Device.IP.Interface.{i}.X_ISPX-CO_IPv6Router` | IPv6 address | no | - |
 | `Device.IP.InterfaceNumberOfEntries` | unsigned number | no | - |
+| `Device.LEDs.BrightnessLimiter` | number, 0 to 100 | yes | `100` |
+| `Device.LEDs.LED.{i}.Alias` | where the hardware is | yes | - |
+| `Device.LEDs.LED.{i}.BrightnessLimiter` | number, 0 to 100 | yes | `100` |
+| `Device.LEDs.LED.{i}.ControllingPeripheral` | text, up to 64 | no | - |
+| `Device.LEDs.LED.{i}.CurrentCycleElement.Color` | bytes in hexadecimal, up to 3 | no | - |
+| `Device.LEDs.LED.{i}.CurrentCycleElement.CycleElementReference` | text, up to 256 | no | - |
+| `Device.LEDs.LED.{i}.CurrentCycleElement.Duration` | unsigned number | no | - |
+| `Device.LEDs.LED.{i}.CycleElement.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.LEDs.LED.{i}.CycleElement.{i}.Brightness` | number, 0 to 100 | yes | `100` |
+| `Device.LEDs.LED.{i}.CycleElement.{i}.Color` | bytes in hexadecimal, up to 3 | yes | `ffffff` |
+| `Device.LEDs.LED.{i}.CycleElement.{i}.Duration` | unsigned number | yes | `500` |
+| `Device.LEDs.LED.{i}.CycleElement.{i}.Enable` | boolean | yes | `true` |
+| `Device.LEDs.LED.{i}.CycleElement.{i}.FadeInterval` | unsigned number | yes | `0` |
+| `Device.LEDs.LED.{i}.CycleElement.{i}.Order` | number, 1 to 2147483647 | yes | `1` |
+| `Device.LEDs.LED.{i}.CycleElementNumberOfEntries` | unsigned number | no | - |
+| `Device.LEDs.LED.{i}.CyclePeriodRepetitions` | number, -1 to 2147483647 | yes | `0` |
+| `Device.LEDs.LED.{i}.Enable` | boolean | yes | `true` |
+| `Device.LEDs.LED.{i}.Location` | one of `Front`, `Back`, `Left`, `Right`, `Top`, `Bottom` | no | - |
+| `Device.LEDs.LED.{i}.MaxBrightness` | unsigned number | no | - |
+| `Device.LEDs.LED.{i}.Name` | text, up to 64 | yes | - |
+| `Device.LEDs.LED.{i}.Reason` | text, up to 255 | no | - |
+| `Device.LEDs.LED.{i}.RelativeXPosition` | unsigned number | no | - |
+| `Device.LEDs.LED.{i}.RelativeYPosition` | unsigned number | no | - |
+| `Device.LEDs.LED.{i}.Status` | one of `Disabled`, `InUse`, `Controlled`, `Error` | no | - |
+| `Device.LEDs.LED.{i}.X_ISPX-CO_Trigger` | text, up to 64 | yes | - |
+| `Device.LEDs.LEDNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.Controller.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.LocalAgent.Controller.{i}.AssignedRole` | list of 8 at most: row of `Device.LocalAgent.ControllerTrust.Role.` | yes | - |
 | `Device.LocalAgent.Controller.{i}.Enable` | boolean | yes | `true` |
@@ -643,6 +670,8 @@ of each row.
 | `Device.IP.Interface.{i}.IPv4Address.{i}.` | `Alias`, `IPAddress`, `SubnetMask` |
 | `Device.IP.Interface.{i}.IPv6Address.{i}.` | `IPAddress` |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.` | `Prefix` |
+| `Device.LEDs.LED.{i}.` | `Alias` |
+| `Device.LEDs.LED.{i}.CycleElement.{i}.` | `Alias` |
 | `Device.LocalAgent.Controller.{i}.` | `Alias`, `EndpointID` |
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.` | `Alias`, `Protocol` |
 | `Device.LocalAgent.ControllerTrust.Role.{i}.` | `Alias`, `Name` |

@@ -28,7 +28,7 @@ import sign
 
 HERE = Path(__file__).resolve().parent
 REFERENCE = HERE.parent / "docs" / "reference.md"
-PORTS, RADIOS = "Device.Ethernet.Interface.", "Device.WiFi.Radio."
+PORTS, RADIOS, LEDS = "Device.Ethernet.Interface.", "Device.WiFi.Radio.", "Device.LEDs.LED."
 IMAGE_KEYS = "Device.DeviceInfo.X_ISPX-CO_ImageKey."
 
 # What each section may say: the type, and the name that pack.sh has for it.
@@ -172,7 +172,7 @@ def fits(kind, value):
     return True
 
 
-def sections(model, known, allowed=KEYS, rows=("ports", "radios", "start")):
+def sections(model, known, allowed=KEYS, rows=("ports", "radios", "leds", "start")):
     """Checks everything but the rows, and returns the settings for pack.sh."""
     out = {}
     for section, keys in model.data.items():
@@ -312,7 +312,7 @@ def named(model, kind, value):
 def names(data):
     """The rows of each table by their name: what they are called in `Alias`, or what is printed beside a socket."""
     found = {}
-    for section, table in (("ports", PORTS), ("radios", RADIOS)):
+    for section, table in (("ports", PORTS), ("radios", RADIOS), ("leds", LEDS)):
         for key, about in data.get(section, {}).items():
             if isinstance(about, dict) and isinstance(about.get("label"), str):
                 found.setdefault(table, {})[about["label"]] = f"{table}{key}"
@@ -411,8 +411,8 @@ def start(model, known, there):
         if not last.isdecimal() or int(last) == 0 or not isinstance(fields, dict):
             model.say(f'{key} is not a row. A row is "IP.Interface.1" = {{ ... }}', "start", key)
             continue
-        if path.startswith((PORTS, RADIOS)):
-            model.say(f"{key} is hardware, and belongs in [ports] or [radios]", "start", key)
+        if path.startswith((PORTS, RADIOS)) or (path.startswith(LEDS) and re.fullmatch(rf"{re.escape(LEDS)}\d+", path)):
+            model.say(f"{key} is hardware, and belongs in [ports], [radios] or [leds]", "start", key)
             continue
         table += "."
         if not any(name.startswith(shape(path) + ".") for name in known) and "X_" not in path:
@@ -513,7 +513,7 @@ def read(name, settings=None, profile=None):
     chips = sorted(path.name for path in (HERE / "chips").iterdir())
     if out.get("CHIP") and out["CHIP"] not in chips:
         model.say(f"there is no chip {out['CHIP']}. There are {', '.join(chips)}", "router", "chip")
-    rows = hardware(model, "ports", PORTS, known) + hardware(model, "radios", RADIOS, known)
+    rows = hardware(model, "ports", PORTS, known) + hardware(model, "radios", RADIOS, known) + hardware(model, "leds", LEDS, known)
     there = {f"{row['table']}{row['number']}" for row in rows}
     rows += start(model, known, there)
     # A lab that has a key signs with it, and its gateways know it, without another word about it.

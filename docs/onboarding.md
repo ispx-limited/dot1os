@@ -23,13 +23,13 @@ Before building or editing a manager for a new hardware class, check OpenWrt's r
 
 ## 3. Boot the lightweight diagnostic image
 
-Use `pack.sh` in `diag` mode to build an image with SSH, serial console, and `/bin/diag-capture` using the board's real chip, device tree, kernel, and radio firmware:
+Use `pack.sh` in `diag` mode to build an image with SSH, serial console, `/bin/diag-capture`, and `/bin/diag-leds` using the board's real chip, device tree, kernel, and radio firmware:
 
 ```sh
 image/pack.sh <model> <settings-folder> <output-file> diag
 ```
 
-`diag` mode requires `authorized_keys` in `<settings-folder>`, enables `DOT1OS_SSH=yes` and `DOT1OS_CONSOLE=yes` automatically, and adds `/bin/diag-capture` without adding anything to production images.
+`diag` mode requires `authorized_keys` in `<settings-folder>`, enables `DOT1OS_SSH=yes` and `DOT1OS_CONSOLE=yes` automatically, and adds `/bin/diag-capture` and `/bin/diag-leds` without adding anything to production images.
 
 When diagnosing a kernel panic, hardware offload table, or driver fault without a UART cable, temporarily append `image/kernel/diag.config` (`CONFIG_NETCONSOLE=y`, `CONFIG_NETCONSOLE_DYNAMIC=y`, `CONFIG_CONFIGFS_FS=y`, `CONFIG_DEBUG_FS=y`) to `image/chips/<chip>/kernel.config`, rebuild with `make image-parts CHIPS=<chip>`, stream UDP `netconsole` logs to the bench host, and revert `kernel.config` before opening a PR.
 
@@ -41,7 +41,13 @@ ssh root@<router> /bin/diag-capture > board-capture.txt
 
 `/bin/diag-capture` records DT model and compatible strings, `mtd`/`ubi` layout and free eraseblocks, `/init parts`, all network interfaces (DSA flags, `lower_*`/`upper_*`, PHY links), wireless PHYs and loaded modules, LEDs, thermal zones, watchdog status, conntrack offload flags, debugfs PPE bind entries (when mounted), interrupts, processes, `dmesg`, and `pstore`.
 
-Use the `[ports]` and `[radios]` section from `/init parts` to create `image/routers/<model>/router.toml`, then verify it with:
+Use the `[ports]`, `[radios]`, and `[leds]` sections from `/init parts` to create `image/routers/<model>/router.toml`. To map each sysfs LED name to its physical icon on the case, run `/bin/diag-leds` (turns all LEDs off, lights one at a time, prompts for its label and optional default trigger, restores saved states on exit, and prints a `[leds]` block; pass `--auto 3` to walk automatically):
+
+```sh
+ssh -t root@<router> /bin/diag-leds
+```
+
+Then verify the model file with:
 
 ```sh
 python3 image/model.py image/routers/<model> --check

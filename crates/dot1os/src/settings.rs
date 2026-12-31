@@ -132,4 +132,5 @@ pub const SETTINGS: &[Setting] = &[
         "apps",
         "Rated erase cycles of the apps flash part, used to compute the shared daily flash write budget. Defaults to 100000 on UBI and 10000 on a folder.",
     ),
+    setting("DOT1OS_LEDS", "led", "Folder of LED sysfs entries, for testing. Defaults to /sys/class/leds."),
 ];

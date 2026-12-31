@@ -427,7 +427,7 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
     assert_eq!(controller.read("Device.Time.CurrentLocalTime"), "0001-01-01T00:00:00Z");
 
     let users = router.ssh(ssh, "ps w");
-    for name in ["network", "dhcp", "dhcp-server", "firewall", "usp", "device"] {
+    for name in ["network", "dhcp", "dhcp-server", "firewall", "usp", "device", "led"] {
         // Each user has the name of its manager, and `ps` shows eight letters of it.
         let user = &name[..name.len().min(8)];
         let runs = |line: &str| line.contains(&format!(" {user} ")) && line.contains(&format!("/init {name}"));
@@ -442,7 +442,7 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
     // The one that hears a provider over PPP may only send frames, and what opens the door for it
     // hears nothing.
     let ppp = [("ppp", " 2000"), ("ppp-door", " 1000")];
-    let others = [("network", " 1000"), ("firewall", " 1000"), ("dhcp", ""), ("usp", ""), ("device", "")];
+    let others = [("network", " 1000"), ("firewall", " 1000"), ("dhcp", ""), ("usp", ""), ("device", ""), ("led", "")];
     for (name, right) in others.into_iter().chain(ppp) {
         assert!(rights.lines().any(|line| line.trim() == format!("/init{name}{right}")), "{name}:\n{rights}");
     }
@@ -471,13 +471,13 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_velop_starts_is_managed_and_can_be_logged_in_to() {
-    a_good_start("linksys-whw03v2", 22022, 3.0, 16);
+    a_good_start("linksys-whw03v2", 22022, 3.3, 17);
 }
 
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_small_and_slow_router_does_too() {
-    a_good_start("small", 22024, 5.2, 14);
+    a_good_start("small", 22024, 5.2, 15);
 }
 
 #[test]

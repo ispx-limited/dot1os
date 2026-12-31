@@ -26,7 +26,7 @@ An internet provider can put dot1os on supported FTTx routers, in real homes, an
 The foundations already work and are tested on emulated routers, in containerlab, and on real
 hardware (see [routers.md](routers.md) and [goals.md#measured](goals.md#measured)):
 
-- **Core and isolation:** 11 domain managers on one bus in one Rust binary, separate UIDs and
+- **Core and isolation:** 15 isolated processes on one bus in one Rust binary (including the `led` manager for `Device.LEDs.`), separate UIDs and
   minimal rights, atomic commits, crash restarts, flash-backed settings, and 90-second automatic
   rollback when a change cuts off the controller.
 - **Networking and standards:** declarative multi-network VLAN/bridge tables, NAT with `nftables`
@@ -92,6 +92,7 @@ Move beyond a single legacy 6 MB board to affordable 64-bit ARM, 2.5G FTTx hardw
 - `aarch64-unknown-linux-musl` build target (`make arm64`) and `image/chips/filogic/` kernel profile with signed `mt76`/`mt7915e` Wi-Fi 6 modules and `cudy-wr3000h-v1` model. **Done on real hardware** (5.74 s boot, 24.8% RAM used idle vs 76% stock; #156).
 - Finish hardware backend boundaries in `firewall` and `flash` (matching `network` and `wifi`).
 - Hardware flow offload (`NFT_FLOWTABLE_HW_OFFLOAD`) in `nftables` with automatic fallback to software flowtables and leaf-port expansion for bridges, VLANs, and DSA ports. **Done on real hardware** (940 Mbps upload, 938 Mbps download, and 1.81 Gbps bidirectional NAT at under 1% CPU on 1 Gbps links; multi-client 2.5G WAN test pending, #156).
+- TR-181 LED manager (`Device.LEDs.`, #195): auto-discovers `/sys/class/leds`, optional `router.toml` `[leds]` defaults, global and per-LED `BrightnessLimiter`, `CycleElement.{i}.` patterns, and role-governed access for controllers and OCI apps.
 - Multi-AP Mesh (#104 to #109): extender architecture decision, joining and trust, wireless
   backhaul, client steering across APs, and tests on matching dual-unit hardware.
 

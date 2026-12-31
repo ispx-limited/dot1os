@@ -40,5 +40,6 @@ pub const OURS: &[Ours] = ours! {
     "proof": dot1os_init::proof, dot1os_init::defs;
     "apps": dot1os_apps::run, dot1os_apps::defs;
     "diag": dot1os_diag::run, dot1os_diag::defs;
+    "led": dot1os_led::run, dot1os_led::defs;
     "broker": dot1os_management::usp::broker::run, Vec::new;
 };
