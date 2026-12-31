@@ -2767,6 +2767,11 @@
           "type": "text",
           "writable": true
         },
+        "NotifExpiration": {
+          "default": "0",
+          "type": "uint",
+          "writable": true
+        },
         "NotifRetry": {
           "default": "false",
           "type": "bool",

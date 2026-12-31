@@ -374,6 +374,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.Subscription.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.LocalAgent.Subscription.{i}.Enable` | boolean | yes | `false` |
 | `Device.LocalAgent.Subscription.{i}.ID` | text, up to 64 | yes | - |
+| `Device.LocalAgent.Subscription.{i}.NotifExpiration` | unsigned number | yes | `0` |
 | `Device.LocalAgent.Subscription.{i}.NotifRetry` | boolean | yes | `false` |
 | `Device.LocalAgent.Subscription.{i}.NotifType` | text, up to 32 | yes | - |
 | `Device.LocalAgent.Subscription.{i}.Persistent` | boolean | yes | `false` |
