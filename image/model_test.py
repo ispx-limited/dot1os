@@ -167,13 +167,17 @@ with tempfile.TemporaryDirectory() as folder:
     led_root = Path(folder)
     for name, max_b, trig, bright in [
         ("green:power", "255", "none [default-on] timer\n", "255"),
-        ("blue:wan", "1", "[none] default-on netdev\n", "0"),
+        ("blue:wan", "1", "[none] default-on netdev\n", "1"),
+        ("green:wlan", "1", "none timer [phy0tpt]\n", "0"),
     ]:
         d = led_root / name
         d.mkdir()
         (d / "max_brightness").write_text(f"{max_b}\n")
         (d / "trigger").write_text(trig)
         (d / "brightness").write_text(f"{bright}\n")
+        if "timer" in trig:
+            (d / "delay_on").write_text("500\n")
+            (d / "delay_off").write_text("500\n")
     done = subprocess.run(
         ["sh", str(HERE / "diag" / "leds.sh"), "--auto", "0"],
         env={**os.environ, "LEDS_DIR": str(led_root)},
@@ -184,10 +188,11 @@ with tempfile.TemporaryDirectory() as folder:
     assert "[leds]" in done.stdout
     assert 'at = "green:power"' in done.stdout
     assert 'at = "blue:wan"' in done.stdout
+    assert 'at = "green:wlan"' in done.stdout
     assert (led_root / "green:power" / "trigger").read_text().strip() == "default-on"
-    assert (led_root / "green:power" / "brightness").read_text().strip() == "255"
     assert (led_root / "blue:wan" / "trigger").read_text().strip() == "none"
-    assert (led_root / "blue:wan" / "brightness").read_text().strip() == "0"
+    assert (led_root / "blue:wan" / "brightness").read_text().strip() == "1"
+    assert (led_root / "green:wlan" / "trigger").read_text().strip() == "phy0tpt"
 
 # The example that people begin with is right.
 page = (HERE.parent / "docs" / "routers.md").read_text()

@@ -12,6 +12,7 @@ Back to [routers](../routers.md) and [goals](../goals.md#measured).
 - Memory: 201,380 KiB free and 208,652 KiB available of 250,568 KiB total (16.7% used idle with all 12 managers, SSH, and both Wi-Fi 6 radios loaded), down from 23% after shrinking `eth0` from 256 soft queues per direction to 1.
 - Driver tuning verified on `econet_eth` (`dot1os-linux` `chip/econet-6.12` at `econet-6.12.122-3`): single TX/RX queue (`fq_codel`), `NETDEV_TX_BUSY` backpressure instead of dropping on `-EBUSY`, 512-descriptor ring 0 with 1024-entry done list, fixed swapped `rxring_size` and `rxring_low` ring 0/ring 1 masks (`rxring_size=00200200`), zero `unexpected fport` messages, and `0` RX packets on unplugged `lan2` to `lan4`.
 - Stability: `dx3301-diag-v3` ran continuously past 11.6 minutes uptime (and `v2` with the same `DOT1OS_PROOF` watchdog fix passed 315 s) with zero reboots and zero kernel warnings.
+- LEDs (`dot1os-linux` `econet-6.12.122-4`, verified live on 31 December 2026): `/init led` runs as UID `113` GID `113` with `CapEff: 0000000000000000` and owns all `/sys/class/leds/*` `brightness` and `trigger` entries (`113:113`). All 13 front-panel GPIO LEDs from stock `/userfs/led.conf` are mapped left to right: LED 1 `green:power` (`gpio0 8`) and `red:power` (`gpio0 6`), LED 2 `green:dsl` (`gpio0 5`) and `green:dsl-2` (`gpio1 7`), LED 3 `green:internet` (`gpio0 4`) and `red:internet` (`gpio0 3`), LED 4 `green:lan` (`gpio1 6`, verified with `netdev:br1`), LED 5 `green:wlan-2ghz` (`gpio0 21`) and `amber:wlan-2ghz` (`gpio0 23`), LED 6 `green:wlan-5ghz` (`gpio0 20`) and `amber:wlan-5ghz` (`gpio0 22`), and LED 7 `green:voice` (`gpio0 9`) and `amber:voice` (`gpio0 10`). `mt76-phy0` and `mt76-phy1` showed no visible indicator.
 
 ## Wired NAT throughput (software + RPS, PPE pending)
 
@@ -39,4 +40,4 @@ During the 8-stream `rps=0` tests:
 - PPE hardware flow offload in `econet_eth` (needed to reach 1 Gbps NAT line rate).
 - Wi-Fi client traffic, IPv6 PD, and PPPoE.
 - In-place dual-slot upgrades (currently switched manually via `reservearea` / Multiboot).
-- Front and rear port LED control.
+- Rear RJ45 port LED control (switch PHY driven).
