@@ -91,7 +91,7 @@ dot1os runs OCI apps (`cpecontainers`) in sandboxed Linux containers without mod
 
 ## Remote diagnostics
 
-A USP controller can run `Device.DNS.Diagnostics.NSLookupDiagnostics()`, `Device.IP.Diagnostics.IPPing()`, traceroute, and HTTP download/upload tests via the `diag` manager. Bounded, secret-redacted logs are exposed under `Device.DeviceInfo.VendorLogFile.`. See [reference](reference.md#data-model) for command parameters and results.
+A USP controller can run `Device.DNS.Diagnostics.NSLookupDiagnostics()`, `Device.IP.Diagnostics.IPPing()`, traceroute, and HTTP download/upload tests via the `diag` manager. Bounded, secret-redacted logs are exposed under `Device.DeviceInfo.VendorLogFile.`. PPPoE, DHCPv4, DHCPv6, and the DNS relay also keep bounded, collapsed typed fault tables (`X_ISPX-CO_Fault.`) and emit companion events (`X_ISPX-CO_Fault!`) without recording passwords or queried domain names. See [reference](reference.md#data-model) for command parameters and results.
 
 ## How a router starts
 

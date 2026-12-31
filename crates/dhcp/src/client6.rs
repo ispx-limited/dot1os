@@ -7,7 +7,9 @@ use crate::packet6::{
     read,
 };
 use dot1os_sdk::common::Networks;
-use dot1os_sdk::{Def, Hex, Link, List, Number, Object, Picture, Text, Values, choice, object};
+use dot1os_sdk::{
+    Def, FaultLog, FaultRecord, Hex, Link, List, Number, Object, Picture, Severity, Text, Values, choice, object,
+};
 use std::net::{Ipv6Addr, SocketAddr};
 use std::time::{Duration, Instant};
 
@@ -55,12 +57,21 @@ object! {
         DNSServers as "X_ISPX-CO_DNSServers": List<Ipv6Addr, 4>,
         /// Addresses or names.
         NTPServers as "X_ISPX-CO_NTPServers": List<Text<255>, 4>,
+        LastError as "X_ISPX-CO_LastError": Text<64>,
+        TimeoutCount as "X_ISPX-CO_TimeoutCount": u32,
+        RefusalCount as "X_ISPX-CO_RefusalCount": u32,
+        PrefixChangeCount as "X_ISPX-CO_PrefixChangeCount": u32,
     }
 }
 
 /// The parameters of this client.
 pub fn defs() -> Vec<Def> {
-    [Asked::defs(), Sent::defs(), Got::defs()].concat()
+    let mut defs = [Asked::defs(), Sent::defs(), Got::defs()].concat();
+    defs.extend(dot1os_sdk::fault_defs(
+        "Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.",
+        "Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault!",
+    ));
+    defs
 }
 
 /// A lease and when it ends.
@@ -127,6 +138,12 @@ pub struct Client {
     failures: u32,
     chance: Chance,
     clock: Clock,
+    faults: FaultLog,
+    last_error: String,
+    timeout_count: u32,
+    refusal_count: u32,
+    prefix_change_count: u32,
+    last_prefixes: Vec<(Ipv6Addr, u8)>,
 }
 
 impl Client {
@@ -152,6 +169,12 @@ impl Client {
             failures: 0,
             chance: Chance::new(chance),
             clock,
+            faults: FaultLog::default(),
+            last_error: String::new(),
+            timeout_count: 0,
+            refusal_count: 0,
+            prefix_change_count: 0,
+            last_prefixes: Vec::new(),
         }
     }
 
@@ -268,9 +291,21 @@ impl Client {
             if lease.valid > 0 {
                 let (preferred, valid) = (until(lease.preferred), until(lease.valid));
                 self.held.push(Held { lease: lease.clone(), preferred, valid });
+            } else if let Some(len) = lease.prefix {
+                self.faults.record(Severity::Warning, "PrefixRevoked", &format!("{}/{len}", lease.address));
             }
         }
         self.held.sort_by_key(|held| (held.lease.prefix, held.lease.address));
+        let current_prefixes: Vec<(Ipv6Addr, u8)> =
+            self.held.iter().filter_map(|held| held.lease.prefix.map(|len| (held.lease.address, len))).collect();
+        if !current_prefixes.is_empty() {
+            if !self.last_prefixes.is_empty() && current_prefixes != self.last_prefixes {
+                self.prefix_change_count = self.prefix_change_count.saturating_add(1);
+                let (addr, len) = current_prefixes[0];
+                self.faults.record(Severity::Info, "PrefixChanged", &format!("{addr}/{len}"));
+            }
+            self.last_prefixes = current_prefixes;
+        }
         self.dns = answer.dns.clone();
         self.ntp = answer.ntp.clone();
         self.server = answer.server.clone();
@@ -294,6 +329,7 @@ impl Client {
     }
 
     fn bound(&mut self) -> Out {
+        self.last_error.clear();
         (self.state, self.exchange, self.offer, self.failures) = (State::Bound, None, None, 0);
         self.due = Some(self.renew);
         None
@@ -301,6 +337,12 @@ impl Client {
 
     /// What there was is over. A prefix that ended is one that the home may no longer use.
     fn expire(&mut self, now: Instant) {
+        for held in self.held.iter().filter(|held| held.valid <= now) {
+            if let Some(len) = held.lease.prefix {
+                self.last_error = "PrefixExpired".into();
+                self.faults.record(Severity::Error, "PrefixExpired", &format!("{}/{len}", held.lease.address));
+            }
+        }
         self.held.retain(|held| held.valid > now);
     }
 
@@ -325,6 +367,9 @@ impl Client {
 
     fn replied(&mut self, answer: Answer, now: Instant) -> Out {
         if answer.status == Status::Failed {
+            self.refusal_count = self.refusal_count.saturating_add(1);
+            self.last_error = "ServerRefused".into();
+            self.faults.record(Severity::Error, "ServerRefused", "DHCPv6 reply failed");
             // It is asked again as if it had said nothing.
             return None;
         }
@@ -340,6 +385,9 @@ impl Client {
             State::Soliciting | State::Requesting => {
                 let useful = answer.groups.iter().flat_map(|group| &group.leases).any(|lease| lease.valid > 0);
                 if !useful || answer.status != Status::Success {
+                    self.refusal_count = self.refusal_count.saturating_add(1);
+                    self.last_error = "NoLease".into();
+                    self.faults.record(Severity::Error, "NoLease", "no usable DHCPv6 lease");
                     self.failures += 1;
                     return self.solicit(now);
                 }
@@ -350,10 +398,18 @@ impl Client {
             }
             State::Renewing | State::Rebinding | State::Checking => {
                 if answer.status == Status::NotOnLink {
+                    self.refusal_count = self.refusal_count.saturating_add(1);
+                    self.last_error = "NotOnLink".into();
+                    self.faults.record(Severity::Warning, "NotOnLink", "server reported NotOnLink");
                     self.held.clear();
                     return self.solicit(now);
                 }
                 let forgotten = answer.groups.iter().any(|group| group.status == Status::NoBinding);
+                if forgotten {
+                    self.refusal_count = self.refusal_count.saturating_add(1);
+                    self.last_error = "NoBinding".into();
+                    self.faults.record(Severity::Warning, "NoBinding", "server lost binding");
+                }
                 let group = |prefixes: bool| answer.groups.iter().find(|group| group.prefixes == prefixes);
                 let all = self.held.iter().all(|held| group(held.lease.prefix.is_some()).is_some());
                 let nothing = answer.groups.iter().all(|group| group.leases.is_empty());
@@ -467,15 +523,41 @@ impl Talker for Client {
                 self.server = self.offer.as_ref()?.server.clone();
                 self.begin(State::Requesting, now, Duration::ZERO)
             }
+            State::Soliciting if self.exchange.as_ref().is_some_and(|e| e.tries == 4) => {
+                self.timeout_count = self.timeout_count.saturating_add(1);
+                self.last_error = "SolicitTimeout".into();
+                self.faults.record(Severity::Error, "SolicitTimeout", "no DHCPv6 advertise");
+                self.speak(now)
+            }
             State::Bound if now >= self.rebind => self.begin(State::Rebinding, now, Duration::ZERO),
             State::Bound => self.begin(State::Renewing, now, Duration::ZERO),
-            State::Renewing if over => self.begin(State::Rebinding, now, Duration::ZERO),
+            State::Renewing if over => {
+                self.timeout_count = self.timeout_count.saturating_add(1);
+                self.last_error = "RenewTimeout".into();
+                self.faults.record(Severity::Warning, "RenewTimeout", "DHCPv6 renew timed out");
+                self.begin(State::Rebinding, now, Duration::ZERO)
+            }
             State::Informed => self.begin(State::Informing, now, Duration::ZERO),
-            State::Rebinding if over || self.held.is_empty() => self.solicit(now),
+            State::Rebinding if over || self.held.is_empty() => {
+                if over {
+                    self.timeout_count = self.timeout_count.saturating_add(1);
+                    self.last_error = "RebindTimeout".into();
+                    self.faults.record(Severity::Error, "RebindTimeout", "DHCPv6 rebind timed out");
+                }
+                self.solicit(now)
+            }
             // Nobody says that it is still good. It is kept, and a server is looked for all the same: a provider that
             // forgot us with the last session never answers for it.
-            State::Checking if over => self.solicit(now),
+            State::Checking if over => {
+                self.timeout_count = self.timeout_count.saturating_add(1);
+                self.last_error = "ConfirmTimeout".into();
+                self.faults.record(Severity::Warning, "ConfirmTimeout", "DHCPv6 confirm timed out");
+                self.solicit(now)
+            }
             State::Requesting if over => {
+                self.timeout_count = self.timeout_count.saturating_add(1);
+                self.last_error = "RequestTimeout".into();
+                self.faults.record(Severity::Error, "RequestTimeout", "DHCPv6 request timed out");
                 self.failures += 1;
                 self.solicit(now)
             }
@@ -516,8 +598,17 @@ impl Talker for Client {
                 Leases: self.held.iter().map(shown).collect(),
                 DNSServers: List(self.dns.clone()),
                 NTPServers: self.ntp.iter().map(String::as_str).collect(),
+                LastError: self.last_error.as_str().into(),
+                TimeoutCount: self.timeout_count,
+                RefusalCount: self.refusal_count,
+                PrefixChangeCount: self.prefix_change_count,
             },
         );
+        self.faults.show(&format!("{row}X_ISPX-CO_Fault."), said);
+    }
+
+    fn take_events(&mut self) -> Vec<FaultRecord> {
+        self.faults.drain_events()
     }
 }
 
@@ -786,5 +877,48 @@ mod tests {
         let mut client = bound(&mut now, (0, 0));
         assert_eq!(said(&client.give_back(now)), Some((RELEASE, true, vec![ADDRESS.into(), PREFIX.into()])));
         assert_eq!((client.give_back(now), client.due()), (None, None));
+    }
+
+    #[test]
+    fn dhcp6_records_prefix_change_expiry_refusal_and_timeout_faults() {
+        let mut now = Instant::now();
+        let mut client = bound(&mut now, (0, 0));
+        // Prefix changes on renew reply.
+        let moved = [
+            group(false, (0, 0), &[lease(ADDRESS, 4000, 8000)]),
+            group(true, (0, 0), &[lease("2001:db8:2::/56", 4000, 8000)]),
+        ];
+        client.waits(&mut now);
+        client.hears(REPLY, &moved, &[], now);
+        assert_eq!(client.prefix_change_count, 1);
+        assert!(client.faults.entries().any(|f| f.Code.0 == "PrefixChanged"));
+
+        // Server NoBinding refusal.
+        client.waits(&mut now);
+        let no_binding = [Group { prefixes: true, status: Status::NoBinding, ..Group::default() }];
+        client.hears(REPLY, &no_binding, &[], now);
+        assert_eq!(client.refusal_count, 1);
+        assert_eq!(client.last_error, "NoBinding");
+
+        // Request timeout collapses across retries.
+        let mut timed_out = client_with_soliciting(&mut now);
+        timed_out.state = State::Requesting;
+        timed_out.exchange.as_mut().unwrap().most = Some(1);
+        timed_out.exchange.as_mut().unwrap().tries = 1;
+        timed_out.time(now);
+        assert_eq!(timed_out.timeout_count, 1);
+        assert_eq!(timed_out.last_error, "RequestTimeout");
+
+        // Prefix expiry records PrefixExpired.
+        let later = at(now, 9000.0);
+        client.expire(later);
+        assert!(client.faults.entries().any(|f| f.Code.0 == "PrefixExpired"));
+    }
+
+    fn client_with_soliciting(now: &mut Instant) -> Client {
+        let mut c = client();
+        c.port(Some([0; 6]), *now);
+        c.waits(now);
+        c
     }
 }

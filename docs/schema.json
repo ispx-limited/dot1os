@@ -243,6 +243,19 @@
     },
     "Device.DHCPv4.Client.{i}.": {
       "creatable": true,
+      "events": {
+        "X_ISPX-CO_Fault!": {
+          "fields": [
+            "Sequence",
+            "FirstTime",
+            "LastTime",
+            "Count",
+            "Severity",
+            "Code",
+            "Detail"
+          ]
+        }
+      },
       "keys": [
         "Alias",
         "Interface"
@@ -317,12 +330,25 @@
           "type": "ipv4",
           "writable": false
         },
+        "X_ISPX-CO_FaultNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "X_ISPX-CO_LastError": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
         "X_ISPX-CO_NTPServers": {
           "max_items": 4,
           "of": {
             "type": "ipv4"
           },
           "type": "list",
+          "writable": false
+        },
+        "X_ISPX-CO_RefusalCount": {
+          "type": "uint",
           "writable": false
         },
         "X_ISPX-CO_Routes": {
@@ -332,6 +358,10 @@
             "type": "text"
           },
           "type": "list",
+          "writable": false
+        },
+        "X_ISPX-CO_TimeoutCount": {
+          "type": "uint",
           "writable": false
         }
       },
@@ -374,6 +404,54 @@
           "max": 255,
           "type": "hex",
           "writable": true
+        }
+      },
+      "table": true
+    },
+    "Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault.{i}.": {
+      "creatable": false,
+      "keys": [
+        "Sequence"
+      ],
+      "managers": [
+        "dhcp"
+      ],
+      "parameters": {
+        "Code": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "Count": {
+          "type": "uint",
+          "writable": false
+        },
+        "Detail": {
+          "max": 128,
+          "type": "text",
+          "writable": false
+        },
+        "FirstTime": {
+          "type": "datetime",
+          "writable": false
+        },
+        "LastTime": {
+          "type": "datetime",
+          "writable": false
+        },
+        "Sequence": {
+          "key": true,
+          "type": "uint",
+          "writable": false
+        },
+        "Severity": {
+          "type": "choice",
+          "values": [
+            "Info",
+            "Warning",
+            "Error"
+          ],
+          "writable": false
         }
       },
       "table": true
@@ -520,6 +598,19 @@
     },
     "Device.DHCPv6.Client.{i}.": {
       "creatable": true,
+      "events": {
+        "X_ISPX-CO_Fault!": {
+          "fields": [
+            "Sequence",
+            "FirstTime",
+            "LastTime",
+            "Count",
+            "Severity",
+            "Code",
+            "Detail"
+          ]
+        }
+      },
       "keys": [
         "Alias",
         "Interface"
@@ -598,6 +689,15 @@
           "type": "list",
           "writable": false
         },
+        "X_ISPX-CO_FaultNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "X_ISPX-CO_LastError": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
         "X_ISPX-CO_Leases": {
           "max_items": 8,
           "of": {
@@ -616,6 +716,10 @@
           "type": "list",
           "writable": false
         },
+        "X_ISPX-CO_PrefixChangeCount": {
+          "type": "uint",
+          "writable": false
+        },
         "X_ISPX-CO_PrefixLength": {
           "default": "56",
           "link": true,
@@ -623,6 +727,14 @@
           "min": 0,
           "type": "int",
           "writable": true
+        },
+        "X_ISPX-CO_RefusalCount": {
+          "type": "uint",
+          "writable": false
+        },
+        "X_ISPX-CO_TimeoutCount": {
+          "type": "uint",
+          "writable": false
         }
       },
       "table": true
@@ -664,6 +776,54 @@
           "max": 255,
           "type": "hex",
           "writable": true
+        }
+      },
+      "table": true
+    },
+    "Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.": {
+      "creatable": false,
+      "keys": [
+        "Sequence"
+      ],
+      "managers": [
+        "dhcp"
+      ],
+      "parameters": {
+        "Code": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "Count": {
+          "type": "uint",
+          "writable": false
+        },
+        "Detail": {
+          "max": 128,
+          "type": "text",
+          "writable": false
+        },
+        "FirstTime": {
+          "type": "datetime",
+          "writable": false
+        },
+        "LastTime": {
+          "type": "datetime",
+          "writable": false
+        },
+        "Sequence": {
+          "key": true,
+          "type": "uint",
+          "writable": false
+        },
+        "Severity": {
+          "type": "choice",
+          "values": [
+            "Info",
+            "Warning",
+            "Error"
+          ],
+          "writable": false
         }
       },
       "table": true
@@ -858,6 +1018,19 @@
             "IPCP"
           ],
           "writable": false
+        },
+        "X_ISPX-CO_FailureCount": {
+          "type": "uint",
+          "writable": false
+        },
+        "X_ISPX-CO_LastError": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "X_ISPX-CO_TimeoutCount": {
+          "type": "uint",
+          "writable": false
         }
       },
       "table": true
@@ -919,6 +1092,19 @@
       }
     },
     "Device.DNS.Relay.": {
+      "events": {
+        "X_ISPX-CO_Fault!": {
+          "fields": [
+            "Sequence",
+            "FirstTime",
+            "LastTime",
+            "Count",
+            "Severity",
+            "Code",
+            "Detail"
+          ]
+        }
+      },
       "managers": [
         "dhcp-server"
       ],
@@ -939,6 +1125,30 @@
             "Enabled",
             "Error"
           ],
+          "writable": false
+        },
+        "X_ISPX-CO_DroppedCount": {
+          "type": "uint",
+          "writable": false
+        },
+        "X_ISPX-CO_FaultNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "X_ISPX-CO_QueryCount": {
+          "type": "uint",
+          "writable": false
+        },
+        "X_ISPX-CO_RebindBlockedCount": {
+          "type": "uint",
+          "writable": false
+        },
+        "X_ISPX-CO_TimeoutCount": {
+          "type": "uint",
+          "writable": false
+        },
+        "X_ISPX-CO_UpstreamFailureCount": {
+          "type": "uint",
           "writable": false
         }
       }
@@ -991,6 +1201,54 @@
             "DHCPv4",
             "DHCPv6",
             "IPCP"
+          ],
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.DNS.Relay.X_ISPX-CO_Fault.{i}.": {
+      "creatable": false,
+      "keys": [
+        "Sequence"
+      ],
+      "managers": [
+        "dhcp-server"
+      ],
+      "parameters": {
+        "Code": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "Count": {
+          "type": "uint",
+          "writable": false
+        },
+        "Detail": {
+          "max": 128,
+          "type": "text",
+          "writable": false
+        },
+        "FirstTime": {
+          "type": "datetime",
+          "writable": false
+        },
+        "LastTime": {
+          "type": "datetime",
+          "writable": false
+        },
+        "Sequence": {
+          "key": true,
+          "type": "uint",
+          "writable": false
+        },
+        "Severity": {
+          "type": "choice",
+          "values": [
+            "Info",
+            "Warning",
+            "Error"
           ],
           "writable": false
         }
@@ -2797,6 +3055,19 @@
     },
     "Device.PPP.Interface.{i}.": {
       "creatable": true,
+      "events": {
+        "X_ISPX-CO_Fault!": {
+          "fields": [
+            "Sequence",
+            "FirstTime",
+            "LastTime",
+            "Count",
+            "Severity",
+            "Code",
+            "Detail"
+          ]
+        }
+      },
       "keys": [
         "Alias",
         "Name"
@@ -2930,7 +3201,23 @@
           "type": "text",
           "writable": true
         },
+        "X_ISPX-CO_AuthFailureCount": {
+          "type": "uint",
+          "writable": false
+        },
+        "X_ISPX-CO_DisconnectCount": {
+          "type": "uint",
+          "writable": false
+        },
+        "X_ISPX-CO_FaultNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
         "X_ISPX-CO_LargestSent": {
+          "type": "uint",
+          "writable": false
+        },
+        "X_ISPX-CO_TimeoutCount": {
           "type": "uint",
           "writable": false
         }
@@ -3036,6 +3323,54 @@
           "writable": false
         }
       }
+    },
+    "Device.PPP.Interface.{i}.X_ISPX-CO_Fault.{i}.": {
+      "creatable": false,
+      "keys": [
+        "Sequence"
+      ],
+      "managers": [
+        "ppp"
+      ],
+      "parameters": {
+        "Code": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "Count": {
+          "type": "uint",
+          "writable": false
+        },
+        "Detail": {
+          "max": 128,
+          "type": "text",
+          "writable": false
+        },
+        "FirstTime": {
+          "type": "datetime",
+          "writable": false
+        },
+        "LastTime": {
+          "type": "datetime",
+          "writable": false
+        },
+        "Sequence": {
+          "key": true,
+          "type": "uint",
+          "writable": false
+        },
+        "Severity": {
+          "type": "choice",
+          "values": [
+            "Info",
+            "Warning",
+            "Error"
+          ],
+          "writable": false
+        }
+      },
+      "table": true
     },
     "Device.RouterAdvertisement.": {
       "managers": [

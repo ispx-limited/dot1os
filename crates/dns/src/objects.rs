@@ -18,6 +18,11 @@ object! {
 object! {
     pub status struct RelayState in "Device.DNS.Relay." {
         Status: Enabled,
+        QueryCount as "X_ISPX-CO_QueryCount": u32,
+        TimeoutCount as "X_ISPX-CO_TimeoutCount": u32,
+        UpstreamFailureCount as "X_ISPX-CO_UpstreamFailureCount": u32,
+        RebindBlockedCount as "X_ISPX-CO_RebindBlockedCount": u32,
+        DroppedCount as "X_ISPX-CO_DroppedCount": u32,
     }
 }
 
@@ -58,6 +63,9 @@ object! {
         Status: Enabled,
         DNSServer: Text<64>,
         Type: ServerType,
+        TimeoutCount as "X_ISPX-CO_TimeoutCount": u32,
+        FailureCount as "X_ISPX-CO_FailureCount": u32,
+        LastError as "X_ISPX-CO_LastError": Text<64>,
     }
 }
 
@@ -72,7 +80,7 @@ object! {
 
 /// Every TR-181 parameter owned by the DNS relay.
 pub fn defs() -> Vec<Def> {
-    [
+    let mut defs = [
         Relay::defs(),
         RelayState::defs(),
         Forwarding::defs(),
@@ -82,5 +90,7 @@ pub fn defs() -> Vec<Def> {
         ClientServer::defs(),
         RebindProtection::defs(),
     ]
-    .concat()
+    .concat();
+    defs.extend(dot1os_sdk::fault_defs("Device.DNS.Relay.X_ISPX-CO_Fault.{i}.", "Device.DNS.Relay.X_ISPX-CO_Fault!"));
+    defs
 }

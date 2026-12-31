@@ -3,7 +3,9 @@
 use crate::clients::{Chance, Out, Talker};
 use crate::packet::{self, ACK, DISCOVER, Message, NAK, OFFER, RELEASE, REQUEST, Reply, Route};
 use dot1os_sdk::common::Networks;
-use dot1os_sdk::{Def, Hex, Link, List, Number, Object, Picture, Text, Values, choice, object};
+use dot1os_sdk::{
+    Def, FaultLog, FaultRecord, Hex, Link, List, Number, Object, Picture, Severity, Text, Values, choice, object,
+};
 use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
@@ -53,11 +55,19 @@ object! {
         NTPServers as "X_ISPX-CO_NTPServers": List<Ipv4Addr, 4>,
         /// What else is reached this way (RFC 3442): `10.0.0.0/8 192.0.2.1`, or without a router.
         Routes as "X_ISPX-CO_Routes": List<Text<34>, 16>,
+        LastError as "X_ISPX-CO_LastError": Text<64>,
+        TimeoutCount as "X_ISPX-CO_TimeoutCount": u32,
+        RefusalCount as "X_ISPX-CO_RefusalCount": u32,
     }
 }
 /// The parameters of this client.
 pub fn defs() -> Vec<Def> {
-    [Asked::defs(), Sent::defs(), Got::defs()].concat()
+    let mut defs = [Asked::defs(), Sent::defs(), Got::defs()].concat();
+    defs.extend(dot1os_sdk::fault_defs(
+        "Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault.{i}.",
+        "Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault!",
+    ));
+    defs
 }
 
 /// An address that is ours for a time.
@@ -97,6 +107,11 @@ pub struct Client {
     sent: Instant,
     due: Option<Instant>,
     chance: Chance,
+    faults: FaultLog,
+    last_error: String,
+    timeout_count: u32,
+    refusal_count: u32,
+    last_ip: Option<Ipv4Addr>,
 }
 
 /// What to send besides our own options: who we are, and what the provider asked for.
@@ -133,6 +148,11 @@ impl Client {
             sent: now,
             due: None,
             chance: Chance::new(chance),
+            faults: FaultLog::default(),
+            last_error: String::new(),
+            timeout_count: 0,
+            refusal_count: 0,
+            last_ip: None,
         }
     }
 
@@ -153,6 +173,10 @@ impl Client {
             (State::Bound(lease), NAK) if !lease.wants_more(self.sent) => None,
             (State::Taking(_) | State::Again(_) | State::Bound(_), NAK) => {
                 self.refused += 1;
+                self.refusal_count = self.refusal_count.saturating_add(1);
+                self.last_error = "ServerNak".into();
+                let server = reply.server.map(|s| s.to_string()).unwrap_or_default();
+                self.faults.record(Severity::Error, "ServerNak", &server);
                 if self.refused == 1 {
                     return self.ask(now);
                 }
@@ -169,6 +193,11 @@ impl Client {
     }
 
     fn bind(&mut self, reply: Reply) -> Out {
+        if !self.last_error.is_empty() || self.last_ip.is_some_and(|prev| prev != reply.address) {
+            self.faults.record(Severity::Info, "Bound", &reply.address.to_string());
+        }
+        self.last_error.clear();
+        self.last_ip = Some(reply.address);
         (self.tries, self.refused) = (0, 0);
         let lasts = f64::from(reply.seconds);
         // By chance a little earlier, unless the server said when.
@@ -265,7 +294,13 @@ impl Client {
             },
         };
         let State::Bound(Lease { reply, .. }) = &self.state else {
-            return Got { DHCPStatus: progress, ..Got::default() };
+            return Got {
+                DHCPStatus: progress,
+                LastError: self.last_error.as_str().into(),
+                TimeoutCount: self.timeout_count,
+                RefusalCount: self.refusal_count,
+                ..Got::default()
+            };
         };
         let route = |route: &Route| {
             let router = route.router.map(|router| format!(" {router}")).unwrap_or_default();
@@ -280,6 +315,9 @@ impl Client {
             DHCPServer: reply.server,
             NTPServers: List(reply.ntp.clone()),
             Routes: reply.routes.iter().map(route).collect(),
+            LastError: self.last_error.as_str().into(),
+            TimeoutCount: self.timeout_count,
+            RefusalCount: self.refusal_count,
         }
     }
 }
@@ -323,10 +361,49 @@ impl Talker for Client {
     fn time(&mut self, now: Instant) -> Out {
         let over = match &self.state {
             State::Idle => return None,
-            State::Asking => false,
-            State::Taking(_) => self.tries >= TRIES,
-            State::Again(lease) => self.tries >= TRIES_AGAIN || lease.is_over(now),
-            State::Bound(lease) => lease.is_over(now),
+            State::Asking => {
+                if self.tries == TRIES {
+                    self.timeout_count = self.timeout_count.saturating_add(1);
+                    self.last_error = "DiscoverTimeout".into();
+                    self.faults.record(Severity::Error, "DiscoverTimeout", "no DHCPv4 offer");
+                }
+                false
+            }
+            State::Taking(_) => {
+                if self.tries >= TRIES {
+                    self.timeout_count = self.timeout_count.saturating_add(1);
+                    self.last_error = "RequestTimeout".into();
+                    self.faults.record(Severity::Error, "RequestTimeout", "no DHCPv4 ack");
+                    true
+                } else {
+                    false
+                }
+            }
+            State::Again(lease) => {
+                if self.tries >= TRIES_AGAIN {
+                    self.timeout_count = self.timeout_count.saturating_add(1);
+                    self.last_error = "ConfirmTimeout".into();
+                    self.faults.record(Severity::Warning, "ConfirmTimeout", "previous lease not confirmed");
+                    true
+                } else if lease.is_over(now) {
+                    self.timeout_count = self.timeout_count.saturating_add(1);
+                    self.last_error = "LeaseExpired".into();
+                    self.faults.record(Severity::Error, "LeaseExpired", &lease.reply.address.to_string());
+                    true
+                } else {
+                    false
+                }
+            }
+            State::Bound(lease) => {
+                if lease.is_over(now) {
+                    self.timeout_count = self.timeout_count.saturating_add(1);
+                    self.last_error = "LeaseExpired".into();
+                    self.faults.record(Severity::Error, "LeaseExpired", &lease.reply.address.to_string());
+                    true
+                } else {
+                    false
+                }
+            }
         };
         if over { self.ask(now) } else { self.speak(now) }
     }
@@ -348,6 +425,11 @@ impl Talker for Client {
 
     fn say(&self, row: &str, now: Instant, said: &mut Picture) {
         said.say(row, &self.got(now));
+        self.faults.show(&format!("{row}X_ISPX-CO_Fault."), said);
+    }
+
+    fn take_events(&mut self) -> Vec<FaultRecord> {
+        self.faults.drain_events()
     }
 }
 
@@ -582,5 +664,35 @@ mod tests {
         values.insert(format!("{row}SentOption.4.Tag"), "61".into());
         values.insert(format!("{row}SentOption.4.Value"), "01ff".into());
         assert_eq!(more(&values, row, Some(MAC))[&61], [1, 255], "its own name for us goes first");
+    }
+
+    #[test]
+    fn dhcp4_records_nak_timeout_and_expiry_faults() {
+        let start = Instant::now();
+        let mut client = Client::new(7);
+        client.port(Some(MAC), start);
+        client.hears(OFFER, 100, start);
+        client.hears(NAK, 0, start);
+        assert_eq!(client.refusal_count, 1);
+        assert_eq!(client.got(start).LastError.0.as_str(), "ServerNak");
+        client.hears(OFFER, 100, start);
+        client.hears(NAK, 0, start);
+        assert_eq!(client.refusal_count, 2);
+        let faults: Vec<_> = client.faults.entries().collect();
+        assert_eq!(faults.len(), 1);
+        assert_eq!((faults[0].Code.0.as_str(), faults[0].Count), ("ServerNak", 2));
+
+        let mut now = start;
+        client.state = State::Asking;
+        client.tries = TRIES;
+        client.time(now);
+        assert_eq!(client.timeout_count, 1);
+        assert_eq!(client.got(now).LastError.0.as_str(), "DiscoverTimeout");
+
+        let mut b = bound(now, 60);
+        now = at(now, 61.0);
+        b.time(now);
+        assert_eq!(b.timeout_count, 1);
+        assert_eq!(b.got(now).LastError.0.as_str(), "LeaseExpired");
     }
 }
