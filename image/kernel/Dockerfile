@@ -12,11 +12,11 @@
 FROM debian:trixie-slim AS built
 RUN apt-get update -qq && apt-get install -qqy --no-install-recommends \
     bc bison bzip2 ca-certificates ccache cpio cryptsetup-bin device-tree-compiler flex \
-    gcc gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu gcc-mips-linux-gnu gcc-mips64-linux-gnuabi64 libc6-dev libssl-dev \
+    gcc gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu gcc-mips-linux-gnu gcc-mipsel-linux-gnu gcc-mips64-linux-gnuabi64 libc6-dev libssl-dev \
     make openssl patch python3 squashfs-tools u-boot-tools xz-utils zstd >/dev/null \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /usr/local/ccache-bin \
-    && for cc in gcc arm-linux-gnueabihf-gcc aarch64-linux-gnu-gcc mips-linux-gnu-gcc mips64-linux-gnuabi64-gcc; do \
+    && for cc in gcc arm-linux-gnueabihf-gcc aarch64-linux-gnu-gcc mips-linux-gnu-gcc mipsel-linux-gnu-gcc mips64-linux-gnuabi64-gcc; do \
         ln -s /usr/bin/ccache "/usr/local/ccache-bin/$cc"; \
     done
 
@@ -69,9 +69,10 @@ RUN --mount=type=cache,id=dot1os-ccache-${CHIP},target=/ccache \
             find "$mt" -name '*.ko' -exec cp {} /build/modules/ \; ; \
         fi; \
         if [ -n "${MT76_FIRMWARE:-}" ]; then \
-            mkdir -p /build/firmware/mediatek; \
+            fwdir="/build/firmware/${MT76_FIRMWARE_DIR:-mediatek}"; \
+            mkdir -p "$fwdir"; \
             for fw in $MT76_FIRMWARE; do \
-                cp "/build/linux/dot1os/wifi/mt76/firmware/$fw" /build/firmware/mediatek/; \
+                cp "/build/linux/dot1os/wifi/mt76/firmware/$fw" "$fwdir/"; \
             done; \
         fi; \
         for ko in /build/modules/*.ko; do \
@@ -80,6 +81,9 @@ RUN --mount=type=cache,id=dot1os-ccache-${CHIP},target=/ccache \
                 /build/linux/certs/signing_key.pem \
                 /build/linux/certs/signing_key.x509 "$ko"; \
         done; \
+        if [ -d /build/firmware ]; then \
+            python3 -c 'import os, pathlib, sys; fw_root = pathlib.Path("/build/firmware"); declared = set(); [declared.update(p[9:].decode("ascii", "ignore") for p in pathlib.Path("/build/modules", f).read_bytes().split(b"\0") if p.startswith(b"firmware=")) for f in os.listdir("/build/modules") if f.endswith(".ko")]; staged = set(); bad = []; [bad.append(f"non-regular or empty: {p}") if (p.is_symlink() or not p.is_file() or p.stat().st_size == 0) else staged.add(str(p.relative_to(fw_root))) for p in fw_root.rglob("*") if p.is_symlink() or not p.is_dir()]; bad += [f"staged firmware not declared in module .modinfo: {s}" for s in sorted(staged - declared) if declared]; sys.exit("\n".join(bad)) if bad else print(f"firmware check ok: {sorted(staged)}")'; \
+        fi; \
         python3 /build/order.py /build/modules; \
         if [ -e /build/linux/certs/signing_key.x509 ]; then \
             openssl x509 -inform DER -in /build/linux/certs/signing_key.x509 -out /build/linux/certs/dot1os_module_key.pem; \

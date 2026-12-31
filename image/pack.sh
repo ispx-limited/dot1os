@@ -347,6 +347,26 @@ docker run --rm -v "$work:/work" -u 0 -e ARCH="$ARCH" -e CROSS_COMPILE="$CROSS" 
         sh dot1os/scripts/mkits.sh -A '$ARCH' -C "\$fit_c" -a ${LOAD:-0} -e ${LOAD:-0} -c '${FIT:-}' -v \"\$LINUX\" -D '$MODEL' \
             -k "\$fit_k" -d \$dtb -o /tmp/its
         mkimage -f /tmp/its /work/kernel > /dev/null
+    elif [ -n '${UIMAGE:-}' ]; then
+        cat "\$PWD/$KERNEL" "\$dtb" > /tmp/kernel.dtb
+        entry=
+        for elf in vmlinuz arch/$ARCH/boot/compressed/vmlinuz; do
+            if [ -f "\$elf" ]; then
+                entry=\$(${CROSS}readelf -h "\$elf" 2>/dev/null | awk '/Entry point address:/ {print \$4}')
+                [ -z "\$entry" ] || break
+            fi
+        done
+        if [ -z "\$entry" ]; then
+            case '$KERNEL' in
+                *vmlinuz.bin) echo \"pack.sh: could not read entry point from vmlinuz ELF\" >&2; exit 1 ;;
+                *) entry=${LOAD:-0x80001000} ;;
+            esac
+        fi
+        case \"\$entry\" in
+            0x[0-9a-fA-F]*) ;;
+            *) echo \"pack.sh: invalid uImage entry address: \$entry\" >&2; exit 1 ;;
+        esac
+        mkimage -A '$ARCH' -O linux -T kernel -C '${UIMAGE}' -a "\$entry" -e "\$entry" -n '$MODEL' -d /tmp/kernel.dtb /work/kernel > /dev/null
     elif [ $KERNEL = vmlinux ]; then
         # The bootloader takes the bare program, without the notes that old ones trip over.
         ${CROSS}objcopy --update-section .appended_dtb=\$dtb /work/kernel

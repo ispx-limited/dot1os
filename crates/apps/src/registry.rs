@@ -33,8 +33,10 @@ impl Platform {
         return Platform { os: "linux", arch: "arm", variant: Some("v7") };
         #[cfg(target_arch = "mips64")]
         return Platform { os: "linux", arch: "mips64", variant: None };
-        #[cfg(target_arch = "mips")]
+        #[cfg(all(target_arch = "mips", target_endian = "big"))]
         return Platform { os: "linux", arch: "mips", variant: None };
+        #[cfg(all(target_arch = "mips", target_endian = "little"))]
+        return Platform { os: "linux", arch: "mipsle", variant: None };
         #[cfg(not(any(
             target_arch = "x86_64",
             target_arch = "aarch64",

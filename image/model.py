@@ -49,6 +49,7 @@ KEYS = {
         "most_bytes": (int, "ROOM"),
         "most_system_bytes": (int, "SYSTEM_ROOM"),
         "fit": (str, "FIT"),
+        "uimage": (str, "UIMAGE"),
         "trx": (str, "TRX"),
         "load": (int, "LOAD"),
     },
