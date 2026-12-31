@@ -26,7 +26,7 @@ An internet provider can put dot1os on supported FTTx routers, in real homes, an
 The foundations already work and are tested on emulated routers, in containerlab, and on real
 hardware (see [routers.md](routers.md) and [goals.md#measured](goals.md#measured)):
 
-- **Core and isolation:** 11 domain managers on one bus in one Rust binary, separate UIDs and
+- **Core and isolation:** [Managers](architecture.md#the-code) on one bus in one Rust binary, separate UIDs and
   minimal rights, atomic commits, crash restarts, flash-backed settings, and 90-second automatic
   rollback when a change cuts off the controller.
 - **Networking and standards:** declarative multi-network VLAN/bridge tables, NAT with `nftables`
@@ -76,7 +76,7 @@ operations outside the gateway.
   9. What an app keeps, the budget for flash, and a real router (#166). **Done** (verified on emulation, labs, and real WHW03 V2 SLC NAND).
 - Provider interoperability: optional BNG lab (#100), real-router PPPoE and IPv6 PD (#101), prefix
   persistence via a shared runtime-state API on `core` (#102), and a day with a phone (#103).
-- Remote diagnostics and bounded structured fault records (#99): dedicated unprivileged `diag` manager (`packets` right only).
+- [Remote diagnostics](architecture.md#remote-diagnostics) and bounded in-memory logs (#99). **Done.**
 - **AI-first operator primitives** ([0040](decisions/0040-the-gateway-is-built-for-ai-operators.md),
   [ai.md](ai.md)):
   - Causal, typed diagnostic state for WAN, IPv6, DNS, and fault timelines (#152).
@@ -124,7 +124,7 @@ A short checklist of core architecture work that should land before 1.0.0:
 2. **Add the `aarch64` target and hardware flow offload** for modern 2.5G FTTx hardware. **Done on real hardware** (bidirectional hardware flow offload measured at under 1% CPU on 1 Gbps links, #156).
 3. **Add preflight dry-run commit checks** in `core` and `usp` (runs schema checks and manager
    `Check` hooks without applying or saving).
-4. **Add structured causal fault records and bounded logs** (#99) with no secrets or subscriber
+4. **Add structured causal fault records** (#152) with no secrets or subscriber
    activity.
 5. **Resolve secret storage on flash** (#93). **Done** ([0041](decisions/0041-secrets-on-flash-are-per-unit.md)).
 6. **Split kernel and read-only SquashFS with `dm-verity` (no writable overlay)** ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)). **Done** (verified in emulation and on both slots of a real WHW03 V2).

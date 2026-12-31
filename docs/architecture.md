@@ -241,7 +241,9 @@ prerouting, a matching forward accept rule, and a hairpin masquerade rule so dev
 is set, opening only addresses inside active home `Child` prefixes and closing old addresses immediately when the
 provider rotates the prefix. Both report their status and `X_ISPX-CO_Reason`.
 
-**Apps** get isolated point-to-point `veth` links (`app1`, `app2`, ...) allocated from `ExecEnv.{i}.X_ISPX-CO_NetworkRange`
+## Apps
+
+Apps get isolated point-to-point `veth` links (`app1`, `app2`, ...) allocated from `ExecEnv.{i}.X_ISPX-CO_NetworkRange`
 (default `172.30.0.0/16`) with `/30` IPv4 and ULA `/64` IPv6 pairs. `apps` commits declarative `Device.IP.Interface.`,
 `Device.Firewall.Policy.` (for `AccessInterfaces`), and `Device.NAT.PortMapping.` rows and deletes them on uninstall.
 Two apps cannot reach each other by default. Gateway DNS listens on each app's gateway IP when the relay is enabled,
@@ -271,6 +273,17 @@ both data saves and app configuration commits (`Hear::AppCommit`) count against 
 `ExecEnv.{i}.` reports `AvailableDiskSpace`, `X_ISPX-CO_FlashMaxEraseCount`, `X_ISPX-CO_FlashEraseCycles`,
 `X_ISPX-CO_FlashWearPercent`, `X_ISPX-CO_FlashBadBlocks`, `X_ISPX-CO_FlashDailyBudgetKiB`, and
 `X_ISPX-CO_FlashWrittenTodayKiB`.
+
+## Remote diagnostics
+
+A subscriber can reach the gateway but cannot open a website. From the USP controller, run
+`Device.DNS.Diagnostics.NSLookupDiagnostics()` for the hostname, then
+`Device.IP.Diagnostics.IPPing()` for an IP address. If the address responds but the lookup
+fails, check the DNS server the gateway is using.
+
+The `diag` manager also runs traceroute and HTTP download and upload tests. It keeps a bounded
+log in memory. The [TR-181 reference](reference.md#data-model) lists each command's inputs and
+results, along with the `Device.DeviceInfo.VendorLogFile.` entries.
 
 ## The time
 
@@ -397,7 +410,7 @@ bundling `kmod`.
 
 The settings and the data model are in [the reference](reference.md).
 
-**Not there yet, and wanted before a home:** remote diagnostics and causal fault records (#99, #152), and the accepted AI-operator primitives in [ai.md](ai.md) and [0040](decisions/0040-the-gateway-is-built-for-ai-operators.md). Upgrades are signed and verified today; see [upgrades.md](upgrades.md). Flash secret boundaries are documented in [0041](decisions/0041-secrets-on-flash-are-per-unit.md), subscriber layers in [0042](decisions/0042-subscriber-settings-are-a-usp-role-layer.md), and vulnerability reporting in [SECURITY.md](https://github.com/ispx-limited/dot1os/blob/main/SECURITY.md).
+**Still planned:** fault records that explain the cause of a failure (#152) and the proposed tools in [ai.md](ai.md) and [0040](decisions/0040-the-gateway-is-built-for-ai-operators.md). Upgrades are signed and verified today; see [upgrades.md](upgrades.md). Flash secret boundaries are documented in [0041](decisions/0041-secrets-on-flash-are-per-unit.md), subscriber layers in [0042](decisions/0042-subscriber-settings-are-a-usp-role-layer.md), and vulnerability reporting in [SECURITY.md](https://github.com/ispx-limited/dot1os/blob/main/SECURITY.md).
 
 ## How a router starts
 

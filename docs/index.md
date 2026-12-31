@@ -24,8 +24,8 @@ hide:
 </section>
 
 <div class="dot1os-metrics" markdown="span">
-[**4.6 <span>MB</span>** OS image with Linux and Wi-Fi](goals.md#measured)
-[**12 <span>MB</span>** Memory including the kernel](goals.md#measured)
+[**4.6 <span>MB</span>** OS image in the emulator](goals.md#measured)
+[**15 <span>MB</span>** Memory in use, kernel included (emulated)](goals.md#measured)
 [**8 <span>MB</span>** A complete router in a container](containers.md)
 </div>
 
@@ -38,7 +38,7 @@ hide:
 <div class="ispx-guides" markdown="span">
 [**Gateway architecture** How Linux, the Rust control plane and USP fit together.](architecture.md){ data-icon="activity" }
 [**Developer SDK** Define a TR-181 object in Rust and get validation, storage and reference docs.](managers.md#in-rust){ data-icon="code" }
-[**Tested routers** Compare Ethernet, VLAN and Wi-Fi support by model.](routers.md){ data-icon="tower" }
+[**Tested routers** Compare Wi-Fi, hardware offload and recovery options.](routers.md){ data-icon="tower" }
 [**Roadmap to 1.0** Follow the milestones from lab testing to home trials.](plan.md){ data-icon="route" }
 </div>
 
@@ -76,7 +76,7 @@ Keep the same [provider profile](profile.md) when you switch hardware. Your netw
 
 <div class="ispx-card" markdown>
 ### Turn gateways into app platforms
-Run a subscriber portal in its own [isolated container](plan.md#020-home-ready-oci-apps-and-ai-first-operations). Update the app without replacing the firmware on every router.
+Run a subscriber portal in its own [isolated container](architecture.md#apps). Update the portal and keep its data without replacing the gateway firmware.
 </div>
 
 </div>

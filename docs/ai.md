@@ -43,14 +43,15 @@ Every choice in the repository lowers the cost of making a safe change with a co
   small and checked by `image/model.py --check`, an agent can help bring up a new board or write an
   ISP profile and verify it before anything touches a router.
 
-## 2. Operated and troubleshot by AI (proposed)
+## 2. Troubleshooting over USP
 
-Most gateway troubleshooting today wastes time and tokens on raw text. A technician copies shell
-output or syslog dumps into a chat, an LLM parses hundreds of unstructured lines, guesses at a
-command, and asks the technician to paste the next screen back.
+An agent with the right USP permissions can already run [remote diagnostics](architecture.md#remote-diagnostics).
+It can check whether a hostname resolves, trace the route to a host and test a download from
+the gateway. The gateway runs the tests and returns the results to the controller.
 
-[Decision 0040](decisions/0040-the-gateway-is-built-for-ai-operators.md) proposes replacing that loop
-with structured state and safe external tooling, while keeping every safety boundary inside dot1os:
+[Decision 0040](decisions/0040-the-gateway-is-built-for-ai-operators.md) proposes a bridge
+between the agent and the controller, plus a way to test changes on a copy of the gateway.
+The diagram shows that proposed workflow.
 
 ```mermaid
 flowchart LR
@@ -63,7 +64,7 @@ flowchart LR
 
 Four pieces make this work:
 
-1. **Causal, typed diagnostics (planned with #99).** Instead of dumping raw logs, managers publish
+1. **Causal fault records (planned in #152).** Instead of dumping raw logs, managers publish
    compact, structured state and events with causes. Wi-Fi already does this with `SteeringHistory`,
    join refusal codes, and `X_ISPX-CO_Steered!`, and rollback does it with
    `X_ISPX-CO_ChangeUndone!`. Extending this to WAN (DHCP, PPPoE), IPv6 prefixes, DNS, and bounded
@@ -114,7 +115,8 @@ Each app follows the privacy rule in
 | Typed Wi-Fi steering history, join refusals, and `ChangeUndone!` events | Works now |
 | Scoped `ControllerTrust.Role` permissions and 90 s auto-rollback | Works now |
 | 8 MB `dot1os-router` container for labs and digital twins | Works now |
-| Structured fault records and remote diagnostics (#99) | Planned (0.2.0) |
+| Remote diagnostics and bounded in-memory logs (#99) | Works now |
+| Causal fault records (#152) | Planned (0.2.0) |
 | Preflight dry-run commit checks ([0040](decisions/0040-the-gateway-is-built-for-ai-operators.md)) | Proposed (0.2.0) |
 | Machine-readable JSON schema export from `crates/sdk` | Proposed (0.2.0) |
 | External USP-to-MCP bridge and digital twin workflow | Proposed (0.2.0) |
