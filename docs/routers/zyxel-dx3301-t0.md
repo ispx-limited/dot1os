@@ -51,6 +51,6 @@ After setting `rps_cpus=e` on `wifi1` and `wifi2` and moving `econet_eth-0.0` (I
 
 - PPE hardware flow offload in `econet_eth` (needed to reach 1 Gbps NAT line rate).
 - Multi-client Wi-Fi soak, wireless hardware offload (WED), IPv6 PD, and PPPoE.
-- Automatic RPS on dynamically created Wi-Fi interfaces and IRQ steering between Ethernet and Wi-Fi.
+- IRQ steering between Ethernet and Wi-Fi. Automatic RPS on dynamically created Wi-Fi interfaces is now handled in `init` (pending live re-test).
 - In-place dual-slot upgrades (currently switched manually via `reservearea` / Multiboot).
 - Rear RJ45 port LED control (switch PHY driven).
