@@ -37,6 +37,8 @@ pub struct Network {
     pub wpa3: Option<String>,
     /// EasyMesh Multi-AP role: 0 = normal, 1 = backhaul BSS, 2 = fronthaul BSS, 3 = both.
     pub multi_ap: u8,
+    /// Backhaul `(ssid, passphrase)` advertised via WPS M8 on fronthaul BSSes (`multi_ap == 2`).
+    pub backhaul_wps: Option<(String, String)>,
 }
 
 /// Desired 4-address WDS backhaul STA (`Device.WiFi.EndPoint.{i}.`).
@@ -227,6 +229,26 @@ impl Drawing<'_> {
         for (name, _) in Name::all(self.values).into_iter().filter(|(name, _)| !served.contains_key(name)) {
             self.not_yet(&name, "", "it has no access point");
         }
+        // Attach dedicated backhaul credentials to fronthaul BSSes so hostapd can hand them out
+        // over WPS PBC M8 during wireless-first onboarding (iopsys/map-agent src/script/multiap).
+        let bh_creds = self.plan.radios.values().flat_map(|r| &r.networks).find_map(|n| {
+            if n.multi_ap == 1 || n.multi_ap == 3 {
+                let pass = n.wpa3.as_ref().or(n.wpa2.as_ref())?;
+                if !n.name.is_empty() && !pass.is_empty() {
+                    return Some((n.name.clone(), pass.clone()));
+                }
+            }
+            None
+        });
+        if let Some(creds) = bh_creds {
+            for station in self.plan.radios.values_mut() {
+                for net in &mut station.networks {
+                    if net.multi_ap == 2 {
+                        net.backhaul_wps = Some(creds.clone());
+                    }
+                }
+            }
+        }
         // The first one may be what holds the radio, so it is always the oldest.
         for station in self.plan.radios.values_mut() {
             station.networks.sort_by_key(|network| (network.device.len(), network.device.clone()));
@@ -287,6 +309,7 @@ impl Drawing<'_> {
             wpa2,
             wpa3,
             multi_ap: asked.MultiAP.0 as u8,
+            backhaul_wps: None,
         })
     }
 

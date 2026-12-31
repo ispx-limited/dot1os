@@ -469,6 +469,11 @@ impl Hardware for Linux {
         server.tell(&format!("IFNAME={port} {cmd}"))
     }
 
+    fn exec_ep_cmd(&mut self, row: &str, cmd: &str) -> io::Result<()> {
+        let client = self.clients.get(row).ok_or_else(|| io::Error::other("EndPoint is not running"))?;
+        client.send_cmd(cmd)
+    }
+
     fn listen(&mut self) -> Vec<String> {
         let on = |found: &&Found| {
             let up = self.servers.get(&found.place).is_some_and(|server| matches!(server.state, State::Up(_)));

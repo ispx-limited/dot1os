@@ -116,6 +116,8 @@ on peer "python3 /lab/peer.py eth1 $cpe_al $ext_al $ext_bssid $pb_mac" \
 #    to ext1, SteeringSummaryStats records BlacklistSuccesses=1, and cpe unblocks afterwards.
 air set phone_legacy cpe-5g -82 >/dev/null
 air set phone_legacy ext1-5g -48 >/dev/null
+# Send uplink frames so cpe's mac80211 updates phone_legacy's RX signal immediately instead of waiting on ARP expiry.
+on phone_legacy "ping -c 2 -W 1 $home_ip >/dev/null 2>&1 || true"
 until_so phone_legacy "iw dev $pl link | grep -q 'freq: 5220'" "phone_legacy moved to ext1 channel 44 (5220 MHz)"
 until_so cpe "/dot1os cli get Device.WiFi.DataElements.Network.Device.2.Radio.1.BSS.1.STA. | grep -qi '$pl_mac'" "phone_legacy appears under ext1 Device.2 STA table"
 until_so cpe '/dot1os cli get Device.WiFi.DataElements.Network.Device.2.Radio.1.BSS.1.STA. | grep -q "BlacklistSuccesses = 1"' "SteeringSummaryStats recorded BlacklistSuccesses=1"

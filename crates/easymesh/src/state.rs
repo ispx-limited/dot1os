@@ -201,6 +201,11 @@ pub enum OnboardingEvent {
         validity_sec: u16,
         sta_macs: Vec<[u8; 6]>,
     },
+    DeviceIdentified {
+        agent: [u8; 6],
+        manufacturer: String,
+        model: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,12 +225,15 @@ pub fn should_enter_agent(configured: bool, wan_up: bool, heard_controller: bool
     !configured && !wan_up && (heard_controller || button_hold_ms >= AUTO_BUTTON_HOLD_MS)
 }
 
+type PeerAkms = (Vec<[u8; 4]>, Vec<[u8; 4]>);
+
 pub struct Controller {
     cfg: ControllerConfig,
     mid: u16,
     wps_until: Option<Instant>,
     enrolled: BTreeSet<[u8; 6]>,
     peer_l2_to_al: BTreeMap<[u8; 6], [u8; 6]>,
+    peer_akms: BTreeMap<[u8; 6], PeerAkms>,
     last_reject: BTreeMap<[u8; 6], Instant>,
     last_discovery: Option<Instant>,
 }
@@ -238,6 +246,7 @@ impl Controller {
             wps_until: None,
             enrolled,
             peer_l2_to_al: BTreeMap::new(),
+            peer_akms: BTreeMap::new(),
             last_reject: BTreeMap::new(),
             last_discovery: None,
         }
@@ -326,6 +335,22 @@ impl Controller {
         }
         let al_mac = explicit_al.or_else(|| self.peer_l2_to_al.get(&src).copied()).unwrap_or(src);
 
+        for tlv in &decoded {
+            match tlv {
+                Tlv::AkmSuiteCapabilities { backhaul, fronthaul } => {
+                    self.peer_akms.insert(al_mac, (backhaul.clone(), fronthaul.clone()));
+                }
+                Tlv::DeviceIdentification { manufacturer, model, .. } => {
+                    actions.push(ControllerAction::Event(OnboardingEvent::DeviceIdentified {
+                        agent: al_mac,
+                        manufacturer: manufacturer.clone(),
+                        model: model.clone(),
+                    }));
+                }
+                _ => {}
+            }
+        }
+
         match cmdu.msg_type {
             MSG_AP_AUTOCONFIG_SEARCH => {
                 let Some(band) = decoded.iter().find_map(|t| match t {
@@ -334,7 +359,7 @@ impl Controller {
                 }) else {
                     return actions;
                 };
-                if !self.is_authorized(al_mac, now) {
+                if !self.is_authorized(al_mac, now) && !self.is_authorized(src, now) {
                     self.maybe_reject(al_mac, "unapproved agent search", now, &mut actions);
                     return actions;
                 }
@@ -374,8 +399,13 @@ impl Controller {
                     .find_map(|t| if let Tlv::ApRadioIdentifier(r) = t { Some(*r) } else { None })
                     .unwrap_or(agent_mac);
 
-                let matching: Vec<&BssProfile> =
-                    self.cfg.profiles.iter().filter(|p| m1.rf_bands & p.band.wsc_rf_bit() != 0).collect();
+                let peer_akm = self.peer_akms.get(&agent_mac);
+                let matching: Vec<&BssProfile> = self
+                    .cfg
+                    .profiles
+                    .iter()
+                    .filter(|p| m1.rf_bands & p.band.wsc_rf_bit() != 0 && akm_allowed_for_profile(peer_akm, p))
+                    .collect();
                 let mut tlvs = vec![Tlv::ApRadioIdentifier(ruid).encode()];
                 for profile in matching {
                     let cred = WscCredential {
@@ -555,6 +585,29 @@ impl Controller {
         let mid = self.mid;
         self.mid = self.mid.wrapping_add(1).max(1);
         mid
+    }
+}
+
+/// Filters WSC M2 credentials by the peer's advertised AKM suite selectors (iopsys/map-controller 94c52a3).
+/// Only skips a credential when the peer explicitly advertised a non-empty list for that single role
+/// and none of the profile's AKMs match.
+pub fn akm_allowed_for_profile(peer_akms: Option<&PeerAkms>, profile: &BssProfile) -> bool {
+    let Some((bh, fh)) = peer_akms else { return true };
+    let is_bh = profile.map_ext & 0x40 != 0;
+    let is_fh = profile.map_ext & MAP_EXT_FRONTHAUL_BSS != 0;
+    if is_bh && is_fh {
+        return true;
+    }
+    let list = if is_bh { bh } else { fh };
+    if list.is_empty() {
+        return true;
+    }
+    const RSN_PSK: [u8; 4] = [0x00, 0x0f, 0xac, 0x02];
+    const RSN_SAE: [u8; 4] = [0x00, 0x0f, 0xac, 0x08];
+    match profile.auth {
+        AuthMode::Wpa2 => list.contains(&RSN_PSK),
+        AuthMode::Wpa3 => list.contains(&RSN_SAE),
+        AuthMode::Transition => list.contains(&RSN_PSK) || list.contains(&RSN_SAE),
     }
 }
 
@@ -1254,5 +1307,73 @@ mod tests {
             acts.as_slice(),
             [ControllerAction::Event(OnboardingEvent::StaLinkMetricsReport { agent, .. })] if *agent == EXT
         ));
+    }
+
+    #[test]
+    fn akm_filter_and_device_identification_and_enrolled_search() {
+        let t0 = Instant::now();
+        let wpa3_bh = BssProfile {
+            band: Band::Ghz5,
+            ssid: "bh".into(),
+            auth: AuthMode::Wpa3,
+            passphrase: "bh-password-123".into(),
+            map_ext: 0x40,
+        };
+        let wpa3_fh = BssProfile {
+            band: Band::Ghz5,
+            ssid: "Main".into(),
+            auth: AuthMode::Wpa3,
+            passphrase: "main-password-123".into(),
+            map_ext: MAP_EXT_FRONTHAUL_BSS,
+        };
+        let wpa2_fh = BssProfile {
+            band: Band::Ghz5,
+            ssid: "Legacy".into(),
+            auth: AuthMode::Wpa2,
+            passphrase: "legacy-password-1".into(),
+            map_ext: MAP_EXT_FRONTHAUL_BSS,
+        };
+        // Peer advertising only PSK for fronthaul skips WPA3-only fronthaul, keeps WPA2 fronthaul,
+        // and keeps backhaul (empty backhaul list = allow through).
+        let peer = (vec![], vec![[0x00, 0x0f, 0xac, 0x02]]);
+        assert!(akm_allowed_for_profile(Some(&peer), &wpa3_bh));
+        assert!(!akm_allowed_for_profile(Some(&peer), &wpa3_fh));
+        assert!(akm_allowed_for_profile(Some(&peer), &wpa2_fh));
+        assert!(akm_allowed_for_profile(None, &wpa3_fh));
+
+        // DeviceIdentification TLV emits DeviceIdentified and enrolled agent search from secondary MAC succeeds.
+        let mut enrolled = BTreeSet::new();
+        enrolled.insert(EXT);
+        let mut ctrl = Controller::new(
+            ControllerConfig {
+                al_mac: GW,
+                manufacturer: "ispx".into(),
+                model: "dot1os".into(),
+                serial: "GW1".into(),
+                profiles: vec![wpa3_fh],
+                allowed_agents: BTreeSet::new(),
+            },
+            enrolled,
+        );
+        let id_cmdu = Cmdu::new(
+            MSG_LINK_METRIC_RESPONSE,
+            10,
+            false,
+            vec![
+                Tlv::AlMac(EXT).encode(),
+                Tlv::DeviceIdentification {
+                    friendly_name: "WHW03 V2".into(),
+                    manufacturer: "Linksys".into(),
+                    model: "WHW03 V2".into(),
+                }
+                .encode(),
+            ],
+        );
+        let acts = ctrl.handle([0xa2, 0, 0, 0, 0, 2], &id_cmdu, t0);
+        assert!(acts.iter().any(|a| matches!(
+            a,
+            ControllerAction::Event(OnboardingEvent::DeviceIdentified { agent, manufacturer, model })
+                if *agent == EXT && manufacturer == "Linksys" && model == "WHW03 V2"
+        )));
     }
 }

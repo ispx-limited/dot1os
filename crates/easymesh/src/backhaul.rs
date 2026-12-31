@@ -20,6 +20,10 @@ pub const STEER_COOLDOWN: Duration = Duration::from_secs(300);
 pub const REVERSE_BACKOFF: Duration = Duration::from_secs(600);
 /// Rolling window for tracking `BackhaulChange!` churn rate.
 pub const CHURN_WINDOW: Duration = Duration::from_secs(900);
+/// Window and duration for temporary bSTA join-failure BSSID blacklisting (iopsys/map-agent 1b58074).
+pub const BLACKLIST_WINDOW: Duration = Duration::from_secs(120);
+pub const BLACKLIST_DURATION: Duration = Duration::from_secs(120);
+pub const BLACKLIST_FAIL_LIMIT: usize = 4;
 
 /// RCPI thresholds (`dBm = RCPI / 2 - 110`).
 pub const RCPI_HEALTHY: u8 = 90; // -65 dBm
@@ -121,6 +125,75 @@ impl EthernetDebounce {
             return Some(BackhaulPath::Wireless);
         }
         None
+    }
+}
+
+/// Tracks repeated `bsta` join failures per BSSID and temporarily blacklists failing parents.
+#[derive(Debug, Default)]
+pub struct BackhaulBlacklist {
+    failures: BTreeMap<[u8; 6], VecDeque<Instant>>,
+    blocked_until: BTreeMap<[u8; 6], Instant>,
+}
+
+impl BackhaulBlacklist {
+    pub fn record_join_failure(&mut self, bssid: [u8; 6], now: Instant) -> bool {
+        let q = self.failures.entry(bssid).or_default();
+        while q.front().is_some_and(|t| now.saturating_duration_since(*t) > BLACKLIST_WINDOW) {
+            q.pop_front();
+        }
+        q.push_back(now);
+        if q.len() >= BLACKLIST_FAIL_LIMIT {
+            q.clear();
+            self.blocked_until.insert(bssid, now + BLACKLIST_DURATION);
+            return true;
+        }
+        false
+    }
+
+    pub fn is_blacklisted(&mut self, bssid: [u8; 6], now: Instant) -> bool {
+        if let Some(&until) = self.blocked_until.get(&bssid) {
+            if now < until {
+                return true;
+            }
+            self.blocked_until.remove(&bssid);
+        }
+        false
+    }
+
+    pub fn clear_bssid(&mut self, bssid: [u8; 6]) {
+        self.failures.remove(&bssid);
+        self.blocked_until.remove(&bssid);
+    }
+
+    pub fn clear_all(&mut self) {
+        self.failures.clear();
+        self.blocked_until.clear();
+    }
+}
+
+/// Holds fronthaul AP island teardown on its own timer during DFS/radar backhaul fallbacks
+/// (iopsys/map-agent d8ae388).
+#[derive(Debug, Clone)]
+pub struct DfsFallbackGuard {
+    island_timeout: Duration,
+    radar_fallback_at: Option<Instant>,
+}
+
+impl DfsFallbackGuard {
+    pub fn new(island_timeout: Duration) -> Self {
+        Self { island_timeout, radar_fallback_at: None }
+    }
+
+    pub fn on_radar_fallback(&mut self, now: Instant) {
+        self.radar_fallback_at.get_or_insert(now);
+    }
+
+    pub fn on_connected(&mut self) {
+        self.radar_fallback_at = None;
+    }
+
+    pub fn should_teardown_fronthaul(&self, now: Instant) -> bool {
+        self.radar_fallback_at.is_some_and(|at| now.saturating_duration_since(at) >= self.island_timeout)
     }
 }
 
@@ -476,5 +549,31 @@ mod tests {
             BackhaulHealth::Weak
         );
         assert_eq!(classify_backhaul_health(BackhaulPath::Down, 120, BackhaulHealth::Connected), BackhaulHealth::Down);
+    }
+
+    #[test]
+    fn backhaul_blacklist_blocks_after_four_failures_and_expires() {
+        let t0 = Instant::now();
+        let bssid = [0x8e, 0x0c, 0x43, 0x26, 0x60, 0x30];
+        let mut bl = BackhaulBlacklist::default();
+        assert!(!bl.record_join_failure(bssid, t0));
+        assert!(!bl.record_join_failure(bssid, t0 + Duration::from_secs(10)));
+        assert!(!bl.record_join_failure(bssid, t0 + Duration::from_secs(20)));
+        assert!(!bl.is_blacklisted(bssid, t0 + Duration::from_secs(20)));
+        assert!(bl.record_join_failure(bssid, t0 + Duration::from_secs(30)));
+        assert!(bl.is_blacklisted(bssid, t0 + Duration::from_secs(100)));
+        assert!(!bl.is_blacklisted(bssid, t0 + Duration::from_secs(151)));
+    }
+
+    #[test]
+    fn dfs_fallback_guard_defers_island_teardown_until_timeout() {
+        let t0 = Instant::now();
+        let mut guard = DfsFallbackGuard::new(Duration::from_secs(60));
+        assert!(!guard.should_teardown_fronthaul(t0));
+        guard.on_radar_fallback(t0);
+        assert!(!guard.should_teardown_fronthaul(t0 + Duration::from_secs(59)));
+        assert!(guard.should_teardown_fronthaul(t0 + Duration::from_secs(60)));
+        guard.on_connected();
+        assert!(!guard.should_teardown_fronthaul(t0 + Duration::from_secs(120)));
     }
 }
