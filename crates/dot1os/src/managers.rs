@@ -41,6 +41,7 @@ pub const OURS: &[Ours] = ours! {
     "apps": dot1os_apps::run, dot1os_apps::defs;
     "diag": dot1os_diag::run, dot1os_diag::defs;
     "led": dot1os_led::run, dot1os_led::defs;
+    "mesh": dot1os_mesh::run, dot1os_mesh::defs;
     "broker": dot1os_management::usp::broker::run, Vec::new;
     "local": dot1os_management::usp::local::run, Vec::new;
 };

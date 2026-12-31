@@ -4770,6 +4770,20 @@
     "Device.WiFi.DataElements.Network.": {
       "checks": true,
       "events": {
+        "AgentOnboard!": {
+          "fields": [
+            "ID",
+            "Role",
+            "ViaAllowlist",
+            "AlreadyEnrolled"
+          ]
+        },
+        "X_ISPX-CO_OnboardingFault!": {
+          "fields": [
+            "ID",
+            "Reason"
+          ]
+        },
         "X_ISPX-CO_Steered!": {
           "fields": [
             "MACAddress",
@@ -4787,34 +4801,120 @@
         }
       },
       "managers": [
+        "mesh",
         "wifi"
       ],
       "parameters": {
+        "ColocatedAgentID": {
+          "type": "mac",
+          "writable": false
+        },
+        "ControllerID": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
         "DeviceNumberOfEntries": {
           "type": "uint",
           "writable": false
+        },
+        "X_ISPX-CO_AllowedAgents": {
+          "max_items": 32,
+          "of": {
+            "type": "mac"
+          },
+          "type": "list",
+          "writable": true
+        },
+        "X_ISPX-CO_Role": {
+          "default": "Controller",
+          "type": "choice",
+          "values": [
+            "Controller",
+            "Agent",
+            "Auto"
+          ],
+          "writable": true
         }
       }
     },
     "Device.WiFi.DataElements.Network.Device.{i}.": {
       "checks": true,
+      "commands": {
+        "InitiateWPSPBC()": {
+          "input": [],
+          "output": []
+        }
+      },
       "creatable": false,
       "hardware": true,
       "keys": [
         "ID"
       ],
       "managers": [
-        "wifi"
+        "mesh"
       ],
       "parameters": {
+        "ControllerOperationMode": {
+          "type": "choice",
+          "values": [
+            "NotSupported",
+            "SupportedNotEnabled",
+            "Running"
+          ],
+          "writable": false
+        },
         "ID": {
           "key": true,
           "max": 64,
           "type": "place",
           "writable": true
         },
+        "Manufacturer": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "ManufacturerModel": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
         "RadioNumberOfEntries": {
           "type": "uint",
+          "writable": false
+        },
+        "SerialNumber": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "SoftwareVersion": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "X_ISPX-CO_JoinState": {
+          "type": "choice",
+          "values": [
+            "Idle",
+            "Waiting",
+            "Joined",
+            "Rejected",
+            "Timeout"
+          ],
+          "writable": false
+        },
+        "X_ISPX-CO_MeshState": {
+          "type": "choice",
+          "values": [
+            "Idle",
+            "Searching",
+            "Onboarding",
+            "Connected",
+            "Weak",
+            "Down"
+          ],
           "writable": false
         }
       },
@@ -4828,7 +4928,7 @@
         "ID"
       ],
       "managers": [
-        "wifi"
+        "mesh"
       ],
       "parameters": {
         "BSSNumberOfEntries": {
@@ -4865,7 +4965,7 @@
         "BSSID"
       ],
       "managers": [
-        "wifi"
+        "mesh"
       ],
       "parameters": {
         "BSSID": {
@@ -4892,7 +4992,7 @@
         "MACAddress"
       ],
       "managers": [
-        "wifi"
+        "mesh"
       ],
       "parameters": {
         "MACAddress": {
@@ -4906,7 +5006,7 @@
     "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.": {
       "checks": true,
       "managers": [
-        "wifi"
+        "mesh"
       ],
       "parameters": {
         "SteeringHistoryNumberOfEntries": {
@@ -4919,7 +5019,7 @@
       "checks": true,
       "creatable": false,
       "managers": [
-        "wifi"
+        "mesh"
       ],
       "parameters": {
         "APDestination": {
@@ -4951,14 +5051,8 @@
           "writable": false
         },
         "X_ISPX-CO_Outcome": {
-          "type": "choice",
-          "values": [
-            "Moved",
-            "Stayed",
-            "CouldNotJoin",
-            "CameBack",
-            "Gone"
-          ],
+          "max": 16,
+          "type": "text",
           "writable": false
         },
         "X_ISPX-CO_SignalAfter": {
@@ -4979,6 +5073,31 @@
         }
       },
       "table": true
+    },
+    "Device.WiFi.DataElements.Network.Device.{i}.WPS.": {
+      "checks": true,
+      "managers": [
+        "mesh"
+      ],
+      "parameters": {
+        "Enable": {
+          "default": "true",
+          "type": "bool",
+          "writable": true
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Disabled",
+            "Error",
+            "Unconfigured",
+            "Configured",
+            "SetupLocked",
+            "InProgress"
+          ],
+          "writable": false
+        }
+      }
     },
     "Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.": {
       "checks": true,

@@ -13,7 +13,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 
 ## Where we are now
 
-- **Core and security:** 16 isolated processes on one bus in a single Rust binary, atomic TR-181 commits, flash-backed state, and 90-second automatic rollback when controller reachability breaks.
+- **Core and security:** 17 isolated processes on one bus in a single Rust binary, atomic TR-181 commits, flash-backed state, and 90-second automatic rollback when controller reachability breaks.
 - **Networking and Wi-Fi:** declarative VLANs, bridges, NAT with hardware flow offload, default-closed firewall, IPv4 port forwarding, IPv6 pinholes, DHCPv4/v6 (with RFC 9818 downstream routers), DNS relay, PPPoE, NTPv4, and multi-radio WPA3 Wi-Fi with automatic channel selection and band steering.
 - **Management and apps:** multi-controller USP over TLS 1.2/1.3, `ControllerTrust.Role` permissions, per-unit password rotation, unified `isp.toml` profiles, signed A/B upgrades with 3-boot rollback, remote TR-181 diagnostics, and sandboxed OCI apps (`Device.SoftwareModules.`, USP Broker sockets, flash budgets).
 - **Hardware:** 64-bit ARM (`arm64`), signed Wi-Fi 6 modules, 5.74 s boot, and 1.81 Gbps bidirectional hardware-offloaded NAT at under 1% CPU on 1 Gbps links.
@@ -44,7 +44,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 - 64-bit ARM target, signed Wi-Fi 6 modules, and bidirectional hardware flow offload (#156). **Done on 1 Gbps links** (multi-client 2.5G WAN test pending).
 - TR-181 LED manager (`Device.LEDs.`, #195) and mapped board LEDs. **Done.**
 - Hardware backend boundaries in `firewall` and `flash` (matching `network` and `wifi`, #155). **Done.**
-- Multi-AP Mesh (#104 to #109): virtual Wi-Fi labs with `mac80211_hwsim` and containerlab (#104, **Done**); extender architecture settled in [0048](decisions/0048-extenders-speak-easymesh-and-run-the-same-image.md) and [mesh.md](mesh.md) (#105, **Done**); joining and trust (#106), wireless backhaul and hardware offload (#107), steering across APs (#108), and dual-unit hardware tests (#109) next.
+- Multi-AP Mesh (#104 to #109): virtual Wi-Fi labs with `mac80211_hwsim` and containerlab (#104, **Done**); extender architecture settled in [0048](decisions/0048-extenders-speak-easymesh-and-run-the-same-image.md) and [mesh.md](mesh.md) (#105, **Done**); EasyMesh joining, deny-by-default trust, `agent_off`, `wps`/`mesh` LED triggers, and `labs/mesh/` (#106, **Done**); wireless backhaul and hardware offload (#107), steering across APs (#108), and dual-unit hardware tests (#109) next.
 
 ### 1.0.0: Proven in real FTTx homes
 

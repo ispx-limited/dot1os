@@ -35,6 +35,7 @@ dot1os-device = { path = "crates/device" }
 dot1os-dhcp = { path = "crates/dhcp" }
 dot1os-diag = { path = "crates/diag" }
 dot1os-dns = { path = "crates/dns" }
+dot1os-easymesh = { path = "crates/easymesh" }
 dot1os-firewall = { path = "crates/firewall" }
 dot1os-flash = { path = "crates/flash" }
 dot1os-hostapd = { path = "crates/hostapd" }
@@ -42,6 +43,7 @@ dot1os-init = { path = "crates/init" }
 dot1os-jail = { path = "crates/jail" }
 dot1os-led = { path = "crates/led" }
 dot1os-management = { path = "crates/management" }
+dot1os-mesh = { path = "crates/mesh" }
 dot1os-net = { path = "crates/net" }
 dot1os-network = { path = "crates/network" }
 dot1os-ppp = { path = "crates/ppp" }

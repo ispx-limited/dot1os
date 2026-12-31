@@ -1,0 +1,57 @@
+# Gateway EasyMesh Controller with two virtual Wi-Fi radios and MQTT USP controller.
+# [radios] is added dynamically by scripts/lab.sh from target/labs/mesh/radios.json.
+[start]
+"LocalAgent.X_ISPX-CO_LocalCLIEnable" = true
+"WiFi.DataElements.Network.X_ISPX-CO_Role" = "Controller"
+"WiFi.SSID.1" = { Alias = "main-2g", LowerLayers = "WiFi.Radio.1", SSID = "Main" }
+"WiFi.SSID.2" = { Alias = "main-5g", LowerLayers = "WiFi.Radio.2", SSID = "Main" }
+"Bridging.Bridge.1.Port.6" = { Alias = "wifi-2g", LowerLayers = "WiFi.SSID.1" }
+"Bridging.Bridge.1.Port.7" = { Alias = "wifi-5g", LowerLayers = "WiFi.SSID.2" }
+
+[start."WiFi.AccessPoint.1"]
+Alias = "main-2g"
+SSIDReference = "WiFi.SSID.1"
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "main-password"
+
+[start."WiFi.AccessPoint.2"]
+Alias = "main-5g"
+SSIDReference = "WiFi.SSID.2"
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "main-password"
+
+[start."MQTT.Client.1"]
+Alias = "lab"
+Enable = true
+BrokerAddress = "203.0.113.1"
+BrokerPort = 1883
+TransportProtocol = "TCP/IP"
+
+[start."LocalAgent.ControllerTrust.Role.1"]
+Alias = "lab-admin"
+Name = "lab-admin"
+Enable = true
+
+[start."LocalAgent.ControllerTrust.Role.1.Permission.1"]
+Alias = "all"
+Enable = true
+Order = 1
+Targets = ["Device."]
+Param = "rwxn"
+Obj = "rwxn"
+InstantiatedObj = "rwxn"
+CommandEvent = "rwxn"
+
+[start."LocalAgent.Controller.1"]
+Alias = "lab"
+Enable = true
+EndpointID = "self::lab"
+AssignedRole = ["Device.LocalAgent.ControllerTrust.Role.1"]
+
+[start."LocalAgent.Controller.1.MTP.1"]
+Alias = "mqtt"
+Enable = true
+Protocol = "MQTT"
+
+[start."LocalAgent.Controller.1.MTP.1".MQTT]
+Reference = "Device.MQTT.Client.1"

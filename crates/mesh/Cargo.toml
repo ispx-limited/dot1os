@@ -1,0 +1,16 @@
+[package]
+name = "dot1os-mesh"
+description = "Isolated EasyMesh onboarding and DataElements manager speaking IEEE 1905.1 over raw Layer 2 frames"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-bus.workspace = true
+dot1os-easymesh.workspace = true
+dot1os-pppox.workspace = true
+dot1os-sdk.workspace = true
+
+[lints]
+workspace = true

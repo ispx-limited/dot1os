@@ -47,8 +47,9 @@ MIPS32EL = mipsel-unknown-linux-gnu
 # 5120000 was needed for dual-slot TRX, eraseblock boot flags, and single-slot atomic UBI OTA (+14 KB).
 # 5240000 was needed for the local TR-369 UDS manager and unified dot1oscli operator tool (+107 KB).
 # 5270000 was needed for core runtime state and RFC 9096 IPv6 prefix persistence (+30 KB).
+# 5400000 was needed for EasyMesh onboarding (crates/easymesh, crates/mesh, agent_off, and mesh LED triggers; 5391556 bytes, +138 KB vs 5253492).
 # The smallest room for an image is 6 MB.
-LIMIT = 5270000
+LIMIT = 5400000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)
@@ -68,7 +69,8 @@ arm: ## Build the program for a 32-bit ARM router, and check its size. Needs `ma
 	@s1=$$(wc -c < $(STAGE1)); echo "$(STAGE1): $$s1 bytes of $(STAGE1_LIMIT)"; test $$s1 -le $(STAGE1_LIMIT)
 
 # 6350000 was needed after the local TR-369 UDS manager and dot1oscli operator tool (6273856 bytes after #219).
-LIMIT_ARM64 = 6350000
+# 6450000 was needed for EasyMesh onboarding (6424864 bytes, +132 KB vs 6293360).
+LIMIT_ARM64 = 6450000
 STAGE1_LIMIT_ARM64 = 450000
 ARM64 = target/aarch64-unknown-linux-musl/release/dot1os
 STAGE1_ARM64 = target/aarch64-unknown-linux-musl/release/dot1os-stage1

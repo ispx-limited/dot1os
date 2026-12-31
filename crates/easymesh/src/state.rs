@@ -1,0 +1,755 @@
+//! Clock-injected EasyMesh Controller and Agent onboarding state machines.
+
+use crate::cmdu::{
+    Cmdu, MSG_AP_AUTOCONFIG_RENEW, MSG_AP_AUTOCONFIG_RESPONSE, MSG_AP_AUTOCONFIG_SEARCH, MSG_AP_AUTOCONFIG_WSC,
+    MSG_TOPOLOGY_DISCOVERY, MSG_TOPOLOGY_QUERY, MSG_TOPOLOGY_RESPONSE, MULTICAST_1905,
+};
+use crate::tlv::{Band, DeviceInterface, ROLE_REGISTRAR, Service, Tlv};
+use crate::wsc::{
+    AUTH_SAE, AUTH_WPA2_PSK, AUTH_WPA2_SAE, ENCR_AES, M1Context, MAP_EXT_FRONTHAUL_BSS, WscCredential, build_m2,
+    parse_m1,
+};
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::{Duration, Instant};
+
+pub const WPS_WINDOW: Duration = Duration::from_secs(120);
+pub const AUTO_BUTTON_HOLD_MS: u64 = 3000;
+const REJECT_RATE_LIMIT: Duration = Duration::from_secs(10);
+const SEARCH_INTERVAL: Duration = Duration::from_secs(5);
+const DISCOVERY_INTERVAL: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Controller,
+    Agent,
+    Auto,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthMode {
+    Wpa2,
+    Wpa3,
+    Transition,
+}
+
+impl AuthMode {
+    pub fn to_wsc(self) -> u16 {
+        match self {
+            AuthMode::Wpa2 => AUTH_WPA2_PSK,
+            AuthMode::Wpa3 => AUTH_SAE,
+            AuthMode::Transition => AUTH_WPA2_SAE,
+        }
+    }
+
+    pub fn from_wsc(code: u16) -> Self {
+        if code & AUTH_WPA2_SAE == AUTH_WPA2_SAE {
+            AuthMode::Transition
+        } else if code & AUTH_SAE != 0 {
+            AuthMode::Wpa3
+        } else {
+            AuthMode::Wpa2
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BssProfile {
+    pub band: Band,
+    pub ssid: String,
+    pub auth: AuthMode,
+    pub passphrase: String,
+    pub map_ext: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RadioInfo {
+    pub ruid: [u8; 6],
+    pub band: Band,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControllerConfig {
+    pub al_mac: [u8; 6],
+    pub manufacturer: String,
+    pub model: String,
+    pub serial: String,
+    pub profiles: Vec<BssProfile>,
+    pub allowed_agents: BTreeSet<[u8; 6]>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OnboardingEvent {
+    WpsOpened,
+    WpsClosed { timed_out: bool },
+    Accepted { al_mac: [u8; 6], via_allowlist: bool, already_enrolled: bool },
+    Rejected { al_mac: [u8; 6], reason: String },
+    Configured { controller: [u8; 6], profiles: Vec<BssProfile> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ControllerAction {
+    Send { dst: [u8; 6], cmdu: Cmdu },
+    Event(OnboardingEvent),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AgentAction {
+    Send { dst: [u8; 6], cmdu: Cmdu },
+    Event(OnboardingEvent),
+}
+
+/// Safe `Auto` transition: only a factory-unconfigured box with no WAN link may flip to `Agent`.
+pub fn should_enter_agent(configured: bool, wan_up: bool, heard_controller: bool, button_hold_ms: u64) -> bool {
+    !configured && !wan_up && (heard_controller || button_hold_ms >= AUTO_BUTTON_HOLD_MS)
+}
+
+pub struct Controller {
+    cfg: ControllerConfig,
+    mid: u16,
+    wps_until: Option<Instant>,
+    enrolled: BTreeSet<[u8; 6]>,
+    last_reject: BTreeMap<[u8; 6], Instant>,
+    last_discovery: Option<Instant>,
+}
+
+impl Controller {
+    pub fn new(cfg: ControllerConfig, enrolled: BTreeSet<[u8; 6]>) -> Self {
+        Self { cfg, mid: 1, wps_until: None, enrolled, last_reject: BTreeMap::new(), last_discovery: None }
+    }
+
+    pub fn update_profiles(&mut self, profiles: Vec<BssProfile>) -> Vec<ControllerAction> {
+        if self.cfg.profiles == profiles {
+            return Vec::new();
+        }
+        self.cfg.profiles = profiles;
+        if self.enrolled.is_empty() {
+            return Vec::new();
+        }
+        let mut bands = BTreeSet::new();
+        for p in &self.cfg.profiles {
+            bands.insert(p.band);
+        }
+        let mut actions = Vec::new();
+        for band in bands {
+            let mid = self.next_mid();
+            let tlvs = vec![
+                Tlv::AlMac(self.cfg.al_mac).encode(),
+                Tlv::SupportedRole(ROLE_REGISTRAR).encode(),
+                Tlv::SupportedFreqBand(band).encode(),
+            ];
+            actions.push(ControllerAction::Send {
+                dst: MULTICAST_1905,
+                cmdu: Cmdu::new(MSG_AP_AUTOCONFIG_RENEW, mid, true, tlvs),
+            });
+        }
+        actions
+    }
+
+    pub fn set_allowed_agents(&mut self, allowed: BTreeSet<[u8; 6]>) {
+        self.cfg.allowed_agents = allowed;
+    }
+
+    pub fn enrolled(&self) -> &BTreeSet<[u8; 6]> {
+        &self.enrolled
+    }
+
+    pub fn wps_open(&self, now: Instant) -> bool {
+        self.wps_until.is_some_and(|until| now < until)
+    }
+
+    pub fn open_wps(&mut self, now: Instant) -> Vec<ControllerAction> {
+        self.wps_until = Some(now + WPS_WINDOW);
+        vec![ControllerAction::Event(OnboardingEvent::WpsOpened)]
+    }
+
+    pub fn tick(&mut self, now: Instant) -> Vec<ControllerAction> {
+        let mut actions = self.expire_wps(now);
+        let due = self.last_discovery.is_none_or(|last| now.saturating_duration_since(last) >= DISCOVERY_INTERVAL);
+        if due {
+            self.last_discovery = Some(now);
+            let mid = self.next_mid();
+            let tlvs = vec![Tlv::AlMac(self.cfg.al_mac).encode()];
+            actions.push(ControllerAction::Send {
+                dst: MULTICAST_1905,
+                cmdu: Cmdu::new(MSG_TOPOLOGY_DISCOVERY, mid, false, tlvs),
+            });
+        }
+        actions
+    }
+
+    fn expire_wps(&mut self, now: Instant) -> Vec<ControllerAction> {
+        if let Some(until) = self.wps_until
+            && now >= until
+        {
+            self.wps_until = None;
+            return vec![ControllerAction::Event(OnboardingEvent::WpsClosed { timed_out: true })];
+        }
+        Vec::new()
+    }
+
+    pub fn handle(&mut self, src: [u8; 6], cmdu: &Cmdu, now: Instant) -> Vec<ControllerAction> {
+        let mut actions = self.expire_wps(now);
+        let decoded: Vec<Tlv> = cmdu.tlvs.iter().map(Tlv::decode).collect();
+        let al_mac = decoded.iter().find_map(|t| if let Tlv::AlMac(m) = t { Some(*m) } else { None }).unwrap_or(src);
+
+        match cmdu.msg_type {
+            MSG_AP_AUTOCONFIG_SEARCH => {
+                let Some(band) = decoded.iter().find_map(|t| match t {
+                    Tlv::AutoconfigFreqBand(b) => Some(*b),
+                    _ => None,
+                }) else {
+                    return actions;
+                };
+                if !self.is_authorized(al_mac, now) {
+                    self.maybe_reject(al_mac, "unapproved agent search", now, &mut actions);
+                    return actions;
+                }
+                let tlvs = vec![
+                    Tlv::SupportedRole(ROLE_REGISTRAR).encode(),
+                    Tlv::SupportedFreqBand(band).encode(),
+                    Tlv::SupportedService(vec![Service::Controller]).encode(),
+                    Tlv::MultiApProfile(2).encode(),
+                ];
+                actions.push(ControllerAction::Send {
+                    dst: src,
+                    cmdu: Cmdu::new(MSG_AP_AUTOCONFIG_RESPONSE, cmdu.mid, false, tlvs),
+                });
+            }
+            MSG_AP_AUTOCONFIG_WSC => {
+                let Some(wsc_bytes) = decoded.iter().find_map(|t| match t {
+                    Tlv::Wsc(b) => Some(b.as_slice()),
+                    _ => None,
+                }) else {
+                    return actions;
+                };
+                let m1 = match parse_m1(wsc_bytes) {
+                    Ok(m1) => m1,
+                    Err(e) => {
+                        self.maybe_reject(al_mac, &format!("invalid WSC M1: {e}"), now, &mut actions);
+                        return actions;
+                    }
+                };
+                let agent_mac = if al_mac == src { m1.mac } else { al_mac };
+                if !self.is_authorized(agent_mac, now) && !self.is_authorized(src, now) {
+                    self.maybe_reject(agent_mac, "unapproved agent WSC M1", now, &mut actions);
+                    return actions;
+                }
+                let ruid = decoded
+                    .iter()
+                    .find_map(|t| if let Tlv::ApRadioIdentifier(r) = t { Some(*r) } else { None })
+                    .unwrap_or(agent_mac);
+
+                let matching: Vec<&BssProfile> =
+                    self.cfg.profiles.iter().filter(|p| m1.rf_bands & p.band.wsc_rf_bit() != 0).collect();
+                let mut tlvs = vec![Tlv::ApRadioIdentifier(ruid).encode()];
+                for profile in matching {
+                    let cred = WscCredential {
+                        ssid: profile.ssid.clone(),
+                        auth_type: profile.auth.to_wsc(),
+                        encr_type: ENCR_AES,
+                        network_key: profile.passphrase.clone(),
+                        mac: agent_mac,
+                        map_ext: profile.map_ext,
+                    };
+                    if let Ok(m2) = build_m2(
+                        &m1,
+                        &cred,
+                        profile.band.wsc_rf_bit(),
+                        &self.cfg.manufacturer,
+                        &self.cfg.model,
+                        &self.cfg.serial,
+                    ) {
+                        tlvs.push(Tlv::Wsc(m2.raw).encode());
+                    }
+                }
+                if tlvs.len() == 1 {
+                    return actions;
+                }
+                let already_enrolled = !self.enrolled.insert(agent_mac);
+                let via_allowlist = self.cfg.allowed_agents.contains(&agent_mac);
+                if self.wps_until.is_some() && !already_enrolled && !via_allowlist {
+                    self.wps_until = None;
+                    actions.push(ControllerAction::Event(OnboardingEvent::WpsClosed { timed_out: false }));
+                }
+                actions.push(ControllerAction::Send {
+                    dst: src,
+                    cmdu: Cmdu::new(MSG_AP_AUTOCONFIG_WSC, cmdu.mid, false, tlvs),
+                });
+                actions.push(ControllerAction::Event(OnboardingEvent::Accepted {
+                    al_mac: agent_mac,
+                    via_allowlist,
+                    already_enrolled,
+                }));
+            }
+            MSG_TOPOLOGY_QUERY => {
+                let tlvs = vec![
+                    Tlv::DeviceInfo { al_mac: self.cfg.al_mac, interfaces: Vec::<DeviceInterface>::new() }.encode(),
+                    Tlv::SupportedService(vec![Service::Controller]).encode(),
+                ];
+                actions.push(ControllerAction::Send {
+                    dst: src,
+                    cmdu: Cmdu::new(MSG_TOPOLOGY_RESPONSE, cmdu.mid, false, tlvs),
+                });
+            }
+            _ => {}
+        }
+        actions
+    }
+
+    fn is_authorized(&self, al_mac: [u8; 6], now: Instant) -> bool {
+        self.wps_open(now) || self.cfg.allowed_agents.contains(&al_mac) || self.enrolled.contains(&al_mac)
+    }
+
+    fn maybe_reject(&mut self, al_mac: [u8; 6], reason: &str, now: Instant, out: &mut Vec<ControllerAction>) {
+        if let Some(prev) = self.last_reject.get(&al_mac)
+            && now.saturating_duration_since(*prev) < REJECT_RATE_LIMIT
+        {
+            return;
+        }
+        self.last_reject.insert(al_mac, now);
+        out.push(ControllerAction::Event(OnboardingEvent::Rejected { al_mac, reason: reason.into() }));
+    }
+
+    fn next_mid(&mut self) -> u16 {
+        let mid = self.mid;
+        self.mid = self.mid.wrapping_add(1).max(1);
+        mid
+    }
+}
+
+pub struct Agent {
+    al_mac: [u8; 6],
+    manufacturer: String,
+    model: String,
+    serial: String,
+    radios: Vec<RadioInfo>,
+    mid: u16,
+    enrolled_controller: Option<[u8; 6]>,
+    pending_m1: BTreeMap<[u8; 6], (Band, M1Context)>,
+    last_search: Option<Instant>,
+    configured: bool,
+}
+
+impl Agent {
+    pub fn new(
+        al_mac: [u8; 6],
+        manufacturer: String,
+        model: String,
+        serial: String,
+        radios: Vec<RadioInfo>,
+        enrolled_controller: Option<[u8; 6]>,
+    ) -> Self {
+        Self {
+            al_mac,
+            manufacturer,
+            model,
+            serial,
+            radios,
+            mid: 1,
+            enrolled_controller,
+            pending_m1: BTreeMap::new(),
+            last_search: None,
+            configured: false,
+        }
+    }
+
+    pub fn enrolled_controller(&self) -> Option<[u8; 6]> {
+        self.enrolled_controller
+    }
+
+    pub fn set_radios(&mut self, radios: Vec<RadioInfo>) {
+        self.radios = radios;
+    }
+
+    pub fn request_reconfig(&mut self) {
+        self.configured = false;
+        self.last_search = None;
+    }
+
+    pub fn mark_configured(&mut self, configured: bool) {
+        self.configured = configured;
+        if configured {
+            self.pending_m1.clear();
+        }
+    }
+
+    /// Sends periodic `AP-Autoconfiguration Search` while awaiting credentials.
+    pub fn tick(&mut self, now: Instant) -> Vec<AgentAction> {
+        if self.configured || self.radios.is_empty() {
+            return Vec::new();
+        }
+        if let Some(last) = self.last_search
+            && now.saturating_duration_since(last) < SEARCH_INTERVAL
+        {
+            return Vec::new();
+        }
+        self.last_search = Some(now);
+        let mut seen_bands = BTreeSet::new();
+        let bands: Vec<Band> = self.radios.iter().filter_map(|r| seen_bands.insert(r.band).then_some(r.band)).collect();
+        let mut actions = Vec::new();
+        for band in bands {
+            let mid = self.next_mid();
+            let tlvs = vec![
+                Tlv::AlMac(self.al_mac).encode(),
+                Tlv::SearchedRole(ROLE_REGISTRAR).encode(),
+                Tlv::AutoconfigFreqBand(band).encode(),
+                Tlv::SearchedService(vec![Service::Controller]).encode(),
+                Tlv::MultiApProfile(2).encode(),
+            ];
+            actions.push(AgentAction::Send {
+                dst: MULTICAST_1905,
+                cmdu: Cmdu::new(MSG_AP_AUTOCONFIG_SEARCH, mid, true, tlvs),
+            });
+        }
+        actions
+    }
+
+    pub fn handle(&mut self, src: [u8; 6], cmdu: &Cmdu, now: Instant) -> Vec<AgentAction> {
+        let mut actions = Vec::new();
+        let decoded: Vec<Tlv> = cmdu.tlvs.iter().map(Tlv::decode).collect();
+        match cmdu.msg_type {
+            MSG_AP_AUTOCONFIG_RESPONSE => {
+                let is_controller =
+                    decoded.iter().any(|t| matches!(t, Tlv::SupportedService(s) if s.contains(&Service::Controller)));
+                if !is_controller {
+                    return actions;
+                }
+                let band = decoded.iter().find_map(|t| match t {
+                    Tlv::SupportedFreqBand(b) => Some(*b),
+                    _ => None,
+                });
+                let Some(band) = band else { return actions };
+                let matching: Vec<RadioInfo> = self.radios.iter().filter(|r| r.band == band).cloned().collect();
+                for radio in matching {
+                    if let Ok(ctx) = M1Context::build(
+                        self.al_mac,
+                        radio.band.wsc_rf_bit(),
+                        &self.manufacturer,
+                        &self.model,
+                        &self.serial,
+                    ) {
+                        let mid = self.next_mid();
+                        let tlvs = vec![
+                            Tlv::AlMac(self.al_mac).encode(),
+                            Tlv::ApRadioIdentifier(radio.ruid).encode(),
+                            Tlv::Wsc(ctx.m1_bytes().to_vec()).encode(),
+                        ];
+                        self.pending_m1.insert(radio.ruid, (radio.band, ctx));
+                        actions.push(AgentAction::Send {
+                            dst: src,
+                            cmdu: Cmdu::new(MSG_AP_AUTOCONFIG_WSC, mid, false, tlvs),
+                        });
+                    }
+                }
+            }
+            MSG_AP_AUTOCONFIG_WSC => {
+                let ruid = decoded.iter().find_map(|t| match t {
+                    Tlv::ApRadioIdentifier(r) => Some(*r),
+                    _ => None,
+                });
+                let Some(ruid) = ruid else { return actions };
+                let Some((band, ctx)) = self.pending_m1.remove(&ruid) else { return actions };
+                let mut profiles = Vec::new();
+                for tlv in &decoded {
+                    if let Tlv::Wsc(bytes) = tlv
+                        && let Ok(cred) = ctx.decrypt_m2(bytes)
+                        && (cred.map_ext & MAP_EXT_FRONTHAUL_BSS != 0 || cred.map_ext != 0)
+                    {
+                        profiles.push(BssProfile {
+                            band,
+                            ssid: cred.ssid,
+                            auth: AuthMode::from_wsc(cred.auth_type),
+                            passphrase: cred.network_key,
+                            map_ext: cred.map_ext,
+                        });
+                    }
+                }
+                if !profiles.is_empty() {
+                    self.enrolled_controller = Some(src);
+                    if self.pending_m1.is_empty() {
+                        self.configured = true;
+                    }
+                    actions.push(AgentAction::Event(OnboardingEvent::Configured { controller: src, profiles }));
+                }
+            }
+            MSG_AP_AUTOCONFIG_RENEW => {
+                if let Some(ctrl) = self.enrolled_controller {
+                    let from =
+                        decoded.iter().find_map(|t| if let Tlv::AlMac(m) = t { Some(*m) } else { None }).unwrap_or(src);
+                    if from != ctrl && src != ctrl {
+                        return actions;
+                    }
+                }
+                if !self.configured
+                    && self.last_search.is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(2))
+                {
+                    return actions;
+                }
+                self.configured = false;
+                self.last_search = None;
+                actions.extend(self.tick(now));
+            }
+            MSG_TOPOLOGY_DISCOVERY => {
+                // Controller discovery is passive on Agent side; caller checks Auto role rule.
+            }
+            MSG_TOPOLOGY_QUERY => {
+                let tlvs = vec![
+                    Tlv::DeviceInfo { al_mac: self.al_mac, interfaces: Vec::new() }.encode(),
+                    Tlv::SupportedService(vec![Service::Agent]).encode(),
+                ];
+                actions.push(AgentAction::Send {
+                    dst: src,
+                    cmdu: Cmdu::new(MSG_TOPOLOGY_RESPONSE, cmdu.mid, false, tlvs),
+                });
+            }
+            _ => {}
+        }
+        actions
+    }
+
+    fn next_mid(&mut self) -> u16 {
+        let mid = self.mid;
+        self.mid = self.mid.wrapping_add(1).max(1);
+        mid
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GW: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x01, 0x00];
+    const EXT: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x02, 0x00];
+    const STRANGER: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x99, 0x00];
+
+    fn profile(pass: &str) -> BssProfile {
+        BssProfile {
+            band: Band::Ghz5,
+            ssid: "Home".into(),
+            auth: AuthMode::Wpa3,
+            passphrase: pass.into(),
+            map_ext: MAP_EXT_FRONTHAUL_BSS,
+        }
+    }
+
+    fn gw_cfg(allowed: BTreeSet<[u8; 6]>) -> ControllerConfig {
+        ControllerConfig {
+            al_mac: GW,
+            manufacturer: "ispx".into(),
+            model: "GW".into(),
+            serial: "GW1".into(),
+            profiles: vec![profile("first-password")],
+            allowed_agents: allowed,
+        }
+    }
+
+    fn make_agent(enrolled: Option<[u8; 6]>) -> Agent {
+        Agent::new(
+            EXT,
+            "ispx".into(),
+            "EXT".into(),
+            "EXT1".into(),
+            vec![RadioInfo { ruid: [0x02, 0, 0, 0, 2, 1], band: Band::Ghz5 }],
+            enrolled,
+        )
+    }
+
+    #[test]
+    fn stranger_is_denied_without_m2_and_rate_limited() {
+        let now = Instant::now();
+        let mut ctrl = Controller::new(gw_cfg(BTreeSet::new()), BTreeSet::new());
+        let search = Cmdu::new(
+            MSG_AP_AUTOCONFIG_SEARCH,
+            1,
+            true,
+            vec![
+                Tlv::AlMac(STRANGER).encode(),
+                Tlv::SearchedRole(ROLE_REGISTRAR).encode(),
+                Tlv::AutoconfigFreqBand(Band::Ghz5).encode(),
+            ],
+        );
+        let acts = ctrl.handle(STRANGER, &search, now);
+        assert!(acts.iter().all(|a| !matches!(a, ControllerAction::Send { .. })));
+        assert!(acts.iter().any(|a| matches!(a, ControllerAction::Event(OnboardingEvent::Rejected { .. }))));
+        // Duplicate within rate limit window produces no second event.
+        assert!(ctrl.handle(STRANGER, &search, now + Duration::from_secs(2)).is_empty());
+    }
+
+    #[test]
+    fn allowlist_onboards_and_renew_rotates_passphrase() {
+        let now = Instant::now();
+        let mut ctrl = Controller::new(gw_cfg([EXT].into()), BTreeSet::new());
+        let mut agent = make_agent(None);
+
+        let search_acts = agent.tick(now);
+        assert_eq!(search_acts.len(), 1);
+        let AgentAction::Send { cmdu: search, .. } = &search_acts[0] else { panic!() };
+        let resp_acts = ctrl.handle(EXT, search, now);
+        let ControllerAction::Send { cmdu: resp, .. } = &resp_acts[0] else { panic!() };
+        let m1_acts = agent.handle(GW, resp, now);
+        let AgentAction::Send { cmdu: m1, .. } = &m1_acts[0] else { panic!() };
+        let m2_acts = ctrl.handle(EXT, m1, now);
+        let ControllerAction::Send { cmdu: m2, .. } =
+            m2_acts.iter().find(|a| matches!(a, ControllerAction::Send { .. })).unwrap()
+        else {
+            panic!()
+        };
+        let done = agent.handle(GW, m2, now);
+        assert!(matches!(
+            &done[0],
+            AgentAction::Event(OnboardingEvent::Configured { controller, profiles })
+                if *controller == GW && profiles[0].passphrase == "first-password"
+        ));
+
+        // Rotating password sends Renew; agent re-runs WSC and gets new password.
+        let renew_acts = ctrl.update_profiles(vec![profile("rotated-password")]);
+        let ControllerAction::Send { cmdu: renew, .. } = &renew_acts[0] else { panic!() };
+        let re_search = agent.handle(GW, renew, now + Duration::from_secs(10));
+        let AgentAction::Send { cmdu: s2, .. } = &re_search[0] else { panic!() };
+        let r2_acts = ctrl.handle(EXT, s2, now + Duration::from_secs(10));
+        let ControllerAction::Send { cmdu: r2, .. } = &r2_acts[0] else { panic!() };
+        let m1b_acts = agent.handle(GW, r2, now + Duration::from_secs(10));
+        let AgentAction::Send { cmdu: m1b, .. } = &m1b_acts[0] else { panic!() };
+        let m2b_acts = ctrl.handle(EXT, m1b, now + Duration::from_secs(10));
+        let ControllerAction::Send { cmdu: m2b, .. } =
+            m2b_acts.iter().find(|a| matches!(a, ControllerAction::Send { .. })).unwrap()
+        else {
+            panic!()
+        };
+        let done2 = agent.handle(GW, m2b, now + Duration::from_secs(10));
+        assert!(matches!(
+            &done2[0],
+            AgentAction::Event(OnboardingEvent::Configured { profiles, .. })
+                if profiles[0].passphrase == "rotated-password"
+        ));
+    }
+
+    #[test]
+    fn auto_role_never_flips_configured_gateway_on_wan_loss() {
+        assert!(!should_enter_agent(true, false, true, 5000));
+        assert!(!should_enter_agent(false, true, true, 5000));
+        assert!(!should_enter_agent(false, false, false, 1500));
+        assert!(should_enter_agent(false, false, true, 0));
+        assert!(should_enter_agent(false, false, false, 3000));
+    }
+
+    #[test]
+    fn dual_band_agent_stays_unconfigured_until_both_radios_receive_m2() {
+        let now = Instant::now();
+        let mut cfg = gw_cfg([EXT].into());
+        cfg.profiles.push(BssProfile {
+            band: Band::Ghz24,
+            ssid: "Home".into(),
+            auth: AuthMode::Wpa3,
+            passphrase: "first-password".into(),
+            map_ext: MAP_EXT_FRONTHAUL_BSS,
+        });
+        let mut ctrl = Controller::new(cfg, BTreeSet::new());
+        let mut agent = Agent::new(
+            EXT,
+            "ispx".into(),
+            "EXT".into(),
+            "EXT1".into(),
+            vec![
+                RadioInfo { ruid: [0x02, 0, 0, 0, 2, 1], band: Band::Ghz24 },
+                RadioInfo { ruid: [0x02, 0, 0, 0, 2, 2], band: Band::Ghz5 },
+            ],
+            None,
+        );
+
+        let searches = agent.tick(now);
+        assert_eq!(searches.len(), 2);
+        let mut m2s = Vec::new();
+        for act in searches {
+            let AgentAction::Send { cmdu: search, .. } = act else { panic!() };
+            let resp_acts = ctrl.handle(EXT, &search, now);
+            let ControllerAction::Send { cmdu: resp, .. } = &resp_acts[0] else { panic!() };
+            let m1_acts = agent.handle(GW, resp, now);
+            let AgentAction::Send { cmdu: m1, .. } = &m1_acts[0] else { panic!() };
+            let m2_acts = ctrl.handle(EXT, m1, now);
+            let ControllerAction::Send { cmdu: m2, .. } =
+                m2_acts.iter().find(|a| matches!(a, ControllerAction::Send { .. })).unwrap()
+            else {
+                panic!()
+            };
+            m2s.push(m2.clone());
+        }
+        assert_eq!(m2s.len(), 2);
+        let first = agent.handle(GW, &m2s[0], now);
+        assert!(matches!(&first[0], AgentAction::Event(OnboardingEvent::Configured { .. })));
+        assert!(!agent.configured);
+        let second = agent.handle(GW, &m2s[1], now);
+        assert!(matches!(&second[0], AgentAction::Event(OnboardingEvent::Configured { .. })));
+        assert!(agent.configured);
+    }
+
+    #[test]
+    fn dual_band_back_to_back_renew_preserves_in_flight_m1_contexts() {
+        let t0 = Instant::now();
+        let mut cfg = gw_cfg([EXT].into());
+        cfg.profiles.push(BssProfile {
+            band: Band::Ghz24,
+            ssid: "Home".into(),
+            auth: AuthMode::Wpa3,
+            passphrase: "first-password".into(),
+            map_ext: MAP_EXT_FRONTHAUL_BSS,
+        });
+        let mut ctrl = Controller::new(cfg, BTreeSet::new());
+        let mut agent = Agent::new(
+            EXT,
+            "ispx".into(),
+            "EXT".into(),
+            "EXT1".into(),
+            vec![
+                RadioInfo { ruid: [0x02, 0, 0, 0, 2, 1], band: Band::Ghz24 },
+                RadioInfo { ruid: [0x02, 0, 0, 0, 2, 2], band: Band::Ghz5 },
+            ],
+            Some(GW),
+        );
+        agent.mark_configured(true);
+        ctrl.enrolled.insert(EXT);
+
+        let renew_acts = ctrl.update_profiles(vec![
+            profile("rotated-pass"),
+            BssProfile {
+                band: Band::Ghz24,
+                ssid: "Home".into(),
+                auth: AuthMode::Wpa3,
+                passphrase: "rotated-pass".into(),
+                map_ext: MAP_EXT_FRONTHAUL_BSS,
+            },
+        ]);
+        assert_eq!(renew_acts.len(), 2);
+
+        let ControllerAction::Send { cmdu: r1, .. } = &renew_acts[0] else { panic!() };
+        let ControllerAction::Send { cmdu: r2, .. } = &renew_acts[1] else { panic!() };
+        let searches = agent.handle(GW, r1, t0);
+        assert_eq!(searches.len(), 2);
+        let ignored = agent.handle(GW, r2, t0 + Duration::from_millis(50));
+        assert!(ignored.is_empty());
+
+        let mut got_profiles = 0;
+        for act in searches {
+            let AgentAction::Send { cmdu: search, .. } = act else { panic!() };
+            let resp_acts = ctrl.handle(EXT, &search, t0 + Duration::from_millis(100));
+            let ControllerAction::Send { cmdu: resp, .. } = &resp_acts[0] else { panic!() };
+            let m1_acts = agent.handle(GW, resp, t0 + Duration::from_millis(100));
+            let AgentAction::Send { cmdu: m1, .. } = &m1_acts[0] else { panic!() };
+            let m2_acts = ctrl.handle(EXT, m1, t0 + Duration::from_millis(100));
+            let ControllerAction::Send { cmdu: m2, .. } =
+                m2_acts.iter().find(|a| matches!(a, ControllerAction::Send { .. })).unwrap()
+            else {
+                panic!()
+            };
+            let done = agent.handle(GW, m2, t0 + Duration::from_millis(100));
+            assert!(matches!(
+                &done[0],
+                AgentAction::Event(OnboardingEvent::Configured { profiles, .. })
+                    if profiles[0].passphrase == "rotated-pass"
+            ));
+            got_profiles += 1;
+        }
+        assert_eq!(got_profiles, 2);
+        assert!(agent.configured);
+    }
+}

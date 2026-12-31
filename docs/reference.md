@@ -632,7 +632,14 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.StatusCode` | unsigned number | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.TimeStamp` | date and time | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventDataNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.AgentOnboard!` | event with `ID`, `Role`, `ViaAllowlist`, `AlreadyEnrolled` | no | - |
+| `Device.WiFi.DataElements.Network.ColocatedAgentID` | MAC address | no | - |
+| `Device.WiFi.DataElements.Network.ControllerID` | text, up to 64 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.ControllerOperationMode` | one of `NotSupported`, `SupportedNotEnabled`, `Running` | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.ID` | where the hardware is | yes | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.InitiateWPSPBC()` | command that takes nothing and gives nothing | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Manufacturer` | text, up to 64 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.ManufacturerModel` | text, up to 64 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.BSSID` | MAC address | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.SSID` | text, up to 32 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MACAddress` | MAC address | no | - |
@@ -642,7 +649,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.SteeringDuration` | unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.Time` | date and time | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.TriggerEvent` | text, up to 32 | no | - |
-| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.X_ISPX-CO_Outcome` | one of `Moved`, `Stayed`, `CouldNotJoin`, `CameBack`, `Gone` | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.X_ISPX-CO_Outcome` | text, up to 16 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.X_ISPX-CO_SignalAfter` | number, -200 to 0 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.X_ISPX-CO_SignalBefore` | number, -200 to 0 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.X_ISPX-CO_UpTime` | unsigned number | no | - |
@@ -653,6 +660,12 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.RCPISteeringThreshold` | number, 0 to 220 | yes | `70` |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.SteeringPolicy` | number, 0 to 2 | yes | `1` |
 | `Device.WiFi.DataElements.Network.Device.{i}.RadioNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.SerialNumber` | text, up to 64 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.SoftwareVersion` | text, up to 64 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.WPS.Enable` | boolean | yes | `true` |
+| `Device.WiFi.DataElements.Network.Device.{i}.WPS.Status` | one of `Disabled`, `Error`, `Unconfigured`, `Configured`, `SetupLocked`, `InProgress` | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.X_ISPX-CO_JoinState` | one of `Idle`, `Waiting`, `Joined`, `Rejected`, `Timeout` | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.X_ISPX-CO_MeshState` | one of `Idle`, `Searching`, `Onboarding`, `Connected`, `Weak`, `Down` | no | - |
 | `Device.WiFi.DataElements.Network.DeviceNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BTMAttempts` | large unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BTMFailures` | large unsigned number | no | - |
@@ -660,6 +673,9 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistAttempts` | large unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistFailures` | large unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistSuccesses` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.X_ISPX-CO_AllowedAgents` | list of 32 at most: MAC address | yes | - |
+| `Device.WiFi.DataElements.Network.X_ISPX-CO_OnboardingFault!` | event with `ID`, `Reason` | no | - |
+| `Device.WiFi.DataElements.Network.X_ISPX-CO_Role` | one of `Controller`, `Agent`, `Auto` | yes | `Controller` |
 | `Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!` | event with `MACAddress`, `Time`, `APOrigin`, `TriggerEvent`, `SteeringApproach`, `APDestination`, `SteeringDuration`, `X_ISPX-CO_UpTime`, `X_ISPX-CO_Outcome`, `X_ISPX-CO_SignalBefore`, `X_ISPX-CO_SignalAfter` | no | - |
 | `Device.WiFi.NeighboringWiFiDiagnostic()` | command that takes nothing and gives `Status`, `Result.{i}.Radio`, `Result.{i}.SSID`, `Result.{i}.BSSID`, `Result.{i}.Mode`, `Result.{i}.Channel`, `Result.{i}.SignalStrength`, `Result.{i}.SecurityModeEnabled`, `Result.{i}.OperatingFrequencyBand`, `Result.{i}.OperatingStandards`, `Result.{i}.OperatingChannelBandwidth`, `Result.{i}.BeaconPeriod` | no | - |
 | `Device.WiFi.Radio.{i}.Alias` | where the hardware is | yes | - |

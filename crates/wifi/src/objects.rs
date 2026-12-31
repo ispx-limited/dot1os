@@ -169,7 +169,7 @@ pub const LOOK_AROUND: &str = "Device.WiFi.NeighboringWiFiDiagnostic()";
 pub fn defs() -> Vec<Def> {
     let mut defs = [Radio::defs(), RadioState::defs(), Name::defs(), NameState::defs(), Point::defs()].concat();
     defs.extend([PointState::defs(), Security::defs(), SecurityState::defs(), Device::defs()].concat());
-    defs.extend([Node::defs(), NodeRadio::defs(), Moves::defs()].concat());
+    defs.extend(Moves::defs());
     defs.push(command(LOOK_AROUND, &[], &[Nearby::defs(), Neighbour::defs()].concat()));
     defs.extend([crate::associations::defs(), crate::refusals::defs(), crate::history::defs()].concat());
     defs.extend(Stats::defs().into_iter().filter(|def| def.path.starts_with("Device.WiFi.")));

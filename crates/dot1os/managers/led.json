@@ -6,7 +6,8 @@
     "Device.LEDs.",
     "Device.IP.Interface.",
     "Device.Ethernet.Interface.",
-    "Device.WiFi.Radio."
+    "Device.WiFi.Radio.",
+    "Device.WiFi.DataElements."
   ],
   "settings": ["DOT1OS_LEDS"]
 }

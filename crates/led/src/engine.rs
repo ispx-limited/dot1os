@@ -77,6 +77,16 @@ impl Engine {
             IpInterface::all(values).iter().any(|(_, iface)| &*iface.Alias == "internet" && &*iface.Status == "Up");
         let wifi_up = WifiRadio::all(values).iter().any(|(_, radio)| &*radio.Status == "Up");
         let eth_ifaces = EthInterface::all(values);
+        let wps_status =
+            values.get("Device.WiFi.DataElements.Network.Device.1.WPS.Status").map(String::as_str).unwrap_or("");
+        let join_state = values
+            .get("Device.WiFi.DataElements.Network.Device.1.X_ISPX-CO_JoinState")
+            .map(String::as_str)
+            .unwrap_or("");
+        let mesh_state = values
+            .get("Device.WiFi.DataElements.Network.Device.1.X_ISPX-CO_MeshState")
+            .map(String::as_str)
+            .unwrap_or("");
         let mut picture = Picture::default();
         let mut next_wake: Option<Instant> = None;
 
@@ -124,11 +134,35 @@ impl Engine {
                         }
                         apply_cmd(entry, hw, Applied::Brightness { value, color: Some(step.color) })
                     } else {
-                        apply_default(entry, hw, &led.DefaultTrigger, global_pct, led_pct, wan_up, wifi_up, &eth_ifaces)
+                        apply_default(
+                            entry,
+                            hw,
+                            &led.DefaultTrigger,
+                            global_pct,
+                            led_pct,
+                            wan_up,
+                            wifi_up,
+                            wps_status,
+                            join_state,
+                            mesh_state,
+                            &eth_ifaces,
+                        )
                     }
                 } else {
                     entry.cycle = None;
-                    apply_default(entry, hw, &led.DefaultTrigger, global_pct, led_pct, wan_up, wifi_up, &eth_ifaces)
+                    apply_default(
+                        entry,
+                        hw,
+                        &led.DefaultTrigger,
+                        global_pct,
+                        led_pct,
+                        wan_up,
+                        wifi_up,
+                        wps_status,
+                        join_state,
+                        mesh_state,
+                        &eth_ifaces,
+                    )
                 }
             };
 
@@ -253,6 +287,9 @@ fn apply_default(
     led_pct: u32,
     wan_up: bool,
     wifi_up: bool,
+    wps_status: &str,
+    join_state: &str,
+    mesh_state: &str,
     eth_ifaces: &[(String, EthInterface)],
 ) -> std::io::Result<()> {
     let max = entry.sys.max_brightness;
@@ -289,6 +326,34 @@ fn apply_default(
         "wifi" => {
             let value = if wifi_up { scale_brightness(max, global_pct, led_pct, 100) } else { 0 };
             apply_cmd(entry, hw, Applied::Brightness { value, color: None })
+        }
+        "wps" => match wps_status {
+            "InProgress" | "Error" => apply_cmd(entry, hw, Applied::Trigger { trigger: "timer".into(), device: None }),
+            _ if matches!(join_state, "Rejected" | "Timeout") => {
+                apply_cmd(entry, hw, Applied::Trigger { trigger: "timer".into(), device: None })
+            }
+            _ if join_state == "Joined" => {
+                let value = scale_brightness(max, global_pct, led_pct, 100);
+                apply_cmd(entry, hw, Applied::Brightness { value, color: None })
+            }
+            _ => apply_cmd(entry, hw, Applied::Brightness { value: 0, color: None }),
+        },
+        "mesh" => {
+            if wps_status == "InProgress" {
+                apply_cmd(entry, hw, Applied::Trigger { trigger: "timer".into(), device: None })
+            } else {
+                match mesh_state {
+                    "Connected" => {
+                        let value = scale_brightness(max, global_pct, led_pct, 100);
+                        apply_cmd(entry, hw, Applied::Brightness { value, color: None })
+                    }
+                    "Searching" | "Onboarding" | "Weak" => {
+                        apply_cmd(entry, hw, Applied::Trigger { trigger: "heartbeat".into(), device: None })
+                    }
+                    "Down" => apply_cmd(entry, hw, Applied::Trigger { trigger: "timer".into(), device: None }),
+                    _ => apply_cmd(entry, hw, Applied::Brightness { value: 0, color: None }),
+                }
+            }
         }
         other => {
             if let Some(iface) = other.strip_prefix("netdev:") {

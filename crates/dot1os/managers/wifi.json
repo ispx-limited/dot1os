@@ -3,7 +3,17 @@
   "when": "DOT1OS_MACHINE",
   "user": 105,
   "rights": ["network", "packets"],
-  "owns": ["Device.WiFi."],
+  "owns": [
+    "Device.WiFi.Radio.",
+    "Device.WiFi.SSID.",
+    "Device.WiFi.AccessPoint.",
+    "Device.WiFi.NeighboringWiFiDiagnostic()",
+    "Device.WiFi.DataElements.AssociationEvent.",
+    "Device.WiFi.DataElements.DisassociationEvent.",
+    "Device.WiFi.DataElements.FailedConnectionEvent.",
+    "Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.",
+    "Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!"
+  ],
   "reads": ["Device.WiFi."],
   "checks": true
 }
