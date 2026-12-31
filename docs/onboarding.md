@@ -73,6 +73,14 @@ Confirm:
 - When `debugfs` is enabled on hardware-offload chips, both ingress PPE directions populate bind entries, router CPU stays low, and Ethernet IRQs drop sharply once flows bind.
 - When WAN and LAN links are 2.5G or faster, test with enough clients to saturate the link and note any link-speed cap honestly.
 
+### Wi-Fi smoke check and dataplane latency
+
+Before starting Mesh or extended soak work on a board, run a quick wireless check:
+
+- Verify both radios register with the expected regulatory domain and country TX power limits (in UK/ETSI `GB`, UNII-1 channels 36 to 48 allow 200 mW while SRD channels 149 to 165 are capped at 25 mW).
+- Join one 2.4 GHz and one 5 GHz SSID, run a speed test, and check `/sys/class/net/<iface>/statistics/*_dropped` plus loaded ping and jitter.
+- Inspect `/proc/interrupts` and `/sys/class/net/*/queues/rx-*/rps_cpus`: confirm Ethernet and Wi-Fi hardware IRQs do not all pile onto CPU 0, and verify `rps_cpus` on dynamically created `wifi*` interfaces as well as boot-time Ethernet ports.
+
 ## 6. Verify control-plane traffic is never starved
 
 Saturated forwarding must never starve SSH, local DNS, web/UI endpoints, or TR-369 USP management sessions. Run `scripts/check-control-plane.sh` concurrently with an `iperf3` upload, download, and bidirectional load:
