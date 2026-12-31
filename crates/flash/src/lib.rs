@@ -160,6 +160,47 @@ fn read(folder: &Path, file: &str) -> io::Result<String> {
     Ok(fs::read_to_string(folder.join(file))?.trim().to_string())
 }
 
+/// Reads the slot digit (`b'1'` or `b'2'`) from either an eraseblock boot flag (`eb<idx>:<off>:01`)
+/// or a CRC-32 U-Boot environment key.
+pub fn read_slot(part_name: &str, spec: &str) -> io::Result<u8> {
+    if let Some((eb_idx, byte_off)) = parse_eb_spec(spec) {
+        let part = Part::open_to_read(part_name)?;
+        let eb_start =
+            eb_idx.checked_mul(part.block).ok_or_else(|| io::Error::other("boot flag eraseblock offset overflows"))?;
+        let eb_end =
+            eb_start.checked_add(part.block).ok_or_else(|| io::Error::other("boot flag eraseblock end overflows"))?;
+        if part.size < eb_end || byte_off >= part.block as usize {
+            return Err(io::Error::other("boot flag offset is outside the partition"));
+        }
+        let mut flag = [0u8; 1];
+        part.read(eb_start + byte_off as u32, &mut flag)?;
+        return decode_eb_flag(flag[0]);
+    }
+    read_uboot_slot(part_name, spec)
+}
+
+/// Parses an eraseblock boot-flag specification of the form `eb<idx>:<off>:01`.
+pub fn parse_eb_spec(spec: &str) -> Option<(u32, usize)> {
+    let rest = spec.strip_prefix("eb")?;
+    let mut parts = rest.split(':');
+    let eb_idx = parts.next()?.parse::<u32>().ok()?;
+    let byte_off = parts.next()?.parse::<usize>().ok()?;
+    let encoding = parts.next()?;
+    if parts.next().is_some() || encoding != "01" {
+        return None;
+    }
+    Some((eb_idx, byte_off))
+}
+
+/// Decodes a single ASCII boot-flag byte (`'0'` or erased `0xff` -> slot 1, `'1'` -> slot 2).
+pub fn decode_eb_flag(byte: u8) -> io::Result<u8> {
+    match byte {
+        b'0' | 0xff => Ok(b'1'),
+        b'1' => Ok(b'2'),
+        _ => Err(io::Error::other("unexpected boot flag byte")),
+    }
+}
+
 /// Reads the slot digit (`b'1'` or `b'2'`) from a CRC-32 U-Boot environment partition.
 pub fn read_uboot_slot(part_name: &str, key: &str) -> io::Result<u8> {
     let part = Part::open_to_read(part_name)?;
@@ -198,5 +239,20 @@ mod tests {
         let mut bad = vec![0u8; 64];
         bad[4..15].copy_from_slice(b"boot_part=3");
         assert!(parse_uboot_slot(&bad, "boot_part").is_err());
+    }
+
+    #[test]
+    fn parses_eb_boot_flag_spec_and_byte() {
+        assert_eq!(parse_eb_spec("eb5:4095:01"), Some((5, 4095)));
+        assert_eq!(parse_eb_spec("eb0:0:01"), Some((0, 0)));
+        assert_eq!(parse_eb_spec("boot_part"), None);
+        assert_eq!(parse_eb_spec("eb5:4095:02"), None);
+        assert_eq!(parse_eb_spec("eb5:4095"), None);
+        assert_eq!(parse_eb_spec("eb5:4095:01:extra"), None);
+        assert_eq!(decode_eb_flag(b'0').unwrap(), b'1');
+        assert_eq!(decode_eb_flag(0xff).unwrap(), b'1');
+        assert_eq!(decode_eb_flag(b'1').unwrap(), b'2');
+        assert!(decode_eb_flag(b'2').is_err());
+        assert!(decode_eb_flag(0x00).is_err());
     }
 }

@@ -2779,3 +2779,249 @@ fn a_signed_wifi_module_loads_and_an_unsigned_one_is_refused() {
         "unsigned module must be refused by signature check: {unsigned}"
     );
 }
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for &byte in bytes {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    !crc
+}
+
+fn make_test_trx(model: &str, kernel: &[u8], rootfs: &[u8]) -> Vec<u8> {
+    let mut payload = Vec::with_capacity(kernel.len() + rootfs.len());
+    payload.extend_from_slice(kernel);
+    payload.extend_from_slice(rootfs);
+    let crc = !crc32(&payload);
+    let total = (256 + payload.len()) as u32;
+    let mut hdr = vec![0u8; 256];
+    hdr[0..4].copy_from_slice(b"2RDH");
+    hdr[4..8].copy_from_slice(&256u32.to_be_bytes());
+    hdr[8..12].copy_from_slice(&total.to_be_bytes());
+    hdr[12..16].copy_from_slice(&crc.to_be_bytes());
+    hdr[16..21].copy_from_slice(b"2.0.0");
+    hdr[80..84].copy_from_slice(&(kernel.len() as u32).to_be_bytes());
+    hdr[84..88].copy_from_slice(&(rootfs.len() as u32).to_be_bytes());
+    hdr[92..92 + model.len()].copy_from_slice(model.as_bytes());
+    hdr.extend_from_slice(&payload);
+    hdr
+}
+
+/// Verifies single-slot UBI OTA gating, signature/model checks, staging into `~kernel`/`~rootfs`,
+/// and atomic `UBI_IOCRNVOL` swap into `kernel`/`rootfs`.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_single_slot_ubi_upgrade_stages_verifies_and_swaps_atomically() {
+    let folder = std::env::temp_dir().join(format!("dot1os-single-ubi-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let sign_tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image/sign.py");
+    let run_sign = |words: &[&str]| {
+        let done = Command::new(&sign_tool).args(words).current_dir(&folder).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    };
+    run_sign(&["--key", "ours"]);
+    let fit = pretend_image(&folder, "linux,dummy-virt");
+    let mut sys_payload = vec![0x41u8; 4096 * 4];
+    sys_payload[0..4].copy_from_slice(b"hsqs");
+    std::fs::write(folder.join("ota-good"), &fit).unwrap();
+    std::fs::write(folder.join("sys.bin"), &sys_payload).unwrap();
+    run_sign(&["--label", "1800000000", "2.2.0", "isp-a", "--system", "sys.bin", "ota-good"]);
+    run_sign(&["ota-good", "ours"]);
+    let good = std::fs::read(folder.join("ota-good")).unwrap();
+    let mut bad_sys = good.clone();
+    let last = bad_sys.len() - 1;
+    bad_sys[last] ^= 1;
+    let key = String::from_utf8(std::fs::read(folder.join("ours.pub")).unwrap()).unwrap();
+    let key = key.lines().filter(|l| !l.starts_with('-')).collect::<String>();
+    let _ = std::fs::remove_dir_all(&folder);
+    let port = file_server(vec![("good", good), ("bad", bad_sys)]);
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker)
+        + "DOT1OS_VERSION=1.0.0\nDOT1OS_OLDEST=1700000000\nDOT1OS_SLOTS=\nDOT1OS_APPS=ubi:NAND simulator partition 6\nDOT1OS_SINGLE_SLOT=ubi:NAND simulator partition 6:kernel:rootfs\n";
+    let router = Router::start("linksys-whw03v2", &settings, 22124, &internet(22124));
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    assert_eq!(controller.read("Device.DeviceInfo.SoftwareVersion"), "1.0.0");
+    router.good_after();
+
+    let ssh = |cmd: &str| router.ssh(22124, cmd);
+    assert_eq!(controller.read("Device.DeviceInfo.FirmwareImage.1.Status"), "Active");
+    assert_eq!(controller.read("Device.DeviceInfo.FirmwareImage.2.Status"), "NoImage");
+    assert_eq!(controller.read("Device.DeviceInfo.X_ISPX-CO_AllowSingleSlotUpgrade"), "false");
+
+    let sub = [
+        ("ID", "ota-err"),
+        ("NotifType", "OperationComplete"),
+        ("ReferenceList", "Device.DeviceInfo.FirmwareImage.*.Download()"),
+        ("Enable", "true"),
+    ]
+    .map(|(k, v)| (k, v.to_string()))
+    .to_vec();
+    let _ = controller.add(&[("LocalAgent.Subscription.".to_string(), sub)]);
+    let refused = controller.ask(7, |w| {
+        w.str(1, "Device.DeviceInfo.FirmwareImage.2.Download()").str(2, "denied").bool(3, true).entry(
+            4,
+            "URL",
+            &format!("http://10.0.2.2:{port}/good"),
+        );
+    });
+    assert!(text_of(&refused).contains("Device.LocalAgent.Request."), "{}", text_of(&refused));
+    let op_err = text_of(&controller.message());
+    assert!(op_err.contains("X_ISPX-CO_AllowSingleSlotUpgrade"), "{op_err}");
+
+    let _ = controller.set("X_ISPX-CO_AllowSingleSlotUpgrade", "true");
+    let _ = controller.add(&[(
+        "DeviceInfo.X_ISPX-CO_ImageKey.".into(),
+        vec![("Alias", "ours".into()), ("Key", key), ("Enable", "true".into())],
+    )]);
+
+    // Tampered payload is rejected without staging volumes.
+    let _ = controller.ask(7, |w| {
+        w.str(1, "Device.DeviceInfo.FirmwareImage.2.Download()").str(2, "bad").bool(3, true).entry(
+            4,
+            "URL",
+            &format!("http://10.0.2.2:{port}/bad"),
+        );
+    });
+    let soon = Instant::now();
+    while controller.read("Device.DeviceInfo.FirmwareImage.2.Status") != "ValidationFailed" {
+        assert!(soon.elapsed() < Duration::from_secs(30), "{}", router.console());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    // Valid bundle stages `~kernel` and `~rootfs` with readback verification.
+    let _ = controller.ask(7, |w| {
+        w.str(1, "Device.DeviceInfo.FirmwareImage.2.Download()")
+            .str(2, "ok")
+            .bool(3, true)
+            .entry(4, "URL", &format!("http://10.0.2.2:{port}/good"))
+            .entry(4, "AutoActivate", "false");
+    });
+    let soon = Instant::now();
+    while controller.read("Device.DeviceInfo.FirmwareImage.2.Status") != "Available" {
+        assert!(
+            soon.elapsed() < Duration::from_secs(30),
+            "single-slot Download() failed: {} / {}\n{}",
+            controller.read("Device.DeviceInfo.FirmwareImage.2.Status"),
+            controller.read("Device.DeviceInfo.FirmwareImage.2.BootFailureLog"),
+            router.console()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    let sys_ubi = ssh("for d in /sys/class/ubi/ubi[0-9]*; do if [ -e \"$d/mtd_num\" ] && [ \"$(cat $d/mtd_num)\" = 6 ]; then echo \"${d##*/}\"; fi; done").trim().to_string();
+    let staged_vols = ssh(&format!(
+        "for v in /sys/class/ubi/{sys_ubi}_*; do if [ -e \"$v/name\" ]; then echo \"$(cat $v/name):$(cat $v/corrupted):$(cat $v/data_bytes)\"; fi; done"
+    ));
+    assert!(staged_vols.contains(&format!("~kernel:0:{}", fit.len())), "missing ~kernel: {staged_vols}");
+    assert!(staged_vols.contains(&format!("~rootfs:0:{}", sys_payload.len())), "missing ~rootfs: {staged_vols}");
+
+    // Activate() atomically swaps both volumes to `kernel` and `rootfs` and restarts.
+    let _ = controller.ask(7, |w| {
+        w.str(1, "Device.DeviceInfo.FirmwareImage.2.Activate()").str(2, "act").bool(3, true);
+    });
+    let soon = Instant::now();
+    let mut swapped_vols = String::new();
+    while soon.elapsed() < Duration::from_secs(10) {
+        swapped_vols = ssh(&format!(
+            "for v in /sys/class/ubi/{sys_ubi}_*; do if [ -e \"$v/name\" ]; then echo \"$(cat $v/name):$(cat $v/corrupted):$(cat $v/data_bytes)\"; fi; done"
+        ));
+        if swapped_vols.contains(&format!("kernel:0:{}", fit.len()))
+            && swapped_vols.contains(&format!("rootfs:0:{}", sys_payload.len()))
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(swapped_vols.contains(&format!("kernel:0:{}", fit.len())), "missing kernel: {swapped_vols}");
+    assert!(swapped_vols.contains(&format!("rootfs:0:{}", sys_payload.len())), "missing rootfs: {swapped_vols}");
+    router.wait_for("restarting: a controller asked for the other system", 30);
+}
+
+/// Verifies dual-slot TRX signed OTA writes slot 2 with readback verification and flips only
+/// byte 4095 of EB5 in `reservearea` without touching other eraseblocks.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_dual_slot_trx_upgrade_writes_slot_and_flips_eb_flag() {
+    let folder = std::env::temp_dir().join(format!("dot1os-trx-up-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let sign_tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image/sign.py");
+    let run_sign = |words: &[&str]| {
+        let done = Command::new(&sign_tool).args(words).current_dir(&folder).output().unwrap();
+        assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    };
+    run_sign(&["--key", "ours"]);
+    let trx_good = make_test_trx("linux-dummy-virt", &[0x11; 4096], &[0x22; 4096]);
+    std::fs::write(folder.join("trx-good"), &trx_good).unwrap();
+    run_sign(&["--label", "1800000000", "2.0.0", "isp-a", "trx-good"]);
+    run_sign(&["trx-good", "ours"]);
+    let good = std::fs::read(folder.join("trx-good")).unwrap();
+    let key = String::from_utf8(std::fs::read(folder.join("ours.pub")).unwrap()).unwrap();
+    let key = key.lines().filter(|l| !l.starts_with('-')).collect::<String>();
+    let _ = std::fs::remove_dir_all(&folder);
+    let port = file_server(vec![("trx", good.clone())]);
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker)
+        + "DOT1OS_VERSION=1.0.0\nDOT1OS_OLDEST=1700000000\nDOT1OS_APPS=\nDOT1OS_SLOTS=NAND simulator partition 2,NAND simulator partition 3\nDOT1OS_SLOT_SETTING=NAND simulator partition 6 eb5:4095:01\nDOT1OS_SYSTEM_STORE=mtd:rootfs,rootfs_alt\nDOT1OS_START_COUNT=\n";
+    let router = Router::start("linksys-whw03v2", &settings, 22126, &internet(22126));
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    assert_eq!(controller.read("Device.DeviceInfo.SoftwareVersion"), "1.0.0");
+    router.good_after();
+
+    let ssh = |cmd: &str| router.ssh(22126, cmd);
+    // Write a sentinel byte to EB1 (factory data area) to verify Activate() never touches it.
+    let mut seed_mtd = vec![0xffu8; 131072 + 2048];
+    seed_mtd[131072] = b'Z';
+    router.send(22126, "eb", &seed_mtd);
+    ssh("dd if=/tmp/eb of=/dev/mtd6 bs=2048 2>/dev/null");
+    let _ = controller.add(&[(
+        "DeviceInfo.X_ISPX-CO_ImageKey.".into(),
+        vec![("Alias", "ours".into()), ("Key", key), ("Enable", "true".into())],
+    )]);
+    let _ = controller.ask(7, |w| {
+        w.str(1, "Device.DeviceInfo.FirmwareImage.2.Download()")
+            .str(2, "trx1")
+            .bool(3, true)
+            .entry(4, "URL", &format!("http://10.0.2.2:{port}/trx"))
+            .entry(4, "AutoActivate", "false");
+    });
+    let soon = Instant::now();
+    while controller.read("Device.DeviceInfo.FirmwareImage.2.Status") != "Available" {
+        assert!(
+            soon.elapsed() < Duration::from_secs(30),
+            "TRX Download() failed: {} / {}\n{}",
+            controller.read("Device.DeviceInfo.FirmwareImage.2.Status"),
+            controller.read("Device.DeviceInfo.FirmwareImage.2.BootFailureLog"),
+            router.console()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    assert_eq!(controller.read("Device.DeviceInfo.FirmwareImage.2.Version"), "2.0.0");
+    let written = ssh(&format!("dd if=/dev/mtd3 bs={} count=1 2>/dev/null | hexdump -C", good.len()));
+    router.send(22126, "trx", &good);
+    assert_eq!(written, ssh("hexdump -C /tmp/trx"));
+
+    // Selecting slot 2 flips only EB5 offset 4095 to ASCII '1' (0x31); EB1 sentinel 'Z' stays intact.
+    let answer = controller.set_in("Device.DeviceInfo.", "BootFirmwareImage", "Device.DeviceInfo.FirmwareImage.2");
+    assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
+    let soon = Instant::now();
+    while ssh("dd if=/dev/mtd6 bs=1 skip=$((5*131072+4095)) count=1 2>/dev/null").trim() != "1" {
+        assert!(soon.elapsed() < Duration::from_secs(10), "eb5 flag not flipped: {}", router.console());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(ssh("dd if=/dev/mtd6 bs=1 skip=131072 count=1 2>/dev/null").trim(), "Z");
+
+    let _ = controller.ask(7, |w| {
+        w.str(1, "Device.DeviceInfo.FirmwareImage.2.Activate()").str(2, "act").bool(3, true);
+    });
+    router.wait_for("restarting: a controller asked for the other system", 30);
+}

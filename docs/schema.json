@@ -1330,6 +1330,11 @@
           "type": "uint",
           "writable": false
         },
+        "X_ISPX-CO_AllowSingleSlotUpgrade": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
         "X_ISPX-CO_ImageKeyNumberOfEntries": {
           "type": "uint",
           "writable": false

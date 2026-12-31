@@ -4,13 +4,14 @@
 //! `name=value` texts that end with a zero byte. One of them is the slot. Changing
 //! it is a change of one digit and of the checksum.
 
-use dot1os_flash::{Part, checksum};
+use dot1os_flash::{Part, checksum, decode_eb_flag, parse_eb_spec, read_slot};
+use openssl::hash::{MessageDigest, hash};
 use std::io;
 use std::path::Path;
 
 const CHECKSUM: usize = 4;
-/// The texts are in the first of these many bytes. Zeros follow.
-const FIRST: usize = 16384;
+/// Maximum size of a single-slot upgrade bundle fetched into RAM before staging.
+const SINGLE_SLOT_ROOM: usize = 40 * 1024 * 1024;
 
 /// Which slot this system came from. Kept from the start, because the setting can be
 /// changed after it.
@@ -31,23 +32,24 @@ pub fn run() -> io::Result<()> {
 /// Keeps which slot the bootloader used. For the first program, before anything else.
 pub fn remember(settings: &[(String, String)]) {
     // Most machines have no slots, and that is no fault. The bootloader checked its settings
-    // a moment ago, and all of them take a fifth of a second to read, so this looks at their
-    // start. Before anything is written they are read and checked whole.
+    // a moment ago, so look only at the relevant setting or eraseblock byte.
     let started = || {
-        let (part, name) = place(settings).ok()?;
-        let mut bytes = vec![0; FIRST.min(part.size as usize)];
-        part.read(0, &mut bytes).ok()?;
-        locate(&bytes, name)?.ok().map(|at| bytes[at])
+        let place = settings.iter().find(|(name, _)| name == "DOT1OS_SLOT_SETTING").map(|(_, value)| value.as_str())?;
+        let (part, name) = place.rsplit_once(' ')?;
+        read_slot(part, name).ok()
     };
     if let Some(slot) = started() {
         let _ = std::fs::write(STARTED, [slot]);
     }
 }
 
-fn place(settings: &[(String, String)]) -> io::Result<(Part, &str)> {
+fn place_name(settings: &[(String, String)]) -> io::Result<(&str, &str)> {
     let place = settings.iter().find(|(name, _)| name == "DOT1OS_SLOT_SETTING").map(|(_, value)| value.as_str());
-    let (part, name) =
-        place.and_then(|place| place.rsplit_once(' ')).ok_or_else(|| io::Error::other("this router has no slots"))?;
+    place.and_then(|place| place.rsplit_once(' ')).ok_or_else(|| io::Error::other("this router has no slots"))
+}
+
+fn place(settings: &[(String, String)]) -> io::Result<(Part, &str)> {
+    let (part, name) = place_name(settings)?;
     Ok((Part::open(part)?, name))
 }
 
@@ -60,6 +62,13 @@ fn read(settings: &[(String, String)]) -> io::Result<(Part, Vec<u8>, usize)> {
 }
 
 pub fn choose(settings: &[(String, String)], slot: Option<&str>) -> io::Result<()> {
+    let (part_name, name) = place_name(settings)?;
+    if let Some((eb_idx, byte_off)) = parse_eb_spec(name) {
+        let part = Part::open(part_name)?;
+        let selected = choose_eb(&part, eb_idx, byte_off, slot)?;
+        println!("the next start is from slot {}", selected as char);
+        return Ok(());
+    }
     let (part, mut bytes, at) = read(settings)?;
     if let Some(slot) = slot {
         let slot = match slot {
@@ -72,6 +81,51 @@ pub fn choose(settings: &[(String, String)], slot: Option<&str>) -> io::Result<(
         replace(&part, &old, &bytes)?;
     }
     println!("the next start is from slot {}", bytes[at] as char);
+    Ok(())
+}
+
+/// Reads or updates a single ASCII `'0'`/`'1'` boot flag in an otherwise erased (`0xff`) eraseblock.
+fn choose_eb(part: &Part, eb_idx: u32, byte_off: usize, slot: Option<&str>) -> io::Result<u8> {
+    let eb_start =
+        eb_idx.checked_mul(part.block).ok_or_else(|| io::Error::other("boot flag eraseblock offset overflows"))?;
+    let eb_end = eb_start.checked_add(part.block).ok_or_else(|| io::Error::other("boot flag eraseblock overflows"))?;
+    if part.size < eb_end || byte_off >= part.block as usize {
+        return Err(io::Error::other("boot flag offset is outside the partition"));
+    }
+    let mut eb = vec![0u8; part.block as usize];
+    part.read(eb_start, &mut eb)?;
+    check_eb_contents(&eb, byte_off)?;
+    let current = decode_eb_flag(eb[byte_off])?;
+    let Some(target) = slot else {
+        return Ok(current);
+    };
+    let (new_byte, new_slot) = match target {
+        "1" => (b'0', b'1'),
+        "2" => (b'1', b'2'),
+        _ => return Err(io::Error::other("a slot is 1 or 2")),
+    };
+    if eb[byte_off] == new_byte {
+        return Ok(new_slot);
+    }
+    eb[byte_off] = new_byte;
+    part.erase(eb_start, part.block)?;
+    part.write(eb_start, &eb)?;
+    let mut back = vec![0u8; eb.len()];
+    part.read(eb_start, &mut back)?;
+    if back != eb {
+        return Err(io::Error::other("the bootloader's settings did not take. Do not restart, and try again"));
+    }
+    Ok(new_slot)
+}
+
+fn check_eb_contents(eb: &[u8], byte_off: usize) -> io::Result<()> {
+    if byte_off >= eb.len() {
+        return Err(io::Error::other("boot flag offset is outside the eraseblock"));
+    }
+    decode_eb_flag(eb[byte_off])?;
+    if eb.iter().enumerate().any(|(i, &b)| i != byte_off && b != 0xff) {
+        return Err(io::Error::other("the boot flag eraseblock contains unexpected data, so nothing was changed"));
+    }
     Ok(())
 }
 
@@ -97,12 +151,138 @@ fn part(settings: &[(String, String)], slot: usize) -> io::Result<Part> {
 
 /// How much fits in one upgrade file (kernel slot, plus system payload cap when split images are used).
 pub fn room(settings: &[(String, String)], slot: usize) -> io::Result<usize> {
+    if single_slot(settings).is_some() {
+        return Ok(SINGLE_SLOT_ROOM);
+    }
     let kernel_room = part(settings, slot)?.size as usize;
     let sys_store = setting(settings, "DOT1OS_SYSTEM_STORE");
-    if sys_store.is_empty() {
+    if sys_store.is_empty() || sys_store.starts_with("mtd:") {
         return Ok(kernel_room);
     }
     Ok(kernel_room.saturating_add(32 * 1024 * 1024))
+}
+
+/// Parsed `DOT1OS_SINGLE_SLOT` value of the form `ubi:<mtd>:<kernel-vol>:<rootfs-vol>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SingleSlot<'a> {
+    pub mtd: &'a str,
+    pub kernel_vol: &'a str,
+    pub rootfs_vol: &'a str,
+}
+
+pub fn single_slot(settings: &[(String, String)]) -> Option<SingleSlot<'_>> {
+    let raw = setting(settings, "DOT1OS_SINGLE_SLOT");
+    let rest = raw.strip_prefix("ubi:")?;
+    let mut parts = rest.split(':');
+    let mtd = parts.next().filter(|s| !s.is_empty())?;
+    let kernel_vol = parts.next().filter(|s| !s.is_empty())?;
+    let rootfs_vol = parts.next().filter(|s| !s.is_empty())?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(SingleSlot { mtd, kernel_vol, rootfs_vol })
+}
+
+pub fn clean_single_slot_retired(settings: &[(String, String)]) {
+    if let Some(spec) = single_slot(settings)
+        && let Ok(ubi) = dot1os_flash::ubi::Ubi::open_mtd(spec.mtd)
+    {
+        let _ = ubi.clean_retired();
+    }
+}
+
+fn sha256_hex(bytes: &[u8]) -> io::Result<String> {
+    let sum = hash(MessageDigest::sha256(), bytes).map_err(|_| io::Error::other("SHA-256 failed"))?;
+    Ok(sum.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn round_up_leb(bytes: usize, leb_size: u64) -> u64 {
+    if leb_size == 0 {
+        return bytes as u64;
+    }
+    let b = bytes as u64;
+    b.div_ceil(leb_size).saturating_mul(leb_size)
+}
+
+/// Stages a verified split image (`kernel` FIT + `rootfs` SquashFS/dm-verity) into
+/// `~<kernel>` and `~<rootfs>` static UBI volumes with headroom and SHA-256 readback checks.
+pub fn stage_single_slot(settings: &[(String, String)], file: &[u8], label: &crate::label::Label) -> io::Result<()> {
+    let spec = single_slot(settings).ok_or_else(|| io::Error::other("this router has no single-slot UBI store"))?;
+    let (kernel, _label_bytes, system) = parts(file);
+    is_for_us(kernel).map_err(|wrong| io::Error::other(format!("{wrong}, so nothing was written")))?;
+    if system.is_empty() || !system.starts_with(b"hsqs") || !system.len().is_multiple_of(4096) {
+        return Err(io::Error::other("invalid system image payload, so nothing was written"));
+    }
+    let staging_k = format!("~{}", spec.kernel_vol);
+    let staging_r = format!("~{}", spec.rootfs_vol);
+    let ubi = dot1os_flash::ubi::Ubi::open_mtd(spec.mtd)?;
+    let _ = ubi.clean_retired();
+    let _ = ubi.remove(&staging_k);
+    let _ = ubi.remove(&staging_r);
+
+    let stats = ubi.stats()?;
+    let need = round_up_leb(kernel.len(), stats.leb_size)
+        .saturating_add(round_up_leb(system.len(), stats.leb_size))
+        .saturating_add(stats.leb_size.saturating_mul(2));
+    if stats.avail_bytes < need {
+        return Err(io::Error::other("not enough free UBI space for staged upgrade, so nothing was written"));
+    }
+
+    ubi.stage_volume(&staging_k, kernel)?;
+    let k_back = ubi.read_volume(&staging_k, kernel.len())?;
+    if k_back.as_deref().is_none_or(|b| sha256_hex(b).ok().as_deref() != Some(label.sha256.as_str())) {
+        let _ = ubi.remove(&staging_k);
+        return Err(io::Error::other("staged kernel readback checksum mismatch"));
+    }
+
+    if let Err(err) = ubi.stage_volume(&staging_r, system) {
+        let _ = ubi.remove(&staging_k);
+        return Err(err);
+    }
+    let r_back = ubi.read_volume(&staging_r, system.len())?;
+    if r_back.as_deref().is_none_or(|b| sha256_hex(b).ok().as_deref() != Some(label.system_sha256.as_str())) {
+        let _ = ubi.remove(&staging_k);
+        let _ = ubi.remove(&staging_r);
+        return Err(io::Error::other("staged rootfs readback checksum mismatch"));
+    }
+    Ok(())
+}
+
+/// Checks that both staged volumes exist, are intact, and optionally match expected SHA-256 digests.
+pub fn single_slot_staged_ok(settings: &[(String, String)], expected: Option<(&str, &str)>) -> io::Result<()> {
+    let spec = single_slot(settings).ok_or_else(|| io::Error::other("this router has no single-slot UBI store"))?;
+    let ubi = dot1os_flash::ubi::Ubi::open_mtd(spec.mtd)?;
+    let staging_k = format!("~{}", spec.kernel_vol);
+    let staging_r = format!("~{}", spec.rootfs_vol);
+    let (_, k_bytes, k_bad) =
+        ubi.find(&staging_k)?.ok_or_else(|| io::Error::other(format!("missing staged volume {staging_k}")))?;
+    let (_, r_bytes, r_bad) =
+        ubi.find(&staging_r)?.ok_or_else(|| io::Error::other(format!("missing staged volume {staging_r}")))?;
+    if k_bad || r_bad {
+        return Err(io::Error::other("a staged volume is corrupted"));
+    }
+    if let Some((k_sha, r_sha)) = expected {
+        let k_data = ubi
+            .read_volume(&staging_k, k_bytes as usize)?
+            .ok_or_else(|| io::Error::other(format!("missing staged volume {staging_k}")))?;
+        let r_data = ubi
+            .read_volume(&staging_r, r_bytes as usize)?
+            .ok_or_else(|| io::Error::other(format!("missing staged volume {staging_r}")))?;
+        if sha256_hex(&k_data)? != k_sha || sha256_hex(&r_data)? != r_sha {
+            return Err(io::Error::other("staged volumes no longer match the verified upgrade"));
+        }
+    }
+    Ok(())
+}
+
+/// Atomically swaps `~<kernel>`/`~<rootfs>` into `<kernel>`/`<rootfs>` in a single `UBI_IOCRNVOL`.
+pub fn activate_single_slot(settings: &[(String, String)], expected: Option<(&str, &str)>) -> io::Result<()> {
+    single_slot_staged_ok(settings, expected)?;
+    let spec = single_slot(settings).ok_or_else(|| io::Error::other("this router has no single-slot UBI store"))?;
+    let ubi = dot1os_flash::ubi::Ubi::open_mtd(spec.mtd)?;
+    let staging_k = format!("~{}", spec.kernel_vol);
+    let staging_r = format!("~{}", spec.rootfs_vol);
+    ubi.swap_pair((&staging_k, spec.kernel_vol), (&staging_r, spec.rootfs_vol))
 }
 
 fn setting<'a>(settings: &'a [(String, String)], name: &str) -> &'a str {
@@ -129,7 +309,7 @@ pub fn parts(bytes: &[u8]) -> (&[u8], &[u8], &[u8]) {
 /// What is behind the image in a slot.
 pub fn label(settings: &[(String, String)], slot: usize) -> Option<crate::label::Label> {
     let part = part(settings, slot).ok()?;
-    let mut start = [0; 8];
+    let mut start = [0; 12];
     part.read(0, &mut start).ok()?;
     let at = crate::image::length(&start).and_then(|length| u32::try_from(length).ok())?;
     let mut bytes = vec![0; crate::label::LONGEST.min(part.size.checked_sub(at)? as usize)];
@@ -139,14 +319,14 @@ pub fn label(settings: &[(String, String)], slot: usize) -> Option<crate::label:
 
 /// Whether something in a slot looks like an image. One of root may have no label.
 pub fn is_there(settings: &[(String, String)], slot: usize) -> bool {
-    let mut start = [0; 8];
+    let mut start = [0; 12];
     part(settings, slot).and_then(|part| part.read(0, &mut start)).is_ok() && crate::image::length(&start).is_some()
 }
 
 /// The image in a slot, without what is behind it.
 pub fn image(settings: &[(String, String)], slot: usize) -> io::Result<Vec<u8>> {
     let part = part(settings, slot)?;
-    let mut start = [0; 8];
+    let mut start = [0; 12];
     part.read(0, &mut start)?;
     let length = crate::image::length(&start).filter(|length| *length <= part.size as usize);
     let mut image = vec![0; length.ok_or_else(|| io::Error::other("there is no image in this slot"))?];
@@ -161,6 +341,7 @@ pub fn is_whole(settings: &[(String, String)], slot: usize) -> io::Result<()> {
     if let Some(lbl) = label(settings, slot)
         && lbl.system_size > 0
         && !sys_store.is_empty()
+        && !sys_store.starts_with("mtd:")
     {
         verify_system_present(sys_store, slot, lbl.system_size)?;
     }
@@ -371,6 +552,34 @@ mod tests {
         {
             assert!(find(&settings(texts), "boot_part").is_err(), "{texts:?}");
         }
+    }
+
+    #[test]
+    fn eb_boot_flag_guard_rejects_non_erased_bytes() {
+        let mut eb = vec![0xffu8; 8192];
+        assert!(check_eb_contents(&eb, 4095).is_ok());
+        eb[4095] = b'0';
+        assert!(check_eb_contents(&eb, 4095).is_ok());
+        eb[4095] = b'1';
+        assert!(check_eb_contents(&eb, 4095).is_ok());
+        eb[4095] = b'9';
+        assert!(check_eb_contents(&eb, 4095).is_err());
+        eb[4095] = b'0';
+        eb[0] = 0x42;
+        assert!(check_eb_contents(&eb, 4095).is_err());
+    }
+
+    #[test]
+    fn parses_single_slot_spec() {
+        let make = |v: &str| vec![("DOT1OS_SINGLE_SLOT".to_string(), v.to_string())];
+        assert_eq!(
+            single_slot(&make("ubi:ubi:kernel:rootfs")),
+            Some(SingleSlot { mtd: "ubi", kernel_vol: "kernel", rootfs_vol: "rootfs" })
+        );
+        assert_eq!(single_slot(&make("ubi:ubi:kernel")), None);
+        assert_eq!(single_slot(&make("mtd:kernel:rootfs")), None);
+        assert_eq!(single_slot(&[]), None);
+        assert_eq!(room(&make("ubi:ubi:kernel:rootfs"), 2).unwrap(), SINGLE_SLOT_ROOM);
     }
 
     #[test]
