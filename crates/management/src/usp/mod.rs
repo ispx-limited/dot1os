@@ -8,6 +8,7 @@ mod agent;
 pub mod broker;
 mod broker_service;
 mod group;
+pub mod local;
 mod model;
 mod mqtt;
 pub mod pb;
@@ -492,6 +493,13 @@ object! {
     }
 }
 
+object! {
+    /// Whether the root-only local TR-369 Unix domain socket is open (decision 0045).
+    pub config struct LocalCli in "Device.LocalAgent." {
+        Enable as "X_ISPX-CO_LocalCLIEnable": bool = "false",
+    }
+}
+
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
     [
@@ -499,6 +507,7 @@ pub fn defs() -> Vec<Def> {
         Boot::defs(),
         Known::defs(),
         LocalAgent::defs(),
+        LocalCli::defs(),
         Client::defs(),
         ClientNow::defs(),
         Controller::defs(),

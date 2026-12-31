@@ -74,6 +74,7 @@ made=${SOURCE_DATE_EPOCH:-$(date +%s)}
 if [ "$mode" = diag ]; then
     grep -q '^DOT1OS_SSH=' "$work/dot1os.conf" || printf '\nDOT1OS_SSH=yes\n' >> "$work/dot1os.conf"
     grep -q '^DOT1OS_CONSOLE=' "$work/dot1os.conf" || printf 'DOT1OS_CONSOLE=yes\n' >> "$work/dot1os.conf"
+    grep -q '^DOT1OS_LOCAL_USP=' "$work/dot1os.conf" || printf 'DOT1OS_LOCAL_USP=yes\n' >> "$work/dot1os.conf"
 fi
 python3 "$here/image/users.py" "$here/crates/dot1os/managers" "$settings/managers" > "$work/passwd"
 # The user and group of a manager. One that is not listed is root.
@@ -85,6 +86,7 @@ printf '/bin/sh\n' > "$work/shells"
     for folder in /dev /proc /sys /run /tmp /etc /bin /var /var/lib; do echo "dir $folder 755 0 0"; done
     echo "nod /dev/console 600 0 0 c 5 1"
     echo "file /init /work/init 755 0 0"
+    echo "slink /bin/dot1oscli /init 755 0 0"
     for file in passwd shells; do echo "file /etc/$file /work/$file 644 0 0"; done
     # Point mutable runtime files into tmpfs so read-only SquashFS root works identically (decision 0043).
     echo "slink /etc/resolv.conf /run/dot1os/resolv.conf 777 0 0"

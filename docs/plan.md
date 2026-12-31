@@ -13,7 +13,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 
 ## Where we are now
 
-- **Core and security:** 15 isolated processes on one bus in a single Rust binary, atomic TR-181 commits, flash-backed state, and 90-second automatic rollback when controller reachability breaks.
+- **Core and security:** 16 isolated processes on one bus in a single Rust binary, atomic TR-181 commits, flash-backed state, and 90-second automatic rollback when controller reachability breaks.
 - **Networking and Wi-Fi:** declarative VLANs, bridges, NAT with hardware flow offload, default-closed firewall, IPv4 port forwarding, IPv6 pinholes, DHCPv4/v6 (with RFC 9818 downstream routers), DNS relay, PPPoE, NTPv4, and multi-radio WPA3 Wi-Fi with automatic channel selection and band steering.
 - **Management and apps:** multi-controller USP over TLS 1.2/1.3, `ControllerTrust.Role` permissions, per-unit password rotation, unified `isp.toml` profiles, signed A/B upgrades with 3-boot rollback, remote TR-181 diagnostics, and sandboxed OCI apps (`Device.SoftwareModules.`, USP Broker sockets, flash budgets).
 - **Hardware:** 64-bit ARM (`arm64`), signed Wi-Fi 6 modules, 5.74 s boot, and 1.81 Gbps bidirectional hardware-offloaded NAT at under 1% CPU on 1 Gbps links.
@@ -26,7 +26,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 - Vulnerability reporting policy via [SECURITY.md](https://github.com/ispx-limited/dot1os/blob/main/SECURITY.md) (#94). **Done.**
 - Signed A/B upgrades (#91). **Done.**
 - Automated CI checks on every pull request (#85).
-- Public repository readiness and clean history (#95).
+- Public repository readiness and clean history (#95, moved to 1.0.0).
 
 ### 0.2.0: Home-ready, OCI apps, and AI operations
 
@@ -35,6 +35,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 - Sandboxed OCI apps (`Device.SoftwareModules.`, registry fetch, container isolation, per-app networking, USP Broker client and service sockets, persistent `ApplicationData`, UBI storage, flash wear budgets; #116, #160 to #166). **Done.**
 - [Remote diagnostics](architecture.md#remote-diagnostics) and bounded in-memory logs (#99). **Done.**
 - Subscriber configuration layer as a USP role (#97).
+- Local operator CLI (`dot1oscli`) over a root-only TR-369 UDS socket for break-glass troubleshooting, hardware and LED discovery, and `netconsole` (#202). **Done.**
 - Provider interoperability: BNG lab (#100), real-router PPPoE and IPv6 PD (#101), prefix persistence (#102), mobile soak (#103).
 - AI operator tooling ([ai.md](ai.md)): preflight dry-run validation (`Device.LocalAgent.X_ISPX-CO_Validate()`, #150, **Done**), JSON schema export ([schema.json](schema.json), #151, **Done**), causal fault records (#152, **Done**), central in-memory event replay (`Device.LocalAgent.X_ISPX-CO_ReplayEvents()`, #208, **Done**), external USP-to-MCP bridge and digital twins (#153).
 
@@ -42,7 +43,6 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 
 - 64-bit ARM target, signed Wi-Fi 6 modules, and bidirectional hardware flow offload (#156). **Done on 1 Gbps links** (multi-client 2.5G WAN test pending).
 - TR-181 LED manager (`Device.LEDs.`, #195) and mapped board LEDs. **Done.**
-- Local operator CLI (`dot1oscli`) over a root-only TR-369 UDS socket for break-glass troubleshooting, hardware and LED discovery, and `netconsole` (#202).
 - Hardware backend boundaries in `firewall` and `flash` (matching `network` and `wifi`).
 - Multi-AP Mesh (#104 to #109): extender architecture, joining and trust, wireless backhaul, steering across APs, and dual-unit hardware tests.
 

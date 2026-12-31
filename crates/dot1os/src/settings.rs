@@ -19,6 +19,16 @@ pub const SETTINGS: &[Setting] = &[
         "Where the configuration is kept: a folder, `flash:<part>`, or `ubi:<part>:<volume>`. `/var/lib/dot1os` if not set.",
     ),
     setting(
+        "DOT1OS_LOCAL_USP",
+        "local",
+        "`yes` to open the root-only local TR-369 Unix domain socket at boot. Off by default; see docs/hardening.md.",
+    ),
+    setting(
+        "DOT1OS_LOCAL_USP_SOCKET",
+        "local",
+        "Path of the local TR-369 Unix domain socket. `/run/dot1os/local.sock` if not set.",
+    ),
+    setting(
         "DOT1OS_FIRST",
         "core",
         "A file with the rows and values that a gateway starts with. Those that nobody changed follow it. `/etc/dot1os/first.json` if not set.",

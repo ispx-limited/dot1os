@@ -10,6 +10,8 @@ that reads it.
 | Name | Read by | Meaning |
 |---|---|---|
 | `DOT1OS_STATE` | core | Where the configuration is kept: a folder, `flash:<part>`, or `ubi:<part>:<volume>`. `/var/lib/dot1os` if not set. |
+| `DOT1OS_LOCAL_USP` | local | `yes` to open the root-only local TR-369 Unix domain socket at boot. Off by default; see docs/hardening.md. |
+| `DOT1OS_LOCAL_USP_SOCKET` | local | Path of the local TR-369 Unix domain socket. `/run/dot1os/local.sock` if not set. |
 | `DOT1OS_FIRST` | core | A file with the rows and values that a gateway starts with. Those that nobody changed follow it. `/etc/dot1os/first.json` if not set. |
 | `DOT1OS_MANAGERS` | core | A folder with files of more managers. `/etc/dot1os/managers` if not set. |
 | `DOT1OS_UNDO_SECONDS` | core | How long the controller has to answer after a change that may cut the gateway off, before it is undone. 90 if not set. |
@@ -385,6 +387,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.Subscription.{i}.TimeToLive` | unsigned number | yes | `0` |
 | `Device.LocalAgent.SubscriptionNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.X_ISPX-CO_ChangeUndone!` | event with `Paths` | no | - |
+| `Device.LocalAgent.X_ISPX-CO_LocalCLIEnable` | boolean | yes | `false` |
 | `Device.LocalAgent.X_ISPX-CO_ReplayEvents()` | command that takes `Since`, `Until`, `ReferenceList` and gives `BufferStart`, `EventCount`, `Truncated`, `Events` | no | - |
 | `Device.LocalAgent.X_ISPX-CO_Validate()` | command that takes `Operations` and gives `Valid`, `Managers`, `ReachabilityTrial`, `Refusals.{i}.Op`, `Refusals.{i}.Path`, `Refusals.{i}.Reason`, `Refusals.{i}.Why` | no | - |
 | `Device.MQTT.Client.{i}.Alias` | text, up to 64 | yes | - |

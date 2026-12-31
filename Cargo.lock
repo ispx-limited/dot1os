@@ -93,6 +93,7 @@ dependencies = [
  "dot1os-time",
  "dot1os-tls",
  "dot1os-wifi",
+ "rustix",
  "serde",
  "serde_json",
 ]

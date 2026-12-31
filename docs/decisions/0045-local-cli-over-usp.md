@@ -1,6 +1,6 @@
 # 0045: A local operator CLI over a root-only TR-369 socket
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-31
 
 ## Context

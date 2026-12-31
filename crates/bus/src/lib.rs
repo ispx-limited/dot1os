@@ -326,6 +326,8 @@ pub enum Say {
         ops: Vec<Op>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
+        #[serde(default)]
+        no_trial: bool,
     },
     /// Asks the core to validate a proposed commit without applying, saving, or announcing it.
     Validate {
@@ -549,7 +551,8 @@ mod tests {
 
     #[test]
     fn a_message_survives_the_trip() {
-        let said = Say::Commit { id: 7, ops: vec![Op::Delete { path: "Device.X.1.".into() }], owner: None };
+        let said =
+            Say::Commit { id: 7, ops: vec![Op::Delete { path: "Device.X.1.".into() }], owner: None, no_trial: false };
         let mut wire = Vec::new();
         send(&mut wire, &said).unwrap();
         assert_eq!(receive::<Say>(&mut wire.as_slice()).unwrap(), said);

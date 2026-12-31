@@ -18,6 +18,7 @@ dot1os does not lock providers or makers out of their own gateways. It starts sh
 |---|---|---|---|
 | SSH | `DOT1OS_SSH=yes` with `authorized_keys` | Root login with SSH keys only (home network by default via `Device.SSH.Server.`) | Omit `authorized_keys` in production images |
 | Serial console shell | `DOT1OS_CONSOLE=yes` | Root shell for physical access | Omit from production images |
+| Local TR-369 CLI socket | `DOT1OS_LOCAL_USP=yes` or `Device.LocalAgent.X_ISPX-CO_LocalCLIEnable` | Opens root-only `/run/dot1os/local.sock` (mode `0600`, `SO_PEERCRED` UID check) for `dot1oscli` break-glass commits without 90 s remote-controller rollback | Leave unset and `false` (default) |
 | Unencrypted controller link | `mqtt://` (or no scheme) | Exposes traffic and passwords in transit | Use `mqtts://` |
 | Public root CAs | No `DOT1OS_USP_AUTHORITY` | Trusts 14 bundled public CAs | Provide your own `authority.pem` |
 | Bootstrap password | Password in `isp.toml` | Shared across gateways with that image | Use for initial contact only; rotate per unit |

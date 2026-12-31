@@ -73,6 +73,8 @@ pub struct Agent {
     proof: Option<Proof>,
     /// Changes that were undone, and that the controller has not been told of.
     undone: Vec<Vec<String>>,
+    /// Emit `OperationComplete` directly to this peer even without a matching subscription row.
+    pub direct_notify: bool,
 }
 
 /// A change after which the controller has to be reached.
@@ -176,6 +178,7 @@ impl Agent {
             runs: 0,
             proof: None,
             undone: Vec::new(),
+            direct_notify: false,
         }
     }
 
@@ -1669,7 +1672,10 @@ impl Agent {
     pub fn ran(&mut self, run: &Running, values: &BTreeMap<String, String>, wrong: Option<&str>) -> Output {
         let mut out = Output::default();
         let Running { command, key, .. } = run;
-        let wanted = if self.linked { self.subscribers("OperationComplete", command) } else { Vec::new() };
+        let mut wanted = if self.linked { self.subscribers("OperationComplete", command) } else { Vec::new() };
+        if wanted.is_empty() && self.direct_notify {
+            wanted.push("local".into());
+        }
         let (object, name) = command.split_at(command.rfind('.').map_or(0, |dot| dot + 1));
         for id in wanted {
             out.records.push(self.notify(&id, |w| {
