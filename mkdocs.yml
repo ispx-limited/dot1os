@@ -1,15 +1,15 @@
 site_name: dot1os
-site_description: The first AI-native operating system for broadband gateways, written in Rust from the kernel up.
+site_description: The first AI-native operating system for broadband gateways. The Rust control plane enforces access over USP without a language model on the router.
 site_url: https://docs.dot1os.ispx.co/
 copyright: Copyright &copy; ISPX LIMITED
 
 theme:
+  show_stargazers: false
   name: shadcn
   icon: assets/images/ispx-icon.png
   topbar_sections: false
-  pygments_style:
-    light: shadcn-light
-    dark: github-dark
+  # Code panels stay dark in both colour themes.
+  pygments_style: github-dark
 
 plugins:
   - search
@@ -31,7 +31,11 @@ markdown_extensions:
   pymdownx.tabbed:
     alternate_style: true
   pymdownx.snippets:
+  pymdownx.highlight:
+    pygments_lang_class: true
   pymdownx.superfences:
+    # The theme scopes its Pygments styles to this wrapper.
+    css_class: codehilite
     custom_fences:
       - name: mermaid
         class: mermaid
@@ -39,6 +43,7 @@ markdown_extensions:
 
 extra_css:
   - assets/stylesheets/extra.css
+  - assets/stylesheets/dot1os.css
 
 extra_javascript:
   - assets/js/mermaid.js
@@ -63,5 +68,5 @@ nav:
       - Standards: standards.md
       - Reference: reference.md
   - Decisions: decisions/README.md
-  - Commercial support: support.md
+  - Commercial support and integration: support.md
   - Changelog: changelog.md

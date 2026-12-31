@@ -1,0 +1,90 @@
+/* Long TR-181 paths in prose must fit on a phone. */
+article .typography :is(p, li, dd) code:not(pre code) {
+  overflow-wrap: anywhere;
+}
+
+.ispx-intro h1 img {
+  width: clamp(10rem, 22cqi, 16rem);
+  max-width: 100%;
+  height: auto;
+  margin: 0;
+}
+
+.typography .ispx-home .ispx-kicker {
+  max-width: 32rem;
+  color: var(--ispx-white);
+  font-size: clamp(1.25rem, 2.4cqi, 1.75rem);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  text-wrap: pretty;
+}
+
+.typography .dot1os-summary {
+  max-width: 32rem;
+  margin: 0.875rem 0 0;
+  color: var(--ispx-neutral-200);
+  font-size: 1rem;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+.dot1os-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 2rem;
+  padding-bottom: 2rem;
+  border-bottom: 1px solid var(--ispx-line);
+}
+
+.typography .dot1os-metrics a {
+  display: block;
+  padding-inline: 1cqi;
+  color: var(--ispx-muted);
+  font-size: 0.875rem;
+  font-weight: 450;
+  line-height: 1.4;
+  text-align: center;
+  text-decoration: none;
+  text-wrap: balance;
+}
+
+.dot1os-metrics a + a {
+  border-inline-start: 1px solid var(--ispx-line);
+}
+
+.typography .dot1os-metrics strong {
+  display: block;
+  margin-bottom: 0.375rem;
+  color: var(--ispx-heading);
+  font-size: clamp(1.625rem, 3.2cqi, 2.375rem);
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+
+.dot1os-metrics span {
+  color: var(--ispx-link);
+  font-size: 0.65em;
+  letter-spacing: -0.025em;
+  font-weight: 600;
+}
+
+.typography .dot1os-metrics a:is(:hover, :focus-visible) {
+  color: var(--ispx-link);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+@container (width < 34rem) {
+  .typography .dot1os-metrics a {
+    font-size: 0.75rem;
+  }
+
+  .typography .dot1os-metrics strong {
+    font-size: clamp(1.25rem, 6cqi, 1.625rem);
+  }
+}
+
+#troubleshooting {
+  scroll-margin-top: calc(var(--header-height) + 1rem);
+}

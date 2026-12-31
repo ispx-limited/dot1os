@@ -3,7 +3,9 @@
 A whole router in a container of 8 MB: PPPoE, DHCP, IPv6, VLANs, NAT and the firewall, managed over USP. It is the same program as on a real
 router, and does not know the difference ([0030](decisions/0030-a-container-is-a-router-like-any-other.md)). It is for labs and tests.
 
-    make router
+```bash
+make router
+```
 
 That builds the image `dot1os-router`. In a git worktree in `.worktrees` every image has the name of that folder in it, such as `dot1os-apps-router`, so that two
 trees on one machine do not use each other's. `image/name.sh` says which. It uses the kernel of the machine that it runs on, which has to be Linux with nftables, and with
@@ -13,9 +15,11 @@ trees on one machine do not use each other's. `image/name.sh` says which. It use
 
 With [containerlab](https://containerlab.dev) and the image of `make image-parts`, which has the servers of the providers:
 
-    make lab LAB=pppoe                      # a provider, a router and a home
-    docker exec -it clab-dot1os-pppoe-home sh
-    scripts/lab.sh pppoe down
+```bash
+make lab LAB=pppoe                      # a provider, a router and a home
+docker exec -it clab-dot1os-pppoe-home sh
+scripts/lab.sh pppoe down
+```
 
 | Lab | The provider has |
 |---|---|

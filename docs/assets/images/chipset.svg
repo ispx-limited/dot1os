@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 320" fill="none" stroke="currentColor" stroke-linejoin="round">
+  <defs>
+    <pattern id="mesh" width="32" height="18" patternUnits="userSpaceOnUse">
+      <path d="M0 0l32 18M32 0L0 18" stroke-opacity=".18" stroke-width=".7"/>
+      <circle cx="16" cy="9" r="1" fill="currentColor" stroke="none"/>
+    </pattern>
+    <g id="pin" fill="currentColor" fill-opacity=".15">
+      <path d="M0 0l-12 6.75v8l-8 4.5 5 2.81 8-4.5v-8L5 2.81z"/>
+      <path d="M-12 6.75l5 2.81m-5 5.19 5 2.81"/>
+    </g>
+    <g id="four">
+      <use href="#pin"/>
+      <use href="#pin" x="9" y="5.0625"/>
+      <use href="#pin" x="18" y="10.125"/>
+      <use href="#pin" x="27" y="15.1875"/>
+    </g>
+    <g id="leads">
+      <use href="#four" x="12" y="6.75"/>
+      <use href="#four" x="48" y="27"/>
+      <use href="#four" x="84" y="47.25"/>
+    </g>
+    <g id="rear" fill="currentColor" fill-opacity=".15">
+      <path id="contact" d="M0 0l-15-8.4375 5-2.8125 15 8.4375Z"/>
+      <use href="#contact" x="9" y="-5.0625"/>
+      <use href="#contact" x="18" y="-10.125"/>
+      <use href="#contact" x="27" y="-15.1875"/>
+    </g>
+    <g id="rear-leads">
+      <use href="#rear" x="12" y="-6.75"/>
+      <use href="#rear" x="48" y="-27"/>
+      <use href="#rear" x="84" y="-47.25"/>
+    </g>
+    <g id="edge">
+      <path d="M0 0v22l128 72V72z" fill="currentColor" fill-opacity=".12" stroke-width="1.5"/>
+      <use href="#leads" y="10"/>
+    </g>
+    <g id="node" fill="currentColor" stroke="none">
+      <circle r="10" opacity=".16"/>
+      <circle r="4"/>
+    </g>
+    <path id="left" d="M0 255l97-55v-36l70-39"/>
+    <path id="right" d="M411 178l43 24h45l41-23"/>
+  </defs>
+  <rect width="540" height="320" fill="url(#mesh)" stroke="none" opacity=".36"/>
+  <g opacity=".7" stroke-width="1.6">
+    <use href="#left" x="-25" y="-3"/>
+    <use href="#left" x="-12" y="-1"/>
+    <use href="#left"/>
+    <use href="#right" y="10"/>
+    <use href="#right"/>
+    <use href="#right" y="-10"/>
+    <path d="M0 46l62 35h54l36 20M311 58l91-51M400 111l40-22V59l100-56M314 247l126 71M210 227l-71 40v33l-37 21"/>
+  </g>
+  <g stroke-dasharray="4 6" opacity=".7">
+    <path d="M154 104v89m256-89v89M282 230v60M310 216l142 80M70 8l114 64"/>
+  </g>
+  <g transform="translate(154 142)">
+    <g opacity=".68">
+      <use href="#rear-leads"/>
+      <use href="#rear-leads" transform="translate(256 0) scale(-1 1)"/>
+    </g>
+    <use href="#edge"/>
+    <use href="#edge" transform="translate(256 0) scale(-1 1)"/>
+    <path d="M0 0l128-72 128 72-128 72z" fill="currentColor" fill-opacity=".08" stroke-width="1.6"/>
+    <path d="M48 0l80-45 80 45-80 45z" fill="currentColor" fill-opacity=".12"/>
+    <path d="M69 0l59-33 59 33-59 33z" fill="currentColor" fill-opacity=".65"/>
+    <ellipse cx="128" cy="57" rx="4.5" ry="2.5" fill="currentColor" stroke="none"/>
+  </g>
+  <use href="#node" x="97" y="164"/>
+  <use href="#node" x="440" y="59"/>
+  <use href="#node" x="499" y="202"/>
+  <use href="#node" x="139" y="267"/>
+  <use href="#node" x="62" y="81"/>
+</svg>

@@ -24,9 +24,11 @@ It also runs [in a container](containers.md), for labs. Targets and emulated rou
 
 ## Make an image
 
-    make image-parts
-    make arm
-    image/pack.sh <model> <settings folder> <output file>
+```bash
+make image-parts
+make arm
+image/pack.sh <model> <settings folder> <output file>
+```
 
 The model is a [folder](#describe-a-model), by its path, or by its name if it is in `image/routers`. The settings folder is for one gateway or
 one lab. It holds `dot1os.conf`, with lines of `NAME=value` from [the reference](reference.md#settings). It may hold `authority.pem`, with the certificates of those who
@@ -38,8 +40,10 @@ Read [how not to break it](plan.md#it-must-not-be-bricked) before you write an i
 first time on the WHW03 V2 is [in the plan](plan.md#proving-the-way-back). After that, a router with two slots takes a
 new image from dot1os itself:
 
-    ssh root@<router> "cat > /tmp/image" < <output file>
-    ssh root@<router> "/init slot write /tmp/image && reboot -f"
+```bash
+ssh root@<router> "cat > /tmp/image" < <output file>
+ssh root@<router> "/init slot write /tmp/image && reboot -f"
+```
 
 ## Describe a model
 
@@ -115,7 +119,9 @@ the home, and a model or a settings folder can say something else there.
 **It is checked when an image is made.** Whatever is wrong is said with its line, such as a name that the data model does not
 have, a value that does not fit, or a row that stands on one that is not there. To check without making an image:
 
-    python3 image/model.py <model> --check
+```bash
+python3 image/model.py <model> --check
+```
 
 **What is the same for all your gateways**, whatever their model, is in a profile. [How a provider ships its own defaults](profile.md)
 

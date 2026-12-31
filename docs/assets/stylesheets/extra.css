@@ -20,52 +20,277 @@
 
   --ispx-success: #22C55E;
   --ispx-success-rgb: 34, 197, 94;
+
+  --ispx-white: #FFFFFF;
+  --ispx-font-family: 'Inter', system-ui, sans-serif;
+
+  --ispx-heading: var(--ispx-neutral-900);
+  --ispx-body: var(--ispx-neutral-700);
+  --ispx-line: var(--ispx-neutral-200);
+  --ispx-surface: var(--ispx-white);
+  --ispx-link: var(--ispx-primary-600);
+  --ispx-muted: color-mix(in srgb, var(--ispx-neutral-500) 80%, var(--ispx-neutral-700));
+  --ispx-panel: color-mix(in srgb, var(--ispx-neutral-200) 18%, var(--ispx-white));
 }
 
-/* ----------------------------- Width override ----------------------- */
-/* mkdocs-shadcn caps .container-wrapper via Tailwind's max-w-screen-*
-   utilities at every breakpoint. Blow them all away so the wrapper spans
-   the full viewport. The article inside is already w-full so content
-   widens with the wrapper. */
-
-.container-wrapper {
-  max-width: 100% !important;
-  width: 100% !important;
+:root.dark {
+  --ispx-heading: var(--ispx-white);
+  --ispx-muted: color-mix(in srgb, var(--ispx-neutral-200) 65%, var(--ispx-neutral-500));
+  --ispx-panel: color-mix(in srgb, var(--ispx-neutral-700) 14%, var(--ispx-neutral-900));
+  --ispx-body: color-mix(in srgb, var(--ispx-neutral-200) 85%, var(--ispx-neutral-500));
+  --ispx-line: color-mix(in srgb, var(--ispx-neutral-700) 76%, var(--ispx-neutral-900));
+  --ispx-surface: var(--ispx-neutral-900);
+  --ispx-link: color-mix(in srgb, var(--ispx-primary-500), var(--ispx-white) 40%);
 }
 
-/* The sidebar wrapper inherits container constraints; unbox it explicitly
-   so the sidebar+content grid uses the available width too. */
+body {
+  font-family: var(--ispx-font-family);
+}
+
+header {
+  border-bottom: 1px solid var(--ispx-line);
+}
+
+header a img[alt="icon"] {
+  width: 2rem;
+  height: 2rem;
+}
+
+header a[data-slot="button"]:has(h1) {
+  padding-inline: 0;
+  gap: 0.65rem;
+  min-width: 0;
+  max-width: 30vw;
+}
+
+header a h1 {
+  font-size: 1.125rem;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+header a:has(> h1)::after {
+  content: "Docs";
+  font-size: 0.875rem;
+  font-weight: 400;
+  color: var(--ispx-muted);
+}
+
+.ispx-powered {
+  margin-inline-end: 0.75rem;
+  color: var(--ispx-muted);
+  font-size: 0.8125rem;
+}
+
+.ispx-powered:hover {
+  color: var(--ispx-link);
+}
+
+.ispx-icon {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+header button[data-slot="dialog-trigger"] {
+  transition-property: background-color, border-color, color;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  justify-content: flex-start;
+  width: min(32vw, 26rem);
+  height: 2.375rem;
+  gap: 0.625rem;
+  padding-inline: 0.75rem;
+  border-radius: 0.625rem;
+  border: 1px solid var(--ispx-line);
+  background: var(--ispx-panel);
+  color: var(--ispx-muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+header button[data-slot="dialog-trigger"]:hover {
+  border-color: var(--ispx-muted);
+}
+
+header kbd {
+  margin-inline-start: auto;
+  padding: 0.1rem 0.375rem;
+  border: 1px solid var(--ispx-line);
+  border-radius: 0.3rem;
+  font: 500 0.6875rem var(--ispx-font-family);
+}
+
+@media (width < 64rem) {
+  header a[data-slot="button"]:has(> h1), .ispx-powered, header kbd {
+    display: none;
+  }
+}
+
+@media (width < 48rem) {
+  header .ml-auto > div:has(#search-dialog),
+  header div:has(> button[data-slot="dialog-trigger"]) {
+    display: flex;
+    width: auto;
+  }
+
+  header button[data-slot="dialog-trigger"] {
+    position: static;
+    transform: none;
+    width: 2.25rem;
+    padding: 0;
+    justify-content: center;
+    background: transparent;
+    border: 0;
+  }
+
+  header button[data-slot="dialog-trigger"] span {
+    display: none;
+  }
+
+  #search-dialog, #search-dialog > div {
+    width: calc(100vw - 2rem);
+    max-width: 100%;
+  }
+}
+
+.container-wrapper,
 [data-slot="sidebar-wrapper"] {
-  max-width: 100% !important;
-  width: 100% !important;
+  max-width: 100%;
+  width: 100%;
 }
 
-/* The shadcn theme caps <article> at max-w-2xl (672px). Push that to
-   1200px, a comfortable line length for technical docs with code blocks.
-   Adjust this single value if you want it tighter/wider. */
 article {
-  max-width: 1200px !important;
+  max-width: 85rem;
+  color: var(--ispx-body);
+  padding-inline: clamp(1rem, 3vw, 3rem);
+}
+
+article + div {
+  height: auto;
+  padding-block: 1rem;
+}
+
+article + div > a {
+  height: auto;
+  min-height: 2rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .typography {
-  max-width: none !important;
+  max-width: none;
 }
 
 footer {
-  display: none !important;
+  display: none;
 }
 
-/* ============================================================
-   Code blocks. The shadcn theme only styles direct-child <pre>
-   (`article > pre`), but pymdownx wraps fenced blocks in
-   <div class="highlight"><pre>...</pre></div>, so the background
-   never lands. Restyle every <pre> + give it a visible card
-   look + room for a copy button.
-   ============================================================ */
+/* The theme fixes links at 30px and section buttons at 32px. Let each
+   label size its own row, including the clickable area and active fill. */
+[data-sidebar="menu-button"],
+[data-sidebar="group-label"] {
+  height: auto;
+  min-height: 2.25rem;
+  width: 100%;
+  max-width: none;
+  padding: 0.5rem 0.75rem;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 
-article pre,
-article .highlight pre,
-article .codehilite pre {
+[data-sidebar="menu-button"] {
+  gap: 0.75rem;
+  font-size: 0.875rem;
+  font-weight: 450;
+  color: var(--ispx-muted);
+}
+
+[data-sidebar="menu-button"]::after {
+  content: none;
+}
+
+[data-sidebar="menu-button"] > svg {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 0.125rem;
+}
+
+[data-sidebar="menu-button"][data-active="true"] {
+  color: var(--ispx-link);
+  background: rgba(var(--ispx-primary-500-rgb), 0.075);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+[data-sidebar="menu-button"][data-active="true"] .ispx-icon {
+  color: var(--ispx-link);
+}
+
+[data-sidebar="group-label"] {
+  font-size: 0.6875rem;
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--ispx-muted);
+}
+
+[data-slot="sidebar-wrapper"] {
+  --sidebar-width: 16rem !important;
+}
+
+[data-slot="sidebar"] {
+  --sidebar-menu-width: 100%;
+  border-inline-end: 1px solid var(--ispx-line);
+  height: calc(100dvh - var(--header-height) - 1rem);
+  max-height: none;
+}
+
+/* The theme fades both ends of the menu, obscuring the first and last links. */
+[data-slot="sidebar"] > .absolute,
+[data-sidebar="content"] > .bg-gradient-to-t {
+  display: none;
+}
+
+[data-sidebar="content"] {
+  gap: 1.25rem;
+  padding-bottom: 1rem;
+}
+
+[data-sidebar="group"] {
+  padding-block: 0;
+}
+
+#bottom-sidebar {
+  min-width: 0 !important;
+  width: 100%;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+#bottom-sidebar [data-slot="popover-content"] {
+  width: 100%;
+  max-height: calc(100dvh - var(--header-height));
+}
+
+#bottom-sidebar a {
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+
+/* Both plain and highlighted code blocks use a dark surface. */
+article pre {
   background: var(--ispx-neutral-900) !important;
   color: var(--ispx-neutral-200) !important;
   border: 1px solid var(--ispx-neutral-700);
@@ -78,9 +303,7 @@ article .codehilite pre {
   position: relative;
 }
 
-article pre code,
-article .highlight pre code,
-article .codehilite pre code {
+article pre code {
   color: inherit !important;
   background: transparent !important;
   font-family: inherit !important;
@@ -92,7 +315,7 @@ article .codehilite pre code {
 /* Inline code: a quieter chip, distinct from block code. */
 article code:not(pre code) {
   background: rgba(var(--ispx-primary-500-rgb), 0.08) !important;
-  color: var(--ispx-primary-700);
+  color: var(--ispx-link);
   border: 1px solid rgba(var(--ispx-primary-500-rgb), 0.18);
   padding: 0.08rem 0.35rem !important;
   border-radius: 5px !important;
@@ -113,7 +336,7 @@ article code:not(pre code) {
   color: var(--ispx-neutral-200);
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 6px;
-  font-family: "Inter", system-ui, sans-serif;
+  font-family: var(--ispx-font-family);
   font-size: 0.72rem;
   font-weight: 500;
   cursor: pointer;
@@ -122,15 +345,14 @@ article code:not(pre code) {
   z-index: 2;
 }
 
-article pre:hover .ispx-copy-btn,
-article .highlight:hover .ispx-copy-btn,
-article .codehilite:hover .ispx-copy-btn {
+.ispx-copy-btn:focus-visible,
+article pre:hover .ispx-copy-btn {
   opacity: 1;
 }
 
 .ispx-copy-btn:hover {
   background: rgba(255, 255, 255, 0.16);
-  color: #ffffff;
+  color: var(--ispx-white);
 }
 
 .ispx-copy-btn[data-state="copied"] {
@@ -145,272 +367,474 @@ article .codehilite:hover .ispx-copy-btn {
   height: 13px;
 }
 
-/* Diagrams drawn by assets/js/mermaid.js. A wide one shrinks to the text
-   width, and scrolls on a small screen. */
-.ispx-mermaid {
-  margin: 1.5rem 0;
-  overflow-x: auto;
+/* Pygments can use tables for line numbers. Keep those out of data table styles. */
+article .typography .table-wrapper:has(> table:not(.codehilitetable)) {
+  margin-block: 1.25rem;
+  border: 1px solid var(--ispx-line);
+  border-radius: 0.625rem;
 }
 
-.ispx-mermaid svg {
+article .typography table:not(.codehilitetable) :is(th, td) {
+  padding: 0.75rem clamp(0.5rem, 2vw, 1rem);
+  white-space: normal;
+}
+
+article .typography thead > tr > *,
+article .typography th:not([scope="row"], [scope="rowgroup"]) {
+  color: var(--ispx-heading);
+  background: color-mix(in srgb, var(--ispx-primary-500) 8%, var(--ispx-surface));
+  border-bottom: 2px solid var(--ispx-primary-500);
+  font-weight: 650;
+}
+
+/* Keep wide diagrams scrollable in the article and fit them to the viewer. */
+.ispx-diagram {
+  margin: 1.5rem 0;
+}
+
+.ispx-mermaid {
+  overflow-x: auto;
+  cursor: zoom-in;
+}
+
+.ispx-mermaid > svg {
   display: block;
   height: auto;
   margin: 0 auto;
 }
 
-/* ============================================================
-   Heading polish — make h2 / h3 visually punchier than the
-   default shadcn typography. Accent bar on h2, accent dot on
-   h3, tighter weight + tracking.
-   ============================================================ */
+.ispx-diagram > button, .ispx-viewer-bar button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 0 0.875rem;
+  min-height: 2.5rem;
+  border: 1px solid var(--ispx-line);
+  border-radius: 0.5rem;
+  background: var(--ispx-surface);
+  color: var(--ispx-heading);
+  font: 550 0.875rem var(--ispx-font-family);
+  cursor: pointer;
+}
+
+.ispx-diagram > button {
+  margin: 0 0 0.625rem auto;
+}
+
+:is(.ispx-diagram, .ispx-viewer-bar) > button:enabled:is(:hover, :focus-visible) {
+  color: var(--ispx-link);
+  border-color: currentColor;
+}
+
+html:has(.ispx-viewer[open]) {
+  overflow: hidden;
+}
+
+.ispx-viewer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  background: var(--ispx-surface);
+  color: var(--ispx-heading);
+}
+
+.ispx-viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.625rem;
+  border-bottom: 1px solid var(--ispx-line);
+  background: var(--ispx-panel);
+}
+
+.ispx-viewer-bar output {
+  min-width: 3.5rem;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.ispx-viewer-bar button[aria-label] {
+  width: 2.5rem;
+  padding: 0;
+  font-size: 1.25rem;
+}
+
+.ispx-viewer-bar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ispx-viewer-bar button:last-child {
+  margin-left: auto;
+}
+
+.ispx-viewport {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+}
+
+.ispx-viewport:active {
+  cursor: grabbing;
+}
+
+.ispx-viewport > svg {
+  min-width: 0 !important;
+  max-width: none !important;
+  width: var(--diagram-width);
+  height: var(--diagram-height);
+  transform: var(--diagram-transform);
+}
+
+.ispx-viewport > svg, .ispx-viewport > svg * {
+  pointer-events: none !important;
+}
+
+/* Keep article headings on the same left edge as their paragraphs. */
+article #page-header {
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
 
 article #page-header h1 {
-  letter-spacing: -0.025em !important;
-  font-weight: 700 !important;
+  font-size: clamp(1.75rem, 3vw, 2.25rem);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+article .typography :is(h2, h3, h4) {
+  position: relative;
+  font-weight: 650;
+  letter-spacing: -0.018em;
+  line-height: 1.3;
+  color: var(--ispx-heading);
+  overflow-wrap: anywhere;
 }
 
 article .typography h2 {
-  position: relative;
-  padding-left: 1.1rem;
-  font-weight: 600 !important;
-  letter-spacing: -0.018em !important;
-  font-size: 1.6rem !important;
-  line-height: 1.25 !important;
+  margin-top: 2.5rem;
+  font-size: clamp(1.375rem, 2vw, 1.625rem);
 }
 
-article .typography h2::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0.32em;
-  bottom: 0.32em;
-  width: 4px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, var(--ispx-primary-500) 0%, var(--ispx-primary-600) 100%);
+article .typography > :is(h2, h3, p):first-child,
+article .typography > h1:first-child + :is(h2, h3, p) {
+  margin-top: 0;
 }
 
 article .typography h3 {
-  position: relative;
-  padding-left: 0.95rem;
-  font-weight: 600 !important;
-  letter-spacing: -0.014em !important;
-  font-size: 1.18rem !important;
-  line-height: 1.3 !important;
-}
-
-article .typography h3::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--ispx-primary-500);
-  box-shadow: 0 0 0 3px rgba(var(--ispx-primary-500-rgb), 0.14);
+  margin-top: 2rem;
+  font-size: 1.1875rem;
 }
 
 article .typography h4 {
-  font-weight: 600 !important;
-  letter-spacing: -0.012em !important;
-  color: var(--ispx-neutral-500);
-  text-transform: none;
-  font-size: 1rem !important;
+  font-size: 1rem;
 }
 
-/* Permalink anchors, tone them down so they don't compete with the heading. */
-article .typography h2 a.headerlink,
-article .typography h3 a.headerlink,
-article .typography h4 a.headerlink {
-  opacity: 0;
-  transition: opacity 160ms ease;
-  margin-left: 0.4rem;
-  font-weight: 400;
-}
-
-article .typography h2:hover a.headerlink,
-article .typography h3:hover a.headerlink,
-article .typography h4:hover a.headerlink {
-  opacity: 0.55;
-}
-
-/* ----------------------------- Hero block ---------------------------- */
-
-.ispx-home {
-  margin: 1.2rem 0 2.4rem;
-  padding: 2rem 1.5rem 2.4rem;
-}
-
-.ispx-home__copy {
-  max-width: 60rem;
-}
-
-.ispx-sr-only {
+/* A hidden permalink in the text flow can wrap a short title onto two lines. */
+article .typography :is(h2, h3, h4) a.headerlink {
   position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
+  inset-inline-end: 100%;
+  top: 0;
+  padding-inline-end: 0.25rem;
+  color: var(--ispx-link);
+  font-weight: 400;
+  opacity: 0;
 }
 
-.ispx-kicker {
-  margin: 0 0 1rem;
-  font-size: clamp(1.6rem, 3.4vw, 2.6rem);
-  font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.018em;
+article .typography :is(h2, h3, h4):is(:hover, :focus-within) a.headerlink {
+  opacity: 1;
+}
+
+/* Keep the landing page's own introduction and navigation in the full column. */
+[data-slot="docs"]:has(.ispx-home) > :has(> #toc),
+article:has(.ispx-home) > div:first-child,
+article:has(.ispx-home) + div,
+.ispx-home .headerlink {
+  display: none;
+}
+
+article:has(.ispx-home) {
+  max-width: 90rem;
+  padding-inline: clamp(1rem, 3vw, 3rem);
+  padding-block: 1.25rem 3rem;
+}
+
+.typography:has(.ispx-home) {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+/* Keep the chipset illustration and its contrast independent of the reader theme. */
+.ispx-home {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 1.25rem;
+  background: radial-gradient(ellipse at 90% 25%, rgba(var(--ispx-primary-500-rgb), 0.17), transparent 55%),
+    var(--ispx-neutral-900);
+  color: var(--ispx-neutral-200);
+}
+
+.ispx-intro {
+  padding: clamp(1.5rem, 4cqi, 3rem);
+}
+
+@container (min-width: 44rem) {
+  .ispx-intro {
+    width: 62%;
+  }
+
+  .ispx-home::after {
+    content: "";
+    position: absolute;
+    inset: 0 -2% 0 54%;
+    z-index: -1;
+    background: linear-gradient(105deg, transparent 4%, var(--ispx-primary-500) 34%,
+      color-mix(in srgb, var(--ispx-primary-500), var(--ispx-white) 30%) 61%, var(--ispx-primary-500));
+    mask: url("../images/chipset.svg") center / contain no-repeat;
+  }
+}
+
+.typography .ispx-eyebrow {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  margin: 0;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.ispx-eyebrow::before {
+  content: "";
+  width: 1.625rem;
+  height: 0.1875rem;
+  background: var(--ispx-primary-500);
+}
+
+article .typography .ispx-home h1 {
+  display: block;
+  margin: 1rem 0 0;
+  color: var(--ispx-white);
+  font-size: clamp(2.15rem, 5.6cqi, 3.875rem);
+  font-weight: 750;
+  line-height: 1.05;
+  letter-spacing: -0.04em;
+}
+
+.typography .ispx-kicker {
+  margin: 1rem 0 0;
+  max-width: 33rem;
+  font-size: clamp(1rem, 1.65cqi, 1.125rem);
+  line-height: 1.55;
+  text-wrap: pretty;
 }
 
 .ispx-actions {
   display: flex;
+  gap: 0.75rem;
   flex-wrap: wrap;
-  gap: 0.6rem;
-  margin-top: 1.4rem;
+  margin-top: 1.625rem;
 }
 
-.ispx-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.55rem 1.1rem;
-  border-radius: 8px;
-  border: 1px solid currentColor;
-  font-size: 0.9rem;
-  font-weight: 600;
+.typography .ispx-actions a {
+  padding: 0.7rem 1.125rem;
+  color: var(--ispx-white);
+  border: 1px solid color-mix(in srgb, var(--ispx-white) 30%, transparent);
+  border-radius: 0.5rem;
   text-decoration: none;
-  transition: transform 160ms ease, background-color 160ms ease, color 160ms ease;
+  font-weight: 600;
+  font-size: 0.875rem;
+  line-height: 1.4;
 }
 
-.ispx-btn--primary {
-  color: #ffffff;
-  background: var(--ispx-primary-500);
+.typography .ispx-actions a:first-child {
+  background: var(--ispx-primary-600);
   border-color: var(--ispx-primary-500);
 }
 
-.ispx-btn--primary:hover {
-  background: var(--ispx-primary-600);
-  border-color: var(--ispx-primary-600);
-  transform: translateY(-1px);
+.typography .ispx-actions a:is(:hover, :focus-visible) {
+  border-color: var(--ispx-white);
 }
 
-.ispx-btn--ghost {
-  color: inherit;
-  background: transparent;
-  border-color: rgba(127, 127, 127, 0.35);
+@container (width < 21rem) {
+  .ispx-actions a {
+    text-align: center;
+    flex: 1 0 100%;
+  }
 }
 
-.ispx-btn--ghost:hover {
-  border-color: currentColor;
-  transform: translateY(-1px);
+article .typography .ispx-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(1.75rem, 4cqi, 3.5rem);
+  margin-top: clamp(1.75rem, 3.75cqi, 2.5rem);
 }
 
-.ispx-signal__chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.45rem;
-  margin: 1.2rem 0 0;
+@container (width < 46rem) {
+  article .typography .ispx-overview {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
-.ispx-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 0.18rem 0.55rem;
-  border: 1px solid rgba(127, 127, 127, 0.3);
-  border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 500;
-  letter-spacing: 0.01em;
+article .typography .ispx-overview h2 {
+  margin: 0;
+  font-size: 1.375rem;
 }
 
-/* ----------------------------- Card grid ----------------------------- */
+.ispx-guides {
+  margin-top: 0.625rem;
+}
+
+.typography .ispx-guides a {
+  position: relative;
+  display: block;
+  padding: 1.125rem 0.25rem 1.125rem 3.65rem;
+  color: var(--ispx-muted);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  font-weight: 400;
+  text-decoration: none;
+}
+
+.ispx-guides a + a {
+  border-top: 1px solid var(--ispx-line);
+}
+
+.ispx-guides .ispx-icon {
+  position: absolute;
+  top: 1.25rem;
+  left: 0;
+  width: 2.625rem;
+  height: 2.625rem;
+  padding: 0.625rem;
+  border-radius: 0.75rem;
+  background: rgba(var(--ispx-primary-500-rgb), 0.075);
+  color: var(--ispx-link);
+}
+
+.typography .ispx-guides strong {
+  display: block;
+  margin-bottom: 0.2rem;
+  color: var(--ispx-heading);
+  font-weight: 650;
+  font-size: 1rem;
+}
+
+.typography .ispx-guides a:is(:hover, :focus-visible) strong {
+  color: var(--ispx-link);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.ispx-example {
+  padding: clamp(1.25rem, 2.75cqi, 2rem);
+  border: 1px solid var(--ispx-line);
+  border-radius: 1rem;
+  background: var(--ispx-panel);
+}
+
+article .typography .ispx-example p {
+  margin: 1rem 0 0;
+  line-height: 1.65;
+}
+
+.typography .ispx-example a {
+  color: var(--ispx-link);
+  font-weight: 550;
+  text-underline-offset: 0.175em;
+}
+
+article .typography .ispx-home ~ h2 {
+  margin-top: clamp(2.25rem, 5cqi, 4rem);
+  padding-top: 2rem;
+  border-top: 1px solid var(--ispx-line);
+  font-size: 1.375rem;
+}
 
 .ispx-card-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
-  gap: 1.1rem;
-  margin: 1.4rem 0 2.6rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 1rem;
+  margin-bottom: 2rem;
 }
 
+/* Share the title row so a wrapped heading keeps adjacent copy aligned. */
 .ispx-card {
-  padding: 1.1rem 1.2rem;
-  border: 1px solid rgba(127, 127, 127, 0.18);
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.02);
+  min-width: 0;
+  padding: 1.375rem;
+  border: 1px solid var(--ispx-line);
+  border-radius: 0.875rem;
+  background: var(--ispx-panel);
 }
 
-.ispx-card h3 {
-  margin: 0 0 0.5rem;
-  font-size: 1rem;
-  font-weight: 600;
+@supports (grid-template-rows: subgrid) {
+  .ispx-card:has(> h3:first-child + p:last-child) {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    row-gap: 0;
+  }
 }
 
-.ispx-card p {
+article .typography .ispx-card h3 {
+  margin: 0 0 0.625rem;
+  font-size: 1.125rem;
+  text-wrap: pretty;
+}
+
+.typography .ispx-card p {
   margin: 0;
-  font-size: 0.92rem;
-  line-height: 1.5;
+  font-size: 0.9375rem;
+  line-height: 1.6;
+  text-wrap: pretty;
 }
 
+/* A language bar stays visible when a long line scrolls horizontally. */
+article .codehilite:has(> .ispx-code-bar) {
+  border: 1px solid var(--ispx-neutral-700);
+  border-radius: 0.875rem;
+  background: var(--ispx-neutral-900);
+}
 
-/* "Powered by ispx" attribution (powered-by.js): in the top left corner of
-   the header when the viewport has one, at the top of the sidebar
-   otherwise. */
-.ispx-powered {
+.ispx-code-bar {
   display: flex;
   align-items: center;
-  gap: 0.65rem;
-  text-decoration: none;
-}
-.ispx-powered img {
-  width: 2.25rem;
-  height: 2.25rem;
-  border-radius: 8px;
-}
-.ispx-powered__text {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.25;
-}
-.ispx-powered__label {
-  font-size: 0.7rem;
-  color: var(--muted-foreground, var(--ispx-neutral-500));
-}
-.ispx-powered__name {
-  font-size: 1.05rem;
-  font-weight: 650;
-  color: var(--foreground, var(--ispx-neutral-900));
-}
-.ispx-powered:hover .ispx-powered__name {
-  color: var(--ispx-primary-500);
+  justify-content: space-between;
+  padding: 0.625rem 0.875rem 0.25rem 1.125rem;
+  color: var(--ispx-neutral-200);
+  font: 500 0.6875rem var(--ispx-font-family);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
-.ispx-powered--corner {
-  display: none;
-  position: absolute;
-  left: 1.25rem;
-  top: 50%;
-  transform: translateY(-50%);
-}
-.ispx-powered--sidebar {
-  margin: 1.4rem 0.5rem 0.6rem;
-  padding-bottom: 1.1rem;
-  border-bottom: 1px solid var(--border, var(--ispx-neutral-200));
-}
-@media (min-width: 1900px) {
-  .ispx-powered--corner {
-    display: flex;
-  }
-  .ispx-powered--sidebar {
-    display: none;
-  }
+.ispx-code-bar .ispx-copy-btn {
+  position: static;
+  margin-left: auto;
+  letter-spacing: normal;
+  text-transform: none;
+  opacity: 1;
 }
 
-/* Larger site title in the header. */
-header a h1 {
-  font-size: 1.1rem;
-  font-weight: 650;
+article .ispx-code-bar + pre {
+  border: 0;
+  padding-top: 0.5rem !important;
 }

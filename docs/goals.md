@@ -8,8 +8,8 @@ dot1os aims to be the tiny, memory-safe, AI-first open operating system for broa
 It starts with separate-ONT FTTx routers (Ethernet WAN behind an external ONT) and expands later
 to integrated PON gateways.
 
-- **Small and fast enough to keep on economical hardware**, with Linux, Wi-Fi, and USP in one
-  immutable RAM image that updates safely in place with A/B rollback.
+- **Small and fast enough to keep on economical hardware**, with Linux, Wi-Fi and USP.
+  On routers with two slots, an update leaves the last working system available for rollback.
 - **Built for AI operations outside the gateway** ([ai.md](ai.md),
   [0040](decisions/0040-the-gateway-is-built-for-ai-operators.md)): typed causal state, preflight
   dry-run validation, scoped USP roles, and instant containerlab digital twins instead of shell

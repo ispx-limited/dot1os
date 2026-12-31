@@ -166,7 +166,11 @@ Full details: [roadmap](docs/plan.md), [goals](docs/goals.md), and [standards](d
 
 ## Commercial support
 
-dot1os is open source and works with any Broadband Forum USP controller. For ISPs and hardware makers that want signed LTS builds with security SLAs and compliance artifacts, hardware bring-up and certification, certified or custom OCI apps, priority interop fixes, or brownfield migration images, ispx offers optional commercial support. See [commercial support](docs/support.md) or write to [hello@ispx.co](mailto:hello@ispx.co).
+dot1os is fully open source. You can use your own USP controller without a commercial agreement with ispx.
+
+When you buy [Herder](https://docs.herder.ispx.co/), our commercial ACS, ispx works directly with your vendors to integrate dot1os with **up to three CPE models**, subject to technical feasibility. We lead a proof of concept on **up to 1,000 devices across those models combined**. Both services are included at no additional cost.
+
+We then hand over the documented migration process to your team and provide basic technical support as you continue the rollout. See [commercial support and integration](docs/support.md) for new deployments, existing fleets and optional managed migration.
 
 ## Open by design
 
