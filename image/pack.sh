@@ -59,7 +59,12 @@ made=${SOURCE_DATE_EPOCH:-$(date +%s)}
     cat "$work/model.conf"
     [ -z "${START_COUNT:-}" ] || printf '\nDOT1OS_START_COUNT=%s\n' "$START_COUNT"
     [ -z "${SLOT_SETTING:-}" ] || printf 'DOT1OS_SLOT_SETTING=%s\n' "$SLOT_SETTING"
-    [ -z "${STATE:-}" ] || printf 'DOT1OS_STATE=flash:%s\n' "$STATE"
+    if [ -n "${STATE:-}" ]; then
+        case "$STATE" in
+            ubi:*|flash:*) printf 'DOT1OS_STATE=%s\n' "$STATE" ;;
+            *) printf 'DOT1OS_STATE=flash:%s\n' "$STATE" ;;
+        esac
+    fi
     [ -z "${APPS:-}" ] || printf 'DOT1OS_APPS=%s\n' "$APPS"
     [ -z "${SLOTS:-}" ] || printf 'DOT1OS_SLOTS=%s\n' "$SLOTS"
     [ -z "${SINGLE_SLOT:-}" ] || printf 'DOT1OS_SINGLE_SLOT=%s\n' "$SINGLE_SLOT"

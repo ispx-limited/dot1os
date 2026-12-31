@@ -11,6 +11,7 @@ mod store;
 
 use dot1os_bus::{Def, Gather, Hear, Kind, Op, Reason, Refusal, Say, receive, rows, send, template, under};
 use dot1os_flash::Part;
+use dot1os_flash::ubi::Ubi;
 use log::Log;
 use rustix::thread::{
     CapabilitiesSecureBits, CapabilitySet, CapabilitySets, capabilities, clear_ambient_capability_set,
@@ -203,15 +204,42 @@ fn that_fit(managers: Vec<Manager>) -> Vec<Manager> {
     fit
 }
 
+/// Maximum configuration size stored in a UBI volume, matching the raw flash log ceiling.
+const MAX_UBI_STATE: usize = 4 * 1024 * 1024;
+
+/// Splits `<mtd-partition>:<volume>` from a `ubi:` state spec.
+fn parse_ubi_state(spec: &str) -> io::Result<(&str, &str)> {
+    let (part, volume) = spec
+        .split_once(':')
+        .filter(|(part, volume)| !part.is_empty() && !volume.is_empty() && !volume.contains(':'))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid UBI state spec '{spec}': expected ubi:<partition>:<volume>"),
+            )
+        })?;
+    Ok((part, volume))
+}
+
 /// Where the configuration is kept.
 enum Keep {
     Folder(PathBuf),
     Flash(Box<Log<Part>>),
+    Ubi { ubi: Box<Ubi>, volume: String },
 }
 
 impl Keep {
-    /// `state` is a folder, or `flash:` and the name of a part of the flash.
+    /// `state` is a folder, `flash:<part>`, or `ubi:<part>:<volume>`.
     fn open(state: &str) -> io::Result<(Keep, Store)> {
+        if let Some(spec) = state.strip_prefix("ubi:") {
+            let (part, volume) = parse_ubi_state(spec)?;
+            // Never call open_or_format_mtd here: the partition may hold kernel and rootfs.
+            let ubi = Ubi::open_mtd(part)?;
+            let _ = ubi.remove(&format!("~{volume}"));
+            let _ = ubi.remove(&format!("!{volume}"));
+            let saved = ubi.read_volume(volume, MAX_UBI_STATE)?;
+            return Ok((Keep::Ubi { ubi: Box::new(ubi), volume: volume.into() }, Store::read(saved.as_deref())));
+        }
         let Some(part) = state.strip_prefix("flash:") else {
             return Ok((Keep::Folder(state.into()), Store::open(Path::new(state))?));
         };
@@ -223,6 +251,12 @@ impl Keep {
         match self {
             Keep::Folder(folder) => save(folder, bytes),
             Keep::Flash(log) => log.save(bytes),
+            Keep::Ubi { ubi, volume } => {
+                if bytes.len() > MAX_UBI_STATE {
+                    return Err(io::Error::other("the configuration is too large to save"));
+                }
+                ubi.write_atomic(volume, bytes)
+            }
         }
     }
 }
@@ -2162,5 +2196,17 @@ mod tests {
         ));
         assert!(core.store.on_trial(), "dry-run must not prove an active trial");
         assert!(core.trial.is_some());
+    }
+
+    #[test]
+    fn parse_ubi_state_accepts_only_part_and_volume() {
+        assert_eq!(parse_ubi_state("ubi:config").unwrap(), ("ubi", "config"));
+        assert_eq!(
+            parse_ubi_state("NAND simulator partition 6:config").unwrap(),
+            ("NAND simulator partition 6", "config")
+        );
+        for bad in ["", "ubi", "ubi:", ":config", "ubi:a:b"] {
+            assert!(parse_ubi_state(bad).is_err(), "{bad} should fail");
+        }
     }
 }

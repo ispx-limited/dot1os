@@ -193,6 +193,10 @@ def sections(model, known, allowed=KEYS, rows=("ports", "radios", "leds", "start
                 model.say(f"{key} cannot be {value!r}. It is {why}", section, key)
             elif section == "image" and key == "trx" and value not in ("be", "le"):
                 model.say("trx must be 'be' or 'le'", section, key)
+            elif section == "flash" and key == "settings" and value.startswith("ubi:") and (
+                len(parts := value.split(":")) != 3 or not parts[1] or not parts[2]
+            ):
+                model.say("settings starting with 'ubi:' must be 'ubi:<partition>:<volume>'", section, key)
             elif name:
                 between = "," if key == "systems" else " "
                 out[name] = between.join(value) if kind is list else hex(value) if key == "load" else str(value)

@@ -68,6 +68,10 @@ assert rows["Device.IP.Interface.10.IPv4Address.1"]["values"] == {"IPAddress": "
 # Where the factory wrote the serial number takes two lines.
 assert not run(GOOD + '[flash]\nfactory = "devinfo"\nfactory_serial = "serial"\n')[0]
 assert "factory needs factory_serial beside it" in run(GOOD + '[flash]\nfactory = "devinfo"\n')[0]
+# UBI persistent settings require partition and volume names.
+assert not run(GOOD + '[flash]\nsettings = "ubi:ubi:config"\n')[0]
+assert "ubi:<partition>:<volume>" in run(GOOD + '[flash]\nsettings = "ubi:ubi"\n')[0]
+assert "ubi:<partition>:<volume>" in run(GOOD + '[flash]\nsettings = "ubi:ubi:a:b"\n')[0]
 
 # Whoever is at home can log in, in an image with SSH, and nobody else without a row for it.
 HOUSE = GOOD.replace('"IP.Interface.10" = { LowerLayers', '"IP.Interface.10" = { Alias = "home", LowerLayers')

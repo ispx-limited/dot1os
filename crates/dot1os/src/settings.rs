@@ -16,7 +16,7 @@ pub const SETTINGS: &[Setting] = &[
     setting(
         "DOT1OS_STATE",
         "core",
-        "Where the configuration is kept: a folder, or `flash:` and a part of the flash. `/var/lib/dot1os` if not set.",
+        "Where the configuration is kept: a folder, `flash:<part>`, or `ubi:<part>:<volume>`. `/var/lib/dot1os` if not set.",
     ),
     setting(
         "DOT1OS_FIRST",

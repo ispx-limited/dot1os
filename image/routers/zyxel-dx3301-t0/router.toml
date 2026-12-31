@@ -82,3 +82,5 @@ systems = ["tclinux", "tclinux_alt"]
 bootloader_settings = "reservearea"
 bootloader_slot = "eb5:4095:01"
 system = "mtd:rootfs,rootfs_alt"
+# Persistent configuration kept in the wear-leveled tail of the 32 MiB misc partition.
+settings = "misc"
