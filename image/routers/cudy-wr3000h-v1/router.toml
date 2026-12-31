@@ -20,6 +20,20 @@ country = "GB"
 1 = { at = "18000000.wifi" }
 2 = { at = "18000000.wifi-2" }
 
+# All 10 front-panel GPIO LEDs (active low in mt7981b-cudy-wr3000h-v1.dtsi) verified
+# live with CONFIG_LEDS_GPIO=y enabled on filogic. WAN is eth1 (not wan); LAN ports are lan1..lan4.
+[leds]
+1 = { label = "status", at = "white:status", Name = "Status", X_ISPX-CO_Trigger = "default-on" }
+2 = { label = "wan-online", at = "white:wan-online", Name = "Internet", X_ISPX-CO_Trigger = "wan" }
+3 = { label = "wan", at = "white:wan", Name = "WAN", X_ISPX-CO_Trigger = "netdev:eth1" }
+4 = { label = "lan1", at = "white:lan-1", Name = "LAN 1", X_ISPX-CO_Trigger = "netdev:lan1" }
+5 = { label = "lan2", at = "white:lan-2", Name = "LAN 2", X_ISPX-CO_Trigger = "netdev:lan2" }
+6 = { label = "lan3", at = "white:lan-3", Name = "LAN 3", X_ISPX-CO_Trigger = "netdev:lan3" }
+7 = { label = "lan4", at = "white:lan-4", Name = "LAN 4", X_ISPX-CO_Trigger = "netdev:lan4" }
+8 = { label = "wlan-2g", at = "white:wlan-2ghz", Name = "Wi-Fi 2.4GHz", X_ISPX-CO_Trigger = "phy0tpt" }
+9 = { label = "wlan-5g", at = "white:wlan-5ghz", Name = "Wi-Fi 5GHz", X_ISPX-CO_Trigger = "phy1tpt" }
+10 = { label = "wps", at = "white:wps", Name = "WPS", X_ISPX-CO_Trigger = "none" }
+
 [start]
 "IP.Interface.1" = { Alias = "internet", LowerLayers = "Ethernet.Interface.5" }
 "DHCPv4.Client.1" = { Interface = "IP.Interface.1" }
