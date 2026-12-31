@@ -146,8 +146,14 @@ pub fn network(network: &Network, air: &OnAir, first: bool, found: &Found) -> St
     // As numbers, so that no letter in it can mean something.
     set("ssid2", &network.name.bytes().map(|byte| format!("{byte:02x}")).collect::<String>());
     set("utf8_ssid", if network.name.is_ascii() { "0" } else { "1" });
-    set("ignore_broadcast_ssid", if network.shown { "0" } else { "1" });
+    set("ignore_broadcast_ssid", if network.shown && network.multi_ap != 1 { "0" } else { "1" });
     set("ap_isolate", if network.isolated { "1" } else { "0" });
+    if network.multi_ap > 0 {
+        set("multi_ap", &network.multi_ap.to_string());
+        if network.multi_ap == 1 || network.multi_ap == 3 {
+            set("wds_sta", "1");
+        }
+    }
     if let Some(most) = network.most {
         set("max_num_sta", &most.to_string());
     }

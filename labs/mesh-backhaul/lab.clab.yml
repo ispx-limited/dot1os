@@ -1,0 +1,50 @@
+# EasyMesh backhaul lab: dot1os Controller, two Agent extenders (ext1, ext2),
+# Main (VLAN 10) and Guest (VLAN 20) traffic separation over 4-address WDS backhaul,
+# Ethernet flap debounce, RSSI health hysteresis, anti-flapping, and channel recovery.
+name: ${DOT1OS_IMAGES:=dot1os}-mesh-backhaul
+mgmt: { network: "${DOT1OS_IMAGES:=dot1os}-mesh-backhaul", ipv4-subnet: "${DOT1OS_SUBNET:=172.31.238.0/24}" }
+topology:
+  kinds:
+    linux: { image: ${DOT1OS_IMAGES:=dot1os}-emulator, cmd: sleep infinity }
+  nodes:
+    isp:
+      kind: linux
+      sysctls: { net.ipv6.conf.all.forwarding: 1 }
+      binds:
+        - "../dhcp/isp:/isp"
+      exec: ["sh /isp/start.sh"]
+    cpe:
+      kind: linux
+      image: ${DOT1OS_IMAGES:=dot1os}-router
+      cmd: ""
+      env:
+        DOT1OS_SERIAL: cpe-bh-1
+      binds: ["../../target/labs/mesh-backhaul/cpe/first.json:/etc/dot1os/first.json:ro"]
+    ext1:
+      kind: linux
+      image: ${DOT1OS_IMAGES:=dot1os}-router
+      cmd: ""
+      env:
+        DOT1OS_SERIAL: ext-bh-1
+      binds: ["../../target/labs/mesh-backhaul/ext1/first.json:/etc/dot1os/first.json:ro"]
+    ext2:
+      kind: linux
+      image: ${DOT1OS_IMAGES:=dot1os}-router
+      cmd: ""
+      env:
+        DOT1OS_SERIAL: ext-bh-2
+      binds: ["../../target/labs/mesh-backhaul/ext2/first.json:/etc/dot1os/first.json:ro"]
+    home:
+      kind: linux
+      exec: ["ip route del default"]
+    phone1:
+      kind: linux
+      exec: ["ip route del default"]
+    phoneguest:
+      kind: linux
+      exec: ["ip route del default"]
+  links:
+    - endpoints: ["isp:eth1", "cpe:eth1"]
+    - endpoints: ["cpe:eth2", "home:eth1"]
+    - endpoints: ["cpe:eth3", "ext1:eth1"]
+    - endpoints: ["cpe:eth4", "ext2:eth1"]

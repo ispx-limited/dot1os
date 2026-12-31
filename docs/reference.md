@@ -55,7 +55,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Bridging.Bridge.{i}.Enable` | boolean | yes | `true` |
 | `Device.Bridging.Bridge.{i}.Port.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Bridging.Bridge.{i}.Port.{i}.Enable` | boolean | yes | `true` |
-| `Device.Bridging.Bridge.{i}.Port.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.WiFi.SSID.` | yes | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.WiFi.SSID.` or `Device.WiFi.EndPoint.` | yes | - |
 | `Device.Bridging.Bridge.{i}.Port.{i}.ManagementPort` | boolean | yes | `false` |
 | `Device.Bridging.Bridge.{i}.Port.{i}.Name` | text, up to 16 | no | - |
 | `Device.Bridging.Bridge.{i}.Port.{i}.PVID` | number, 1 to 4094 | yes | `1` |
@@ -622,6 +622,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.AccessPoint.{i}.Security.ModesSupported` | list of 8 at most: one of `WPA2-Personal`, `WPA3-Personal`, `WPA3-Personal-Transition` | no | - |
 | `Device.WiFi.AccessPoint.{i}.Security.SAEPassphrase` | secret text, up to 63, reads as nothing | yes | - |
 | `Device.WiFi.AccessPoint.{i}.Status` | one of `Disabled`, `Enabled`, `Error_Misconfigured`, `Error` | no | - |
+| `Device.WiFi.AccessPoint.{i}.X_ISPX-CO_MultiAP` | number, 0 to 3 | yes | `0` |
 | `Device.WiFi.AccessPointNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.DataElements.AssociationEvent.Associated!` | event with `BSSID`, `MACAddress`, `StatusCode`, `TimeStamp` | no | - |
 | `Device.WiFi.DataElements.DisassociationEvent.Disassociated!` | event with `BSSID`, `MACAddress`, `ReasonCode`, `TimeStamp` | no | - |
@@ -633,6 +634,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.TimeStamp` | date and time | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventDataNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.AgentOnboard!` | event with `ID`, `Role`, `ViaAllowlist`, `AlreadyEnrolled` | no | - |
+| `Device.WiFi.DataElements.Network.BackhaulChange!` | event with `ID`, `BackhaulMACAddress`, `BackhaulMediaType` | no | - |
 | `Device.WiFi.DataElements.Network.ColocatedAgentID` | MAC address | no | - |
 | `Device.WiFi.DataElements.Network.ControllerID` | text, up to 64 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.ControllerOperationMode` | one of `NotSupported`, `SupportedNotEnabled`, `Running` | no | - |
@@ -640,7 +642,20 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.Network.Device.{i}.InitiateWPSPBC()` | command that takes nothing and gives nothing | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Manufacturer` | text, up to 64 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.ManufacturerModel` | text, up to 64 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.BackhaulALID` | text, up to 17 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.BackhaulMACAddress` | text, up to 17 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.BackhaulMediaType` | text, up to 32 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.BackhaulPHYRate` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.Stats.BytesReceived` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.Stats.BytesSent` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.Stats.ErrorsReceived` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.Stats.ErrorsSent` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.Stats.PacketsReceived` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.Stats.PacketsSent` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.Stats.SignalStrength` | number, 0 to 255 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.BSSID` | MAC address | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.BackhaulUse` | boolean | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.FronthaulUse` | boolean | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.SSID` | text, up to 32 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MACAddress` | MAC address | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.APDestination` | text, up to 17 | no | - |
@@ -662,6 +677,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.Network.Device.{i}.RadioNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.SerialNumber` | text, up to 64 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.SoftwareVersion` | text, up to 64 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.SteerWiFiBackhaul()` | command that takes `TargetBSS` and gives nothing | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.WPS.Enable` | boolean | yes | `true` |
 | `Device.WiFi.DataElements.Network.Device.{i}.WPS.Status` | one of `Disabled`, `Error`, `Unconfigured`, `Configured`, `SetupLocked`, `InProgress` | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.X_ISPX-CO_JoinState` | one of `Idle`, `Waiting`, `Joined`, `Rejected`, `Timeout` | no | - |
@@ -674,9 +690,31 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistFailures` | large unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistSuccesses` | large unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.X_ISPX-CO_AllowedAgents` | list of 32 at most: MAC address | yes | - |
+| `Device.WiFi.DataElements.Network.X_ISPX-CO_EthDebounceSec` | number, 1 to 60 | yes | `5` |
 | `Device.WiFi.DataElements.Network.X_ISPX-CO_OnboardingFault!` | event with `ID`, `Reason` | no | - |
+| `Device.WiFi.DataElements.Network.X_ISPX-CO_PrimaryVLANID` | number, 0 to 4094 | yes | `0` |
 | `Device.WiFi.DataElements.Network.X_ISPX-CO_Role` | one of `Controller`, `Agent`, `Auto` | yes | `Controller` |
 | `Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!` | event with `MACAddress`, `Time`, `APOrigin`, `TriggerEvent`, `SteeringApproach`, `APDestination`, `SteeringDuration`, `X_ISPX-CO_UpTime`, `X_ISPX-CO_Outcome`, `X_ISPX-CO_SignalBefore`, `X_ISPX-CO_SignalAfter` | no | - |
+| `Device.WiFi.DataElements.Network.X_ISPX-CO_TrafficSeparation` | text, up to 256 | yes | - |
+| `Device.WiFi.EndPoint.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.WiFi.EndPoint.{i}.BSSID` | MAC address | no | - |
+| `Device.WiFi.EndPoint.{i}.Channel` | number, 0 to 255 | no | - |
+| `Device.WiFi.EndPoint.{i}.Enable` | boolean | yes | `false` |
+| `Device.WiFi.EndPoint.{i}.LastDataDownlinkRate` | unsigned number | no | - |
+| `Device.WiFi.EndPoint.{i}.LastDataUplinkRate` | unsigned number | no | - |
+| `Device.WiFi.EndPoint.{i}.LowerLayers` | row of `Device.WiFi.Radio.` | yes | - |
+| `Device.WiFi.EndPoint.{i}.Name` | text, up to 16 | no | - |
+| `Device.WiFi.EndPoint.{i}.Profile.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.WiFi.EndPoint.{i}.Profile.{i}.Enable` | boolean | yes | `true` |
+| `Device.WiFi.EndPoint.{i}.Profile.{i}.SSID` | text, up to 32 | yes | - |
+| `Device.WiFi.EndPoint.{i}.Profile.{i}.Security.KeyPassphrase` | secret text, up to 63, reads as nothing | yes | - |
+| `Device.WiFi.EndPoint.{i}.Profile.{i}.Security.ModeEnabled` | one of `WPA2-Personal`, `WPA3-Personal`, `WPA3-Personal-Transition` | yes | `WPA3-Personal` |
+| `Device.WiFi.EndPoint.{i}.Profile.{i}.Security.SAEPassphrase` | secret text, up to 63, reads as nothing | yes | - |
+| `Device.WiFi.EndPoint.{i}.ProfileNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.EndPoint.{i}.SignalStrength` | number, -200 to 0 | no | - |
+| `Device.WiFi.EndPoint.{i}.Status` | one of `Disabled`, `Enabled`, `Error_Misconfigured`, `Error` | no | - |
+| `Device.WiFi.EndPoint.{i}.X_ISPX-CO_TargetBSSID` | MAC address | yes | - |
+| `Device.WiFi.EndPointNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.NeighboringWiFiDiagnostic()` | command that takes nothing and gives `Status`, `Result.{i}.Radio`, `Result.{i}.SSID`, `Result.{i}.BSSID`, `Result.{i}.Mode`, `Result.{i}.Channel`, `Result.{i}.SignalStrength`, `Result.{i}.SecurityModeEnabled`, `Result.{i}.OperatingFrequencyBand`, `Result.{i}.OperatingStandards`, `Result.{i}.OperatingChannelBandwidth`, `Result.{i}.BeaconPeriod` | no | - |
 | `Device.WiFi.Radio.{i}.Alias` | where the hardware is | yes | - |
 | `Device.WiFi.Radio.{i}.AutoChannelEnable` | boolean | yes | `true` |
@@ -785,6 +823,8 @@ of each row.
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.` | `BSSID` |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.` | `MACAddress` |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.` | - |
+| `Device.WiFi.EndPoint.{i}.` | `Alias`, `Name` |
+| `Device.WiFi.EndPoint.{i}.Profile.{i}.` | `Alias` |
 | `Device.WiFi.Radio.{i}.` | `Alias`, `Name` |
 | `Device.WiFi.SSID.{i}.` | `Alias`, `BSSID`, `Name` |
 | `usp.Controller.{i}.` | `EndpointID` |

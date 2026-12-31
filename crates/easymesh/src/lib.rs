@@ -25,21 +25,29 @@
 
 #![forbid(unsafe_code)]
 
+pub mod backhaul;
 pub mod cmdu;
 pub mod state;
 pub mod tlv;
 pub mod wsc;
 
+pub use backhaul::{
+    BackhaulHealth, BackhaulPath, CHURN_WINDOW, DEFAULT_ETH_DEBOUNCE, EthernetDebounce, HOP_PENALTY_RCPI,
+    HYSTERESIS_RCPI, MAX_WIRELESS_HOPS, ParentCandidate, RCPI_HEALTHY, RCPI_WEAK, REVERSE_BACKOFF, STEER_COOLDOWN,
+    SUSTAINED_INTERVALS, SteerDecision, TopologySteerer, classify_backhaul_health, generate_backhaul_passphrase,
+    generate_backhaul_ssid,
+};
 pub use cmdu::{
     Cmdu, ETH_TYPE_1905, MAX_ETH_MTU, MSG_AP_AUTOCONFIG_RENEW, MSG_AP_AUTOCONFIG_RESPONSE, MSG_AP_AUTOCONFIG_SEARCH,
-    MSG_AP_AUTOCONFIG_WSC, MSG_TOPOLOGY_DISCOVERY, MSG_TOPOLOGY_QUERY, MSG_TOPOLOGY_RESPONSE, MULTICAST_1905, MidCache,
-    RawTlv, Reassembler,
+    MSG_AP_AUTOCONFIG_WSC, MSG_BACKHAUL_STEERING_REQUEST, MSG_BACKHAUL_STEERING_RESPONSE, MSG_LINK_METRIC_QUERY,
+    MSG_LINK_METRIC_RESPONSE, MSG_MULTI_AP_POLICY_CONFIG_REQUEST, MSG_OPERATING_CHANNEL_REPORT, MSG_TOPOLOGY_DISCOVERY,
+    MSG_TOPOLOGY_QUERY, MSG_TOPOLOGY_RESPONSE, MULTICAST_1905, MidCache, RawTlv, Reassembler,
 };
 pub use state::{
     Agent, AgentAction, AuthMode, BssProfile, Controller, ControllerAction, ControllerConfig, OnboardingEvent,
     RadioInfo, Role, WPS_WINDOW, should_enter_agent,
 };
-pub use tlv::{Band, DeviceInterface, OperationalBss, Service, Tlv};
+pub use tlv::{Band, DeviceInterface, LinkMetricEntry, OperationalBss, Service, Tlv};
 pub use wsc::{
     AUTH_OPEN, AUTH_SAE, AUTH_WPA2_PSK, AUTH_WPA2_SAE, ENCR_AES, ENCR_NONE, M1Context, MAP_EXT_BACKHAUL_BSS,
     MAP_EXT_BSTA, MAP_EXT_FRONTHAUL_BSS, MAP_EXT_TEARDOWN, WscCredential, WscM1, WscM2, build_m2,

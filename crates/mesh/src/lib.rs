@@ -14,14 +14,18 @@ pub use objects::defs;
 
 use dot1os_bus::Op;
 use dot1os_easymesh::{
-    Agent, AgentAction, AuthMode, Band, BssProfile, Controller, ControllerAction, ControllerConfig,
-    MAP_EXT_FRONTHAUL_BSS, MAX_ETH_MTU, MidCache, OnboardingEvent, RadioInfo, Reassembler, cmdu, should_enter_agent,
+    Agent, AgentAction, AuthMode, BackhaulHealth, BackhaulPath, Band, BssProfile, Controller, ControllerAction,
+    ControllerConfig, DEFAULT_ETH_DEBOUNCE, EthernetDebounce, LinkMetricEntry, MAP_EXT_BACKHAUL_BSS,
+    MAP_EXT_FRONTHAUL_BSS, MAX_ETH_MTU, MSG_BACKHAUL_STEERING_REQUEST, MSG_LINK_METRIC_RESPONSE,
+    MSG_MULTI_AP_POLICY_CONFIG_REQUEST, MULTICAST_1905, MidCache, OnboardingEvent, RadioInfo, Reassembler,
+    TopologySteerer, classify_backhaul_health, cmdu, generate_backhaul_passphrase, generate_backhaul_ssid,
+    should_enter_agent, tlv::Tlv,
 };
 use dot1os_sdk::{Bus, Mac, Next, Number, Object, Picture, Time, Values, Wrong};
 use objects::{
-    AGENT_ONBOARD, Bss, ControllerOpMode, Fault, JoinState, MeshState, NETWORK, NODES, NetConfig, NetState, NodeRadio,
-    NodeState, NodeWpsConfig, NodeWpsState, ONBOARD_FAULT, Onboarded, Past, ROLE_PATH, Role, STEERED, Station,
-    WpsStatus,
+    AGENT_ONBOARD, BACKHAUL_CHANGE, BackhaulChanged, BackhaulState, BackhaulStats, Bss, ControllerOpMode, Fault,
+    JoinState, MeshState, NETWORK, NODES, NetConfig, NetState, NodeRadio, NodeState, NodeWpsConfig, NodeWpsState,
+    ONBOARD_FAULT, Onboarded, Past, ROLE_PATH, Role, STEERED, Station, WpsStatus,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
@@ -43,6 +47,9 @@ const HISTORY_PER_STA: usize = 16;
 const HISTORY_MAX_STA: usize = 256;
 const CONFIRM_FOR: Duration = Duration::from_secs(5);
 const FAULT_FOR: Duration = Duration::from_secs(10);
+const METRIC_INTERVAL: Duration = Duration::from_secs(10);
+const MEDIA_ETH_GBE: u16 = 0x0001;
+const MEDIA_WIFI_5G: u16 = 0x0107;
 
 struct StaEntry {
     mac: Mac,
@@ -112,6 +119,8 @@ struct SavedState {
     enrolled_agents: BTreeSet<[u8; 6]>,
     enrolled_controller: Option<[u8; 6]>,
     auto_role: Option<Role>,
+    backhaul_ssid: Option<String>,
+    backhaul_pass: Option<String>,
 }
 
 impl SavedState {
@@ -130,6 +139,14 @@ impl SavedState {
                     "Controller" => Some(Role::Controller),
                     _ => None,
                 };
+            } else if let Some(rest) = line.strip_prefix("bh_ssid=") {
+                if !rest.trim().is_empty() {
+                    out.backhaul_ssid = Some(rest.trim().to_string());
+                }
+            } else if let Some(rest) = line.strip_prefix("bh_pass=")
+                && !rest.trim().is_empty()
+            {
+                out.backhaul_pass = Some(rest.trim().to_string());
             }
         }
         out
@@ -151,8 +168,22 @@ impl SavedState {
             };
             lines.push(format!("auto_role={word}"));
         }
+        if let Some(ref ssid) = self.backhaul_ssid {
+            lines.push(format!("bh_ssid={ssid}"));
+        }
+        if let Some(ref pass) = self.backhaul_pass {
+            lines.push(format!("bh_pass={pass}"));
+        }
         lines.join("\n")
     }
+}
+
+#[derive(Debug, Clone, Default)]
+struct AgentBackhaulInfo {
+    peer_mac: [u8; 6],
+    media_type: String,
+    phy_rate: u32,
+    rcpi: u8,
 }
 
 struct MeshEngine {
@@ -170,6 +201,13 @@ struct MeshEngine {
     status_until: Option<Instant>,
     history: StaHistory,
     last_profiles: Vec<BssProfile>,
+    eth_debounce: EthernetDebounce,
+    steerer: TopologySteerer,
+    backhaul_health: BackhaulHealth,
+    last_metric_sent: Option<Instant>,
+    last_policy_sent: Option<(u16, String)>,
+    agent_backhaul: BTreeMap<[u8; 6], AgentBackhaulInfo>,
+    mid: u16,
 }
 
 impl MeshEngine {
@@ -189,12 +227,42 @@ impl MeshEngine {
             status_until: None,
             history: StaHistory::default(),
             last_profiles: Vec::new(),
+            eth_debounce: EthernetDebounce::new(DEFAULT_ETH_DEBOUNCE),
+            steerer: TopologySteerer::new(al_mac),
+            backhaul_health: BackhaulHealth::Connected,
+            last_metric_sent: None,
+            last_policy_sent: None,
+            agent_backhaul: BTreeMap::new(),
+            mid: 1000,
         }
     }
 
+    fn next_mid(&mut self) -> u16 {
+        let mid = self.mid;
+        self.mid = self.mid.wrapping_add(1).max(1);
+        mid
+    }
+
+    fn ensure_backhaul_creds(&mut self) -> bool {
+        if self.saved.backhaul_ssid.is_some() && self.saved.backhaul_pass.is_some() {
+            return false;
+        }
+        if let (Ok(ssid), Ok(pass)) = (generate_backhaul_ssid(), generate_backhaul_passphrase()) {
+            self.saved.backhaul_ssid = Some(ssid);
+            self.saved.backhaul_pass = Some(pass);
+            return true;
+        }
+        false
+    }
+
     fn ensure_mode(&mut self, values: &Values, al_mac: [u8; 6]) -> Vec<Vec<u8>> {
+        if al_mac == [0; 6] {
+            return Vec::new();
+        }
         self.al_mac = al_mac;
+        self.steerer.set_controller(al_mac);
         let cfg = NetConfig::read(values, NETWORK);
+        self.eth_debounce.set_debounce(Duration::from_secs(cfg.EthDebounceSec.0 as u64));
         let configured_role = cfg.Role;
         let next_effective = match configured_role {
             Role::Controller => Role::Controller,
@@ -208,10 +276,29 @@ impl MeshEngine {
             }
         };
 
-        let profiles = read_bss_profiles(values);
+        let mut profiles = read_bss_profiles(values);
         let allowed: BTreeSet<[u8; 6]> = cfg.AllowedAgents.0.iter().map(|m| m.0).collect();
         let (maker, model, serial) = read_identity(values);
         let radios = read_radios(values);
+
+        if next_effective == Role::Controller
+            && let (Some(bh_ssid), Some(bh_pass)) = (&self.saved.backhaul_ssid, &self.saved.backhaul_pass)
+        {
+            let bh_band = if radios.iter().any(|r| r.band == Band::Ghz6) {
+                Band::Ghz6
+            } else if radios.iter().any(|r| r.band == Band::Ghz5) {
+                Band::Ghz5
+            } else {
+                Band::Ghz24
+            };
+            profiles.push(BssProfile {
+                band: bh_band,
+                ssid: bh_ssid.clone(),
+                auth: AuthMode::Wpa3,
+                passphrase: bh_pass.clone(),
+                map_ext: MAP_EXT_BACKHAUL_BSS,
+            });
+        }
 
         if self.role != configured_role
             || self.effective_role != next_effective
@@ -316,6 +403,140 @@ pub fn run() -> io::Result<()> {
         for frame in engine.ensure_mode(&bus.values, al_mac) {
             tx.send_all(&frame);
         }
+        if engine.effective_role == Role::Controller && engine.ensure_backhaul_creds() {
+            bus.remember(engine.saved.encode())?;
+        }
+        if engine.effective_role == Role::Controller
+            && let (Some(bh_ssid), Some(bh_pass)) = (&engine.saved.backhaul_ssid, &engine.saved.backhaul_pass)
+        {
+            let ops = sync_controller_backhaul_ops(&bus.values, bh_ssid, bh_pass);
+            if !ops.is_empty() {
+                bus.commit_local(commit_id, ops)?;
+                commit_id += 1;
+            }
+        }
+
+        // Controller pushes 802.1Q traffic separation policy to enrolled agents when configured.
+        if engine.effective_role == Role::Controller {
+            let cfg = NetConfig::read(&bus.values, NETWORK);
+            let policy_key = (cfg.PrimaryVLANID.0 as u16, cfg.TrafficSeparation.0.clone());
+            if !engine.saved.enrolled_agents.is_empty()
+                && (policy_key.0 > 0 || !policy_key.1.is_empty())
+                && engine.last_policy_sent.as_ref() != Some(&policy_key)
+            {
+                let ssid_vlans = parse_traffic_separation(&policy_key.1);
+                let mid = engine.next_mid();
+                let mut tlvs = Vec::new();
+                if policy_key.0 > 0 {
+                    tlvs.push(Tlv::Default8021QSettings { primary_vlan_id: policy_key.0, default_pcp: 0 }.encode());
+                }
+                if !ssid_vlans.is_empty() {
+                    tlvs.push(Tlv::TrafficSeparationPolicy(ssid_vlans).encode());
+                }
+                if !tlvs.is_empty() {
+                    let msg = cmdu::Cmdu::new(MSG_MULTI_AP_POLICY_CONFIG_REQUEST, mid, false, tlvs);
+                    for frame in msg.encode_frames(engine.al_mac, MULTICAST_1905, MAX_ETH_MTU) {
+                        tx.send_all(&frame);
+                    }
+                    engine.last_policy_sent = Some(policy_key);
+                }
+            }
+        }
+
+        // Agent runs Ethernet debounce (loop prevention) and sends periodic Link Metric reports.
+        if engine.effective_role == Role::Agent {
+            let eth_up = is_uplink_eth_up(&bus.values);
+            if let Some(new_path) = engine.eth_debounce.update(eth_up, now) {
+                let mut ops = Vec::new();
+                if bus.values.contains_key("Device.WiFi.EndPoint.1.Enable") {
+                    match new_path {
+                        BackhaulPath::Ethernet => {
+                            ops.push(Op::Set { path: "Device.WiFi.EndPoint.1.Enable".into(), value: "false".into() });
+                        }
+                        BackhaulPath::Wireless => {
+                            if let (Some(ssid), Some(pass)) = (&engine.saved.backhaul_ssid, &engine.saved.backhaul_pass)
+                            {
+                                if bus.values.contains_key("Device.WiFi.EndPoint.1.Profile.1.SSID") {
+                                    ops.push(Op::Set {
+                                        path: "Device.WiFi.EndPoint.1.Profile.1.SSID".into(),
+                                        value: ssid.clone(),
+                                    });
+                                    ops.push(Op::Set {
+                                        path: "Device.WiFi.EndPoint.1.Profile.1.Security.SAEPassphrase".into(),
+                                        value: pass.clone(),
+                                    });
+                                }
+                                ops.push(Op::Set {
+                                    path: "Device.WiFi.EndPoint.1.Enable".into(),
+                                    value: "true".into(),
+                                });
+                            }
+                        }
+                        BackhaulPath::Down => {}
+                    }
+                }
+                if !ops.is_empty() {
+                    bus.commit_local(commit_id, ops)?;
+                    commit_id += 1;
+                }
+                let media = match new_path {
+                    BackhaulPath::Ethernet => "IEEE 802.3ab",
+                    BackhaulPath::Wireless => "IEEE 802.11ax",
+                    BackhaulPath::Down => "",
+                };
+                bus.event(
+                    BACKHAUL_CHANGE,
+                    &BackhaulChanged {
+                        ID: Mac(engine.al_mac),
+                        BackhaulMACAddress: Mac(engine.saved.enrolled_controller.unwrap_or([0; 6]))
+                            .to_string()
+                            .as_str()
+                            .into(),
+                        BackhaulMediaType: media.into(),
+                    },
+                )?;
+            }
+            let (rcpi, phy_rate, peer_mac) = read_agent_uplink_metrics(&bus.values, engine.eth_debounce.active());
+            engine.backhaul_health =
+                classify_backhaul_health(engine.eth_debounce.active(), rcpi, engine.backhaul_health);
+            if engine.saved.enrolled_controller.is_some() {
+                engine.mesh_state = match engine.backhaul_health {
+                    BackhaulHealth::Connected => MeshState::Connected,
+                    BackhaulHealth::Weak => MeshState::Weak,
+                    BackhaulHealth::Down => MeshState::Down,
+                };
+            }
+            let send_due =
+                engine.last_metric_sent.is_none_or(|last| now.saturating_duration_since(last) >= METRIC_INTERVAL);
+            if send_due && let Some(ctrl_mac) = engine.saved.enrolled_controller {
+                engine.last_metric_sent = Some(now);
+                let media_code =
+                    if engine.eth_debounce.active() == BackhaulPath::Ethernet { MEDIA_ETH_GBE } else { MEDIA_WIFI_5G };
+                let mid = engine.next_mid();
+                let msg = cmdu::Cmdu::new(
+                    MSG_LINK_METRIC_RESPONSE,
+                    mid,
+                    false,
+                    vec![
+                        Tlv::TxLinkMetric {
+                            al_mac: engine.al_mac,
+                            neighbor_al: ctrl_mac,
+                            entries: vec![LinkMetricEntry {
+                                local_mac: engine.al_mac,
+                                neighbor_mac: peer_mac.unwrap_or(ctrl_mac),
+                                media_type: media_code,
+                                phy_rate_mbps: phy_rate.min(u16::MAX as u32) as u16,
+                                rcpi,
+                            }],
+                        }
+                        .encode(),
+                    ],
+                );
+                for frame in msg.encode_frames(engine.al_mac, ctrl_mac, MAX_ETH_MTU) {
+                    tx.send_all(&frame);
+                }
+            }
+        }
 
         // Tick Controller / Agent state machines.
         if let Some(ctrl) = &mut engine.controller {
@@ -379,7 +600,7 @@ pub fn run() -> io::Result<()> {
 
         match bus.next(POLL_EVERY)? {
             Next::Check(id, wanted) => bus.answer(id, check(&wanted))?,
-            Next::Run(id, path, _args) => {
+            Next::Run(id, path, args) => {
                 if path.ends_with(".InitiateWPSPBC()") {
                     let result = if let Some(ctrl) = &mut engine.controller {
                         let acts = ctrl.open_wps(Instant::now());
@@ -393,6 +614,9 @@ pub fn run() -> io::Result<()> {
                     } else {
                         Err("mesh role not active".into())
                     };
+                    bus.ran(id, result)?;
+                } else if path.ends_with(".SteerWiFiBackhaul()") {
+                    let result = handle_steer_backhaul(&mut engine, &path, &args, &agent_rows, &mut tx, &mut bus);
                     bus.ran(id, result)?;
                 } else {
                     bus.ran(id, Err("unknown mesh command".into()))?;
@@ -531,7 +755,36 @@ fn apply_controller_actions(
                     engine.status_until = Some(now + FAULT_FOR);
                     bus.event(ONBOARD_FAULT, &Fault { ID: Mac(al_mac), Reason: reason.as_str().into() })?;
                 }
-                OnboardingEvent::Configured { .. } => {}
+                OnboardingEvent::LinkMetrics { agent, neighbor_al, entries } => {
+                    if let Some(entry) = entries.first() {
+                        let media = if entry.media_type == MEDIA_ETH_GBE { "IEEE 802.3ab" } else { "IEEE 802.11ax" };
+                        let prev = engine.agent_backhaul.get(&agent).map(|i| (i.peer_mac, i.media_type.clone()));
+                        let info = AgentBackhaulInfo {
+                            peer_mac: neighbor_al,
+                            media_type: media.into(),
+                            phy_rate: u32::from(entry.phy_rate_mbps),
+                            rcpi: entry.rcpi,
+                        };
+                        engine.steerer.record_parent(agent, neighbor_al, now);
+                        let changed = prev.is_some_and(|(p, m)| p != neighbor_al || m != media);
+                        engine.agent_backhaul.insert(agent, info);
+                        if changed {
+                            bus.event(
+                                BACKHAUL_CHANGE,
+                                &BackhaulChanged {
+                                    ID: Mac(agent),
+                                    BackhaulMACAddress: Mac(neighbor_al).to_string().as_str().into(),
+                                    BackhaulMediaType: media.into(),
+                                },
+                            )?;
+                        }
+                    }
+                }
+                OnboardingEvent::Configured { .. }
+                | OnboardingEvent::TrafficPolicy { .. }
+                | OnboardingEvent::BackhaulSteerRequested { .. }
+                | OnboardingEvent::BackhaulSteerResult { .. }
+                | OnboardingEvent::OperatingChannel { .. } => {}
             },
         }
     }
@@ -554,14 +807,40 @@ fn apply_agent_actions(
             }
             AgentAction::Event(OnboardingEvent::Configured { controller, profiles }) => {
                 engine.saved.enrolled_controller = Some(controller);
-                engine.last_profiles = profiles.clone();
+                if let Some(bh) = profiles.iter().find(|p| p.map_ext & MAP_EXT_BACKHAUL_BSS != 0) {
+                    engine.saved.backhaul_ssid = Some(bh.ssid.clone());
+                    engine.saved.backhaul_pass = Some(bh.passphrase.clone());
+                }
+                let fh: Vec<BssProfile> =
+                    profiles.iter().filter(|p| p.map_ext & MAP_EXT_FRONTHAUL_BSS != 0).cloned().collect();
+                engine.last_profiles = if fh.is_empty() { profiles.clone() } else { fh.clone() };
                 engine.wps_status = WpsStatus::Configured;
                 engine.mesh_state = MeshState::Connected;
                 engine.join_state = JoinState::Joined;
                 bus.remember(engine.saved.encode())?;
-                let ops = build_agent_wifi_ops(&bus.values, &profiles);
+                let mut ops = build_agent_wifi_ops(&bus.values, if fh.is_empty() { &profiles } else { &fh });
+                ops.extend(build_agent_backhaul_ops(&bus.values, &profiles));
                 if !ops.is_empty() {
                     bus.commit_local(commit_id, ops)?;
+                    commit_id += 1;
+                }
+            }
+            AgentAction::Event(OnboardingEvent::TrafficPolicy { primary_vlan_id, ssid_vlans, .. }) => {
+                let ops = build_vlan_separation_ops(&bus.values, primary_vlan_id, &ssid_vlans);
+                if !ops.is_empty() {
+                    bus.commit_local(commit_id, ops)?;
+                    commit_id += 1;
+                }
+            }
+            AgentAction::Event(OnboardingEvent::BackhaulSteerRequested { target_bssid, .. }) => {
+                if bus.values.contains_key("Device.WiFi.EndPoint.1.Enable") {
+                    bus.commit_local(
+                        commit_id,
+                        vec![Op::Set {
+                            path: "Device.WiFi.EndPoint.1.X_ISPX-CO_TargetBSSID".into(),
+                            value: Mac(target_bssid).to_string(),
+                        }],
+                    )?;
                     commit_id += 1;
                 }
             }
@@ -622,10 +901,55 @@ fn publish(
             let bss_num =
                 if number.is_empty() { srow.trim_end_matches('.').rsplit('.').next().unwrap_or("1") } else { number };
             let bss_row = format!("{rrow}BSS.{bss_num}.");
-            pic.say(&bss_row, &Bss { BSSID: bssid, SSID: ssid_name.as_str().into() });
+            let multi_ap = read_ssid_multi_ap(&bus.values, &srow);
+            pic.say(
+                &bss_row,
+                &Bss {
+                    BSSID: bssid,
+                    SSID: ssid_name.as_str().into(),
+                    BackhaulUse: multi_ap == 1 || multi_ap == 3,
+                    FronthaulUse: multi_ap == 0 || multi_ap == 2 || multi_ap == 3,
+                },
+            );
             let stas = read_associated_stas(&bus.values, &srow);
             engine.history.show(&mut pic, &bss_row, &stas);
         }
+    }
+
+    // Publish local backhaul telemetry on Agent nodes (TR-181 2.22.0 non-deleted paths only).
+    if engine.effective_role == Role::Agent {
+        let path = engine.eth_debounce.active();
+        let (rcpi, phy_rate, peer_mac) = read_agent_uplink_metrics(&bus.values, path);
+        let media = match path {
+            BackhaulPath::Ethernet => "IEEE 802.3ab",
+            BackhaulPath::Wireless => "IEEE 802.11ax",
+            BackhaulPath::Down => "",
+        };
+        let al = engine.saved.enrolled_controller.unwrap_or([0; 6]);
+        let bmac = peer_mac.unwrap_or(al);
+        pic.say(
+            &format!("{local_row}MultiAPDevice.Backhaul."),
+            &BackhaulState {
+                BackhaulMACAddress: Mac(bmac).to_string().as_str().into(),
+                BackhaulALID: Mac(al).to_string().as_str().into(),
+                BackhaulMediaType: media.into(),
+                BackhaulPHYRate: phy_rate,
+            },
+        );
+        let uplink_dev = if path == BackhaulPath::Wireless { "bsta1" } else { "eth1" };
+        let (tx_b, rx_b, tx_p, rx_p, tx_e, rx_e) = read_netdev_stats(uplink_dev);
+        pic.say(
+            &format!("{local_row}MultiAPDevice.Backhaul.Stats."),
+            &BackhaulStats {
+                BytesSent: tx_b,
+                BytesReceived: rx_b,
+                PacketsSent: tx_p,
+                PacketsReceived: rx_p,
+                ErrorsSent: tx_e,
+                ErrorsReceived: rx_e,
+                SignalStrength: Number(i64::from(rcpi)),
+            },
+        );
     }
 
     // Publish enrolled remote EasyMesh agents as Device.{2+}.
@@ -644,6 +968,29 @@ fn publish(
             },
         );
         pic.say(&format!("{row}WPS."), &NodeWpsState { Status: WpsStatus::Configured });
+        if let Some(info) = engine.agent_backhaul.get(&mac) {
+            pic.say(
+                &format!("{row}MultiAPDevice.Backhaul."),
+                &BackhaulState {
+                    BackhaulMACAddress: Mac(info.peer_mac).to_string().as_str().into(),
+                    BackhaulALID: Mac(info.peer_mac).to_string().as_str().into(),
+                    BackhaulMediaType: info.media_type.as_str().into(),
+                    BackhaulPHYRate: info.phy_rate,
+                },
+            );
+            pic.say(
+                &format!("{row}MultiAPDevice.Backhaul.Stats."),
+                &BackhaulStats {
+                    BytesSent: 0,
+                    BytesReceived: 0,
+                    PacketsSent: 0,
+                    PacketsReceived: 0,
+                    ErrorsSent: 0,
+                    ErrorsReceived: 0,
+                    SignalStrength: Number(i64::from(info.rcpi)),
+                },
+            );
+        }
     }
     bus.show(pic)
 }
@@ -665,13 +1012,48 @@ fn discover_ports(values: &Values, include_wan: bool) -> Vec<(String, u32, [u8; 
             continue;
         }
         let Some(name) = values.get(&format!("{row}Name")).filter(|n| !n.is_empty()) else { continue };
-        let mac = values.get(&format!("{row}MACAddress")).and_then(|s| Mac::parse(s)).map(|m| m.0).unwrap_or([0; 6]);
+        let mac = values
+            .get(&format!("{row}MACAddress"))
+            .and_then(|s| Mac::parse(s))
+            .map(|m| m.0)
+            .filter(|m| *m != [0; 6])
+            .or_else(|| {
+                fs::read_to_string(format!("/sys/class/net/{name}/address"))
+                    .ok()
+                    .and_then(|s| Mac::parse(s.trim()))
+                    .map(|m| m.0)
+            })
+            .unwrap_or([0; 6]);
         let ifindex = fs::read_to_string(format!("/sys/class/net/{name}/ifindex"))
             .ok()
             .and_then(|s| s.trim().parse::<u32>().ok())
             .unwrap_or(0);
         if ifindex > 0 {
             ports.push((name.clone(), ifindex, mac));
+        }
+    }
+    // Also bind 0x893a on active 4-address WDS backhaul STA interfaces and WDS AP child links.
+    if let Ok(entries) = fs::read_dir("/sys/class/net") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if !(name.starts_with("bsta") || name.contains(".sta")) {
+                continue;
+            }
+            if ports.iter().any(|(n, _, _)| n == &name) {
+                continue;
+            }
+            let ifindex = fs::read_to_string(entry.path().join("ifindex"))
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok())
+                .unwrap_or(0);
+            let mac = fs::read_to_string(entry.path().join("address"))
+                .ok()
+                .and_then(|s| Mac::parse(s.trim()))
+                .map(|m| m.0)
+                .unwrap_or([0; 6]);
+            if ifindex > 0 {
+                ports.push((name, ifindex, mac));
+            }
         }
     }
     ports
@@ -685,7 +1067,20 @@ fn local_al_mac(values: &Values, tx: &dyn Transport) -> [u8; 6] {
             return mac.0;
         }
     }
-    tx.first_mac().unwrap_or([0x02, 0xd1, 0x05, 0x00, 0x00, 0x01])
+    if let Some(mac) = tx.first_mac()
+        && mac != [0; 6]
+    {
+        return mac;
+    }
+    for name in ["eth1", "br1"] {
+        if let Ok(text) = fs::read_to_string(format!("/sys/class/net/{name}/address"))
+            && let Some(mac) = Mac::parse(text.trim())
+            && mac.0 != [0; 6]
+        {
+            return mac.0;
+        }
+    }
+    [0; 6]
 }
 
 fn is_wan_up(values: &Values) -> bool {
@@ -693,6 +1088,151 @@ fn is_wan_up(values: &Values) -> bool {
         values.get(&format!("{row}Alias")).is_some_and(|a| a == "internet")
             && values.get(&format!("{row}Status")).is_some_and(|s| s == "Up")
     })
+}
+
+fn handle_steer_backhaul(
+    engine: &mut MeshEngine,
+    path: &str,
+    args: &Values,
+    agent_rows: &BTreeMap<[u8; 6], String>,
+    tx: &mut dyn Transport,
+    bus: &mut Bus<button::ButtonEvent>,
+) -> Result<Picture, String> {
+    let Some(target) = args.get("TargetBSS").and_then(|s| Mac::parse(s)) else {
+        return Err("missing or invalid TargetBSS".into());
+    };
+    let dev_prefix = path.strip_suffix("SteerWiFiBackhaul()").unwrap_or("");
+    let Some((&agent_mac, _)) = agent_rows.iter().find(|(_, row)| row.as_str() == dev_prefix) else {
+        return Err("unknown mesh agent".into());
+    };
+    let mid = engine.next_mid();
+    let msg = cmdu::Cmdu::new(
+        MSG_BACKHAUL_STEERING_REQUEST,
+        mid,
+        false,
+        vec![
+            Tlv::BackhaulSteeringRequest { sta_mac: agent_mac, target_bssid: target.0, op_class: 115, channel: 36 }
+                .encode(),
+        ],
+    );
+    for frame in msg.encode_frames(engine.al_mac, agent_mac, MAX_ETH_MTU) {
+        tx.send_all(&frame);
+    }
+    let _ = bus.event(
+        BACKHAUL_CHANGE,
+        &BackhaulChanged {
+            ID: Mac(agent_mac),
+            BackhaulMACAddress: target.to_string().as_str().into(),
+            BackhaulMediaType: "IEEE 802.11ax".into(),
+        },
+    );
+    Ok(Picture::default())
+}
+
+fn parse_traffic_separation(spec: &str) -> Vec<(String, u16)> {
+    let mut out = Vec::new();
+    for item in spec.split(',') {
+        let Some((ssid, vid)) = item.trim().split_once(':') else { continue };
+        let Ok(vid) = vid.trim().parse::<u16>() else { continue };
+        if !ssid.trim().is_empty() && (1..=4094).contains(&vid) {
+            out.push((ssid.trim().to_string(), vid));
+        }
+    }
+    out
+}
+
+fn build_vlan_separation_ops(values: &Values, primary_vlan: u16, ssid_vlans: &[(String, u16)]) -> Vec<Op> {
+    let mut ops = Vec::new();
+    let mut seen_vids = BTreeSet::new();
+    if primary_vlan > 0 {
+        seen_vids.insert(primary_vlan);
+    }
+    for &(_, vid) in ssid_vlans {
+        if vid > 0 {
+            seen_vids.insert(vid);
+        }
+    }
+    for vid in seen_vids {
+        let existing = row_prefixes(values, "Device.Bridging.Bridge.1.VLAN.")
+            .into_iter()
+            .find(|r| values.get(&format!("{r}VLANID")).and_then(|s| s.parse::<u16>().ok()) == Some(vid));
+        if let Some(row) = existing {
+            if values.get(&format!("{row}Enable")).map(String::as_str) != Some("true") {
+                ops.push(Op::Set { path: format!("{row}Enable"), value: "true".into() });
+            }
+        } else {
+            let mut row_vals = BTreeMap::new();
+            row_vals.insert("Enable".into(), "true".into());
+            row_vals.insert("VLANID".into(), vid.to_string());
+            ops.push(Op::Add { table: "Device.Bridging.Bridge.1.VLAN.".into(), number: None, values: row_vals });
+        }
+    }
+    if primary_vlan > 0 {
+        for prow in row_prefixes(values, "Device.Bridging.Bridge.1.Port.") {
+            if values.get(&format!("{prow}Alias")).is_some_and(|a| a == "uplink")
+                && values.get(&format!("{prow}PVID")).and_then(|s| s.parse::<u16>().ok()) != Some(primary_vlan)
+            {
+                ops.push(Op::Set { path: format!("{prow}PVID"), value: primary_vlan.to_string() });
+            }
+        }
+    }
+    ops
+}
+
+fn is_uplink_eth_up(values: &Values) -> bool {
+    for row in row_prefixes(values, "Device.Ethernet.Interface.") {
+        if values.get(&format!("{row}Name")).is_some_and(|n| n == "eth1") {
+            return values.get(&format!("{row}Status")).is_some_and(|s| s == "Up");
+        }
+    }
+    false
+}
+
+fn read_agent_uplink_metrics(values: &Values, path: BackhaulPath) -> (u8, u32, Option<[u8; 6]>) {
+    match path {
+        BackhaulPath::Ethernet => (255, 1000, None),
+        BackhaulPath::Down => (255, 0, None),
+        BackhaulPath::Wireless => {
+            let bssid = values.get("Device.WiFi.EndPoint.1.BSSID").and_then(|s| Mac::parse(s)).map(|m| m.0);
+            let dbm = values.get("Device.WiFi.EndPoint.1.SignalStrength").and_then(|s| s.parse::<i32>().ok());
+            let rcpi = dbm.map(|d| ((d + 110) * 2).clamp(0, 220) as u8).unwrap_or(255);
+            let rate_kbps = values
+                .get("Device.WiFi.EndPoint.1.LastDataDownlinkRate")
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
+            (rcpi, rate_kbps / 1000, bssid)
+        }
+    }
+}
+
+fn read_netdev_stats(dev: &str) -> (u64, u64, u64, u64, u32, u32) {
+    let read_u64 = |name: &str| {
+        fs::read_to_string(format!("/sys/class/net/{dev}/statistics/{name}"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    (
+        read_u64("tx_bytes"),
+        read_u64("rx_bytes"),
+        read_u64("tx_packets"),
+        read_u64("rx_packets"),
+        read_u64("tx_errors") as u32,
+        read_u64("rx_errors") as u32,
+    )
+}
+
+fn read_ssid_multi_ap(values: &Values, ssid_row: &str) -> u8 {
+    row_prefixes(values, "Device.WiFi.AccessPoint.")
+        .into_iter()
+        .find(|ap| {
+            values
+                .get(&format!("{ap}SSIDReference"))
+                .is_some_and(|r| r.trim_end_matches('.') == ssid_row.trim_end_matches('.'))
+        })
+        .and_then(|ap| values.get(&format!("{ap}X_ISPX-CO_MultiAP")))
+        .and_then(|v| v.parse::<u8>().ok())
+        .unwrap_or(0)
 }
 
 fn read_identity(values: &Values) -> (String, String, String) {
@@ -735,10 +1275,44 @@ fn read_radios(values: &Values) -> Vec<RadioInfo> {
     out
 }
 
+fn sync_controller_backhaul_ops(values: &Values, bh_ssid: &str, bh_pass: &str) -> Vec<Op> {
+    let aps = row_prefixes(values, "Device.WiFi.AccessPoint.");
+    let target = aps
+        .iter()
+        .find(|ap| values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "1"))
+        .or_else(|| aps.iter().find(|ap| values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "3")));
+    let Some(ap) = target else { return Vec::new() };
+    let Some(ssid_ref) = values.get(&format!("{ap}SSIDReference")) else { return Vec::new() };
+    let ssid_row = format!("{}.", ssid_ref.trim_end_matches('.'));
+    let mut ops = Vec::new();
+    let is_dedicated = values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "1");
+    if is_dedicated {
+        if values.get(&format!("{ssid_row}Enable")).map(String::as_str) != Some("true") {
+            ops.push(Op::Set { path: format!("{ssid_row}Enable"), value: "true".into() });
+        }
+        if values.get(&format!("{ap}Enable")).map(String::as_str) != Some("true") {
+            ops.push(Op::Set { path: format!("{ap}Enable"), value: "true".into() });
+        }
+    }
+    if values.get(&format!("{ssid_row}SSID")).map(String::as_str) != Some(bh_ssid) {
+        ops.push(Op::Set { path: format!("{ssid_row}SSID"), value: bh_ssid.into() });
+    }
+    if values.get(&format!("{ap}Security.ModeEnabled")).map(String::as_str) != Some("WPA3-Personal") {
+        ops.push(Op::Set { path: format!("{ap}Security.ModeEnabled"), value: "WPA3-Personal".into() });
+    }
+    if values.get(&format!("{ap}Security.SAEPassphrase")).map(String::as_str) != Some(bh_pass) {
+        ops.push(Op::Set { path: format!("{ap}Security.SAEPassphrase"), value: bh_pass.into() });
+    }
+    ops
+}
+
 fn read_bss_profiles(values: &Values) -> Vec<BssProfile> {
     let mut out = Vec::new();
     for ap in row_prefixes(values, "Device.WiFi.AccessPoint.") {
         if values.get(&format!("{ap}Enable")).is_some_and(|e| e == "false") {
+            continue;
+        }
+        if values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "1") {
             continue;
         }
         let Some(ssid_ref) = values.get(&format!("{ap}SSIDReference")) else { continue };
@@ -773,10 +1347,33 @@ fn read_bss_profiles(values: &Values) -> Vec<BssProfile> {
     out
 }
 
+fn build_agent_backhaul_ops(values: &Values, profiles: &[BssProfile]) -> Vec<Op> {
+    if !values.contains_key("Device.WiFi.EndPoint.1.Profile.1.SSID") {
+        return Vec::new();
+    }
+    let Some(bh) = profiles.iter().find(|p| p.map_ext & MAP_EXT_BACKHAUL_BSS != 0) else {
+        return Vec::new();
+    };
+    vec![
+        Op::Set { path: "Device.WiFi.EndPoint.1.Profile.1.SSID".into(), value: bh.ssid.clone() },
+        Op::Set {
+            path: "Device.WiFi.EndPoint.1.Profile.1.Security.SAEPassphrase".into(),
+            value: bh.passphrase.clone(),
+        },
+    ]
+}
+
 fn build_agent_wifi_ops(values: &Values, profiles: &[BssProfile]) -> Vec<Op> {
     let mut ops = Vec::new();
+    let mut used_aps = BTreeSet::new();
     for profile in profiles {
         let matching_ap = row_prefixes(values, "Device.WiFi.AccessPoint.").into_iter().find(|ap| {
+            if used_aps.contains(ap) {
+                return false;
+            }
+            if values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "1") {
+                return false;
+            }
             let Some(ssid_ref) = values.get(&format!("{ap}SSIDReference")) else { return false };
             let ssid_row = format!("{}.", ssid_ref.trim_end_matches('.'));
             let Some(radio_ref) = values.get(&format!("{ssid_row}LowerLayers")) else { return false };
@@ -784,6 +1381,7 @@ fn build_agent_wifi_ops(values: &Values, profiles: &[BssProfile]) -> Vec<Op> {
             values.get(&format!("{radio_row}OperatingFrequencyBand")).is_some_and(|b| b == profile.band.as_name())
         });
         let Some(ap) = matching_ap else { continue };
+        used_aps.insert(ap.clone());
         let ssid_row = format!("{}.", values[&format!("{ap}SSIDReference")].trim_end_matches('.'));
         if values.get(&format!("{ssid_row}Enable")).map(String::as_str) != Some("true") {
             ops.push(Op::Set { path: format!("{ssid_row}Enable"), value: "true".into() });
@@ -966,5 +1564,178 @@ mod tests {
         assert!(check(&v).is_some());
         v.insert(ROLE_PATH.into(), "Agent".into());
         assert!(check(&v).is_none());
+    }
+
+    #[test]
+    fn parses_traffic_separation_and_ignores_invalid_entries() {
+        let parsed = parse_traffic_separation("Main:10, Guest:20, bad, Zero:0, TooHigh:4095, :30, Open:abc");
+        assert_eq!(parsed, vec![("Main".to_string(), 10), ("Guest".to_string(), 20)]);
+    }
+
+    #[test]
+    fn builds_vlan_separation_ops_for_missing_vlans_and_uplink_pvid() {
+        let mut v = Values::new();
+        v.insert("Device.Bridging.Bridge.1.VLAN.1.VLANID".into(), "10".into());
+        v.insert("Device.Bridging.Bridge.1.VLAN.1.Enable".into(), "false".into());
+        v.insert("Device.Bridging.Bridge.1.Port.1.Alias".into(), "uplink".into());
+        v.insert("Device.Bridging.Bridge.1.Port.1.PVID".into(), "1".into());
+        let ops = build_vlan_separation_ops(&v, 10, &[("Main".into(), 10), ("Guest".into(), 20)]);
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Set { path, value } if path == "Device.Bridging.Bridge.1.VLAN.1.Enable" && value == "true"
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Add { table, number: None, values }
+                if table == "Device.Bridging.Bridge.1.VLAN."
+                    && values.get("Enable").map(String::as_str) == Some("true")
+                    && values.get("VLANID").map(String::as_str) == Some("20")
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Set { path, value } if path == "Device.Bridging.Bridge.1.Port.1.PVID" && value == "10"
+        )));
+    }
+
+    #[test]
+    fn agent_wifi_ops_pairs_multiple_ssids_on_same_band_and_skips_backhaul_ap() {
+        let mut values = Values::new();
+        values.insert("Device.WiFi.Radio.1.OperatingFrequencyBand".into(), "5GHz".into());
+        for (i, multi_ap) in [(1, "1"), (2, "2"), (3, "0")] {
+            values.insert(format!("Device.WiFi.SSID.{i}.LowerLayers"), "Device.WiFi.Radio.1".into());
+            values.insert(format!("Device.WiFi.SSID.{i}.Enable"), "true".into());
+            values.insert(format!("Device.WiFi.SSID.{i}.SSID"), format!("Old{i}"));
+            values.insert(format!("Device.WiFi.AccessPoint.{i}.Enable"), "true".into());
+            values.insert(format!("Device.WiFi.AccessPoint.{i}.SSIDReference"), format!("Device.WiFi.SSID.{i}"));
+            values.insert(format!("Device.WiFi.AccessPoint.{i}.X_ISPX-CO_MultiAP"), multi_ap.into());
+            values.insert(format!("Device.WiFi.AccessPoint.{i}.Security.ModeEnabled"), "WPA3-Personal".into());
+        }
+        let profiles = vec![
+            BssProfile {
+                band: Band::Ghz5,
+                ssid: "Main".into(),
+                auth: AuthMode::Wpa3,
+                passphrase: "main-password".into(),
+                map_ext: MAP_EXT_FRONTHAUL_BSS,
+            },
+            BssProfile {
+                band: Band::Ghz5,
+                ssid: "Guest".into(),
+                auth: AuthMode::Wpa3,
+                passphrase: "guest-password".into(),
+                map_ext: MAP_EXT_FRONTHAUL_BSS,
+            },
+        ];
+        let ops = build_agent_wifi_ops(&values, &profiles);
+        assert!(
+            ops.iter().any(
+                |op| matches!(op, Op::Set { path, value } if path == "Device.WiFi.SSID.2.SSID" && value == "Main")
+            )
+        );
+        assert!(
+            ops.iter().any(
+                |op| matches!(op, Op::Set { path, value } if path == "Device.WiFi.SSID.3.SSID" && value == "Guest")
+            )
+        );
+        assert!(!ops.iter().any(
+            |op| matches!(op, Op::Set { path, .. } if path.contains("SSID.1.") || path.contains("AccessPoint.1."))
+        ));
+    }
+
+    #[test]
+    fn sync_controller_backhaul_and_read_profiles_handle_dedicated_backhaul() {
+        let mut values = Values::new();
+        values.insert("Device.WiFi.Radio.1.OperatingFrequencyBand".into(), "5GHz".into());
+        values.insert("Device.WiFi.SSID.1.LowerLayers".into(), "Device.WiFi.Radio.1".into());
+        values.insert("Device.WiFi.SSID.1.SSID".into(), "Main".into());
+        values.insert("Device.WiFi.AccessPoint.1.Enable".into(), "true".into());
+        values.insert("Device.WiFi.AccessPoint.1.SSIDReference".into(), "Device.WiFi.SSID.1".into());
+        values.insert("Device.WiFi.AccessPoint.1.X_ISPX-CO_MultiAP".into(), "2".into());
+        values.insert("Device.WiFi.AccessPoint.1.Security.ModeEnabled".into(), "WPA3-Personal".into());
+        values.insert("Device.WiFi.AccessPoint.1.Security.SAEPassphrase".into(), "main-pass".into());
+
+        values.insert("Device.WiFi.SSID.2.LowerLayers".into(), "Device.WiFi.Radio.1".into());
+        values.insert("Device.WiFi.SSID.2.Enable".into(), "false".into());
+        values.insert("Device.WiFi.SSID.2.SSID".into(), "Placeholder".into());
+        values.insert("Device.WiFi.AccessPoint.2.Enable".into(), "false".into());
+        values.insert("Device.WiFi.AccessPoint.2.SSIDReference".into(), "Device.WiFi.SSID.2".into());
+        values.insert("Device.WiFi.AccessPoint.2.X_ISPX-CO_MultiAP".into(), "1".into());
+        values.insert("Device.WiFi.AccessPoint.2.Security.ModeEnabled".into(), "WPA2-Personal".into());
+
+        let ops = sync_controller_backhaul_ops(&values, "a1b2c3d4e5f60708", "random-bh-pass");
+        assert!(ops.iter().any(|op| matches!(op, Op::Set { path, value } if path == "Device.WiFi.SSID.2.SSID" && value == "a1b2c3d4e5f60708")));
+        assert!(ops.iter().any(|op| matches!(op, Op::Set { path, value } if path == "Device.WiFi.AccessPoint.2.Security.SAEPassphrase" && value == "random-bh-pass")));
+        assert!(ops.iter().any(|op| matches!(op, Op::Set { path, value } if path == "Device.WiFi.AccessPoint.2.Security.ModeEnabled" && value == "WPA3-Personal")));
+        assert!(ops.iter().any(
+            |op| matches!(op, Op::Set { path, value } if path == "Device.WiFi.AccessPoint.2.Enable" && value == "true")
+        ));
+
+        values.insert("Device.WiFi.AccessPoint.2.Enable".into(), "true".into());
+        values.insert("Device.WiFi.AccessPoint.2.Security.SAEPassphrase".into(), "random-bh-pass".into());
+        let profiles = read_bss_profiles(&values);
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].ssid, "Main");
+    }
+
+    #[test]
+    fn reads_agent_uplink_metrics_with_strict_rcpi_bounds() {
+        let v = Values::new();
+        assert_eq!(read_agent_uplink_metrics(&v, BackhaulPath::Ethernet), (255, 1000, None));
+        assert_eq!(read_agent_uplink_metrics(&v, BackhaulPath::Down), (255, 0, None));
+        assert_eq!(read_agent_uplink_metrics(&v, BackhaulPath::Wireless), (255, 0, None));
+
+        let mut w = Values::new();
+        w.insert("Device.WiFi.EndPoint.1.BSSID".into(), "02:aa:bb:cc:dd:ee".into());
+        w.insert("Device.WiFi.EndPoint.1.SignalStrength".into(), "-65".into());
+        w.insert("Device.WiFi.EndPoint.1.LastDataDownlinkRate".into(), "866700".into());
+        assert_eq!(
+            read_agent_uplink_metrics(&w, BackhaulPath::Wireless),
+            (90, 866, Some([0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee]))
+        );
+
+        w.insert("Device.WiFi.EndPoint.1.SignalStrength".into(), "-130".into());
+        assert_eq!(read_agent_uplink_metrics(&w, BackhaulPath::Wireless).0, 0);
+        w.insert("Device.WiFi.EndPoint.1.SignalStrength".into(), "10".into());
+        assert_eq!(read_agent_uplink_metrics(&w, BackhaulPath::Wireless).0, 220);
+    }
+
+    #[test]
+    fn ensure_mode_waits_for_real_al_mac() {
+        let mut engine = MeshEngine::new([0; 6], SavedState::default());
+        let mut values = Values::new();
+        values.insert(ROLE_PATH.into(), "Agent".into());
+        assert!(engine.ensure_mode(&values, [0; 6]).is_empty());
+        assert!(engine.agent.is_none());
+        assert!(engine.controller.is_none());
+        let mac = [0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0x02];
+        engine.ensure_mode(&values, mac);
+        assert!(engine.agent.is_some());
+        assert_eq!(engine.al_mac, mac);
+    }
+
+    #[test]
+    fn build_agent_backhaul_ops_skips_missing_endpoint() {
+        let profiles = vec![BssProfile {
+            band: Band::Ghz5,
+            ssid: "a1b2c3d4e5f60708".into(),
+            auth: AuthMode::Wpa3,
+            passphrase: "random-backhaul-pass".into(),
+            map_ext: MAP_EXT_BACKHAUL_BSS,
+        }];
+        let mut values = Values::new();
+        assert!(build_agent_backhaul_ops(&values, &profiles).is_empty());
+        values.insert("Device.WiFi.EndPoint.1.Profile.1.SSID".into(), "unconfigured".into());
+        let ops = build_agent_backhaul_ops(&values, &profiles);
+        assert_eq!(ops.len(), 2);
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Set { path, value } if path == "Device.WiFi.EndPoint.1.Profile.1.SSID" && value == "a1b2c3d4e5f60708"
+        )));
+        assert!(ops.iter().any(|op| matches!(
+            op,
+            Op::Set { path, value }
+                if path == "Device.WiFi.EndPoint.1.Profile.1.Security.SAEPassphrase"
+                    && value == "random-backhaul-pass"
+        )));
     }
 }

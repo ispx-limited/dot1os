@@ -5,13 +5,17 @@
   "rights": ["packets"],
   "commits": true,
   "checks": true,
-  "reads_secrets": ["Device.WiFi.AccessPoint."],
+  "reads_secrets": ["Device.WiFi.AccessPoint.", "Device.WiFi.EndPoint."],
   "owns": [
     "Device.WiFi.DataElements.Network.X_ISPX-CO_Role",
     "Device.WiFi.DataElements.Network.X_ISPX-CO_AllowedAgents",
+    "Device.WiFi.DataElements.Network.X_ISPX-CO_PrimaryVLANID",
+    "Device.WiFi.DataElements.Network.X_ISPX-CO_TrafficSeparation",
+    "Device.WiFi.DataElements.Network.X_ISPX-CO_EthDebounceSec",
     "Device.WiFi.DataElements.Network.ControllerID",
     "Device.WiFi.DataElements.Network.ColocatedAgentID",
     "Device.WiFi.DataElements.Network.AgentOnboard!",
+    "Device.WiFi.DataElements.Network.BackhaulChange!",
     "Device.WiFi.DataElements.Network.X_ISPX-CO_OnboardingFault!",
     "Device.WiFi.DataElements.Network.Device."
   ],

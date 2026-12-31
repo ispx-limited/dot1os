@@ -1,0 +1,86 @@
+# Gateway EasyMesh Controller with Main (VLAN 10), Guest (VLAN 20), and hidden dedicated
+# 5 GHz backhaul BSS (X_ISPX-CO_MultiAP = 1). Random backhaul credentials are generated
+# and persisted by the mesh manager.
+[start]
+"LocalAgent.X_ISPX-CO_LocalCLIEnable" = true
+"WiFi.DataElements.Network.X_ISPX-CO_Role" = "Controller"
+"WiFi.DataElements.Network.X_ISPX-CO_PrimaryVLANID" = 10
+"WiFi.DataElements.Network.X_ISPX-CO_TrafficSeparation" = "Main:10,Guest:20"
+"WiFi.DataElements.Network.X_ISPX-CO_EthDebounceSec" = 3
+
+"WiFi.SSID.1" = { Alias = "main-2g", LowerLayers = "WiFi.Radio.1", SSID = "Main" }
+"WiFi.SSID.2" = { Alias = "main-5g", LowerLayers = "WiFi.Radio.2", SSID = "Main" }
+"WiFi.SSID.3" = { Alias = "bh-5g", LowerLayers = "WiFi.Radio.2", SSID = "placeholder-bh" }
+"WiFi.SSID.4" = { Alias = "guest-5g", LowerLayers = "WiFi.Radio.2", SSID = "Guest" }
+
+"Bridging.Bridge.1.Port.6" = { Alias = "wifi-2g", LowerLayers = "WiFi.SSID.1", PVID = 10 }
+"Bridging.Bridge.1.Port.7" = { Alias = "wifi-5g", LowerLayers = "WiFi.SSID.2", PVID = 10 }
+"Bridging.Bridge.1.Port.8" = { Alias = "wifi-bh", LowerLayers = "WiFi.SSID.3", PVID = 10 }
+"Bridging.Bridge.1.Port.9" = { Alias = "wifi-guest", LowerLayers = "WiFi.SSID.4", PVID = 20 }
+"Bridging.Bridge.1.Port.1" = { Alias = "gateway", ManagementPort = true, PVID = 10 }
+"Bridging.Bridge.1.Port.2" = { Alias = "lan1", LowerLayers = "Ethernet.Interface.2", PVID = 10 }
+"Bridging.Bridge.1.Port.3" = { Alias = "lan2", LowerLayers = "Ethernet.Interface.3", PVID = 10 }
+"Bridging.Bridge.1.Port.4" = { Alias = "lan3", LowerLayers = "Ethernet.Interface.4", PVID = 10 }
+
+"Bridging.Bridge.1.VLAN.1" = { Alias = "main", Name = "main", VLANID = 10 }
+"Bridging.Bridge.1.VLAN.2" = { Alias = "guest", Name = "guest", VLANID = 20 }
+
+"Bridging.Bridge.1.VLANPort.1" = { Alias = "gw-main", VLAN = "Bridging.Bridge.1.VLAN.1", Port = "Bridging.Bridge.1.Port.1", Untagged = true }
+"Bridging.Bridge.1.VLANPort.2" = { Alias = "lan1-main", VLAN = "Bridging.Bridge.1.VLAN.1", Port = "Bridging.Bridge.1.Port.2", Untagged = true }
+"Bridging.Bridge.1.VLANPort.3" = { Alias = "lan2-main", VLAN = "Bridging.Bridge.1.VLAN.1", Port = "Bridging.Bridge.1.Port.3", Untagged = true }
+"Bridging.Bridge.1.VLANPort.4" = { Alias = "lan3-main", VLAN = "Bridging.Bridge.1.VLAN.1", Port = "Bridging.Bridge.1.Port.4", Untagged = true }
+"Bridging.Bridge.1.VLANPort.5" = { Alias = "w2g-main", VLAN = "Bridging.Bridge.1.VLAN.1", Port = "Bridging.Bridge.1.Port.6", Untagged = true }
+"Bridging.Bridge.1.VLANPort.6" = { Alias = "w5g-main", VLAN = "Bridging.Bridge.1.VLAN.1", Port = "Bridging.Bridge.1.Port.7", Untagged = true }
+"Bridging.Bridge.1.VLANPort.7" = { Alias = "wbh-main", VLAN = "Bridging.Bridge.1.VLAN.1", Port = "Bridging.Bridge.1.Port.8", Untagged = true }
+
+"Bridging.Bridge.1.VLANPort.8" = { Alias = "gw-guest", VLAN = "Bridging.Bridge.1.VLAN.2", Port = "Bridging.Bridge.1.Port.1", Untagged = false }
+"Bridging.Bridge.1.VLANPort.9" = { Alias = "lan2-guest", VLAN = "Bridging.Bridge.1.VLAN.2", Port = "Bridging.Bridge.1.Port.3", Untagged = false }
+"Bridging.Bridge.1.VLANPort.10" = { Alias = "lan3-guest", VLAN = "Bridging.Bridge.1.VLAN.2", Port = "Bridging.Bridge.1.Port.4", Untagged = false }
+"Bridging.Bridge.1.VLANPort.11" = { Alias = "wbh-guest", VLAN = "Bridging.Bridge.1.VLAN.2", Port = "Bridging.Bridge.1.Port.8", Untagged = false }
+"Bridging.Bridge.1.VLANPort.12" = { Alias = "wg-guest", VLAN = "Bridging.Bridge.1.VLAN.2", Port = "Bridging.Bridge.1.Port.9", Untagged = true }
+
+"Ethernet.VLANTermination.1" = { Alias = "guest", LowerLayers = "Bridging.Bridge.1.Port.1", VLANID = 20 }
+"IP.Interface.3" = { Alias = "guest", LowerLayers = "Ethernet.VLANTermination.1" }
+"IP.Interface.3.IPv4Address.1" = { IPAddress = "192.168.20.1", SubnetMask = "255.255.255.0" }
+
+[start."DHCPv4.Server.Pool.2"]
+Alias = "guest"
+Interface = "IP.Interface.3"
+MinAddress = "192.168.20.100"
+MaxAddress = "192.168.20.249"
+LeaseTime = 3600
+
+[start."Firewall.Policy.2"]
+Alias = "guest to internet"
+SourceInterface = "IP.Interface.3"
+DestinationInterface = "IP.Interface.1"
+TargetChain = "Accept"
+
+[start."WiFi.AccessPoint.1"]
+Alias = "main-2g"
+SSIDReference = "WiFi.SSID.1"
+"X_ISPX-CO_MultiAP" = 2
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "main-password"
+
+[start."WiFi.AccessPoint.2"]
+Alias = "main-5g"
+SSIDReference = "WiFi.SSID.2"
+"X_ISPX-CO_MultiAP" = 2
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "main-password"
+
+[start."WiFi.AccessPoint.3"]
+Alias = "bh-5g"
+Enable = false
+SSIDReference = "WiFi.SSID.3"
+"X_ISPX-CO_MultiAP" = 1
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "placeholder-bh-pass"
+
+[start."WiFi.AccessPoint.4"]
+Alias = "guest-5g"
+SSIDReference = "WiFi.SSID.4"
+"X_ISPX-CO_MultiAP" = 2
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "guest-password"

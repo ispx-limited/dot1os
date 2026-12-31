@@ -7,6 +7,7 @@
     "Device.WiFi.Radio.",
     "Device.WiFi.SSID.",
     "Device.WiFi.AccessPoint.",
+    "Device.WiFi.EndPoint.",
     "Device.WiFi.NeighboringWiFiDiagnostic()",
     "Device.WiFi.DataElements.AssociationEvent.",
     "Device.WiFi.DataElements.DisassociationEvent.",

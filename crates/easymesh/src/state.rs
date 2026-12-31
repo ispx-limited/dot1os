@@ -2,9 +2,11 @@
 
 use crate::cmdu::{
     Cmdu, MSG_AP_AUTOCONFIG_RENEW, MSG_AP_AUTOCONFIG_RESPONSE, MSG_AP_AUTOCONFIG_SEARCH, MSG_AP_AUTOCONFIG_WSC,
-    MSG_TOPOLOGY_DISCOVERY, MSG_TOPOLOGY_QUERY, MSG_TOPOLOGY_RESPONSE, MULTICAST_1905,
+    MSG_BACKHAUL_STEERING_REQUEST, MSG_BACKHAUL_STEERING_RESPONSE, MSG_LINK_METRIC_QUERY, MSG_LINK_METRIC_RESPONSE,
+    MSG_MULTI_AP_POLICY_CONFIG_REQUEST, MSG_OPERATING_CHANNEL_REPORT, MSG_TOPOLOGY_DISCOVERY, MSG_TOPOLOGY_QUERY,
+    MSG_TOPOLOGY_RESPONSE, MULTICAST_1905,
 };
-use crate::tlv::{Band, DeviceInterface, ROLE_REGISTRAR, Service, Tlv};
+use crate::tlv::{Band, DeviceInterface, LinkMetricEntry, ROLE_REGISTRAR, Service, Tlv};
 use crate::wsc::{
     AUTH_SAE, AUTH_WPA2_PSK, AUTH_WPA2_SAE, ENCR_AES, M1Context, MAP_EXT_FRONTHAUL_BSS, WscCredential, build_m2,
     parse_m1,
@@ -84,6 +86,11 @@ pub enum OnboardingEvent {
     Accepted { al_mac: [u8; 6], via_allowlist: bool, already_enrolled: bool },
     Rejected { al_mac: [u8; 6], reason: String },
     Configured { controller: [u8; 6], profiles: Vec<BssProfile> },
+    TrafficPolicy { primary_vlan_id: u16, default_pcp: u8, ssid_vlans: Vec<(String, u16)> },
+    BackhaulSteerRequested { sta_mac: [u8; 6], target_bssid: [u8; 6], op_class: u8, channel: u8 },
+    BackhaulSteerResult { agent: [u8; 6], sta_mac: [u8; 6], target_bssid: [u8; 6], result_code: u8 },
+    LinkMetrics { agent: [u8; 6], neighbor_al: [u8; 6], entries: Vec<LinkMetricEntry> },
+    OperatingChannel { agent: [u8; 6], ruid: [u8; 6], classes: Vec<(u8, u8)> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,6 +298,40 @@ impl Controller {
                     cmdu: Cmdu::new(MSG_TOPOLOGY_RESPONSE, cmdu.mid, false, tlvs),
                 });
             }
+            MSG_LINK_METRIC_RESPONSE => {
+                for tlv in &decoded {
+                    if let Tlv::TxLinkMetric { al_mac: rep_al, neighbor_al, entries } = tlv {
+                        actions.push(ControllerAction::Event(OnboardingEvent::LinkMetrics {
+                            agent: *rep_al,
+                            neighbor_al: *neighbor_al,
+                            entries: entries.clone(),
+                        }));
+                    }
+                }
+            }
+            MSG_OPERATING_CHANNEL_REPORT => {
+                for tlv in &decoded {
+                    if let Tlv::OperatingChannelReport { ruid, classes, .. } = tlv {
+                        actions.push(ControllerAction::Event(OnboardingEvent::OperatingChannel {
+                            agent: al_mac,
+                            ruid: *ruid,
+                            classes: classes.clone(),
+                        }));
+                    }
+                }
+            }
+            MSG_BACKHAUL_STEERING_RESPONSE => {
+                for tlv in &decoded {
+                    if let Tlv::BackhaulSteeringResponse { sta_mac, target_bssid, result_code } = tlv {
+                        actions.push(ControllerAction::Event(OnboardingEvent::BackhaulSteerResult {
+                            agent: al_mac,
+                            sta_mac: *sta_mac,
+                            target_bssid: *target_bssid,
+                            result_code: *result_code,
+                        }));
+                    }
+                }
+            }
             _ => {}
         }
         actions
@@ -326,6 +367,7 @@ pub struct Agent {
     mid: u16,
     enrolled_controller: Option<[u8; 6]>,
     pending_m1: BTreeMap<[u8; 6], (Band, M1Context)>,
+    configured_ruids: BTreeSet<[u8; 6]>,
     last_search: Option<Instant>,
     configured: bool,
 }
@@ -348,6 +390,7 @@ impl Agent {
             mid: 1,
             enrolled_controller,
             pending_m1: BTreeMap::new(),
+            configured_ruids: BTreeSet::new(),
             last_search: None,
             configured: false,
         }
@@ -363,13 +406,17 @@ impl Agent {
 
     pub fn request_reconfig(&mut self) {
         self.configured = false;
+        self.configured_ruids.clear();
         self.last_search = None;
     }
 
     pub fn mark_configured(&mut self, configured: bool) {
         self.configured = configured;
         if configured {
+            self.configured_ruids = self.radios.iter().map(|r| r.ruid).collect();
             self.pending_m1.clear();
+        } else {
+            self.configured_ruids.clear();
         }
     }
 
@@ -385,7 +432,12 @@ impl Agent {
         }
         self.last_search = Some(now);
         let mut seen_bands = BTreeSet::new();
-        let bands: Vec<Band> = self.radios.iter().filter_map(|r| seen_bands.insert(r.band).then_some(r.band)).collect();
+        let bands: Vec<Band> = self
+            .radios
+            .iter()
+            .filter(|r| !self.configured_ruids.contains(&r.ruid))
+            .filter_map(|r| seen_bands.insert(r.band).then_some(r.band))
+            .collect();
         let mut actions = Vec::new();
         for band in bands {
             let mid = self.next_mid();
@@ -419,7 +471,12 @@ impl Agent {
                     _ => None,
                 });
                 let Some(band) = band else { return actions };
-                let matching: Vec<RadioInfo> = self.radios.iter().filter(|r| r.band == band).cloned().collect();
+                let matching: Vec<RadioInfo> = self
+                    .radios
+                    .iter()
+                    .filter(|r| r.band == band && !self.configured_ruids.contains(&r.ruid))
+                    .cloned()
+                    .collect();
                 for radio in matching {
                     if let Ok(ctx) = M1Context::build(
                         self.al_mac,
@@ -466,7 +523,8 @@ impl Agent {
                 }
                 if !profiles.is_empty() {
                     self.enrolled_controller = Some(src);
-                    if self.pending_m1.is_empty() {
+                    self.configured_ruids.insert(ruid);
+                    if self.radios.iter().all(|r| self.configured_ruids.contains(&r.ruid)) {
                         self.configured = true;
                     }
                     actions.push(AgentAction::Event(OnboardingEvent::Configured { controller: src, profiles }));
@@ -486,6 +544,7 @@ impl Agent {
                     return actions;
                 }
                 self.configured = false;
+                self.configured_ruids.clear();
                 self.last_search = None;
                 actions.extend(self.tick(now));
             }
@@ -500,6 +559,67 @@ impl Agent {
                 actions.push(AgentAction::Send {
                     dst: src,
                     cmdu: Cmdu::new(MSG_TOPOLOGY_RESPONSE, cmdu.mid, false, tlvs),
+                });
+            }
+            MSG_MULTI_AP_POLICY_CONFIG_REQUEST => {
+                let mut primary_vlan_id = 0u16;
+                let mut default_pcp = 0u8;
+                let mut ssid_vlans = Vec::new();
+                let mut has_policy = false;
+                for tlv in &decoded {
+                    match tlv {
+                        Tlv::Default8021QSettings { primary_vlan_id: pvid, default_pcp: pcp } => {
+                            primary_vlan_id = *pvid;
+                            default_pcp = *pcp;
+                            has_policy = true;
+                        }
+                        Tlv::TrafficSeparationPolicy(entries) => {
+                            ssid_vlans = entries.clone();
+                            has_policy = true;
+                        }
+                        _ => {}
+                    }
+                }
+                if has_policy {
+                    actions.push(AgentAction::Event(OnboardingEvent::TrafficPolicy {
+                        primary_vlan_id,
+                        default_pcp,
+                        ssid_vlans,
+                    }));
+                }
+            }
+            MSG_BACKHAUL_STEERING_REQUEST => {
+                for tlv in &decoded {
+                    if let Tlv::BackhaulSteeringRequest { sta_mac, target_bssid, op_class, channel } = tlv {
+                        actions.push(AgentAction::Event(OnboardingEvent::BackhaulSteerRequested {
+                            sta_mac: *sta_mac,
+                            target_bssid: *target_bssid,
+                            op_class: *op_class,
+                            channel: *channel,
+                        }));
+                        actions.push(AgentAction::Send {
+                            dst: src,
+                            cmdu: Cmdu::new(
+                                MSG_BACKHAUL_STEERING_RESPONSE,
+                                cmdu.mid,
+                                false,
+                                vec![
+                                    Tlv::BackhaulSteeringResponse {
+                                        sta_mac: *sta_mac,
+                                        target_bssid: *target_bssid,
+                                        result_code: 0,
+                                    }
+                                    .encode(),
+                                ],
+                            ),
+                        });
+                    }
+                }
+            }
+            MSG_LINK_METRIC_QUERY => {
+                actions.push(AgentAction::Send {
+                    dst: src,
+                    cmdu: Cmdu::new(MSG_LINK_METRIC_RESPONSE, cmdu.mid, false, Vec::new()),
                 });
             }
             _ => {}
@@ -557,7 +677,15 @@ mod tests {
     #[test]
     fn stranger_is_denied_without_m2_and_rate_limited() {
         let now = Instant::now();
-        let mut ctrl = Controller::new(gw_cfg(BTreeSet::new()), BTreeSet::new());
+        let mut cfg = gw_cfg(BTreeSet::new());
+        cfg.profiles.push(BssProfile {
+            band: Band::Ghz24,
+            ssid: "Home".into(),
+            auth: AuthMode::Wpa3,
+            passphrase: "first-password".into(),
+            map_ext: MAP_EXT_FRONTHAUL_BSS,
+        });
+        let mut ctrl = Controller::new(cfg, BTreeSet::new());
         let search = Cmdu::new(
             MSG_AP_AUTOCONFIG_SEARCH,
             1,
@@ -751,5 +879,51 @@ mod tests {
         }
         assert_eq!(got_profiles, 2);
         assert!(agent.configured);
+    }
+
+    #[test]
+    fn agent_keeps_searching_until_all_radios_are_configured() {
+        let t0 = Instant::now();
+        let mut cfg = gw_cfg(BTreeSet::new());
+        cfg.profiles.push(BssProfile {
+            band: Band::Ghz24,
+            ssid: "Home".into(),
+            auth: AuthMode::Wpa3,
+            passphrase: "first-password".into(),
+            map_ext: MAP_EXT_FRONTHAUL_BSS,
+        });
+        let mut ctrl = Controller::new(cfg, BTreeSet::new());
+        let mut agent = Agent::new(
+            EXT,
+            "ispx".into(),
+            "ext".into(),
+            "S1".into(),
+            vec![
+                RadioInfo { ruid: [0x02, 0, 0, 0, 0, 0x21], band: Band::Ghz24 },
+                RadioInfo { ruid: [0x02, 0, 0, 0, 0, 0x22], band: Band::Ghz5 },
+            ],
+            None,
+        );
+        ctrl.open_wps(t0);
+        let searches = agent.tick(t0);
+        assert_eq!(searches.len(), 2);
+        // Complete only the 2.4 GHz radio before 5 GHz responds.
+        let AgentAction::Send { cmdu: search_2g, .. } = &searches[0] else { panic!() };
+        let resp_acts = ctrl.handle(EXT, search_2g, t0);
+        let ControllerAction::Send { cmdu: resp_2g, .. } = &resp_acts[0] else { panic!() };
+        let m1_acts = agent.handle(GW, resp_2g, t0);
+        let AgentAction::Send { cmdu: m1_2g, .. } = &m1_acts[0] else { panic!() };
+        let m2_acts = ctrl.handle(EXT, m1_2g, t0);
+        let ControllerAction::Send { cmdu: m2_2g, .. } =
+            m2_acts.iter().find(|a| matches!(a, ControllerAction::Send { .. })).unwrap()
+        else {
+            panic!()
+        };
+        agent.handle(GW, m2_2g, t0);
+        assert!(!agent.configured);
+        let retry = agent.tick(t0 + SEARCH_INTERVAL);
+        assert_eq!(retry.len(), 1);
+        let AgentAction::Send { cmdu: search_5g, .. } = &retry[0] else { panic!() };
+        assert!(search_5g.tlvs.iter().map(Tlv::decode).any(|t| matches!(t, Tlv::AutoconfigFreqBand(Band::Ghz5))));
     }
 }

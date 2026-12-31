@@ -15,10 +15,16 @@ const FLAG_RELAY: u8 = 0x40;
 pub const MSG_TOPOLOGY_DISCOVERY: u16 = 0x0000;
 pub const MSG_TOPOLOGY_QUERY: u16 = 0x0002;
 pub const MSG_TOPOLOGY_RESPONSE: u16 = 0x0003;
+pub const MSG_LINK_METRIC_QUERY: u16 = 0x0005;
+pub const MSG_LINK_METRIC_RESPONSE: u16 = 0x0006;
 pub const MSG_AP_AUTOCONFIG_SEARCH: u16 = 0x0007;
 pub const MSG_AP_AUTOCONFIG_RESPONSE: u16 = 0x0008;
 pub const MSG_AP_AUTOCONFIG_WSC: u16 = 0x0009;
 pub const MSG_AP_AUTOCONFIG_RENEW: u16 = 0x000a;
+pub const MSG_MULTI_AP_POLICY_CONFIG_REQUEST: u16 = 0x8003;
+pub const MSG_OPERATING_CHANNEL_REPORT: u16 = 0x8008;
+pub const MSG_BACKHAUL_STEERING_REQUEST: u16 = 0x8019;
+pub const MSG_BACKHAUL_STEERING_RESPONSE: u16 = 0x801a;
 
 /// One raw TLV preserved verbatim (including unknown and vendor-specific TLVs).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,0 +1,70 @@
+# EasyMesh Agent A (ext1) with Ethernet uplink (eth1), 4-address WDS bSTA (EndPoint.1),
+# Main (VLAN 10) and Guest (VLAN 20) fronthaul BSSs, and Ethernet debounce.
+[start]
+"LocalAgent.X_ISPX-CO_LocalCLIEnable" = true
+"WiFi.DataElements.Network.X_ISPX-CO_Role" = "Agent"
+"WiFi.DataElements.Network.X_ISPX-CO_EthDebounceSec" = 3
+"IP.Interface.1" = { Enable = false }
+"DHCPv6.Client.1" = { Enable = false }
+"IP.Interface.2.IPv4Address.1" = { Enable = false }
+"DHCPv4.Client.1" = { Interface = "IP.Interface.2" }
+
+"Bridging.Bridge.1.Port.1" = { Alias = "gateway", ManagementPort = true, PVID = 10 }
+"Bridging.Bridge.1.Port.6" = { Alias = "wifi-2g", LowerLayers = "WiFi.SSID.1", PVID = 10 }
+"Bridging.Bridge.1.Port.7" = { Alias = "wifi-5g", LowerLayers = "WiFi.SSID.2", PVID = 10 }
+"Bridging.Bridge.1.Port.8" = { Alias = "uplink", LowerLayers = "Ethernet.Interface.1", PVID = 10 }
+"Bridging.Bridge.1.Port.9" = { Alias = "backhaul-sta", LowerLayers = "WiFi.EndPoint.1", PVID = 10 }
+"Bridging.Bridge.1.Port.10" = { Alias = "wifi-guest", LowerLayers = "WiFi.SSID.3", PVID = 20 }
+
+"Bridging.Bridge.1.VLAN.1" = { Alias = "main", Name = "main", VLANID = 10 }
+"Bridging.Bridge.1.VLAN.2" = { Alias = "guest", Name = "guest", VLANID = 20 }
+
+"Bridging.Bridge.1.VLANPort.1" = { Alias = "gw-main", VLAN = "Bridging.Bridge.1.VLAN.1", Port = "Bridging.Bridge.1.Port.1", Untagged = true }
+"Bridging.Bridge.1.VLANPort.2" = { Alias = "up-main", VLAN = "Bridging.Bridge.1.VLAN.1", Port = "Bridging.Bridge.1.Port.8", Untagged = true }
+"Bridging.Bridge.1.VLANPort.3" = { Alias = "bsta-main", VLAN = "Bridging.Bridge.1.VLAN.1", Port = "Bridging.Bridge.1.Port.9", Untagged = true }
+"Bridging.Bridge.1.VLANPort.4" = { Alias = "w2g-main", VLAN = "Bridging.Bridge.1.VLAN.1", Port = "Bridging.Bridge.1.Port.6", Untagged = true }
+"Bridging.Bridge.1.VLANPort.5" = { Alias = "w5g-main", VLAN = "Bridging.Bridge.1.VLAN.1", Port = "Bridging.Bridge.1.Port.7", Untagged = true }
+
+"Bridging.Bridge.1.VLANPort.6" = { Alias = "up-guest", VLAN = "Bridging.Bridge.1.VLAN.2", Port = "Bridging.Bridge.1.Port.8", Untagged = false }
+"Bridging.Bridge.1.VLANPort.7" = { Alias = "bsta-guest", VLAN = "Bridging.Bridge.1.VLAN.2", Port = "Bridging.Bridge.1.Port.9", Untagged = false }
+"Bridging.Bridge.1.VLANPort.8" = { Alias = "wg-guest", VLAN = "Bridging.Bridge.1.VLAN.2", Port = "Bridging.Bridge.1.Port.10", Untagged = true }
+
+"WiFi.SSID.1" = { Alias = "ext-2g", Enable = false, LowerLayers = "WiFi.Radio.1", SSID = "unconfigured" }
+"WiFi.SSID.2" = { Alias = "ext-5g", Enable = false, LowerLayers = "WiFi.Radio.2", SSID = "unconfigured" }
+"WiFi.SSID.3" = { Alias = "ext-guest", Enable = false, LowerLayers = "WiFi.Radio.2", SSID = "unconfigured" }
+
+[start."WiFi.AccessPoint.1"]
+Alias = "ext-2g"
+Enable = false
+SSIDReference = "WiFi.SSID.1"
+"X_ISPX-CO_MultiAP" = 2
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "unconfigured-pass"
+
+[start."WiFi.AccessPoint.2"]
+Alias = "ext-5g"
+Enable = false
+SSIDReference = "WiFi.SSID.2"
+"X_ISPX-CO_MultiAP" = 2
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "unconfigured-pass"
+
+[start."WiFi.AccessPoint.3"]
+Alias = "ext-guest"
+Enable = false
+SSIDReference = "WiFi.SSID.3"
+"X_ISPX-CO_MultiAP" = 2
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "unconfigured-pass"
+
+[start."WiFi.EndPoint.1"]
+Alias = "backhaul"
+Enable = false
+LowerLayers = "WiFi.Radio.2"
+
+[start."WiFi.EndPoint.1.Profile.1"]
+Alias = "backhaul"
+Enable = true
+SSID = "unconfigured"
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "unconfigured-pass"
