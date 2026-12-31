@@ -4,7 +4,7 @@ This guide is the repeatable workflow for bringing a new chipset family, vendor,
 
 ## 1. Study the OpenWrt reference first
 
-dot1os inherits Linux kernel patches, `mac80211` backports, `mt76` drivers, and device trees from [dot1os-linux](https://github.com/ispx-limited/dot1os-linux) (decision [0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)). It replaces OpenWrt's userspace control plane with dot1os Rust managers.
+dot1os inherits Linux kernel patches, `mac80211` backports, `mt76` drivers, and device trees from [dot1os-linux](https://github.com/ispx-limited/dot1os-linux). It replaces OpenWrt's userspace control plane with dot1os Rust managers.
 
 Before building or editing a manager for a new hardware class, check OpenWrt's reference for:
 

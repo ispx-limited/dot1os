@@ -177,10 +177,10 @@ def numbers():
     readme, goals = (ROOT / "README.md").read_text(), (ROOT / "docs" / "goals.md").read_text()
     figures = {}
     for about, there, here in [
-        ("start time", r"this version, all under (\d+) seconds", r"\*\*Online in under (\d+) seconds"),
-        ("memory", r"kernel included \| (\d+) MB", r"runs in (\d+) MB"),
-        ("size", r"is ([\d.]+) MB for the emulated", r"one file of ([\d.]+) MB"),
-        ("speed", r"Eight connections, down \|.*\| (\d+) Mbps", r"\[(\d+) Mbps\]"),
+        ("start time", r"kernel-to-ready boot in under (\d+) seconds", r"\*\*Online in under (\d+) seconds"),
+        ("memory", r"Memory in use, kernel included \| (\d+) MB", r"runs in (\d+) MB"),
+        ("size", r"Emulated OS image \| ([\d.]+) MB", r"one file of ([\d.]+) MB"),
+        ("speed", r"Hardware-offloaded NAT, 8 streams \| (\d+) Mbps", r"\[(\d+) Mbps\]"),
     ]:
         measured, said = re.search(there, goals), re.search(here, readme)
         if measured:

@@ -1,56 +1,48 @@
 # Keeping a gateway shut
 
-For providers and makers. dot1os does not lock you out of your own gateways
-([0010](decisions/0010-root-is-not-locked-behind-a-vendor.md)). It starts shut, and it is built on the view that some flaw will be found one day
-([0012](decisions/0012-security-is-built-in-by-rule.md)). So each thing that opens a gateway is off, has a name, and is yours to turn on. This page lists all of them.
+dot1os does not lock providers or makers out of their own gateways. It starts shut, and every feature that opens access is off by default, named, and enabled explicitly.
 
-## What holds without you
+## Secure defaults
 
-- Nothing listens until the configuration asks for it.
-- Each manager is a process with a user of its own, and sees only the paths that its file names. What reads from the network is never root.
-- An upgrade that a controller brings has to be signed by a key that the gateway knows, and that cannot be turned off ([how](upgrades.md)).
-- A controller without a role may do nothing ([0035](decisions/0035-what-a-controller-may-do-is-in-its-roles.md)).
-- A change that cuts the gateway off from its controller is undone.
-- Every password on a gateway is for that gateway alone, once your controller has given it one ([0037](decisions/0037-each-gateway-gets-a-password-of-its-own.md)).
+- Nothing listens until configuration asks for it.
+- Each manager runs under its own UID and sees only its declared paths; network-facing parsers are never root.
+- Controller-driven upgrades must be signed by a trusted key.
+- A controller without a role can do nothing.
+- A change that cuts off controller reachability reverts automatically.
+- Controllers rotate gateways from the bootstrap login to unique per-unit passwords.
 
 ## What you can open
 
-| What | Its name | What it opens | To keep it shut |
+| Feature | Setting | Risk / scope | How to keep it shut |
 |---|---|---|---|
-| SSH | `DOT1OS_SSH=yes`, in an image with `authorized_keys` | A login as root, with a key. Today it answers on every port, also towards the internet ([#92](https://github.com/ispx-limited/dot1os/issues/92)) | Put no `authorized_keys` in an image for homes |
-| A shell on the serial port | `DOT1OS_CONSOLE=yes` | Root for whoever opens the case | Leave it out of an image for homes |
-| The link to the controller without TLS | An address of the broker that begins with `mqtt://`, or with nothing | Whoever is on the way reads and changes what is said, passwords included | Begin it with `mqtts://` |
-| Public authorities | No `DOT1OS_USP_AUTHORITY` | Any of 14 public authorities can vouch for the name of your broker | Give a file with your own authority, and only that counts |
-| A password in the image | A password in `isp.toml` | Every gateway with that image has it, and whoever takes one apart can read it | Use it for a first contact only, and have your controller give each gateway its own |
-| A controller that may do everything | `DOT1OS_USP_CONTROLLER`, or a role with every right | The whole gateway | Give a partner a role that leaves out `Device.LocalAgent.Controller.`, `Device.LocalAgent.ControllerTrust.` and `Device.MQTT.`. With one of them it can give itself the rest |
-| A controller that may add a key for images | A role that may write `Device.DeviceInfo.X_ISPX-CO_ImageKey.` | It can bring any system to the gateway ([0038](decisions/0038-whoever-makes-an-image-signs-it.md)) | Give that right to one controller, and to no partner |
-| A manager of yours with more than it needs | `root`, `rights` or `commits` in [its file](managers.md#the-file) | What the file says, for as long as that program has no flaw | A user of its own, and only the rights and paths that it uses |
-| An app sharing the gateway's network | `ShareParentNetwork` in `ExecEnv.{i}.X_ISPX-CO_Allowed` | Lets an app join the gateway's network namespace and see all packets; runs non-root with zero capabilities ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) | Leave it out of `X_ISPX-CO_Allowed` |
-| An app mounting gateway files | `HostObject` in `ExecEnv.{i}.X_ISPX-CO_Allowed` | Lets an app bind-mount files or directories from the gateway ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) | Leave it out of `X_ISPX-CO_Allowed` |
-| An app without container isolation | `Privileged` in `ExecEnv.{i}.X_ISPX-CO_Allowed` | Removes user namespace, capability drops, read-only root and seccomp for that app ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) | Leave it out of `X_ISPX-CO_Allowed` |
-| An app reading or changing the data model | `RequiredRoles` or `OptionalRoles` referencing a `ControllerTrust.Role` | Lets an app read or modify permitted TR-181 paths over its own USP Broker socket; roles with `X_ISPX-CO_InspectsHome` mark the app for subscribers ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) | Assign no roles (empty permissions deny everything) and omit `X_ISPX-CO_InspectsHome` roles |
-| An app serving its own TR-181 objects | `RegisterTrustPaths` on `ExecutionUnit.{i}.` | Lets an app register USP Service subtrees over `broker_controller_path`; registrations outside `RegisterTrustPaths` fail with `7006`, collisions with built-in managers or other apps fail with `7030`, schemas are scoped to the registered prefix, and objects are removed on stop or disconnect (up to 8 paths, 512 defs, 32 in-flight proxies per app) | Leave `RegisterTrustPaths` empty |
-| App flash wear and persistent data | `ApplicationData.{i}.` on `ExecEnv.{i}.`, `X_ISPX-CO_FlashLifeYears`, `X_ISPX-CO_DailyFlashBudgetKiB` | Gives an app a capped memory-backed `tmpfs` mount saved atomically as one archive within the daily per-app flash write budget; both saves and app commits count against the budget, and exceeding it sets `X_ISPX-CO_FlashBudgetExceeded` and blocks further app commits until the next day ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) | Give apps no `ApplicationData` rows or lower `X_ISPX-CO_DailyFlashBudgetKiB` |
-| Private or home IPs in upstream DNS | `Device.DNS.RebindProtection.` (`Enable`, `IPExceptions`, `DomainExceptions`) | Lets upstream DNS responses return private or home addresses (DNS rebinding) | Keep `Enable` true and list only needed exceptions |
-| Incoming IPv4 ports to a home device | `Device.NAT.PortMapping.{i}.` | Forwards WAN TCP/UDP port or range to a LAN IPv4 host (with hairpin NAT) | Leave the table empty or set `Enable` false |
-| Incoming IPv6 ports to a home device | `Device.Firewall.Pinhole.{i}.` | Opens inbound IPv6 traffic to a home host by `DestMACAddress` or `DestIP` | Leave the table empty or set `Enable` false |
+| SSH | `DOT1OS_SSH=yes` with `authorized_keys` | Root login with SSH keys only (home network by default via `Device.SSH.Server.`) | Omit `authorized_keys` in production images |
+| Serial console shell | `DOT1OS_CONSOLE=yes` | Root shell for physical access | Omit from production images |
+| Unencrypted controller link | `mqtt://` (or no scheme) | Exposes traffic and passwords in transit | Use `mqtts://` |
+| Public root CAs | No `DOT1OS_USP_AUTHORITY` | Trusts 14 bundled public CAs | Provide your own `authority.pem` |
+| Bootstrap password | Password in `isp.toml` | Shared across gateways with that image | Use for initial contact only; rotate per unit |
+| Unrestricted controller | `DOT1OS_USP_CONTROLLER` or full-access role | Full gateway control | Exclude `Controller.`, `ControllerTrust.`, and `MQTT.` from partner roles |
+| Image signing key writes | Role writing `Device.DeviceInfo.X_ISPX-CO_ImageKey.` | Allows installing any firmware image | Grant to one trusted controller only |
+| Elevated custom manager | `root`, `rights`, or `commits` in [its file](managers.md#the-file) | Expands blast radius of that process | Run as its own UID with minimal rights |
+| App host network | `ShareParentNetwork` in `X_ISPX-CO_Allowed` | Joins gateway netns and sees packets (runs non-root, zero caps) | Leave out of `X_ISPX-CO_Allowed` |
+| App host mounts | `HostObject` in `X_ISPX-CO_Allowed` | Bind-mounts gateway files into an app | Leave out of `X_ISPX-CO_Allowed` |
+| Unsandboxed app | `Privileged` in `X_ISPX-CO_Allowed` | Disables userns, cap drops, RO root, and seccomp | Leave out of `X_ISPX-CO_Allowed` |
+| App data-model access | `RequiredRoles` or `OptionalRoles` | TR-181 access over USP Broker socket; `X_ISPX-CO_InspectsHome` marks app | Assign no roles and omit `X_ISPX-CO_InspectsHome` |
+| App USP services | `RegisterTrustPaths` on `ExecutionUnit.{i}.` | Exposes dynamic subtrees (scoped to prefix, removed on stop, limits enforced) | Leave `RegisterTrustPaths` empty |
+| App persistent storage | `ApplicationData.{i}.`, flash budget fields | Capped `tmpfs` saved atomically within daily flash-write budget | Omit `ApplicationData` or lower `X_ISPX-CO_DailyFlashBudgetKiB` |
+| DNS rebind exceptions | `Device.DNS.RebindProtection.` | Allows private IPs in upstream DNS answers | Keep `Enable` true with minimal exceptions |
+| Inbound IPv4 ports | `Device.NAT.PortMapping.{i}.` | Forwards WAN TCP/UDP ports to LAN (with hairpin NAT) | Leave empty or disabled |
+| Inbound IPv6 ports | `Device.Firewall.Pinhole.{i}.` | Opens inbound IPv6 traffic by MAC or IP | Leave empty or disabled |
 
-A provider's [profile](profile.md) is where most of these are set, so it is the file to read before an image goes to homes.
+Most production settings live in your provider [profile](profile.md).
 
 ## Flash storage boundary
 
-On routers without hardware secure storage (such as a TPM or fused per-unit keys), configuration
-stored on raw flash is checksummed but not encrypted
-([0041](decisions/0041-secrets-on-flash-are-per-unit.md)). Storing an encryption key on the same
-flash would give no real protection against a physical dump. Protect against fleet-wide exposure by
-rotating every gateway to unique per-unit passwords
-([0037](decisions/0037-each-gateway-gets-a-password-of-its-own.md)).
+On routers without hardware secure storage (such as a TPM or fused per-unit keys), configuration on raw flash is checksummed rather than encrypted. Storing an encryption key beside the ciphertext offers no protection against a physical dump; protect fleets by rotating every gateway to unique per-unit passwords.
 
 ## Reporting a flaw
 
-See [SECURITY.md](https://github.com/ispx-limited/dot1os/blob/main/SECURITY.md) for private
-vulnerability reporting and response targets.
+See [SECURITY.md](https://github.com/ispx-limited/dot1os/blob/main/SECURITY.md) for private vulnerability reporting and response targets.
 
 ## What is missing
 
-There is no command yet that lists what an image has open.
+There is no CLI command yet that summarizes every open setting in a built image.

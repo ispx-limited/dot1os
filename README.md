@@ -14,18 +14,18 @@
 > [!WARNING]
 > **Early 0.x release.** Use it in a lab. Per-gateway certificates and the 30-day home soak are still ahead.
 
-dot1os is the whole software stack inside an ISP home router, from Linux up, written in Rust and open source. It is engineered from day one so AI agents can build, test, diagnose, and operate broadband gateways safely, without ever putting a language model on the router. It starts with FTTx routers behind an external ONT and is built to extend to integrated PON gateways later.
+dot1os is an open-source broadband gateway operating system written in Rust, from Linux up. It keeps the gateway small, fast, and deterministic so AI tools and human operators can manage, test, and diagnose fleets safely without putting a language model on the router. It starts with Ethernet-WAN FTTx routers and extends to integrated PON gateways later.
 
 | Metric | Measured | Details |
 |---|---|---|
-| Throughput | [922 Mbps](docs/goals.md#measured) | NAT and firewall on, VLAN-aware bridge, 8 streams (940 Mbps up, 938 Mbps down, 1.81 Gbps bidirectional at under 1% CPU with hardware flow offload) |
-| Boot to managed and Wi-Fi | **Online in under 10 seconds.** | Real home router, kernel start to TLS USP and Wi-Fi |
+| Throughput | [940 Mbps](docs/goals.md#measured) | 940 Mbps up, 938 Mbps down, 1.81 Gbps bidirectional at under 1% CPU with hardware flow offload |
+| Boot to managed and Wi-Fi | **Online in under 6 seconds.** | Kernel start to bridge, WAN, LAN, and Wi-Fi 6 ready (excluding bootloader) |
 | Image size | one file of 4.6 MB | Linux, Rust control plane, Wi-Fi, SSH, and shell |
 | Memory in use | runs in 16 MB | Kernel included, measured at router speed |
 
 ## Built for AIOps (with zero LLM on the router)
 
-ISP support teams spend too much time and too many tokens copying shell output and syslog dumps into chats, guessing commands, and risking a truck roll. dot1os keeps the gateway small and deterministic, and puts AI operators outside it behind boundaries the router itself enforces.
+Support teams waste time copying shell dumps and syslogs into chats. dot1os keeps AI outside the gateway behind strict, typed TR-181 boundaries the router itself enforces.
 
 ```mermaid
 flowchart LR
@@ -35,35 +35,31 @@ flowchart LR
     twin -.->|verified change| bridge
 ```
 
-- **Typed state over USP, not syslog soup.** TR-181 is the internal data model, not a wrapper added on top. Wi-Fi steering history, join refusal codes, `X_ISPX-CO_ChangeUndone!`, remote TR-181 diagnostics (`IPPing`, `TraceRoute`, `NSLookupDiagnostics`, TR-143 download and upload), and bounded secret-redacted `VendorLogFile` rings already run on the gateway. [Decision 0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md) proposes extending that same pattern to structured WAN, IPv6, and DNS cause records.
-- **Router-enforced agent permissions (works now).** Each AI operator connects as a normal USP controller with its own `ControllerTrust.Role`, scoped down to a single path or command. Support agents can read telemetry and run diagnostics while `Controller.`, `ControllerTrust.`, and `X_ISPX-CO_ImageKey.` stay hard-denied.
-- **8 MB digital twins before touching a home (proposed).** `dot1os-router` runs the exact same control plane in an 8 MB container today. Under [0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md), an agent pulls a sanitized snapshot, boots a containerlab twin, verifies a candidate change against simulated traffic, and commits to the live router only after it passes.
-- **Preflight checks and 90-second self-undo.** [0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md) proposes dry-run commit validation across schema rules, references, and every manager's `Check` hook before anything applies. If a valid change still cuts the gateway off from its controller, dot1os already rolls itself back in about 90 seconds and reports what it undid.
+- **Typed state over USP.** Wi-Fi steering history, join refusals, `X_ISPX-CO_ChangeUndone!`, remote TR-181 diagnostics, and redacted `VendorLogFile` logs work today. Causal WAN, IPv6, and DNS fault records are planned for 0.2.0.
+- **Router-enforced permissions.** Every AI tool connects as a normal USP controller with a scoped `ControllerTrust.Role`. Sensitive paths (`Controller.`, `ControllerTrust.`, `X_ISPX-CO_ImageKey.`) stay hard-denied.
+- **8 MB digital twins.** `dot1os-router` runs the same control plane in a container today so changes can be tested before touching a subscriber's home.
+- **90-second self-undo.** Any link-affecting change that cuts off the controller reverts automatically and reports what was undone. Preflight dry-run checks are proposed for 0.2.0.
 
-Full design and status breakdown: [AI-first guide](docs/ai.md) and [decision 0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md).
+See [AI-first guide](docs/ai.md) for what works now and what is proposed.
 
 ## Built for AI-native development
 
-Most gateway codebases fight coding agents with slow monolithic builds, loose C memory safety, and scattered config files. dot1os is structured so both people and coding agents ship safe changes fast:
+- **Fast local feedback.** `make test` runs the whole suite in 22 s; changing one crate takes under 1 s; `make image-test` boots full Linux images in QEMU locked to router speed ([measured](docs/goals.md#measured)).
+- **Single-definition schema.** One `object!` block in `crates/sdk` produces validation, storage, bus diffing, subscriptions, row counts, and docs.
+- **Automated guardrails.** `unsafe` is forbidden outside four narrow kernel and `hostapd` wrappers. `scripts/check.py` verifies SDK usage, dependencies, links, diagrams, synced numbers, and live code snippets.
+- **Plain git kernel tree.** [`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux) keeps a shared `linux-6.12` base branch plus one `chip/<chip>-6.12` branch per chip family, replacing fragile patch stacks with standard git merges.
 
-- **Fast local feedback.** `make test` boots whole gateways, kills managers, and verifies recovery in 22 s from a fresh clone, and changing one crate takes 0.3 to 0.9 s on a 24-core machine ([measured](docs/goals.md#measured)). `make image-test` boots full Linux images in emulated routers locked to real router speed.
-- **Define each object once.** One `object!` block in `crates/sdk` produces validation, storage, bus diffing, subscriptions, row counts, and reference docs. There is no second schema to drift.
-- **Mechanical guardrails, not guidelines.** `unsafe` is forbidden across the workspace outside four narrow kernel and hostapd wrappers. `scripts/check.py` checks SDK usage, commented dependencies, doc parity, synced numbers, and live code snippets on every pull request.
-- **Clear contracts for agents.** `AGENTS.md` and [docs/decisions/](docs/decisions/README.md) state what is settled, what is open, and what may never be assumed.
-- **Branch-per-chip kernel tree built for LLMs and security.** [`ispx-limited/dot1os-linux`](https://github.com/ispx-limited/dot1os-linux) keeps a common `linux-6.12` base branch plus one `chip/<chip>-6.12` branch per chip family so every line of compiled C sits directly in git instead of fragile `.patch` stacks, and shared fixes propagate with `git merge linux-6.12` (never rebase or force-push) so every pinned commit stays permanently reachable ([0044](docs/decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)).
-- **Fast hardware onboarding.** Adding a new 64-bit ARM architecture, chipset family, signed Wi-Fi 6 driver stack, and board model went from zero to green build and full tests in under 50 minutes, and to live boot on a vendor-locked retail router in 1 hour 50 minutes (greenfield ODM and integrator builds skip the retail unlock and recovery steps; [measured](docs/goals.md#measured), [routers](docs/routers.md)).
-
-Paste this into your coding agent to start right away:
+Paste this into your coding agent to start:
 
 ```text
 Clone https://github.com/ispx-limited/dot1os, read AGENTS.md and docs/plan.md, and run make lint test.
 ```
 
-## Built for real FTTx fleets, open at every boundary
+## Open at every boundary
 
-- **Never bricks a home.** Every change is an atomic TR-181 commit. Upgrades are signed, written to the spare flash slot, and revert after three unproved starts. Each domain runs in its own isolated process.
-- **Fits the open broadband ecosystem.** The pinned [`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux) kernel tree carries [OpenWrt](https://openwrt.org/)'s hardware patches, [`mac80211` backports](https://github.com/openwrt/backports), and [`mt76`](https://github.com/openwrt/mt76) wireless drivers as signed `.ko` modules ([0015](docs/decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md), [0044](docs/decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)), keeping original licenses and credits intact. Management is native Broadband Forum TR-181 over USP ([0006](docs/decisions/0006-tr-181-is-the-data-model.md), [0018](docs/decisions/0018-usp-is-the-only-way-to-manage-a-gateway.md)), alongside prplOS and RDK-B controllers. App support targets unmodified [`cpecontainers`](https://github.com/cpecontainers) OCI images ([0039](docs/decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)).
-- **Edge analytics stay private and sandboxed.** Local intelligence belongs in OCI apps under explicit TR-181 roles that the subscriber can see ([0011](docs/decisions/0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md), [0039](docs/decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)).
+- **Resilient upgrades.** Every change is an atomic TR-181 commit. Signed images write to the spare flash slot and fall back after three unproved starts.
+- **Standard broadband stack.** Built on Linux and OpenWrt kernel/wireless drivers in [`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux), native TR-181 over USP alongside prplOS and RDK-B controllers, and unmodified [`cpecontainers`](https://github.com/cpecontainers) OCI apps.
+- **Private edge apps.** Local analytics belong in sandboxed OCI apps under explicit roles subscribers can see.
 
 ## Try a whole router in 60 seconds
 
@@ -74,7 +70,7 @@ git clone https://github.com/ispx-limited/dot1os && cd dot1os
 make test
 ```
 
-Want a real provider-to-home network with PPPoE, IPv4, and IPv6? With Docker and [containerlab](https://containerlab.dev):
+Run a real provider-to-home network with PPPoE, IPv4, and IPv6 using Docker and [containerlab](https://containerlab.dev):
 
 ```sh
 make image-parts
@@ -82,7 +78,7 @@ make lab LAB=pppoe
 docker exec -it clab-dot1os-pppoe-home ping 198.51.100.80
 ```
 
-More ways to run it: [container labs](docs/containers.md), [provider profiles](docs/profile.md), [hardening](docs/hardening.md), [routers](docs/routers.md), and the [hardware plan](docs/hardware.md).
+More guides: [containers](docs/containers.md), [provider profiles](docs/profile.md), [hardening](docs/hardening.md), [routers](docs/routers.md), and [hardware](docs/hardware.md).
 
 ## See it work
 
@@ -155,12 +151,12 @@ Managers never talk to each other. They share state through `core`, and packet f
 
 | Stage | Focus |
 |---|---|
-| Works now | Split kernel FIT and `dm-verity` read-only SquashFS system slots (no writable overlay), multi-network VLANs, NAT, firewall, IPv4 port forwarding with hairpin NAT, MAC-tracked IPv6 pinholes, DHCPv4/v6 (RFC 9818), DNS relay (UDP/TCP, cache, `.lan` names, rebind protection, failover), PPPoE, NTPv4, WPA3 Wi-Fi with channel choice and steering, multi-controller USP over TLS with roles, signed A/B upgrades, 90 s auto-rollback, 8 MB containerlab router |
-| 0.1.0 | Secrets on flash, flaw reporting, CI checks, public release readiness |
-| 0.2.0 | Subscriber layer (`0042`), OCI apps (`0039`; verified on real NAND hardware with `Device.SoftwareModules.`, HTTPS OCI registry fetch, isolated container runner, per-app networking, unprivileged USP Broker client and service sockets, persistent `ApplicationData`, UBI app storage, daily flash write budget, and flash wear reporting), remote diagnostics, AI-first AIOps primitives ([0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md)) |
-| 0.3.0 | 64-bit ARM (`aarch64-unknown-linux-musl`), signed Wi-Fi 6 modules, and bidirectional `nftables` hardware flow offload with software fallback verified on real hardware (5.74 s boot, 940 Mbps up, 938 Mbps down, 1.81 Gbps bidirectional NAT at under 1% CPU on 1 Gbps links, 24.8% RAM used idle vs 76% stock, [hardware](docs/hardware.md)), TR-181 LED management (`Device.LEDs.`), Mesh across multiple APs |
-| 1.0.0 | 20 restarts with power cuts, second hardware model, 30-day multi-home soak |
-| After 1.0 | 10G FTTx, Wi-Fi 7 MLO, per-gateway certificates, isolated managers for integrated PON gateways |
+| Works now | Split read-only SquashFS + `dm-verity` slots, VLANs, NAT, firewall, port forwarding, IPv6 pinholes, DHCPv4/v6 (RFC 9818), DNS relay, PPPoE, NTPv4, WPA3 Wi-Fi with steering, multi-controller USP over TLS with roles, signed A/B upgrades, 90 s rollback, remote diagnostics, OCI apps, hardware flow offload, LED management, 8 MB containerlab router |
+| 0.1.0 | Automated CI checks, public repository readiness |
+| 0.2.0 | Subscriber role layer, provider interop, causal fault records, preflight dry-run checks, JSON schema export, USP-to-MCP bridge |
+| 0.3.0 | Backend traits for `firewall` and `flash`, multi-client 2.5G WAN validation, multi-AP Mesh |
+| 1.0.0 | 20 restarts with power cuts, second 2.5G FTTx model, 30-day multi-home soak |
+| After 1.0 | 10G FTTx, Wi-Fi 7 MLO, per-gateway certificates, isolated PON gateway managers |
 
 Full details: [roadmap](docs/plan.md), [goals](docs/goals.md), and [standards](docs/standards.md).
 
@@ -174,6 +170,6 @@ We then hand over the documented migration process to your team and provide basi
 
 ## Open by design
 
-Subscribers can see any service that inspects their traffic ([0011](docs/decisions/0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md)), and root needs no vendor key ([0010](docs/decisions/0010-root-is-not-locked-behind-a-vendor.md)). Read [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
+Subscribers can see any service that inspects their traffic, and root needs no vendor key. Read [CONTRIBUTING.md](CONTRIBUTING.md) to get involved.
 
 dot1os is licensed under [Apache-2.0](LICENSE). Firmware images also include software under other licences, including Linux (GPL-2.0) and vendor radio firmware.
