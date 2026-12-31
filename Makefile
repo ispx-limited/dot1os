@@ -1,8 +1,8 @@
 .DEFAULT_GOAL := help
-.PHONY: help docs lint test arm arm64 mips mips32 mips32el image-parts image-test router lab labs checks-image advisories coverage fuzz
+.PHONY: help docs lint test arm arm64 mips mips32 mips32el program check-dtb image-parts image-test router lab labs checks-image advisories coverage fuzz
 
 help: ## List the targets
-	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "%-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-z0-9-]+:.*## / {printf "%-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 docs: ## Write the generated parts of the documents
 	@UPDATE_DOCS=1 cargo test -q --locked -p dot1os --test docs >/dev/null
@@ -20,6 +20,7 @@ test: ## Run every test
 	python3 scripts/hwsim_test.py
 	python3 image/model_test.py
 	python3 image/cache_test.py
+	python3 image/build_test.py
 
 MIPS = mips64-unknown-linux-gnuabi64
 MIPS32 = mips-unknown-linux-gnu
@@ -61,75 +62,30 @@ ARM_WITH = HOSTAPD_PARTS=$(ARM_PARTS) ARMV7_UNKNOWN_LINUX_MUSLEABIHF_OPENSSL_DIR
     ARMV7_UNKNOWN_LINUX_MUSLEABIHF_OPENSSL_STATIC=1 CC_armv7_unknown_linux_musleabihf=cc CRATE_CC_NO_DEFAULTS=1
 
 arm: ## Build the program for a 32-bit ARM router, and check its size. Needs `make image-parts` once
-	@image/parts.sh virt
-	$(ARM_WITH) cargo build --locked --release --target armv7-unknown-linux-musleabihf -p dot1os --features hostapd
-	cargo build --locked --release --target armv7-unknown-linux-musleabihf -p dot1os-stage1
-	@size=$$(wc -c < $(ARM)); echo "$(ARM): $$size bytes of $(LIMIT)"; test $$size -le $(LIMIT)
-	@s1=$$(wc -c < $(STAGE1)); echo "$(STAGE1): $$s1 bytes of $(STAGE1_LIMIT)"; test $$s1 -le $(STAGE1_LIMIT)
+	@DOT1OS_LIMIT=$(LIMIT) STAGE1_LIMIT=$(STAGE1_LIMIT) image/build-program.sh virt
 
 # 6350000 was needed after the local TR-369 UDS manager and dot1oscli operator tool (6273856 bytes after #219).
 LIMIT_ARM64 = 6350000
 STAGE1_LIMIT_ARM64 = 450000
-ARM64 = target/aarch64-unknown-linux-musl/release/dot1os
-STAGE1_ARM64 = target/aarch64-unknown-linux-musl/release/dot1os-stage1
-ARM64_PARTS = $(CURDIR)/target/parts/filogic
-ARM64_WITH = HOSTAPD_PARTS=$(ARM64_PARTS) AARCH64_UNKNOWN_LINUX_MUSL_OPENSSL_DIR=$(ARM64_PARTS) \
-    AARCH64_UNKNOWN_LINUX_MUSL_OPENSSL_STATIC=1 CC_aarch64_unknown_linux_musl=cc CRATE_CC_NO_DEFAULTS=1
 
 arm64: ## Build the program for a 64-bit ARM router, and check its size. Needs `make image-parts CHIPS=filogic` once
-	@image/parts.sh filogic
-	$(ARM64_WITH) cargo build --locked --release --target aarch64-unknown-linux-musl -p dot1os --features hostapd
-	cargo build --locked --release --target aarch64-unknown-linux-musl -p dot1os-stage1
-	@size=$$(wc -c < $(ARM64)); echo "$(ARM64): $$size bytes of $(LIMIT_ARM64)"; test $$size -le $(LIMIT_ARM64)
-	@s1=$$(wc -c < $(STAGE1_ARM64)); echo "$(STAGE1_ARM64): $$s1 bytes of $(STAGE1_LIMIT_ARM64)"; test $$s1 -le $(STAGE1_LIMIT_ARM64)
+	@DOT1OS_LIMIT=$(LIMIT_ARM64) STAGE1_LIMIT=$(STAGE1_LIMIT_ARM64) image/build-program.sh filogic
 
 mips: ## Build the program for a 64-bit MIPS bench router, and run the unit tests as MIPS code
-	docker build -q -t $(IMAGES)-program:octeon -f image/program/Dockerfile .
-	@image/parts.sh octeon
-	@mkdir -p target/$(MIPS)/release # or Docker makes them, as root
-	docker run --rm -v $(IMAGES)-mips:/src/target -v $(CURDIR)/target:/out -v $(CURDIR)/target/parts/octeon:/parts:ro \
-	    -e MIPS64_UNKNOWN_LINUX_GNUABI64_OPENSSL_DIR=/parts -e MIPS64_UNKNOWN_LINUX_GNUABI64_OPENSSL_STATIC=1 $(IMAGES)-program:octeon sh -euc ' \
-	    cargo test -q --locked -Zbuild-std=std,panic_abort,test --target $(MIPS) --workspace --lib; \
-	    cargo build -q --locked --release -Zbuild-std=std,panic_abort --target $(MIPS) -p dot1os 2>/dev/null; \
-	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS)/release/dot1os /out/$(MIPS)/release/dot1os'
+	@image/build-program.sh octeon
 
 mips32: ## Build dot1os and stage1 for a 32-bit big-endian MIPS router (EcoNet EN751627)
-	docker build -q -t $(IMAGES)-program:octeon -f image/program/Dockerfile .
-	@image/parts.sh econet
-	@mkdir -p target/$(MIPS32)/release # or Docker makes them, as root
-	docker run --rm -v $(IMAGES)-mips32:/src/target -v $(CURDIR)/target:/out -v $(CURDIR)/target/parts/econet:/parts:ro \
-	    -e HOSTAPD_PARTS=/parts \
-	    -e MIPS_UNKNOWN_LINUX_GNU_OPENSSL_DIR=/parts \
-	    -e MIPS_UNKNOWN_LINUX_GNU_OPENSSL_STATIC=1 \
-	    -e CARGO_TARGET_MIPS_UNKNOWN_LINUX_GNU_LINKER=mips-linux-gnu-gcc \
-	    -e CARGO_TARGET_MIPS_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-latomic" \
-	    -e CC_mips_unknown_linux_gnu=mips-linux-gnu-gcc \
-	    $(IMAGES)-program:octeon sh -euc ' \
-	    cargo build --locked --release -Zbuild-std=std,panic_abort --target $(MIPS32) -p dot1os --features hostapd; \
-	    cargo build --locked --release -Zbuild-std=std,panic_abort --target $(MIPS32) -p dot1os-stage1; \
-	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS32)/release/dot1os /out/$(MIPS32)/release/dot1os; \
-	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS32)/release/dot1os-stage1 /out/$(MIPS32)/release/dot1os-stage1'
-	@echo "$(MIPS32)/dot1os: $$(wc -c < target/$(MIPS32)/release/dot1os) bytes"
-	@echo "$(MIPS32)/dot1os-stage1: $$(wc -c < target/$(MIPS32)/release/dot1os-stage1) bytes"
+	@image/build-program.sh econet
 
 mips32el: ## Build dot1os and stage1 for a 32-bit little-endian MIPS router (MediaTek MT7621)
-	docker build -q -t $(IMAGES)-program:octeon -f image/program/Dockerfile .
-	@image/parts.sh mt7621
-	@mkdir -p target/$(MIPS32EL)/release # or Docker makes them, as root
-	docker run --rm -v $(IMAGES)-mips32el:/src/target -v $(CURDIR)/target:/out -v $(CURDIR)/target/parts/mt7621:/parts:ro \
-	    -e HOSTAPD_PARTS=/parts \
-	    -e MIPSEL_UNKNOWN_LINUX_GNU_OPENSSL_DIR=/parts \
-	    -e MIPSEL_UNKNOWN_LINUX_GNU_OPENSSL_STATIC=1 \
-	    -e CARGO_TARGET_MIPSEL_UNKNOWN_LINUX_GNU_LINKER=mipsel-linux-gnu-gcc \
-	    -e CARGO_TARGET_MIPSEL_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-latomic" \
-	    -e CC_mipsel_unknown_linux_gnu=mipsel-linux-gnu-gcc \
-	    $(IMAGES)-program:octeon sh -euc ' \
-	    cargo build --locked --release -Zbuild-std=std,panic_abort --target $(MIPS32EL) -p dot1os --features hostapd; \
-	    cargo build --locked --release -Zbuild-std=std,panic_abort --target $(MIPS32EL) -p dot1os-stage1; \
-	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS32EL)/release/dot1os /out/$(MIPS32EL)/release/dot1os; \
-	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS32EL)/release/dot1os-stage1 /out/$(MIPS32EL)/release/dot1os-stage1'
-	@echo "$(MIPS32EL)/dot1os: $$(wc -c < target/$(MIPS32EL)/release/dot1os) bytes"
-	@echo "$(MIPS32EL)/dot1os-stage1: $$(wc -c < target/$(MIPS32EL)/release/dot1os-stage1) bytes"
+	@image/build-program.sh mt7621
+
+program: ## Build dot1os (and stage1) for any chip: make program CHIP=mt7621
+	@test -n "$(CHIP)" || { echo "usage: make program CHIP=<chip>" >&2; exit 2; }
+	@image/build-program.sh "$(CHIP)"
+
+check-dtb: ## Preflight a board DTS before building a kernel: make check-dtb MODEL=samknows-sk-wb8
+	@image/kernel/check-dtb.sh "$(or $(MODEL),--all)"
 
 CHIPS ?= $(notdir $(wildcard image/chips/*))
 
@@ -138,7 +94,7 @@ image-parts: ## Build kernels, tools and emulator in parallel. Use CHIPS=virt to
 
 image-gone: ## Take away the images that were built from this tree, such as before a worktree is removed
 	docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^$(IMAGES)-(kernel|tools|emulator|router|checks|program):' | xargs -r docker image rm
-	docker volume rm -f $(IMAGES)-mips $(IMAGES)-mips32 $(IMAGES)-mips32el >/dev/null
+	docker volume ls --format '{{.Name}}' | grep -E '^$(IMAGES)-(mips|mips32|mips32el|prog-)' | xargs -r docker volume rm -f >/dev/null
 
 image-test: arm ## Start whole images in emulated routers, as fast as real ones
 	cargo test --locked -p dot1os --test image -- --ignored --nocapture

@@ -115,20 +115,23 @@ Work in a dedicated git worktree branched from `origin/main`.
      `image/program/Dockerfile`, and `Makefile` (cross compiler, static C
      wrapper, `libatomic` where required, and build target).
 2. Add `image/chips/<chip>/` with `chip.conf` (`KERNEL_REF`, 40-char
-   `KERNEL_COMMIT`, `ARCH`, `TOOLS_ARCH`, `CROSS`, `KERNEL`, `RUST`, `WIFI`,
-   `MT76`, `MT76_FIRMWARE`, and `MT76_FIRMWARE_DIR` set to `.` if a driver
-   loads directly from `/lib/firmware/`), `kernel.config`, and `wifi.config`.
+   `KERNEL_COMMIT`, `ARCH`, `TOOLS_ARCH`, `CROSS`, `KERNEL`, `RUST`,
+   optional `RUST_BUILD_STD` / `RUST_LINK_ATOMIC` / `RUST_TEST_LIB`, `WIFI`,
+   `MT76`, `CHIP_FIRMWARE`, `CHIP_FIRMWARE_SRC`, and `CHIP_FIRMWARE_DIR` set
+   to `.` if a driver loads directly from `/lib/firmware/`), `kernel.config`,
+   and `wifi.config`.
 3. Add a provisional `image/routers/<model>/router.toml` matching the board's
    `[image]` format (`fit`, `trx`, or `uimage`). Omit `[flash]` until RAM boot
    is verified.
-4. Validate with `python3 image/model.py image/routers/<model> --check`.
+4. Validate with `python3 image/model.py image/routers/<model> --check` and
+   preflight the board DTS with `DOT1OS_LINUX_DIR=<path> make check-dtb MODEL=<model>`.
 5. Build with `DOT1OS_LINUX_DIR=<path> make image-parts CHIPS=<chip>`.
-   `image/kernel/Dockerfile` checks that every staged firmware file is regular,
-   non-empty, and matches a `firmware=` entry in module `.modinfo`.
-6. Build `dot1os` and `dot1os-stage1` for the target architecture, then pack a
-   `diag` image with `image/pack.sh`. Verify load and entry addresses with
-   `mkimage -l`; for MIPS `vmlinuz.bin`, `pack.sh` extracts the real ELF entry
-   point from `vmlinuz` rather than guessing a fixed address.
+   `image/kernel/stage-firmware.py` checks that every staged firmware file is
+   regular, non-empty, and matches a `firmware=` entry in module `.modinfo`.
+6. Build `dot1os` and `dot1os-stage1` with `make program CHIP=<chip>`, then
+   pack a `diag` image with `image/pack.sh`. Verify load and entry addresses
+   with `mkimage -l`; for MIPS `vmlinuz.bin`, `pack.sh` extracts the real ELF
+   entry point from `vmlinuz` rather than guessing a fixed address.
 
 ### 5. Boot the `diag` image in RAM only
 
@@ -177,7 +180,9 @@ Validate a model file and pack a RAM-bootable `diag` image:
 
 ```sh
 python3 image/model.py image/routers/<model> --check
+DOT1OS_LINUX_DIR=../dot1os-linux make check-dtb MODEL=<model>
 DOT1OS_LINUX_DIR=../dot1os-linux make image-parts CHIPS=<chip>
+make program CHIP=<chip>
 image/pack.sh <model> <settings-folder> <output-file> diag
 ```
 
@@ -207,7 +212,7 @@ bootm <ram-addr>
 | Symptom | Cause | Fix |
 |---|---|---|
 | `dtbs` fails on unrelated board `.dts` | Replaced shared `.dtsi` removed or renamed a label | Update `arch/*/boot/dts/<vendor>/Makefile` to build only compatible targets |
-| Module fails to load firmware silently | Symlink copied into git or wrong `/lib/firmware` subdir | Copy with `cp -L`, set `MT76_FIRMWARE_DIR`, rely on `.modinfo` check in `image/kernel/Dockerfile` |
+| Module fails to load firmware silently | Symlink copied into git or wrong `/lib/firmware` subdir | Copy with `cp -L`, set `CHIP_FIRMWARE_DIR`, rely on `image/kernel/stage-firmware.py` `.modinfo` check |
 | Static `mipsel` binary panics in seccomp | `AUDIT_ARCH` hardcoded to big-endian MIPS | Gate `AUDIT_ARCH` on both `target_arch` and `target_endian` |
 | U-Boot hangs right after jumping to kernel | Wrong `vmlinuz.bin` load/entry address | Read entry point from `vmlinuz` ELF instead of assuming `0x80001000` |
 | Bench host loses TFTP IP on router reboot | Bare `ip addr` wiped by NetworkManager on link flap | Use `scripts/tftp-bench.sh` (`nmcli` + `dnsmasq --bind-dynamic`) |
