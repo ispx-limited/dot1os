@@ -7,8 +7,8 @@ Supported chipsets and hardware models that dot1os has booted on. A router appea
 | Chip | Arch | Ethernet | Offload | Wi-Fi | Dual-slot | Remaining work |
 |---|---|---|---|---|---|---|
 | `ipq40xx` | 32-bit ARM | IPQ4019 EDMA (4 queues) | Software flowtable | `ath10k` (3 radios, signed) | Yes (UBI) | IPv6 PD, PPPoE |
-| `filogic` | 64-bit ARM | MTK GMAC and MT7531 DSA | HW PPE (bidirectional) | `mt7915e` Wi-Fi 6 (signed) | No (single slot) | 2.5G multi-client, single-slot remote upgrades |
-| `econet` | 32-bit BE MIPS | `econet_eth` and MT7530 DSA | Software and RPS (PPE pending) | `mt7915e` Wi-Fi 6 (signed) | Manual (`reservearea`) | PPE offload, in-place dual-slot |
+| `filogic` | 64-bit ARM | MTK GMAC and MT7531 DSA | HW PPE (bidirectional) | `mt7915e` Wi-Fi 6 (signed) | No (single slot) | 2.5G multi-client, live single-slot OTA proof |
+| `econet` | 32-bit BE MIPS | `econet_eth` and MT7530 DSA | Software and RPS (PPE pending) | `mt7915e` Wi-Fi 6 (signed) | Yes (`reservearea` `eb5:4095:01`) | PPE offload, live dual-slot OTA proof |
 | `octeon` | 64-bit BE MIPS | Cavium Octeon GMAC | None (bench only) | None | No | Bench regression guard only |
 
 ## Routers

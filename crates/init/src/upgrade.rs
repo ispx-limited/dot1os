@@ -19,7 +19,10 @@ const INFO: &str = "Device.DeviceInfo.";
 const IMAGES: &str = "Device.DeviceInfo.FirmwareImage.";
 const KEYS: &str = "Device.DeviceInfo.X_ISPX-CO_ImageKey.";
 /// What it wants to hear of.
-pub const WATCHED: [&str; 2] = ["Device.DeviceInfo.BootFirmwareImage", KEYS];
+pub const WATCHED: [&str; 3] =
+    ["Device.DeviceInfo.BootFirmwareImage", "Device.DeviceInfo.X_ISPX-CO_AllowSingleSlotUpgrade", KEYS];
+/// Policy error returned when a controller attempts a single-slot upgrade while opted out.
+const SINGLE_SLOT_DISABLED: &str = "single-slot upgrades have no A/B rollback; set Device.DeviceInfo.X_ISPX-CO_AllowSingleSlotUpgrade to true to allow them";
 /// The core gives up a command after five minutes.
 const LONGEST_FETCH: Duration = Duration::from_secs(240);
 /// So that the controller hears that it is done before the router restarts.
@@ -60,6 +63,12 @@ object! {
     pub config struct Next in "Device.DeviceInfo." { BootFirmwareImage: Text<64> = "" }
 }
 object! {
+    /// Policy for single-slot upgrades without A/B fallback (decision 0012).
+    pub config struct Policy in "Device.DeviceInfo." {
+        AllowSingleSlotUpgrade as "X_ISPX-CO_AllowSingleSlotUpgrade": bool = "false",
+    }
+}
+object! {
     /// Whose signature under an image counts. The image has the first ones.
     pub config struct Key in "Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}." by Key {
         Enable: bool = "true",
@@ -92,7 +101,7 @@ object! {
 }
 
 pub fn defs() -> Vec<Def> {
-    let mut defs = [Image::defs(), Active::defs(), Next::defs(), Key::defs()].concat();
+    let mut defs = [Image::defs(), Active::defs(), Next::defs(), Policy::defs(), Key::defs()].concat();
     defs.push(command(&format!("{IMAGES}{{i}}.Download()"), &Wanted::defs(), &[]));
     defs.push(command(&format!("{IMAGES}{{i}}.Activate()"), &Window::defs(), &[]));
     defs
@@ -121,6 +130,8 @@ pub enum Event {
 pub struct Upgrades {
     settings: Vec<(String, String)>,
     running: usize,
+    single_slot: bool,
+    staged_hashes: Option<(String, String)>,
     /// One for each slot, the first one first.
     images: Vec<Image>,
     /// How the slot was before the download that goes on now.
@@ -151,35 +162,80 @@ fn setting<'a>(settings: &'a [(String, String)], name: &str) -> &'a str {
 }
 
 impl Upgrades {
-    /// Nothing on a router without slots. The start has to be proven, because before that the slots say nothing.
+    /// Nothing on a router without dual slots or a configured single-slot UBI store.
+    /// The start has to be proven, because before that the slots say nothing.
     pub fn open(settings: Vec<(String, String)>, values: &Values) -> Option<Upgrades> {
-        let running = slot::running().filter(|slot| *slot <= slot::count(&settings))?;
-        let next = next(values);
-        let image = |slot: usize| {
-            let label = slot::label(&settings, slot);
-            let made = label.as_ref().map_or(0, |label| label.made);
-            // The bootloader may still go back to one that is too old, and a controller may not.
-            let is_usable = slot::is_there(&settings, slot) && !is_too_old(&settings, made);
-            let mut image = Image {
-                Alias: format!("slot{slot}").as_str().into(),
-                Version: label.as_ref().map_or("", |label| label.version.as_str()).into(),
-                Available: is_usable,
-                Status: if is_usable { Status::Available } else { Status::NoImage },
-                BootFailureLog: "".into(),
-                Made: made,
+        if let Some(running) = slot::running().filter(|slot| *slot <= slot::count(&settings)) {
+            let next = next(values);
+            let image = |slot: usize| {
+                let label = slot::label(&settings, slot);
+                let made = label.as_ref().map_or(0, |label| label.made);
+                // The bootloader may still go back to one that is too old, and a controller may not.
+                let is_usable = slot::is_there(&settings, slot) && !is_too_old(&settings, made);
+                let mut image = Image {
+                    Alias: format!("slot{slot}").as_str().into(),
+                    Version: label.as_ref().map_or("", |label| label.version.as_str()).into(),
+                    Available: is_usable,
+                    Status: if is_usable { Status::Available } else { Status::NoImage },
+                    BootFailureLog: "".into(),
+                    Made: made,
+                };
+                if slot == running {
+                    (image.Status, image.Available) = (Status::Active, true);
+                    image.Version = setting(&settings, "DOT1OS_VERSION").into();
+                } else if slot_of(&next) == Some(slot) {
+                    image.Status = Status::ActivationFailed;
+                    image.BootFailureLog =
+                        format!("it did not prove itself, and the router is back on slot {running}").as_str().into();
+                }
+                image
             };
-            if slot == running {
-                (image.Status, image.Available) = (Status::Active, true);
-                image.Version = setting(&settings, "DOT1OS_VERSION").into();
-            } else if slot_of(&next) == Some(slot) {
-                image.Status = Status::ActivationFailed;
-                image.BootFailureLog =
-                    format!("it did not prove itself, and the router is back on slot {running}").as_str().into();
-            }
-            image
-        };
-        let images = (1..=slot::count(&settings)).map(image).gather::<Vec<_>>();
-        Some(Upgrades { settings, running, images, before: None, is_busy: false, due: 0, leaving: None, next })
+            let images = (1..=slot::count(&settings)).map(image).gather::<Vec<_>>();
+            return Some(Upgrades {
+                settings,
+                running,
+                single_slot: false,
+                staged_hashes: None,
+                images,
+                before: None,
+                is_busy: false,
+                due: 0,
+                leaving: None,
+                next,
+            });
+        }
+        if slot::single_slot(&settings).is_some() {
+            slot::clean_single_slot_retired(&settings);
+            let active = Image {
+                Alias: "slot1".into(),
+                Version: setting(&settings, "DOT1OS_VERSION").into(),
+                Available: true,
+                Status: Status::Active,
+                BootFailureLog: "".into(),
+                Made: 0,
+            };
+            let staging = Image {
+                Alias: "staging".into(),
+                Version: "".into(),
+                Available: false,
+                Status: Status::NoImage,
+                BootFailureLog: "".into(),
+                Made: 0,
+            };
+            return Some(Upgrades {
+                settings,
+                running: 1,
+                single_slot: true,
+                staged_hashes: None,
+                images: vec![active, staging],
+                before: None,
+                is_busy: false,
+                due: 0,
+                leaving: None,
+                next: String::new(),
+            });
+        }
+        None
     }
 
     pub fn show(&self, bus: &mut Bus<Event>) -> io::Result<()> {
@@ -231,6 +287,9 @@ impl Upgrades {
             let other = if self.images.len() > 1 { "Another one is for a new image" } else { "It has no other one" };
             return Err(format!("the router runs from slot {slot}. {other}"));
         }
+        if self.single_slot && !Policy::read(&bus.values, INFO).AllowSingleSlotUpgrade {
+            return Err(SINGLE_SLOT_DISABLED.into());
+        }
         let tell = bus.teller();
         let settings = self.settings.clone();
         if what == "Download()" {
@@ -239,10 +298,17 @@ impl Upgrades {
             let keys = keys.collect::<Vec<_>>();
             self.is_busy = true;
             self.before = Some(self.images[slot - 1].clone());
+            let single = self.single_slot;
             thread::spawn(move || {
-                let done = install(&settings, slot, &wanted, &keys, &|status| {
-                    tell(Event::Now(slot, status));
-                });
+                let done = if single {
+                    install_single_slot(&settings, slot, &wanted, &keys, &|status| {
+                        tell(Event::Now(slot, status));
+                    })
+                } else {
+                    install(&settings, slot, &wanted, &keys, &|status| {
+                        tell(Event::Now(slot, status));
+                    })
+                };
                 tell(Event::Fetched { id, slot, done, activate: wanted.AutoActivate });
             });
             return Ok(());
@@ -258,10 +324,17 @@ impl Upgrades {
         let wait = Duration::from_secs(window.map_or(0, |(_, one)| one.Start.into()));
         self.due += 1;
         let number = self.due;
+        let single = self.single_slot;
+        let expected = self.staged_hashes.clone();
         thread::spawn(move || {
             thread::sleep(wait);
             // It may have been written long ago, or by somebody else.
-            let wrong = slot::is_whole(&settings, slot).err().map(|error| error.to_string());
+            let wrong = if single {
+                let pair = expected.as_ref().map(|(k, s)| (k.as_str(), s.as_str()));
+                slot::single_slot_staged_ok(&settings, pair).err().map(|error| error.to_string())
+            } else {
+                slot::is_whole(&settings, slot).err().map(|error| error.to_string())
+            };
             tell(Event::Due { number, slot, wrong });
         });
         // It is answered now, because the time may be tomorrow. What comes of it is in the status of the image.
@@ -282,6 +355,9 @@ impl Upgrades {
                         bus.ran(id, Ok(Picture::default()))?;
                     }
                     Ok(Some(label)) => {
+                        if self.single_slot {
+                            self.staged_hashes = Some((label.sha256.clone(), label.system_sha256.clone()));
+                        }
                         let image = &mut self.images[slot - 1];
                         (image.Version, image.Made, image.Available) =
                             (label.version.as_str().into(), label.made, true);
@@ -313,6 +389,21 @@ impl Upgrades {
     /// Saves that this slot is the next one, and restarts once it is saved. If the router comes back on the other one, that
     /// shows that this one did not work.
     fn leave(&mut self, bus: &mut Bus<Event>, slot: usize) -> io::Result<()> {
+        if self.single_slot {
+            self.leaving = Some((slot, Instant::now()));
+            let pair = self.staged_hashes.as_ref().map(|(k, s)| (k.as_str(), s.as_str()));
+            if let Err(error) = slot::activate_single_slot(&self.settings, pair) {
+                self.leaving = None;
+                self.set(slot, Status::ActivationFailed, &error.to_string());
+                return self.show(bus);
+            }
+            let tell = bus.teller();
+            thread::spawn(move || {
+                thread::sleep(GOODBYE);
+                tell(Event::Restart);
+            });
+            return Ok(());
+        }
         self.leaving = Some((slot, Instant::now()));
         if self.next == row(slot) {
             return self.changed(bus);
@@ -359,6 +450,32 @@ impl Upgrades {
     pub fn is_leaving(&self) -> bool {
         self.leaving.is_some()
     }
+}
+
+/// Fetches a split image, validates signature/provider/age, and stages `~kernel`/`~rootfs` atomically.
+fn install_single_slot(
+    settings: &[(String, String)],
+    slot: usize,
+    wanted: &Wanted,
+    keys: &[String],
+    now: &dyn Fn(Status),
+) -> Result<Option<Label>, (Status, String)> {
+    let failed = |status: Status| move |error: io::Error| (status, error.to_string());
+    if keys.is_empty() {
+        return Err((Status::ValidationFailed, label::NO_KEY.into()));
+    }
+    now(Status::Downloading);
+    let room = slot::room(settings, slot).map_err(failed(Status::InstallationFailed))?;
+    let file = fetch(settings, wanted, room).map_err(failed(Status::DownloadFailed))?;
+    now(Status::Validating);
+    let refused = |why: String| (Status::ValidationFailed, why);
+    is_the_file(&file, wanted).map_err(|why| refused(why.into()))?;
+    let (image, behind, system) = slot::parts(&file);
+    let label =
+        label::check(image, behind, system, keys.iter().map(String::as_str)).map_err(|why| refused(why.into()))?;
+    may_be(settings, &label).map_err(refused)?;
+    slot::stage_single_slot(settings, &file, &label).map_err(failed(Status::InstallationFailed))?;
+    Ok(Some(label))
 }
 
 /// Fetches an image, looks at it and writes it. Nothing if it is the one that runs.
@@ -485,6 +602,13 @@ fn take(from: &mut (impl Read + AsFd), file: &mut Vec<u8>, room: usize) -> io::R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_slot_policy_defaults_off_and_names_setting() {
+        let values = Values::new();
+        assert!(!Policy::read(&values, INFO).AllowSingleSlotUpgrade);
+        assert!(SINGLE_SLOT_DISABLED.contains("Device.DeviceInfo.X_ISPX-CO_AllowSingleSlotUpgrade"));
+    }
 
     #[test]
     fn an_image_has_to_be_for_this_router_and_not_too_old() {

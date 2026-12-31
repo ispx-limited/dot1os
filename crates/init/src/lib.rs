@@ -52,7 +52,9 @@ pub fn proof() -> io::Result<()> {
         let next = bus.next(Duration::from_secs(if is_leaving { 5 } else { 3600 }))?;
         missing.retain(|name| bus.values.get(name).is_none_or(|value| value != "true"));
         if missing.is_empty() && !Path::new(PROVEN).exists() {
-            if let Ok(part) = std::env::var("DOT1OS_START_COUNT") {
+            if let Ok(part) = std::env::var("DOT1OS_START_COUNT")
+                && !part.is_empty()
+            {
                 count::reset(&part)
                     .map_err(|error| io::Error::other(format!("cannot reset the count of starts: {error}")))?;
             }
@@ -98,7 +100,8 @@ pub fn run() -> ! {
     }
     let mut settings = settings(&fs::read_to_string(SETTINGS).unwrap_or_default());
     let limit = proof_limit(&settings);
-    thread::spawn(move || watch(limit));
+    let watch_settings = settings.clone();
+    thread::spawn(move || watch(limit, watch_settings));
 
     slot::remember(&settings);
     factory::add(&mut settings);
@@ -229,11 +232,19 @@ fn chown_leds_in(root: &Path, uid: u32, gid: u32) {
     }
 }
 
-/// Lines of `NAME=value`. The rest is ignored.
+/// Lines of `NAME=value`. Later lines override earlier lines with the same name.
 fn settings(text: &str) -> Vec<(String, String)> {
-    let line =
-        |line: &str| line.split_once('=').map(|(name, value)| (name.trim().to_string(), value.trim().to_string()));
-    text.lines().filter(|text| !text.trim_start().starts_with('#')).filter_map(line).collect()
+    let mut out: Vec<(String, String)> = Vec::new();
+    for line in text.lines().filter(|text| !text.trim_start().starts_with('#')) {
+        let Some((name, value)) = line.split_once('=') else { continue };
+        let (name, value) = (name.trim().to_string(), value.trim().to_string());
+        if let Some(existing) = out.iter_mut().find(|(k, _)| k == &name) {
+            existing.1 = value;
+        } else {
+            out.push((name, value));
+        }
+    }
+    out
 }
 
 fn online_cpus(text: &str) -> usize {
@@ -302,7 +313,7 @@ fn proof_limit(settings: &[(String, String)]) -> Option<Duration> {
 
 /// Keeps the watchdog quiet while there is hope, and after that only if the
 /// start was proven or no `DOT1OS_PROOF` check is configured.
-fn watch(limit: Option<Duration>) {
+fn watch(limit: Option<Duration>, settings: Vec<(String, String)>) {
     let started = Instant::now();
     let mut watchdog = OpenOptions::new().write(true).open("/dev/watchdog");
     if let Err(error) = &watchdog {
@@ -327,6 +338,7 @@ fn watch(limit: Option<Duration>) {
                 );
             }
             if !proven && started.elapsed() > limit {
+                rollback_without_start_count(&settings);
                 restart("this start was not proven in time");
             }
         }
@@ -334,10 +346,37 @@ fn watch(limit: Option<Duration>) {
     }
 }
 
+/// On dual-slot routers without a bootloader start counter, flip back to the other intact slot
+/// when a start fails to prove itself in time.
+fn rollback_without_start_count(settings: &[(String, String)]) {
+    let has_counter = settings.iter().any(|(k, v)| k == "DOT1OS_START_COUNT" && !v.is_empty());
+    if has_counter {
+        return;
+    }
+    let Some(running) = slot::running() else { return };
+    let count = slot::count(settings);
+    if count <= 1 {
+        return;
+    }
+    let other = running % count + 1;
+    if slot::is_whole(settings, other).is_ok() {
+        eprintln!("init: rolling back to slot {other}");
+        if let Err(err) = slot::choose(settings, Some(&other.to_string())) {
+            eprintln!("init: rollback to slot {other} failed: {err}");
+        }
+    }
+}
+
 /// Restarts the router. If the kernel will not, the watchdog does, because
 /// nobody pets it after this.
 fn restart(why: &str) -> ! {
     eprintln!("init: restarting: {why}");
+    // `proof` runs with stderr piped to `core`; on a single-CPU VM reboot can halt the
+    // kernel before `core`'s reader thread forwards stderr, so flush stdout directly too.
+    if std::process::id() != 1 {
+        println!("init: restarting: {why}");
+        let _ = io::stdout().flush();
+    }
     rustix::fs::sync();
     let _ = reboot(RebootCommand::Restart);
     loop {
@@ -363,6 +402,11 @@ mod tests {
         assert_eq!(passwd_user(text, "led"), Some((113, 113)));
         assert_eq!(passwd_user(text, "missing"), None);
         chown_leds_in(Path::new("/nonexistent/dot1os-leds-test"), 113, 113);
+    }
+
+    #[test]
+    fn settings_later_lines_override_earlier() {
+        assert_eq!(settings("A=1\nB=2\nA=3\n"), vec![("A".into(), "3".into()), ("B".into(), "2".into())]);
     }
 
     #[test]

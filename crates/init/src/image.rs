@@ -6,14 +6,20 @@ use dot1os_flash::checksum;
 use std::collections::BTreeMap;
 
 const MARK: u32 = 0xd00d_feed;
+const TRX_BE: &[u8; 4] = b"2RDH";
+const TRX_LE: &[u8; 4] = b"HDR2";
+const TRX_HDR: usize = 256;
 const BEGIN: u32 = 1;
 const END: u32 = 2;
 const VALUE: u32 = 3;
 const NOTHING: u32 = 4;
 
 /// Says what is wrong with it, or nothing. `router` is what the running kernel calls
-/// this hardware, such as `linksys,whw03v2`.
+/// this hardware, such as `vendor,model`.
 pub fn check(image: &[u8], router: &str) -> Result<(), &'static str> {
+    if image.starts_with(TRX_BE) || image.starts_with(TRX_LE) {
+        return check_trx(image, router);
+    }
     if word(image, 4) != u32::try_from(image.len()).ok() {
         return Err("this is not a whole image");
     }
@@ -42,14 +48,55 @@ pub fn check(image: &[u8], router: &str) -> Result<(), &'static str> {
     if fits { Ok(()) } else { Err("the image is for another router") }
 }
 
-/// How long an image is, by what it says itself.
+/// How long an image is, by what it says itself (needs up to 12 bytes).
 pub fn length(start: &[u8]) -> Option<usize> {
+    if start.starts_with(TRX_BE) {
+        let len = word(start, 8)? as usize;
+        return (len >= TRX_HDR).then_some(len);
+    }
+    if start.starts_with(TRX_LE) {
+        let len = word_le(start, 8)? as usize;
+        return (len >= TRX_HDR).then_some(len);
+    }
     (word(start, 0)? == MARK).then(|| word(start, 4)).flatten().map(|length| length as usize)
+}
+
+fn check_trx(image: &[u8], router: &str) -> Result<(), &'static str> {
+    if image.len() < TRX_HDR {
+        return Err("this is not a whole image");
+    }
+    let read_u32 = if image.starts_with(TRX_BE) { word } else { word_le };
+    let hdr_len = read_u32(image, 4).ok_or("this is not an image")? as usize;
+    let total_len = read_u32(image, 8).ok_or("this is not an image")? as usize;
+    let header_crc = read_u32(image, 12).ok_or("this is not an image")?;
+    let kernel_len = read_u32(image, 80).ok_or("this is not an image")? as usize;
+    let rootfs_len = read_u32(image, 84).ok_or("this is not an image")? as usize;
+    if hdr_len != TRX_HDR || total_len != image.len() {
+        return Err("this is not a whole image");
+    }
+    if kernel_len == 0 || rootfs_len == 0 || TRX_HDR.saturating_add(kernel_len).saturating_add(rootfs_len) != total_len
+    {
+        return Err("the image lacks a kernel or a root filesystem");
+    }
+    let actual_crc = !checksum(&image[TRX_HDR..]);
+    if actual_crc != header_crc {
+        return Err("a part of the image is damaged");
+    }
+    let model_raw = &image[92..124];
+    let model_end = model_raw.iter().position(|&b| b == 0).unwrap_or(model_raw.len());
+    let model = std::str::from_utf8(&model_raw[..model_end]).map_err(|_| "the image is for another router")?;
+    let expected = router.replace(',', "-");
+    if !expected.is_empty() && model == expected { Ok(()) } else { Err("the image is for another router") }
 }
 
 fn word(bytes: &[u8], at: usize) -> Option<u32> {
     let bytes = bytes.get(at..at.checked_add(4)?)?;
     Some(u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+}
+
+fn word_le(bytes: &[u8], at: usize) -> Option<u32> {
+    let bytes = bytes.get(at..at.checked_add(4)?)?;
+    Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
 
 /// Every value in a tree, by its path. `None` if any of it makes no sense.
@@ -185,5 +232,45 @@ pub mod tests {
             let _ = check(&bytes, "maker,one");
         }
         assert_eq!(tree(&[]), None);
+    }
+
+    fn make_trx(be: bool, model: &str, kernel: &[u8], rootfs: &[u8]) -> Vec<u8> {
+        let mut payload = Vec::with_capacity(kernel.len() + rootfs.len());
+        payload.extend_from_slice(kernel);
+        payload.extend_from_slice(rootfs);
+        let crc = !checksum(&payload);
+        let total = (TRX_HDR + payload.len()) as u32;
+        let put = |buf: &mut [u8], val: u32| {
+            let b = if be { val.to_be_bytes() } else { val.to_le_bytes() };
+            buf.copy_from_slice(&b);
+        };
+        let mut hdr = vec![0u8; TRX_HDR];
+        hdr[0..4].copy_from_slice(if be { TRX_BE } else { TRX_LE });
+        put(&mut hdr[4..8], TRX_HDR as u32);
+        put(&mut hdr[8..12], total);
+        put(&mut hdr[12..16], crc);
+        hdr[16..21].copy_from_slice(b"1.0.0");
+        put(&mut hdr[80..84], kernel.len() as u32);
+        put(&mut hdr[84..88], rootfs.len() as u32);
+        hdr[92..92 + model.len()].copy_from_slice(model.as_bytes());
+        hdr.extend_from_slice(&payload);
+        hdr
+    }
+
+    #[test]
+    fn trx_validates_be_le_crc_and_model() {
+        for be in [true, false] {
+            let good = make_trx(be, "maker-one", b"kernel-bytes", b"rootfs-bytes");
+            assert_eq!(length(&good[..12]), Some(good.len()));
+            assert_eq!(check(&good, "maker,one"), Ok(()));
+            assert_eq!(check(&good, "maker,two"), Err("the image is for another router"));
+            assert_eq!(check(&good, ""), Err("the image is for another router"));
+            let mut bad = good.clone();
+            bad[TRX_HDR + 1] ^= 1;
+            assert_eq!(check(&bad, "maker,one"), Err("a part of the image is damaged"));
+            assert_eq!(check(&good[..good.len() - 1], "maker,one"), Err("this is not a whole image"));
+            assert_eq!(check(&good[..16], "maker,one"), Err("this is not a whole image"));
+        }
+        assert_eq!(length(&[0; 12]), None);
     }
 }

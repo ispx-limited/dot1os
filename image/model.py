@@ -54,6 +54,7 @@ KEYS = {
     },
     "flash": {
         "systems": (list, "SLOTS"),
+        "single_slot": (str, "SINGLE_SLOT"),
         "system": (str, "SYSTEM"),
         "settings": (str, "STATE"),
         "apps": (str, "APPS"),

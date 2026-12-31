@@ -72,5 +72,6 @@ fit = "config-1"
 load = 0x48000000
 
 [flash]
-# Single-slot board: stock U-Boot loads `kernel` FIT from `ubi`, stage1 mounts `rootfs` with dm-verity.
+# Single-slot UBI board: stock U-Boot loads `kernel` FIT and stage1 mounts `rootfs` from `ubi`.
 system = "ubi:ubi:rootfs"
+single_slot = "ubi:ubi:kernel:rootfs"

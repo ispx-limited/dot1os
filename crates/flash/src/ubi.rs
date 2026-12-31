@@ -132,6 +132,7 @@ unsafe impl Ioctl for MkVolIoctl {
 /// Space and wear counters reported by sysfs for an attached UBI device.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UbiStats {
+    pub leb_size: u64,
     pub total_bytes: u64,
     pub avail_bytes: u64,
     pub max_ec: u32,
@@ -189,6 +190,7 @@ impl Ubi {
         let max_ec = read_u64(&self.sysfs, "max_ec").unwrap_or(0) as u32;
         let bad_blocks = read_u64(&self.sysfs, "bad_peb_count").unwrap_or(0) as u32;
         Ok(UbiStats {
+            leb_size: eb_size,
             total_bytes: total_eb.saturating_mul(eb_size),
             avail_bytes: avail_eb.saturating_mul(eb_size),
             max_ec,
@@ -277,6 +279,70 @@ impl Ubi {
     pub fn remove(&self, name: &str) -> io::Result<()> {
         if let Some((vol_id, _, _)) = self.find(name)? {
             self.remove_id(vol_id)?;
+        }
+        Ok(())
+    }
+
+    /// Writes `data` into a static staging volume (`~<name>`) and verifies full readback equality.
+    pub fn stage_volume(&self, staging_name: &str, data: &[u8]) -> io::Result<()> {
+        if staging_name.is_empty() || staging_name.len() > UBI_MAX_VOLUME_NAME || staging_name.contains('\0') {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid staging volume name"));
+        }
+        if let Some((old_id, _, _)) = self.find(staging_name)? {
+            self.remove_id(old_id)?;
+        }
+        let vol_bytes = data.len().max(1) as i64;
+        let vol_id = self.create_volume(staging_name, vol_bytes)?;
+        let res = (|| -> io::Result<()> {
+            self.update_volume(vol_id, data)?;
+            let back = self
+                .read_volume(staging_name, data.len())?
+                .ok_or_else(|| io::Error::other(format!("staged volume {staging_name} missing or corrupted")))?;
+            if back != data {
+                return Err(io::Error::other(format!("staged volume {staging_name} readback mismatch")));
+            }
+            Ok(())
+        })();
+        if let Err(err) = res {
+            let _ = self.remove_id(vol_id);
+            return Err(err);
+        }
+        Ok(())
+    }
+
+    /// Atomically swaps two staged volumes into their live names in a single `UBI_IOCRNVOL`.
+    /// Existing live volumes are renamed to `!<live>` so mounted `ubiblock` users remain valid
+    /// until the next reboot, when `clean_retired()` removes them.
+    pub fn swap_pair(&self, first: (&str, &str), second: (&str, &str)) -> io::Result<()> {
+        let mut pairs = Vec::with_capacity(4);
+        let mut retired = Vec::with_capacity(2);
+        for (staged, live) in [first, second] {
+            validate_name(live)?;
+            let (staged_id, _, corrupted) =
+                self.find(staged)?.ok_or_else(|| io::Error::other(format!("missing staged volume {staged}")))?;
+            if corrupted {
+                return Err(io::Error::other(format!("staged volume {staged} is corrupted")));
+            }
+            if let Some((live_id, _, _)) = self.find(live)? {
+                let tmp = format!("!{live}");
+                retired.push((live_id, tmp));
+            }
+            pairs.push((staged_id, live));
+        }
+        let mut req_pairs: Vec<(i32, &str)> = Vec::with_capacity(retired.len() + pairs.len());
+        for (id, name) in &retired {
+            req_pairs.push((*id, name.as_str()));
+        }
+        req_pairs.extend_from_slice(&pairs);
+        self.rename_volumes(&req_pairs)
+    }
+
+    /// Removes retired (`!*`) volumes left by a completed swap, keeping staged (`~*`) volumes.
+    pub fn clean_retired(&self) -> io::Result<()> {
+        for (vol_id, name, _, _) in self.list_all()? {
+            if name.starts_with('!') {
+                let _ = self.remove_id(vol_id);
+            }
         }
         Ok(())
     }

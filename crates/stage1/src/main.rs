@@ -8,7 +8,7 @@
 mod dm;
 
 use dm::VerityParams;
-use dot1os_flash::read_uboot_slot;
+use dot1os_flash::read_slot;
 use dot1os_flash::ubi::Ubi;
 use rustix::mount::{MountFlags, UnmountFlags, mount, unmount};
 use rustix::system::{RebootCommand, reboot};
@@ -108,7 +108,7 @@ fn resolve_slot(cmdline: &str, slot_setting: Option<&str>) -> io::Result<u8> {
     if let Some(setting) = slot_setting
         && let Some((part, key)) = setting.rsplit_once(' ')
     {
-        return read_uboot_slot(part, key);
+        return read_slot(part, key);
     }
     Ok(b'1')
 }
@@ -145,6 +145,17 @@ fn find_mtd_index(proc_mtd: &str, name: &str) -> Option<u32> {
     None
 }
 
+fn select_mtd_name(spec: &str, slot: u8) -> io::Result<&str> {
+    let mut parts = spec.split(',').map(str::trim).filter(|s| !s.is_empty());
+    let first = parts.next().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty mtd store"))?;
+    if slot == b'2'
+        && let Some(second) = parts.next()
+    {
+        return Ok(second);
+    }
+    Ok(first)
+}
+
 fn open_backing(store: &str, slot: u8) -> io::Result<PathBuf> {
     if let Some(rest) = store.strip_prefix("ubi:") {
         let (mtd_name, vol_name) = parse_ubi_store(rest, slot);
@@ -154,7 +165,8 @@ fn open_backing(store: &str, slot: u8) -> io::Result<PathBuf> {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("missing UBI volume {vol_name}")))?;
         return ubi.create_block(vol_id);
     }
-    if let Some(mtd_name) = store.strip_prefix("mtd:") {
+    if let Some(mtd_spec) = store.strip_prefix("mtd:") {
+        let mtd_name = select_mtd_name(mtd_spec, slot)?;
         let mtd_table = fs::read_to_string("/proc/mtd")?;
         let idx = find_mtd_index(&mtd_table, mtd_name)
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, format!("missing MTD partition {mtd_name}")))?;
@@ -249,6 +261,10 @@ mod tests {
         let sample_mtd = "dev:    size   erasesize  name\nmtd0: 00040000 00020000 \"bootloader\"\nmtd4: 02400000 00020000 \"rootfs\"\n";
         assert_eq!(find_mtd_index(sample_mtd, "rootfs"), Some(4));
         assert_eq!(find_mtd_index(sample_mtd, "missing"), None);
+        assert_eq!(select_mtd_name("rootfs", b'1').unwrap(), "rootfs");
+        assert_eq!(select_mtd_name("rootfs", b'2').unwrap(), "rootfs");
+        assert_eq!(select_mtd_name("rootfs,rootfs_alt", b'1').unwrap(), "rootfs");
+        assert_eq!(select_mtd_name("rootfs,rootfs_alt", b'2').unwrap(), "rootfs_alt");
     }
 
     #[test]

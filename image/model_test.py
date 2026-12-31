@@ -404,4 +404,27 @@ assert blob[124:128] == struct.pack(">I", 0x80020000)
 assert blob[256 + len(sample_k) : 4096] == b"\xff" * (4096 - 256 - len(sample_k))
 assert blob[4096:] == sample_r
 
+# TRX images can be labeled and signed with ML-DSA-65 without disturbing TRX header or CRC.
+with tempfile.TemporaryDirectory() as folder:
+    here = Path(folder)
+    assert subprocess.run([sys.executable, str(HERE / "sign.py"), "--key", str(here / "t.pem")], capture_output=True).returncode == 0
+    for endian in ("be", "le"):
+        trx_path = here / f"img-{endian}.trx"
+        trx_blob = trx.build_trx(sample_k, sample_r, "1.2.3", endian=endian, model="zyxel-dx3301-t0", loadaddr=0x80020000, rootfs_offset=4096)
+        trx_path.write_bytes(trx_blob)
+        assert subprocess.run([sys.executable, str(HERE / "sign.py"), "--label", "5", "1.2.3", "isp-a", str(trx_path)], capture_output=True).returncode == 0
+        assert subprocess.run([sys.executable, str(HERE / "sign.py"), str(trx_path), str(here / "t.pem")], capture_output=True).returncode == 0
+        data = trx_path.read_bytes()
+        assert data[: len(trx_blob)] == trx_blob
+        lines = data[len(trx_blob) :].decode().splitlines()
+        assert lines[0] == "dot1os image" and lines[1] == f"size {len(trx_blob)}"
+        (here / "txt").write_text("\n".join(lines[:-1]) + "\n")
+        (here / "sig").write_bytes(base64.b64decode(lines[-1].split()[1]))
+        assert subprocess.run([sys.executable, str(HERE / "sign.py"), "--verify", str(here / "t.pem.pub"), str(here / "txt"), str(here / "sig")], capture_output=True).returncode == 0
+
+# Real dual-slot TRX and single-slot UBI board descriptions validate cleanly.
+for model_name in ("zyxel-dx3301-t0", "cudy-wr3000h-v1"):
+    chk = subprocess.run([sys.executable, str(HERE / "model.py"), model_name, "--check"], capture_output=True, text=True)
+    assert chk.returncode == 0, f"{model_name}: {chk.stderr}"
+
 print("ok: models, users and firmware")

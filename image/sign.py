@@ -121,7 +121,17 @@ def is_mldsa65_key_file(path):
 
 
 def split(data):
-    """The kernel FIT image, the label text, and any trailing system payload (decision 0043)."""
+    """The image (FIT or TRX), the label text, and any trailing system payload (decision 0043)."""
+    if data[:4] == b"2RDH" and len(data) >= 12:
+        length = int.from_bytes(data[8:12], "big")
+        if length < 256 or length > len(data):
+            sys.exit("TRX image is cut short")
+        return data[:length], data[length:], b""
+    if data[:4] == b"HDR2" and len(data) >= 12:
+        length = int.from_bytes(data[8:12], "little")
+        if length < 256 or length > len(data):
+            sys.exit("TRX image is cut short")
+        return data[:length], data[length:], b""
     if data[:4] != b"\xd0\x0d\xfe\xed":
         sys.exit("this is no image for a router with two systems")
     length = int.from_bytes(data[4:8], "big")

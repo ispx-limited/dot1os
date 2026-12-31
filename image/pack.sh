@@ -54,17 +54,22 @@ cp "$here/target/$RUST/release/dot1os" "$work/init"
 # What the model says comes first, so that one gateway or one lab can say something else.
 # When it was made comes before both. The clock starts there, and no server can say that it is earlier.
 made=${SOURCE_DATE_EPOCH:-$(date +%s)}
-{ printf 'DOT1OS_BUILT=%s\n' "$made"; cat "$work/model.conf" "$settings/dot1os.conf"; } > "$work/dot1os.conf"
+{
+    printf 'DOT1OS_BUILT=%s\n' "$made"
+    cat "$work/model.conf"
+    [ -z "${START_COUNT:-}" ] || printf '\nDOT1OS_START_COUNT=%s\n' "$START_COUNT"
+    [ -z "${SLOT_SETTING:-}" ] || printf 'DOT1OS_SLOT_SETTING=%s\n' "$SLOT_SETTING"
+    [ -z "${STATE:-}" ] || printf 'DOT1OS_STATE=flash:%s\n' "$STATE"
+    [ -z "${APPS:-}" ] || printf 'DOT1OS_APPS=%s\n' "$APPS"
+    [ -z "${SLOTS:-}" ] || printf 'DOT1OS_SLOTS=%s\n' "$SLOTS"
+    [ -z "${SINGLE_SLOT:-}" ] || printf 'DOT1OS_SINGLE_SLOT=%s\n' "$SINGLE_SLOT"
+    [ -z "${SYSTEM:-}" ] || printf 'DOT1OS_SYSTEM_STORE=%s\n' "$SYSTEM"
+    cat "$settings/dot1os.conf"
+} > "$work/dot1os.conf"
 if [ "$mode" = diag ]; then
     grep -q '^DOT1OS_SSH=' "$work/dot1os.conf" || printf '\nDOT1OS_SSH=yes\n' >> "$work/dot1os.conf"
     grep -q '^DOT1OS_CONSOLE=' "$work/dot1os.conf" || printf 'DOT1OS_CONSOLE=yes\n' >> "$work/dot1os.conf"
 fi
-[ -z "${START_COUNT:-}" ] || printf '\nDOT1OS_START_COUNT=%s\n' "$START_COUNT" >> "$work/dot1os.conf"
-[ -z "${SLOT_SETTING:-}" ] || printf 'DOT1OS_SLOT_SETTING=%s\n' "$SLOT_SETTING" >> "$work/dot1os.conf"
-[ -z "${STATE:-}" ] || printf 'DOT1OS_STATE=flash:%s\n' "$STATE" >> "$work/dot1os.conf"
-[ -z "${APPS:-}" ] || printf 'DOT1OS_APPS=%s\n' "$APPS" >> "$work/dot1os.conf"
-[ -z "${SLOTS:-}" ] || printf 'DOT1OS_SLOTS=%s\n' "$SLOTS" >> "$work/dot1os.conf"
-[ -z "${SYSTEM:-}" ] || printf 'DOT1OS_SYSTEM_STORE=%s\n' "$SYSTEM" >> "$work/dot1os.conf"
 python3 "$here/image/users.py" "$here/crates/dot1os/managers" "$settings/managers" > "$work/passwd"
 # The user and group of a manager. One that is not listed is root.
 user() { awk -F: -v name="$1" '$1 == name { user = $3 " " $4 } END { print user ? user : "0 0" }' "$work/passwd"; }
@@ -272,6 +277,15 @@ for raw in open(os.path.join(work, "files")):
             --loadaddr "${LOAD:-0x80020000}" \
             --rootfs-offset "$ROOM" \
             --output "$output"
+        if [ -n "${SLOTS:-}" ]; then
+            python3 "$here/image/sign.py" --label "$made" "${version:-0.0.0}" "$(about DOT1OS_PROVIDER)" "$output"
+            [ ! -e "$settings/signing.pem" ] || python3 "$here/image/sign.py" "$output" "$settings/signing.pem"
+            [ "$KEYS" != 0 ] || echo "warning: this image knows no key, so no controller can upgrade a gateway that has it. See docs/profile.md" >&2
+        fi
+        total_size=$(wc -c < "$output")
+        max_total=$((ROOM + SYSTEM_ROOM))
+        echo "$output (total): $total_size bytes of $max_total"
+        test "$total_size" -le "$max_total"
     else
         cp "$work/kernel" "$output"
         kernel_size=$(wc -c < "$output")
@@ -282,6 +296,14 @@ for raw in open(os.path.join(work, "files")):
         test "$system_size" -le "$SYSTEM_ROOM"
         if [ "${4:-}" = split ] || [ -z "${SLOTS:-}" ]; then
             cp "$work/system.bin" "$output.system"
+            if [ "${4:-}" != split ] && [ -n "${SINGLE_SLOT:-}" ] && [ -n "${FIT:-}" ]; then
+                about() { sed -n "s/^$1=//p" "$work/dot1os.conf" | tail -1; }
+                version=$(about DOT1OS_VERSION)
+                cp "$work/kernel" "$output.ota"
+                python3 "$here/image/sign.py" --label "$made" "${version:-0.0.0}" "$(about DOT1OS_PROVIDER)" --system "$work/system.bin" "$output.ota"
+                [ ! -e "$settings/signing.pem" ] || python3 "$here/image/sign.py" "$output.ota" "$settings/signing.pem"
+                [ "$KEYS" != 0 ] || echo "warning: this image knows no key, so no controller can upgrade a gateway that has it. See docs/profile.md" >&2
+            fi
         elif [ -n "${SLOTS:-}" ] && [ -n "${FIT:-}" ]; then
             about() { sed -n "s/^$1=//p" "$work/dot1os.conf" | tail -1; }
             version=$(about DOT1OS_VERSION)

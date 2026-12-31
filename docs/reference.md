@@ -21,6 +21,7 @@ that reads it.
 | `DOT1OS_START_COUNT` | proof | The part of the flash where the bootloader counts starts. Set to zero after a good one. |
 | `DOT1OS_SLOT_SETTING` | slot, proof | The part of the flash with the bootloader's settings, and the one that says which system it starts. |
 | `DOT1OS_SLOTS` | slot, proof | The parts of the flash that hold the two systems, with a comma between them. |
+| `DOT1OS_SINGLE_SLOT` | proof | Single-slot UBI upgrade target (`ubi:<mtd>:<kernel-vol>:<rootfs-vol>`). Enables atomic staged upgrades when `Device.DeviceInfo.X_ISPX-CO_AllowSingleSlotUpgrade` is true. |
 | `DOT1OS_SYSTEM_STORE` | slot, proof | Where read-only SquashFS system slots live for split images: `ubi:<part>` or `block:<slot1>,<slot2>`. |
 | `DOT1OS_PROOF_SECONDS` | init | How long a start has to be proven good before the router restarts when `DOT1OS_PROOF` is set. 300 if not set. |
 | `DOT1OS_OUI` | device | The maker's six hexadecimal digits, the first part of the gateway's name. |
@@ -227,6 +228,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DeviceInfo.VendorLogFile.{i}.Upload()` | command that takes `URL`, `Username`, `Password`, `CABundle` and gives nothing | no | - |
 | `Device.DeviceInfo.VendorLogFile.{i}.X_ISPX-CO_Content` | text, up to 16384 | no | - |
 | `Device.DeviceInfo.VendorLogFileNumberOfEntries` | unsigned number | no | - |
+| `Device.DeviceInfo.X_ISPX-CO_AllowSingleSlotUpgrade` | boolean | yes | `false` |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Enable` | boolean | yes | `true` |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Key` | text, up to 4096 | yes | - |

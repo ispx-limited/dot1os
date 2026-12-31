@@ -77,5 +77,8 @@ trx = "be"
 load = 0x80020000
 
 [flash]
-# Dual-slot tclinux flash: stage1 mounts nested `rootfs` MTD partition with dm-verity.
-system = "mtd:rootfs"
+# Dual-slot tclinux flash: slot 1 is tclinux (rootfs), slot 2 is tclinux_alt (rootfs_alt).
+systems = ["tclinux", "tclinux_alt"]
+bootloader_settings = "reservearea"
+bootloader_slot = "eb5:4095:01"
+system = "mtd:rootfs,rootfs_alt"

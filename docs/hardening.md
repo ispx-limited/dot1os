@@ -23,6 +23,7 @@ dot1os does not lock providers or makers out of their own gateways. It starts sh
 | Bootstrap password | Password in `isp.toml` | Shared across gateways with that image | Use for initial contact only; rotate per unit |
 | Unrestricted controller | `DOT1OS_USP_CONTROLLER` or full-access role | Full gateway control | Exclude `Controller.`, `ControllerTrust.`, and `MQTT.` from partner roles |
 | Image signing key writes | Role writing `Device.DeviceInfo.X_ISPX-CO_ImageKey.` | Allows installing any firmware image | Grant to one trusted controller only |
+| Single-slot remote upgrades | `Device.DeviceInfo.X_ISPX-CO_AllowSingleSlotUpgrade` | Allows atomic UBI volume swap on single-slot boards with no A/B rollback if a new kernel fails before userspace starts | Leave `false` unless you accept single-slot risk |
 | Elevated custom manager | `root`, `rights`, or `commits` in [its file](managers.md#the-file) | Expands blast radius of that process | Run as its own UID with minimal rights |
 | App host network | `ShareParentNetwork` in `X_ISPX-CO_Allowed` | Joins gateway netns and sees packets (runs non-root, zero caps) | Leave out of `X_ISPX-CO_Allowed` |
 | App host mounts | `HostObject` in `X_ISPX-CO_Allowed` | Bind-mounts gateway files into an app | Leave out of `X_ISPX-CO_Allowed` |
