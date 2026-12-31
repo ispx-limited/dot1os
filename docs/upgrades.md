@@ -5,7 +5,7 @@ How a new system gets on a gateway, who may bring it, and what happens when it d
 **In short.** Whoever makes an image signs it. The provider's controller says when it is installed. The gateway writes it beside the system that runs, tries it, and goes back by itself if it
 does not work.
 
-On split-image routers ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)), `pack.sh` still outputs one signed file (`[kernel FIT][label][SquashFS + dm-verity]`). The label carries and signs both `sha256` (kernel FIT) and `system_sha256` (system payload). The gateway writes `system-<slot>` atomically first (`~system-<slot>` plus `UBI_IOCRNVOL` on NAND, or partition write on block storage), writes the kernel FIT and label to the inactive kernel slot, reads back both, and only then flips `boot_part`.
+On split-image routers, `pack.sh` still outputs one signed file (`[kernel FIT][label][SquashFS + dm-verity]`). The label carries and signs both `sha256` (kernel FIT) and `system_sha256` (system payload). The gateway writes `system-<slot>` atomically first (`~system-<slot>` plus `UBI_IOCRNVOL` on NAND, or partition write on block storage), writes the kernel FIT and label to the inactive kernel slot, reads back both, and only then flips `boot_part`.
 
 ## What happens
 
@@ -141,5 +141,3 @@ Nothing here is in the way of trying things:
 - Root on the router installs any image that is whole and for this router, signed or not: `/init slot write FILE`. [How](routers.md#make-an-image).
 - A key called `signing.pem` in a settings folder is all that a lab needs. Its images are signed, and its gateways know the key.
 - An image without any key can be made and works. `pack.sh` warns, and a controller cannot upgrade a gateway that has it.
-
-Why it is like this is in [0038](decisions/0038-whoever-makes-an-image-signs-it.md).

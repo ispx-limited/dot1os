@@ -1,7 +1,6 @@
 # dot1os in a container
 
-A whole router in a container of 8 MB: PPPoE, DHCP, IPv6, VLANs, NAT and the firewall, managed over USP. It is the same program as on a real
-router, and does not know the difference ([0030](decisions/0030-a-container-is-a-router-like-any-other.md)). It is for labs and tests.
+A whole router in a container of 8 MB: PPPoE, DHCP, IPv6, VLANs, NAT and the firewall, managed over USP. It runs the same control plane as a real router, built for labs and tests.
 
 ```bash
 make router

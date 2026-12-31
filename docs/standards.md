@@ -1,8 +1,6 @@
 # Standards
 
-Which standards the way to the provider and the time follow, and where we do something else on purpose
-([0029](decisions/0029-the-way-to-the-provider-is-ours-and-follows-the-rfcs.md)). What is not on this page is not built. The data model is
-TR-181, and [the reference](reference.md) has all of it.
+Which standards the way to the provider and the time follow, and where we differ on purpose. What is not on this page is not built. The data model is TR-181, and [the reference](reference.md) has all of it.
 
 ## DHCP for IPv4, as a client
 
@@ -30,7 +28,7 @@ TR-181, and [the reference](reference.md) has all of it.
 that socket, because they come in any order, and a provider that sees another name sees another customer.
 
 **A server may give another address after the first upgrade to this.** Before, a gateway sent no name, and servers knew it by its hardware
-address. With the name of RFC 4361 it is a new client to them. That happened once on a WHW03 V2. A provider that ties an address or a line
+address. With the name of RFC 4361 it is a new client to them. A provider that ties an address or a line
 to the hardware address looks at the message itself, or sets option 61 in `SentOption` to what it expects.
 
 **What a provider cannot do.** A route for addresses of the home is left out, so that nobody can draw the home's own traffic away.
@@ -99,7 +97,7 @@ to the hardware address looks at the message itself, or sets option 61 in `SentO
 
 ## The link to the controller
 
-USP over MQTT 3.1.1 over TLS where the address of the broker is `mqtts://` ([0032](decisions/0032-one-program-one-openssl-and-whose-word-counts.md)). OpenSSL does the cryptography.
+USP over MQTT 3.1.1 over TLS where the address of the broker is `mqtts://`. OpenSSL does the cryptography.
 
 | RFC | What | How it is tested |
 |---|---|---|
@@ -118,7 +116,7 @@ USP over MQTT 3.1.1 over TLS where the address of the broker is `mqtts://` ([003
 
 ## What a controller may do
 
-TR-369 of the Broadband Forum, issue 1 amendment 4, 8.9.2 ([0035](decisions/0035-what-a-controller-may-do-is-in-its-roles.md)).
+TR-369 of the Broadband Forum, issue 1 amendment 4, 8.9.2.
 
 | Part | What | How it is tested |
 |---|---|---|
@@ -138,7 +136,7 @@ TR-369 of the Broadband Forum, issue 1 amendment 4, 8.9.2 ([0035](decisions/0035
 
 ## The time
 
-A client of NTP version 4 ([0031](decisions/0031-the-gateway-asks-for-the-time-with-a-client-of-its-own.md)).
+A client of NTP version 4.
 
 | RFC | What | How it is tested |
 |---|---|---|

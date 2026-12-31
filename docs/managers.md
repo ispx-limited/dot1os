@@ -1,8 +1,6 @@
 # Write a manager
 
-A manager is a program that has a part of the gateway. Ours and yours are the same kind of thing
-([0024](decisions/0024-whoever-writes-a-manager-describes-it-the-same-way.md)). Any language will do, and there is no
-library to link with. [An example in 90 lines of Python](https://github.com/ispx-limited/dot1os/blob/main/crates/dot1os/tests/maker/lights.py) is part of the tests.
+A manager is a program that owns one part of the gateway. Built-in and vendor managers follow the exact same contract. Any language will do, and there is no library to link with. [An example in 90 lines of Python](https://github.com/ispx-limited/dot1os/blob/main/crates/dot1os/tests/maker/lights.py) is part of the tests.
 
 > The messages may still change before 1.0. There is no version in them yet.
 
