@@ -3,7 +3,7 @@
 # and editing chip.conf or kernel.config never rebuilds tools.
 FROM debian:trixie-slim AS build
 RUN dpkg --add-architecture armhf && dpkg --add-architecture arm64 && apt-get update -qq && apt-get install -qqy --no-install-recommends \
-    bison bzip2 ca-certificates curl flex gcc gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu gcc-mips-linux-gnu gcc-mips64-linux-gnuabi64 libc6-dev libc6-dev-mips-cross libc6-dev-mips64-cross \
+    bison bzip2 ca-certificates curl flex gcc gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu gcc-mips-linux-gnu gcc-mipsel-linux-gnu gcc-mips64-linux-gnuabi64 libc6-dev libc6-dev-mips-cross libc6-dev-mipsel-cross libc6-dev-mips64-cross \
     linux-libc-dev-armhf-cross linux-libc-dev-arm64-cross make musl-dev:armhf musl-dev:arm64 perl pkg-config xz-utils >/dev/null \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
@@ -37,6 +37,11 @@ RUN printf '%s\n' '#!/bin/sh' \
        'exec mips-linux-gnu-gcc -static -Os "$@" -latomic' > /usr/local/bin/mips32-static-gcc \
     && chmod +x /usr/local/bin/mips32-static-gcc \
     && for tool in ar strip ranlib nm objcopy; do ln -s "$(command -v mips-linux-gnu-$tool)" "/usr/local/bin/mips32-static-$tool"; done
+RUN printf '%s\n' '#!/bin/sh' \
+       'case " $* " in *" -c "*|*" -E "*|*" -S "*|*" -r "*|*" -nostdlib "*) exec mipsel-linux-gnu-gcc -static -Os "$@" ;; esac' \
+       'exec mipsel-linux-gnu-gcc -static -Os "$@" -latomic' > /usr/local/bin/mipsel-static-gcc \
+    && chmod +x /usr/local/bin/mipsel-static-gcc \
+    && for tool in ar strip ranlib nm objcopy; do ln -s "$(command -v mipsel-linux-gnu-$tool)" "/usr/local/bin/mipsel-static-$tool"; done
 ENV DROPBEAR=2026.95 DROPBEAR_SHA256=931b8ed5e8f5493951af656bf0e52164e7cc49a073f8942fabb580472680ad36 \
     BUSYBOX=1.37.0 BUSYBOX_SHA256=3311dff32e746499f4df0d5df04d7eb396382d7e108bb9250e7b519b837043a4
 RUN curl -fsSLO "https://matt.ucc.asn.au/dropbear/releases/dropbear-$DROPBEAR.tar.bz2" \
@@ -51,6 +56,7 @@ RUN case "$ARCH" in arm) echo "PRE=arm-musl HOST=arm-linux-musleabihf OPENSSL_FO
     arm64) echo "PRE=aarch64-musl HOST=aarch64-linux-musl OPENSSL_FOR=linux-aarch64" ;; \
     mips) echo "PRE=mips-static HOST=mips64-linux-gnuabi64 OPENSSL_FOR=linux64-mips64" ;; \
     mips32) echo "PRE=mips32-static HOST=mips-linux-gnu OPENSSL_FOR=linux-mips32" ;; \
+    mipsel) echo "PRE=mipsel-static HOST=mipsel-linux-gnu OPENSSL_FOR=linux-mips32" ;; \
     *) echo "unknown ARCH=$ARCH" >&2; exit 1 ;; esac > /pre
 RUN . /pre && cp dropbear.h "dropbear-$DROPBEAR/localoptions.h" && cd "dropbear-$DROPBEAR" \
     && ./configure --host=$HOST CC=$PRE-gcc AR=$PRE-ar RANLIB=$PRE-ranlib --enable-static --disable-zlib --disable-harden --disable-lastlog \

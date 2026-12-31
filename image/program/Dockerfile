@@ -6,7 +6,7 @@ WORKDIR /src
 # stable feature, and RUSTC_BOOTSTRAP is what allows it.
 COPY rust-toolchain.toml .
 RUN rustup component add rust-src && apt-get update -qq \
-    && apt-get install -qqy --no-install-recommends gcc-mips-linux-gnu libc6-dev-mips-cross gcc-mips64-linux-gnuabi64 libc6-dev-mips64-cross qemu-user >/dev/null
+    && apt-get install -qqy --no-install-recommends gcc-mips-linux-gnu libc6-dev-mips-cross gcc-mipsel-linux-gnu libc6-dev-mipsel-cross gcc-mips64-linux-gnuabi64 libc6-dev-mips64-cross qemu-user >/dev/null
 # Rust 1.101 comes with libc 0.2.191, which has the wrong numbers for sockets on
 # mips64. 0.2.192 is right (rust-lang/libc 5651). Goes when Rust has it.
 RUN lock="$(rustc --print sysroot)/lib/rustlib/src/rust/library/Cargo.lock" \

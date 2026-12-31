@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help docs lint test arm arm64 mips mips32 image-parts image-test router lab labs checks-image advisories coverage fuzz
+.PHONY: help docs lint test arm arm64 mips mips32 mips32el image-parts image-test router lab labs checks-image advisories coverage fuzz
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "%-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -22,6 +22,7 @@ test: ## Run every test
 
 MIPS = mips64-unknown-linux-gnuabi64
 MIPS32 = mips-unknown-linux-gnu
+MIPS32EL = mipsel-unknown-linux-gnu
 
 # The largest the program may be on a router, in bytes. See decision 0013. It was 1000000 until the
 # firewall came, 1500000 until Wi-Fi did, 1600000 until PPPoE and IPv6, and 1800000 until TLS. Since then hostapd is in
@@ -110,6 +111,25 @@ mips32: ## Build dot1os and stage1 for a 32-bit big-endian MIPS router (EcoNet E
 	@echo "$(MIPS32)/dot1os: $$(wc -c < target/$(MIPS32)/release/dot1os) bytes"
 	@echo "$(MIPS32)/dot1os-stage1: $$(wc -c < target/$(MIPS32)/release/dot1os-stage1) bytes"
 
+mips32el: ## Build dot1os and stage1 for a 32-bit little-endian MIPS router (MediaTek MT7621)
+	docker build -q -t $(IMAGES)-program:octeon -f image/program/Dockerfile .
+	@image/parts.sh mt7621
+	@mkdir -p target/$(MIPS32EL)/release # or Docker makes them, as root
+	docker run --rm -v $(IMAGES)-mips32el:/src/target -v $(CURDIR)/target:/out -v $(CURDIR)/target/parts/mt7621:/parts:ro \
+	    -e HOSTAPD_PARTS=/parts \
+	    -e MIPSEL_UNKNOWN_LINUX_GNU_OPENSSL_DIR=/parts \
+	    -e MIPSEL_UNKNOWN_LINUX_GNU_OPENSSL_STATIC=1 \
+	    -e CARGO_TARGET_MIPSEL_UNKNOWN_LINUX_GNU_LINKER=mipsel-linux-gnu-gcc \
+	    -e CARGO_TARGET_MIPSEL_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-latomic" \
+	    -e CC_mipsel_unknown_linux_gnu=mipsel-linux-gnu-gcc \
+	    $(IMAGES)-program:octeon sh -euc ' \
+	    cargo build --locked --release -Zbuild-std=std,panic_abort --target $(MIPS32EL) -p dot1os --features hostapd; \
+	    cargo build --locked --release -Zbuild-std=std,panic_abort --target $(MIPS32EL) -p dot1os-stage1; \
+	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS32EL)/release/dot1os /out/$(MIPS32EL)/release/dot1os; \
+	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS32EL)/release/dot1os-stage1 /out/$(MIPS32EL)/release/dot1os-stage1'
+	@echo "$(MIPS32EL)/dot1os: $$(wc -c < target/$(MIPS32EL)/release/dot1os) bytes"
+	@echo "$(MIPS32EL)/dot1os-stage1: $$(wc -c < target/$(MIPS32EL)/release/dot1os-stage1) bytes"
+
 CHIPS ?= $(notdir $(wildcard image/chips/*))
 
 image-parts: ## Build kernels, tools and emulator in parallel. Use CHIPS=virt to rebuild one chip
@@ -117,7 +137,7 @@ image-parts: ## Build kernels, tools and emulator in parallel. Use CHIPS=virt to
 
 image-gone: ## Take away the images that were built from this tree, such as before a worktree is removed
 	docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^$(IMAGES)-(kernel|tools|emulator|router|checks|program):' | xargs -r docker image rm
-	docker volume rm -f $(IMAGES)-mips $(IMAGES)-mips32 >/dev/null
+	docker volume rm -f $(IMAGES)-mips $(IMAGES)-mips32 $(IMAGES)-mips32el >/dev/null
 
 image-test: arm ## Start whole images in emulated routers, as fast as real ones
 	cargo test --locked -p dot1os --test image -- --ignored --nocapture
