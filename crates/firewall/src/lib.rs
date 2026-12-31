@@ -25,6 +25,13 @@ use std::time::Duration;
 /// The object that says that the rules are in place. A start without them is not a good one.
 const FIREWALL: &str = "Device.Firewall.";
 const BACKHAUL_CHANGE: &str = "Device.WiFi.DataElements.Network.BackhaulChange!";
+const DISASSOCIATED: &str = "Device.WiFi.DataElements.DisassociationEvent.Disassociated!";
+const STEERED: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!";
+const CLIENT_STEERED: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_ClientSteered!";
+
+fn should_flush_flowtable(event_path: &str) -> bool {
+    matches!(event_path, BACKHAUL_CHANGE | DISASSOCIATED | STEERED | CLIENT_STEERED)
+}
 
 const ICMP: u8 = 1;
 const TCP: u8 = 6;
@@ -751,7 +758,7 @@ pub fn run() -> io::Result<()> {
         "Device.DNS.",
         "ssh.Listening",
         "Device.SSH.",
-        "Device.WiFi.DataElements.Network.",
+        "Device.WiFi.DataElements.",
     ];
     let mut bus = Bus::<()>::open(defs(), &watched, || {})?;
     let tell = bus.teller();
@@ -769,8 +776,8 @@ pub fn run() -> io::Result<()> {
     loop {
         match bus.next(Duration::from_secs(30))? {
             Next::Check(..) | Next::Run(..) => continue,
-            Next::Event { path, .. } if path == BACKHAUL_CHANGE => {
-                // Flush stale PPE/WED flowtable entries immediately on backhaul topology changes.
+            Next::Event { path, .. } if should_flush_flowtable(&path) => {
+                // Flush stale PPE/WED flowtable entries immediately on roam, steer, or backhaul change.
                 state.made.1.clear();
                 state.made.0 = Known::default();
             }
@@ -1452,5 +1459,14 @@ mod tests {
         let leaves = short_in(&[("br1".into(), "eth1".into(), true)], &dir);
         assert_eq!(leaves, vec!["bsta1", "eth1", "wifi2", "wifi2.sta1"]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flushes_flowtable_on_backhaul_roam_and_steer_events() {
+        assert!(should_flush_flowtable(BACKHAUL_CHANGE));
+        assert!(should_flush_flowtable(DISASSOCIATED));
+        assert!(should_flush_flowtable(STEERED));
+        assert!(should_flush_flowtable(CLIENT_STEERED));
+        assert!(!should_flush_flowtable("Device.WiFi.DataElements.AssociationEvent.Associated!"));
     }
 }

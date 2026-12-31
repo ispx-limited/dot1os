@@ -2,7 +2,7 @@
 //! them. What is special about one band is in here, and nowhere else.
 
 mod client;
-mod conf;
+pub mod conf;
 mod joins;
 mod kernel;
 mod scan;
@@ -67,6 +67,7 @@ pub struct Linux {
     /// The places of those that listen now.
     listening: BTreeSet<String>,
     heard: Vec<(String, Result<Heard, String>)>,
+    beacons: Vec<(Mac, Mac, u8)>,
     joins: Joins,
     /// Whether a radio is in another state than when somebody last asked for news.
     radios_changed: bool,
@@ -91,6 +92,7 @@ impl Linux {
             choices: BTreeMap::new(),
             listening: BTreeSet::new(),
             heard: Vec::new(),
+            beacons: Vec::new(),
             joins: Joins::default(),
             radios_changed: false,
             lives: 0,
@@ -109,6 +111,9 @@ impl Linux {
                     let Some(server) = server else { continue };
                     self.radios_changed |= server.heard(line.as_deref());
                     if let Some(line) = line {
+                        if let Some(beacon) = parse_beacon_resp(&line) {
+                            self.beacons.push(beacon);
+                        }
                         self.joins.heard(&line, Instant::now());
                     }
                 }
@@ -441,6 +446,7 @@ impl Hardware for Linux {
             moved: self.joins.moved(),
             joined: self.joins.joined(),
             left: self.joins.left(),
+            beacons: std::mem::take(&mut self.beacons),
             refused: self.joins.refused(Instant::now()),
             heard: std::mem::take(&mut self.heard),
         }
@@ -458,6 +464,11 @@ impl Hardware for Linux {
         }
     }
 
+    fn exec_ap_cmd(&mut self, port: &str, cmd: &str) -> io::Result<()> {
+        let server = self.server_of(port).ok_or_else(|| io::Error::other("AP interface is not running"))?;
+        server.tell(&format!("IFNAME={port} {cmd}"))
+    }
+
     fn listen(&mut self) -> Vec<String> {
         let on = |found: &&Found| {
             let up = self.servers.get(&found.place).is_some_and(|server| matches!(server.state, State::Up(_)));
@@ -473,6 +484,31 @@ impl Hardware for Linux {
         }
         places
     }
+}
+
+/// Parses a `hostapd` `BEACON-RESP-RX <sta> <token> <rep_mode> <hex_body>` line
+/// into `(sta_mac, target_bssid, rcpi)` per IEEE 802.11-2020 Beacon Report layout.
+fn parse_beacon_resp(line: &str) -> Option<(Mac, Mac, u8)> {
+    let rest = line.split_once("BEACON-RESP-RX ")?.1;
+    let mut parts = rest.split_whitespace();
+    let sta = Mac::parse(parts.next()?)?;
+    let _token = parts.next()?;
+    let mode = u8::from_str_radix(parts.next()?, 16).ok()?;
+    if mode != 0 {
+        return None;
+    }
+    let hex = parts.next()?;
+    if hex.len() < 42 {
+        return None;
+    }
+    let bytes: Vec<u8> =
+        (0..hex.len() / 2).filter_map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()).collect();
+    if bytes.len() < 21 {
+        return None;
+    }
+    let rcpi = bytes[13];
+    let bssid: [u8; 6] = bytes[15..21].try_into().ok()?;
+    Some((sta, Mac(bssid), rcpi))
 }
 
 /// The beacon of a neighbour, for `make fuzz`.
@@ -497,5 +533,24 @@ pub fn fuzz_joins(bytes: &[u8]) {
             joins.refused(now);
             joins.moved();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_beacon_resp_rx_line() {
+        // op_class(1), chan(1), start_time(8), duration(2), frame_info(1), rcpi(1)=0xa0, rsni(1), bssid(6)
+        let line = "BEACON-RESP-RX 02:00:00:00:09:01 1 00 73240000000000000000640000a050020000000202";
+        let (sta, bssid, rcpi) = parse_beacon_resp(line).unwrap();
+        assert_eq!(sta, Mac([0x02, 0x00, 0x00, 0x00, 0x09, 0x01]));
+        assert_eq!(bssid, Mac([0x02, 0x00, 0x00, 0x00, 0x02, 0x02]));
+        assert_eq!(rcpi, 0xa0);
+
+        // Non-zero report mode (e.g. incap/refused) is rejected.
+        let rejected = "BEACON-RESP-RX 02:00:00:00:09:01 1 02 73240000000000000000640000a050020000000202";
+        assert!(parse_beacon_resp(rejected).is_none());
     }
 }

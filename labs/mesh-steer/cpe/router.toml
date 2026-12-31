@@ -1,0 +1,13 @@
+# EasyMesh Controller with one 5 GHz fronthaul radio.
+# [radios] is added dynamically by scripts/lab.sh from target/labs/mesh-steer/radios.json.
+[start]
+"LocalAgent.X_ISPX-CO_LocalCLIEnable" = true
+"WiFi.DataElements.Network.X_ISPX-CO_Role" = "Controller"
+"WiFi.SSID.1" = { Alias = "main-5g", LowerLayers = "WiFi.Radio.1", SSID = "Main" }
+"Bridging.Bridge.1.Port.6" = { Alias = "wifi-5g", LowerLayers = "WiFi.SSID.1" }
+
+[start."WiFi.AccessPoint.1"]
+Alias = "main-5g"
+SSIDReference = "WiFi.SSID.1"
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "main-password"

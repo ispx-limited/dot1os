@@ -232,6 +232,10 @@ class FrameRouter:
 class GenlSocket:
     def __init__(self):
         self.sock = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, NETLINK_GENERIC)
+        try:
+            self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+        except OSError:
+            pass
         self.sock.bind((0, 0))
         self.seq = 0
         self.pending = []
@@ -299,12 +303,16 @@ class GenlSocket:
     def drain(self):
         out = self.pending
         self.pending = []
-        try:
-            data = self.sock.recv(65536, socket.MSG_DONTWAIT)
-        except BlockingIOError:
-            return out
-        out.extend(parse_nlmsgs(data))
-        return out
+        while True:
+            try:
+                data = self.sock.recv(65536, socket.MSG_DONTWAIT)
+            except BlockingIOError:
+                return out
+            except OSError as err:
+                if err.errno == 105:  # ENOBUFS: kernel dropped a frame under burst load, keep running.
+                    continue
+                raise
+            out.extend(parse_nlmsgs(data))
 
 
 def require_root():

@@ -13,7 +13,8 @@
     "Device.WiFi.DataElements.DisassociationEvent.",
     "Device.WiFi.DataElements.FailedConnectionEvent.",
     "Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.",
-    "Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!"
+    "Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!",
+    "Device.WiFi.DataElements.X_ISPX-CO_BeaconReport!"
   ],
   "reads": ["Device.WiFi."],
   "checks": true

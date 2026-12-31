@@ -184,8 +184,8 @@ impl Server {
             Some(line) if line.contains(": AP-DISABLED") || line.contains(": ACS-FAILED") => {
                 self.state = State::Failed(self.why());
             }
-            // About somebody who joins, or tries to, and not about the radio.
-            Some(line) if line.contains(": AP-STA-") || line.contains(": STA ") => {}
+            // About somebody who joins, leaves, or replies to an 802.11k request, not about the radio.
+            Some(line) if line.contains(": AP-STA-") || line.contains(": STA ") || line.contains("BEACON-RESP-RX") => {}
             Some(line) => {
                 self.last_words.push(line.into());
                 if self.last_words.len() > 4 {

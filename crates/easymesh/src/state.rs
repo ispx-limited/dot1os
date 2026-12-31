@@ -2,11 +2,18 @@
 
 use crate::cmdu::{
     Cmdu, MSG_AP_AUTOCONFIG_RENEW, MSG_AP_AUTOCONFIG_RESPONSE, MSG_AP_AUTOCONFIG_SEARCH, MSG_AP_AUTOCONFIG_WSC,
-    MSG_BACKHAUL_STEERING_REQUEST, MSG_BACKHAUL_STEERING_RESPONSE, MSG_LINK_METRIC_QUERY, MSG_LINK_METRIC_RESPONSE,
-    MSG_MULTI_AP_POLICY_CONFIG_REQUEST, MSG_OPERATING_CHANNEL_REPORT, MSG_TOPOLOGY_DISCOVERY, MSG_TOPOLOGY_QUERY,
-    MSG_TOPOLOGY_RESPONSE, MULTICAST_1905,
+    MSG_AP_METRICS_QUERY, MSG_AP_METRICS_RESPONSE, MSG_ASSOC_STA_LINK_METRICS_QUERY,
+    MSG_ASSOC_STA_LINK_METRICS_RESPONSE, MSG_BACKHAUL_STEERING_REQUEST, MSG_BACKHAUL_STEERING_RESPONSE,
+    MSG_BEACON_METRICS_QUERY, MSG_BEACON_METRICS_RESPONSE, MSG_CLIENT_ASSOC_CONTROL_REQUEST,
+    MSG_CLIENT_STEERING_BTM_REPORT, MSG_CLIENT_STEERING_REQUEST, MSG_LINK_METRIC_QUERY, MSG_LINK_METRIC_RESPONSE,
+    MSG_MULTI_AP_POLICY_CONFIG_REQUEST, MSG_OPERATING_CHANNEL_REPORT, MSG_STEERING_COMPLETED, MSG_TOPOLOGY_DISCOVERY,
+    MSG_TOPOLOGY_QUERY, MSG_TOPOLOGY_RESPONSE, MSG_UNASSOC_STA_LINK_METRICS_QUERY,
+    MSG_UNASSOC_STA_LINK_METRICS_RESPONSE, MULTICAST_1905,
 };
-use crate::tlv::{Band, DeviceInterface, LinkMetricEntry, ROLE_REGISTRAR, Service, Tlv};
+use crate::tlv::{
+    Band, DeviceInterface, LinkMetricEntry, ROLE_REGISTRAR, Service, StaLinkMetric, SteerTargetBss, Tlv,
+    UnassocStaMetric,
+};
 use crate::wsc::{
     AUTH_SAE, AUTH_WPA2_PSK, AUTH_WPA2_SAE, ENCR_AES, M1Context, MAP_EXT_FRONTHAUL_BSS, WscCredential, build_m2,
     parse_m1,
@@ -82,15 +89,118 @@ pub struct ControllerConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OnboardingEvent {
     WpsOpened,
-    WpsClosed { timed_out: bool },
-    Accepted { al_mac: [u8; 6], via_allowlist: bool, already_enrolled: bool },
-    Rejected { al_mac: [u8; 6], reason: String },
-    Configured { controller: [u8; 6], profiles: Vec<BssProfile> },
-    TrafficPolicy { primary_vlan_id: u16, default_pcp: u8, ssid_vlans: Vec<(String, u16)> },
-    BackhaulSteerRequested { sta_mac: [u8; 6], target_bssid: [u8; 6], op_class: u8, channel: u8 },
-    BackhaulSteerResult { agent: [u8; 6], sta_mac: [u8; 6], target_bssid: [u8; 6], result_code: u8 },
-    LinkMetrics { agent: [u8; 6], neighbor_al: [u8; 6], entries: Vec<LinkMetricEntry> },
-    OperatingChannel { agent: [u8; 6], ruid: [u8; 6], classes: Vec<(u8, u8)> },
+    WpsClosed {
+        timed_out: bool,
+    },
+    Accepted {
+        al_mac: [u8; 6],
+        via_allowlist: bool,
+        already_enrolled: bool,
+    },
+    Rejected {
+        al_mac: [u8; 6],
+        reason: String,
+    },
+    Configured {
+        controller: [u8; 6],
+        profiles: Vec<BssProfile>,
+    },
+    TrafficPolicy {
+        primary_vlan_id: u16,
+        default_pcp: u8,
+        ssid_vlans: Vec<(String, u16)>,
+    },
+    BackhaulSteerRequested {
+        sta_mac: [u8; 6],
+        target_bssid: [u8; 6],
+        op_class: u8,
+        channel: u8,
+    },
+    BackhaulSteerResult {
+        agent: [u8; 6],
+        sta_mac: [u8; 6],
+        target_bssid: [u8; 6],
+        result_code: u8,
+    },
+    LinkMetrics {
+        agent: [u8; 6],
+        neighbor_al: [u8; 6],
+        entries: Vec<LinkMetricEntry>,
+    },
+    OperatingChannel {
+        agent: [u8; 6],
+        ruid: [u8; 6],
+        classes: Vec<(u8, u8)>,
+    },
+    ApMetricsQuery {
+        requester: [u8; 6],
+        mid: u16,
+    },
+    ApMetricsReport {
+        agent: [u8; 6],
+        bssid: [u8; 6],
+        channel_util: u8,
+        sta_count: u16,
+    },
+    StaLinkMetricsQuery {
+        requester: [u8; 6],
+        mid: u16,
+        sta_mac: Option<[u8; 6]>,
+    },
+    StaLinkMetricsReport {
+        agent: [u8; 6],
+        sta_mac: [u8; 6],
+        entries: Vec<StaLinkMetric>,
+    },
+    UnassocQuery {
+        controller: [u8; 6],
+        mid: u16,
+        op_class: u8,
+        channels: Vec<(u8, Vec<[u8; 6]>)>,
+    },
+    UnassocReport {
+        agent: [u8; 6],
+        op_class: u8,
+        entries: Vec<UnassocStaMetric>,
+    },
+    BeaconQuery {
+        controller: [u8; 6],
+        mid: u16,
+        sta_mac: [u8; 6],
+        op_class: u8,
+        channel: u8,
+        bssid: [u8; 6],
+        ssid: String,
+    },
+    BeaconReport {
+        agent: [u8; 6],
+        sta_mac: [u8; 6],
+        status: u8,
+        elements: Vec<Vec<u8>>,
+    },
+    ClientSteerRequested {
+        controller: [u8; 6],
+        mid: u16,
+        bssid: [u8; 6],
+        mandate: bool,
+        disassoc_imminent: bool,
+        disassoc_timer: u16,
+        sta_macs: Vec<[u8; 6]>,
+        targets: Vec<SteerTargetBss>,
+    },
+    ClientBtmReport {
+        agent: [u8; 6],
+        bssid: [u8; 6],
+        sta_mac: [u8; 6],
+        status_code: u8,
+        target_bssid: Option<[u8; 6]>,
+    },
+    ClientAssocControl {
+        bssid: [u8; 6],
+        block: bool,
+        validity_sec: u16,
+        sta_macs: Vec<[u8; 6]>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,13 +225,26 @@ pub struct Controller {
     mid: u16,
     wps_until: Option<Instant>,
     enrolled: BTreeSet<[u8; 6]>,
+    peer_l2_to_al: BTreeMap<[u8; 6], [u8; 6]>,
     last_reject: BTreeMap<[u8; 6], Instant>,
     last_discovery: Option<Instant>,
 }
 
 impl Controller {
     pub fn new(cfg: ControllerConfig, enrolled: BTreeSet<[u8; 6]>) -> Self {
-        Self { cfg, mid: 1, wps_until: None, enrolled, last_reject: BTreeMap::new(), last_discovery: None }
+        Self {
+            cfg,
+            mid: 1,
+            wps_until: None,
+            enrolled,
+            peer_l2_to_al: BTreeMap::new(),
+            last_reject: BTreeMap::new(),
+            last_discovery: None,
+        }
+    }
+
+    pub fn set_al_mac(&mut self, al_mac: [u8; 6]) {
+        self.cfg.al_mac = al_mac;
     }
 
     pub fn update_profiles(&mut self, profiles: Vec<BssProfile>) -> Vec<ControllerAction> {
@@ -197,7 +320,11 @@ impl Controller {
     pub fn handle(&mut self, src: [u8; 6], cmdu: &Cmdu, now: Instant) -> Vec<ControllerAction> {
         let mut actions = self.expire_wps(now);
         let decoded: Vec<Tlv> = cmdu.tlvs.iter().map(Tlv::decode).collect();
-        let al_mac = decoded.iter().find_map(|t| if let Tlv::AlMac(m) = t { Some(*m) } else { None }).unwrap_or(src);
+        let explicit_al = decoded.iter().find_map(|t| if let Tlv::AlMac(m) = t { Some(*m) } else { None });
+        if let Some(m) = explicit_al {
+            self.peer_l2_to_al.insert(src, m);
+        }
+        let al_mac = explicit_al.or_else(|| self.peer_l2_to_al.get(&src).copied()).unwrap_or(src);
 
         match cmdu.msg_type {
             MSG_AP_AUTOCONFIG_SEARCH => {
@@ -237,6 +364,7 @@ impl Controller {
                     }
                 };
                 let agent_mac = if al_mac == src { m1.mac } else { al_mac };
+                self.peer_l2_to_al.insert(src, agent_mac);
                 if !self.is_authorized(agent_mac, now) && !self.is_authorized(src, now) {
                     self.maybe_reject(agent_mac, "unapproved agent WSC M1", now, &mut actions);
                     return actions;
@@ -332,6 +460,78 @@ impl Controller {
                     }
                 }
             }
+            MSG_AP_METRICS_QUERY => {
+                actions
+                    .push(ControllerAction::Event(OnboardingEvent::ApMetricsQuery { requester: src, mid: cmdu.mid }));
+            }
+            MSG_ASSOC_STA_LINK_METRICS_QUERY => {
+                let sta_mac = decoded.iter().find_map(|t| if let Tlv::Mac(m) = t { Some(*m) } else { None });
+                actions.push(ControllerAction::Event(OnboardingEvent::StaLinkMetricsQuery {
+                    requester: src,
+                    mid: cmdu.mid,
+                    sta_mac,
+                }));
+            }
+            MSG_AP_METRICS_RESPONSE => {
+                for tlv in &decoded {
+                    if let Tlv::ApMetrics { bssid, channel_util, sta_count, .. } = tlv {
+                        actions.push(ControllerAction::Event(OnboardingEvent::ApMetricsReport {
+                            agent: al_mac,
+                            bssid: *bssid,
+                            channel_util: *channel_util,
+                            sta_count: *sta_count,
+                        }));
+                    }
+                }
+            }
+            MSG_ASSOC_STA_LINK_METRICS_RESPONSE => {
+                for tlv in &decoded {
+                    if let Tlv::AssociatedStaLinkMetrics { sta_mac, entries } = tlv {
+                        actions.push(ControllerAction::Event(OnboardingEvent::StaLinkMetricsReport {
+                            agent: al_mac,
+                            sta_mac: *sta_mac,
+                            entries: entries.clone(),
+                        }));
+                    }
+                }
+            }
+            MSG_UNASSOC_STA_LINK_METRICS_RESPONSE => {
+                for tlv in &decoded {
+                    if let Tlv::UnassociatedStaLinkMetricsResponse { op_class, entries } = tlv {
+                        actions.push(ControllerAction::Event(OnboardingEvent::UnassocReport {
+                            agent: al_mac,
+                            op_class: *op_class,
+                            entries: entries.clone(),
+                        }));
+                    }
+                }
+            }
+            MSG_BEACON_METRICS_RESPONSE => {
+                for tlv in &decoded {
+                    if let Tlv::BeaconMetricsResponse { sta_mac, status, elements } = tlv {
+                        actions.push(ControllerAction::Event(OnboardingEvent::BeaconReport {
+                            agent: al_mac,
+                            sta_mac: *sta_mac,
+                            status: *status,
+                            elements: elements.clone(),
+                        }));
+                    }
+                }
+            }
+            MSG_CLIENT_STEERING_BTM_REPORT => {
+                for tlv in &decoded {
+                    if let Tlv::SteeringBtmReport { bssid, sta_mac, status_code, target_bssid } = tlv {
+                        actions.push(ControllerAction::Event(OnboardingEvent::ClientBtmReport {
+                            agent: al_mac,
+                            bssid: *bssid,
+                            sta_mac: *sta_mac,
+                            status_code: *status_code,
+                            target_bssid: *target_bssid,
+                        }));
+                    }
+                }
+            }
+            MSG_STEERING_COMPLETED => {}
             _ => {}
         }
         actions
@@ -398,6 +598,10 @@ impl Agent {
 
     pub fn enrolled_controller(&self) -> Option<[u8; 6]> {
         self.enrolled_controller
+    }
+
+    pub fn set_al_mac(&mut self, al_mac: [u8; 6]) {
+        self.al_mac = al_mac;
     }
 
     pub fn set_radios(&mut self, radios: Vec<RadioInfo>) {
@@ -621,6 +825,81 @@ impl Agent {
                     dst: src,
                     cmdu: Cmdu::new(MSG_LINK_METRIC_RESPONSE, cmdu.mid, false, Vec::new()),
                 });
+            }
+            MSG_AP_METRICS_QUERY => {
+                actions.push(AgentAction::Event(OnboardingEvent::ApMetricsQuery { requester: src, mid: cmdu.mid }));
+            }
+            MSG_ASSOC_STA_LINK_METRICS_QUERY => {
+                let sta_mac = decoded.iter().find_map(|t| if let Tlv::Mac(m) = t { Some(*m) } else { None });
+                actions.push(AgentAction::Event(OnboardingEvent::StaLinkMetricsQuery {
+                    requester: src,
+                    mid: cmdu.mid,
+                    sta_mac,
+                }));
+            }
+            MSG_UNASSOC_STA_LINK_METRICS_QUERY => {
+                for tlv in &decoded {
+                    if let Tlv::UnassociatedStaLinkMetricsQuery { op_class, channels } = tlv {
+                        actions.push(AgentAction::Event(OnboardingEvent::UnassocQuery {
+                            controller: src,
+                            mid: cmdu.mid,
+                            op_class: *op_class,
+                            channels: channels.clone(),
+                        }));
+                    }
+                }
+            }
+            MSG_BEACON_METRICS_QUERY => {
+                for tlv in &decoded {
+                    if let Tlv::BeaconMetricsQuery { sta_mac, op_class, channel, bssid, ssid, .. } = tlv {
+                        actions.push(AgentAction::Event(OnboardingEvent::BeaconQuery {
+                            controller: src,
+                            mid: cmdu.mid,
+                            sta_mac: *sta_mac,
+                            op_class: *op_class,
+                            channel: *channel,
+                            bssid: *bssid,
+                            ssid: ssid.clone(),
+                        }));
+                    }
+                }
+            }
+            MSG_CLIENT_STEERING_REQUEST => {
+                for tlv in &decoded {
+                    if let Tlv::SteeringRequest {
+                        bssid,
+                        mandate,
+                        disassoc_imminent,
+                        disassoc_timer,
+                        sta_macs,
+                        targets,
+                        ..
+                    } = tlv
+                    {
+                        actions.push(AgentAction::Event(OnboardingEvent::ClientSteerRequested {
+                            controller: src,
+                            mid: cmdu.mid,
+                            bssid: *bssid,
+                            mandate: *mandate,
+                            disassoc_imminent: *disassoc_imminent,
+                            disassoc_timer: *disassoc_timer,
+                            sta_macs: sta_macs.clone(),
+                            targets: targets.clone(),
+                        }));
+                    }
+                }
+            }
+            MSG_CLIENT_ASSOC_CONTROL_REQUEST => {
+                for tlv in &decoded {
+                    if let Tlv::ClientAssocControlRequest { bssid, block, validity_sec, sta_macs } = tlv {
+                        actions.push(AgentAction::Event(OnboardingEvent::ClientAssocControl {
+                            bssid: *bssid,
+                            block: *block,
+                            validity_sec: *validity_sec,
+                            sta_macs: sta_macs.clone(),
+                        }));
+                    }
+                }
             }
             _ => {}
         }
@@ -925,5 +1204,55 @@ mod tests {
         assert_eq!(retry.len(), 1);
         let AgentAction::Send { cmdu: search_5g, .. } = &retry[0] else { panic!() };
         assert!(search_5g.tlvs.iter().map(Tlv::decode).any(|t| matches!(t, Tlv::AutoconfigFreqBand(Band::Ghz5))));
+    }
+
+    #[test]
+    fn controller_resolves_l2_src_to_enrolled_al_mac_for_metrics() {
+        let t0 = Instant::now();
+        let port_mac = [0x02, 0, 0, 0, 0x02, 0xee];
+        let bssid = [0x02, 0, 0, 0, 0x02, 0x05];
+        let sta_mac = [0x02, 0, 0, 0, 0x09, 0x01];
+        let mut ctrl = Controller::new(gw_cfg([EXT].into()), BTreeSet::new());
+        // Search carries explicit Tlv::AlMac(EXT) from port_mac.
+        let search = Cmdu::new(
+            MSG_AP_AUTOCONFIG_SEARCH,
+            1,
+            true,
+            vec![
+                Tlv::AlMac(EXT).encode(),
+                Tlv::SearchedRole(ROLE_REGISTRAR).encode(),
+                Tlv::AutoconfigFreqBand(Band::Ghz5).encode(),
+            ],
+        );
+        ctrl.handle(port_mac, &search, t0);
+        // Subsequent 0x800c / 0x800e without Tlv::AlMac resolve port_mac -> EXT.
+        let ap_resp = Cmdu::new(
+            MSG_AP_METRICS_RESPONSE,
+            2,
+            false,
+            vec![Tlv::ApMetrics { bssid, channel_util: 10, sta_count: 1, esp_be: [0, 0, 0] }.encode()],
+        );
+        let acts = ctrl.handle(port_mac, &ap_resp, t0 + Duration::from_secs(1));
+        assert!(matches!(
+            acts.as_slice(),
+            [ControllerAction::Event(OnboardingEvent::ApMetricsReport { agent, .. })] if *agent == EXT
+        ));
+        let sta_resp = Cmdu::new(
+            MSG_ASSOC_STA_LINK_METRICS_RESPONSE,
+            3,
+            false,
+            vec![
+                Tlv::AssociatedStaLinkMetrics {
+                    sta_mac,
+                    entries: vec![StaLinkMetric { bssid, age_ms: 0, dl_kbps: 1000, ul_kbps: 1000, rcpi: 120 }],
+                }
+                .encode(),
+            ],
+        );
+        let acts = ctrl.handle(port_mac, &sta_resp, t0 + Duration::from_secs(1));
+        assert!(matches!(
+            acts.as_slice(),
+            [ControllerAction::Event(OnboardingEvent::StaLinkMetricsReport { agent, .. })] if *agent == EXT
+        ));
     }
 }

@@ -4,11 +4,13 @@ use dot1os_sdk::{Def, List, Mac, Number, Object, Place, Text, Time, choice, comm
 
 pub const NETWORK: &str = "Device.WiFi.DataElements.Network.";
 pub const NODES: &str = "Device.WiFi.DataElements.Network.Device.";
+pub const HOSTS: &str = "Device.Hosts.Host.";
 pub const AGENT_ONBOARD: &str = "Device.WiFi.DataElements.Network.AgentOnboard!";
 pub const BACKHAUL_CHANGE: &str = "Device.WiFi.DataElements.Network.BackhaulChange!";
 pub const ONBOARD_FAULT: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_OnboardingFault!";
 pub const ROLE_PATH: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_Role";
 pub const STEERED: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!";
+pub const CLIENT_STEERED: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_ClientSteered!";
 
 choice!(Role { Controller, Agent, Auto });
 choice!(ControllerOpMode { NotSupported, SupportedNotEnabled, Running });
@@ -88,6 +90,29 @@ object! {
 }
 
 object! {
+    pub status struct CurrentOpClass
+        in "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.CurrentOperatingClassProfile.{i}." by Class {
+        Class: Number<0, 255>,
+        Channel: Number<0, 255>,
+        TxPower: Number<-127, 127>,
+        TransmitPowerLimit: Number<-127, 127>,
+        TimeStamp: Time,
+    }
+}
+
+object! {
+    pub status struct UnassociatedSta
+        in "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.UnassociatedSTA.{i}." by MACAddress {
+        MACAddress: Mac,
+        /// Strict IEEE 802.11 RCPI (`0..220`, or `255` when unmeasured).
+        SignalStrength: Number<0, 255>,
+        OperatingClass: Number<0, 255>,
+        Channel: Number<0, 255>,
+        MaxSupportedBandwidth: Number<0, 65535>,
+    }
+}
+
+object! {
     pub status struct Bss in "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}." by BSSID {
         BSSID: Mac,
         SSID: Text<32>,
@@ -119,8 +144,40 @@ object! {
 }
 
 object! {
+    /// TR-181 2.22.0 `STA.{i}.` with strict RCPI (`0..220`, or `255` unmeasured) and host identity.
     pub status struct Station in "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}." by MACAddress {
         MACAddress: Mac,
+        TimeStamp: Time,
+        SignalStrength: Number<0, 255>,
+        LastDataDownlinkRate: Option<u32>,
+        LastDataUplinkRate: Option<u32>,
+        EstMACDataRateDownlink: Option<u32>,
+        EstMACDataRateUplink: Option<u32>,
+        BytesSent: u64,
+        BytesReceived: u64,
+        PacketsSent: u64,
+        PacketsReceived: u64,
+        ErrorsSent: u32,
+        ErrorsReceived: u32,
+        RetransCount: u32,
+        IPV4Address: Text<15>,
+        IPV6Address: Text<45>,
+        Hostname: Text<64>,
+    }
+}
+
+object! {
+    pub status struct SteeringSummary
+        in "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringSummaryStats." {
+        NoCandidateAPFailures: u64,
+        BlacklistAttempts: u64,
+        BlacklistSuccesses: u64,
+        BlacklistFailures: u64,
+        BTMAttempts: u64,
+        BTMSuccesses: u64,
+        BTMFailures: u64,
+        BTMQueryResponses: u64,
+        LastSteerTime: u32,
     }
 }
 
@@ -137,6 +194,22 @@ object! {
         Outcome as "X_ISPX-CO_Outcome": Text<16>,
         SignalBefore as "X_ISPX-CO_SignalBefore": Number<-200, 0>,
         SignalAfter as "X_ISPX-CO_SignalAfter": Option<Number<-200, 0>>,
+    }
+}
+
+object! {
+    /// TR-181 2.22.0 `Device.Hosts.Host.{i}.` (non-deleted leaves only).
+    pub status struct Host in "Device.Hosts.Host.{i}." by PhysAddress {
+        PhysAddress: Mac,
+        IPAddress: Text<45>,
+        DHCPClient: Text<256>,
+        AssociatedDevice: Text<256>,
+        Layer1Interface: Text<256>,
+        Layer3Interface: Text<256>,
+        InterfaceType: Text<16>,
+        HostName: Text<64>,
+        Active: bool,
+        ActiveLastChange: Time,
     }
 }
 
@@ -165,6 +238,20 @@ object! {
 }
 
 object! {
+    pub status struct ClientSteerEvent in "" {
+        MACAddress: Mac,
+        APOrigin: Text<17>,
+        TriggerEvent: Text<32>,
+        SteeringApproach: Text<16>,
+        APDestination: Text<17>,
+        SteeringDuration: u32,
+        Outcome as "X_ISPX-CO_Outcome": Text<16>,
+        SignalBefore as "X_ISPX-CO_SignalBefore": Number<-200, 0>,
+        SignalAfter as "X_ISPX-CO_SignalAfter": Option<Number<-200, 0>>,
+    }
+}
+
+object! {
     pub status struct SteerTarget in "" {
         TargetBSS: Mac,
     }
@@ -179,15 +266,20 @@ pub fn defs() -> Vec<Def> {
     defs.extend(NodeWpsState::defs());
     defs.extend(NodeState::defs());
     defs.extend(NodeRadio::defs());
+    defs.extend(CurrentOpClass::defs());
+    defs.extend(UnassociatedSta::defs());
     defs.extend(Bss::defs());
     defs.extend(BackhaulState::defs());
     defs.extend(BackhaulStats::defs());
     defs.extend(Station::defs());
+    defs.extend(SteeringSummary::defs());
     defs.extend(Past::defs());
+    defs.extend(Host::defs());
     defs.push(command("Device.WiFi.DataElements.Network.Device.{i}.InitiateWPSPBC()", &[], &[]));
     defs.push(command("Device.WiFi.DataElements.Network.Device.{i}.SteerWiFiBackhaul()", &SteerTarget::defs(), &[]));
     defs.push(event(AGENT_ONBOARD, &[Onboarded::FIELDS]));
     defs.push(event(BACKHAUL_CHANGE, &[BackhaulChanged::FIELDS]));
     defs.push(event(ONBOARD_FAULT, &[Fault::FIELDS]));
+    defs.push(event(CLIENT_STEERED, &[ClientSteerEvent::FIELDS]));
     defs
 }

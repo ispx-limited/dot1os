@@ -21,6 +21,15 @@ pub const TLV_SEARCHED_SERVICE: u8 = 0x81;
 pub const TLV_AP_RADIO_IDENTIFIER: u8 = 0x82;
 pub const TLV_AP_OPERATIONAL_BSS: u8 = 0x84;
 pub const TLV_OPERATING_CHANNEL_REPORT: u8 = 0x8f;
+pub const TLV_AP_METRICS: u8 = 0x94;
+pub const TLV_ASSOC_STA_LINK_METRICS: u8 = 0x96;
+pub const TLV_UNASSOC_STA_LINK_METRICS_QUERY: u8 = 0x97;
+pub const TLV_UNASSOC_STA_LINK_METRICS_RESPONSE: u8 = 0x98;
+pub const TLV_BEACON_METRICS_QUERY: u8 = 0x99;
+pub const TLV_BEACON_METRICS_RESPONSE: u8 = 0x9a;
+pub const TLV_STEERING_REQUEST: u8 = 0x9b;
+pub const TLV_STEERING_BTM_REPORT: u8 = 0x9c;
+pub const TLV_CLIENT_ASSOC_CONTROL_REQUEST: u8 = 0x9d;
 pub const TLV_BACKHAUL_STEERING_REQUEST: u8 = 0x9e;
 pub const TLV_BACKHAUL_STEERING_RESPONSE: u8 = 0x9f;
 pub const TLV_MULTIAP_PROFILE: u8 = 0xb3;
@@ -144,16 +153,57 @@ pub struct LinkMetricEntry {
     pub rcpi: u8,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StaLinkMetric {
+    pub bssid: [u8; 6],
+    pub age_ms: u32,
+    pub dl_kbps: u32,
+    pub ul_kbps: u32,
+    pub rcpi: u8,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnassocStaMetric {
+    pub sta_mac: [u8; 6],
+    pub channel: u8,
+    pub age_ms: u32,
+    pub rcpi: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SteerTargetBss {
+    pub bssid: [u8; 6],
+    pub op_class: u8,
+    pub channel: u8,
+}
+
 /// High-level decoded TLV variants (with `Unknown` preserving vendor/unhandled TLVs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tlv {
     AlMac([u8; 6]),
     Mac([u8; 6]),
-    DeviceInfo { al_mac: [u8; 6], interfaces: Vec<DeviceInterface> },
-    NeighborDevice { al_mac: [u8; 6], neighbors: Vec<([u8; 6], bool)> },
-    TxLinkMetric { al_mac: [u8; 6], neighbor_al: [u8; 6], entries: Vec<LinkMetricEntry> },
-    RxLinkMetric { al_mac: [u8; 6], neighbor_al: [u8; 6], entries: Vec<LinkMetricEntry> },
-    VendorSpecific { oui: [u8; 3], data: Vec<u8> },
+    DeviceInfo {
+        al_mac: [u8; 6],
+        interfaces: Vec<DeviceInterface>,
+    },
+    NeighborDevice {
+        al_mac: [u8; 6],
+        neighbors: Vec<([u8; 6], bool)>,
+    },
+    TxLinkMetric {
+        al_mac: [u8; 6],
+        neighbor_al: [u8; 6],
+        entries: Vec<LinkMetricEntry>,
+    },
+    RxLinkMetric {
+        al_mac: [u8; 6],
+        neighbor_al: [u8; 6],
+        entries: Vec<LinkMetricEntry>,
+    },
+    VendorSpecific {
+        oui: [u8; 3],
+        data: Vec<u8>,
+    },
     SearchedRole(u8),
     AutoconfigFreqBand(Band),
     SupportedRole(u8),
@@ -163,13 +213,85 @@ pub enum Tlv {
     SearchedService(Vec<Service>),
     ApRadioIdentifier([u8; 6]),
     ApOperationalBss(Vec<OperationalBss>),
-    OperatingChannelReport { ruid: [u8; 6], classes: Vec<(u8, u8)>, tx_power: i8 },
-    BackhaulSteeringRequest { sta_mac: [u8; 6], target_bssid: [u8; 6], op_class: u8, channel: u8 },
-    BackhaulSteeringResponse { sta_mac: [u8; 6], target_bssid: [u8; 6], result_code: u8 },
+    OperatingChannelReport {
+        ruid: [u8; 6],
+        classes: Vec<(u8, u8)>,
+        tx_power: i8,
+    },
+    ApMetrics {
+        bssid: [u8; 6],
+        channel_util: u8,
+        sta_count: u16,
+        esp_be: [u8; 3],
+    },
+    AssociatedStaLinkMetrics {
+        sta_mac: [u8; 6],
+        entries: Vec<StaLinkMetric>,
+    },
+    UnassociatedStaLinkMetricsQuery {
+        op_class: u8,
+        channels: Vec<(u8, Vec<[u8; 6]>)>,
+    },
+    UnassociatedStaLinkMetricsResponse {
+        op_class: u8,
+        entries: Vec<UnassocStaMetric>,
+    },
+    BeaconMetricsQuery {
+        sta_mac: [u8; 6],
+        op_class: u8,
+        channel: u8,
+        bssid: [u8; 6],
+        reporting_detail: u8,
+        ssid: String,
+    },
+    BeaconMetricsResponse {
+        sta_mac: [u8; 6],
+        status: u8,
+        elements: Vec<Vec<u8>>,
+    },
+    SteeringRequest {
+        bssid: [u8; 6],
+        mandate: bool,
+        disassoc_imminent: bool,
+        abridged: bool,
+        window_sec: u16,
+        disassoc_timer: u16,
+        sta_macs: Vec<[u8; 6]>,
+        targets: Vec<SteerTargetBss>,
+    },
+    SteeringBtmReport {
+        bssid: [u8; 6],
+        sta_mac: [u8; 6],
+        status_code: u8,
+        target_bssid: Option<[u8; 6]>,
+    },
+    ClientAssocControlRequest {
+        bssid: [u8; 6],
+        block: bool,
+        validity_sec: u16,
+        sta_macs: Vec<[u8; 6]>,
+    },
+    BackhaulSteeringRequest {
+        sta_mac: [u8; 6],
+        target_bssid: [u8; 6],
+        op_class: u8,
+        channel: u8,
+    },
+    BackhaulSteeringResponse {
+        sta_mac: [u8; 6],
+        target_bssid: [u8; 6],
+        result_code: u8,
+    },
     MultiApProfile(u8),
-    Default8021QSettings { primary_vlan_id: u16, default_pcp: u8 },
+    Default8021QSettings {
+        primary_vlan_id: u16,
+        default_pcp: u8,
+    },
     TrafficSeparationPolicy(Vec<(String, u16)>),
-    BackhaulBssConfiguration { bssid: [u8; 6], flags: u8 },
+    BackhaulBssConfiguration {
+        bssid: [u8; 6],
+        flags: u8,
+    },
     Unknown(RawTlv),
 }
 
@@ -253,6 +375,134 @@ impl Tlv {
                 }
                 v.push(*tx_power as u8);
                 RawTlv { kind: TLV_OPERATING_CHANNEL_REPORT, value: v }
+            }
+            Tlv::ApMetrics { bssid, channel_util, sta_count, esp_be } => {
+                let mut v = Vec::with_capacity(13);
+                v.extend_from_slice(bssid);
+                v.push(*channel_util);
+                v.extend_from_slice(&sta_count.to_be_bytes());
+                // Bit 7 indicates AC=BE Estimated Service Parameters are present (EasyMesh Table 33).
+                v.push(0x80);
+                v.extend_from_slice(esp_be);
+                RawTlv { kind: TLV_AP_METRICS, value: v }
+            }
+            Tlv::AssociatedStaLinkMetrics { sta_mac, entries } => {
+                let mut v = Vec::with_capacity(7 + entries.len() * 19);
+                v.extend_from_slice(sta_mac);
+                v.push(entries.len() as u8);
+                for e in entries {
+                    v.extend_from_slice(&e.bssid);
+                    v.extend_from_slice(&e.age_ms.to_be_bytes());
+                    v.extend_from_slice(&e.dl_kbps.to_be_bytes());
+                    v.extend_from_slice(&e.ul_kbps.to_be_bytes());
+                    v.push(e.rcpi);
+                }
+                RawTlv { kind: TLV_ASSOC_STA_LINK_METRICS, value: v }
+            }
+            Tlv::UnassociatedStaLinkMetricsQuery { op_class, channels } => {
+                let mut v = vec![*op_class, channels.len() as u8];
+                for (channel, stas) in channels {
+                    v.push(*channel);
+                    v.push(stas.len() as u8);
+                    for sta in stas {
+                        v.extend_from_slice(sta);
+                    }
+                }
+                RawTlv { kind: TLV_UNASSOC_STA_LINK_METRICS_QUERY, value: v }
+            }
+            Tlv::UnassociatedStaLinkMetricsResponse { op_class, entries } => {
+                let mut v = Vec::with_capacity(2 + entries.len() * 12);
+                v.push(*op_class);
+                v.push(entries.len() as u8);
+                for e in entries {
+                    v.extend_from_slice(&e.sta_mac);
+                    v.push(e.channel);
+                    v.extend_from_slice(&e.age_ms.to_be_bytes());
+                    v.push(e.rcpi);
+                }
+                RawTlv { kind: TLV_UNASSOC_STA_LINK_METRICS_RESPONSE, value: v }
+            }
+            Tlv::BeaconMetricsQuery { sta_mac, op_class, channel, bssid, reporting_detail, ssid } => {
+                let mut v = Vec::with_capacity(17 + ssid.len());
+                v.extend_from_slice(sta_mac);
+                v.push(*op_class);
+                v.push(*channel);
+                v.extend_from_slice(bssid);
+                v.push(*reporting_detail);
+                v.push(ssid.len() as u8);
+                v.extend_from_slice(ssid.as_bytes());
+                v.push(0); // element ID count
+                RawTlv { kind: TLV_BEACON_METRICS_QUERY, value: v }
+            }
+            Tlv::BeaconMetricsResponse { sta_mac, status, elements } => {
+                let mut v = Vec::with_capacity(8);
+                v.extend_from_slice(sta_mac);
+                v.push(*status);
+                v.push(elements.len() as u8);
+                for elem in elements {
+                    v.push(elem.len() as u8);
+                    v.extend_from_slice(elem);
+                }
+                RawTlv { kind: TLV_BEACON_METRICS_RESPONSE, value: v }
+            }
+            Tlv::SteeringRequest {
+                bssid,
+                mandate,
+                disassoc_imminent,
+                abridged,
+                window_sec,
+                disassoc_timer,
+                sta_macs,
+                targets,
+            } => {
+                let mut flags = 0u8;
+                if *mandate {
+                    flags |= 0x80;
+                }
+                if *disassoc_imminent {
+                    flags |= 0x40;
+                }
+                if *abridged {
+                    flags |= 0x20;
+                }
+                let mut v = Vec::with_capacity(13 + sta_macs.len() * 6 + targets.len() * 8);
+                v.extend_from_slice(bssid);
+                v.push(flags);
+                v.extend_from_slice(&window_sec.to_be_bytes());
+                v.extend_from_slice(&disassoc_timer.to_be_bytes());
+                v.push(sta_macs.len() as u8);
+                for sta in sta_macs {
+                    v.extend_from_slice(sta);
+                }
+                v.push(targets.len() as u8);
+                for t in targets {
+                    v.extend_from_slice(&t.bssid);
+                    v.push(t.op_class);
+                    v.push(t.channel);
+                }
+                RawTlv { kind: TLV_STEERING_REQUEST, value: v }
+            }
+            Tlv::SteeringBtmReport { bssid, sta_mac, status_code, target_bssid } => {
+                let mut v = Vec::with_capacity(19);
+                v.extend_from_slice(bssid);
+                v.extend_from_slice(sta_mac);
+                v.push(*status_code);
+                if let Some(target) = target_bssid {
+                    v.extend_from_slice(target);
+                }
+                RawTlv { kind: TLV_STEERING_BTM_REPORT, value: v }
+            }
+            Tlv::ClientAssocControlRequest { bssid, block, validity_sec, sta_macs } => {
+                let mut v = Vec::with_capacity(10 + sta_macs.len() * 6);
+                v.extend_from_slice(bssid);
+                // EasyMesh / Multi-AP Association Control: 0x00 = block, 0x01 = unblock.
+                v.push(if *block { 0x00 } else { 0x01 });
+                v.extend_from_slice(&validity_sec.to_be_bytes());
+                v.push(sta_macs.len() as u8);
+                for sta in sta_macs {
+                    v.extend_from_slice(sta);
+                }
+                RawTlv { kind: TLV_CLIENT_ASSOC_CONTROL_REQUEST, value: v }
             }
             Tlv::BackhaulSteeringRequest { sta_mac, target_bssid, op_class, channel } => {
                 let mut v = Vec::with_capacity(14);
@@ -398,6 +648,164 @@ impl Tlv {
                 }
                 Tlv::OperatingChannelReport { ruid, classes, tx_power: v[end] as i8 }
             }
+            TLV_AP_METRICS if v.len() >= 13 => Tlv::ApMetrics {
+                bssid: v[0..6].try_into().unwrap(),
+                channel_util: v[6],
+                sta_count: u16::from_be_bytes([v[7], v[8]]),
+                esp_be: v[10..13].try_into().unwrap(),
+            },
+            TLV_ASSOC_STA_LINK_METRICS if v.len() >= 7 => {
+                let sta_mac = v[0..6].try_into().unwrap();
+                let count = v[6] as usize;
+                if v.len() != 7 + count * 19 {
+                    return Tlv::Unknown(raw.clone());
+                }
+                let mut entries = Vec::with_capacity(count);
+                for c in v[7..].as_chunks::<19>().0 {
+                    entries.push(StaLinkMetric {
+                        bssid: c[0..6].try_into().unwrap(),
+                        age_ms: u32::from_be_bytes([c[6], c[7], c[8], c[9]]),
+                        dl_kbps: u32::from_be_bytes([c[10], c[11], c[12], c[13]]),
+                        ul_kbps: u32::from_be_bytes([c[14], c[15], c[16], c[17]]),
+                        rcpi: c[18],
+                    });
+                }
+                Tlv::AssociatedStaLinkMetrics { sta_mac, entries }
+            }
+            TLV_UNASSOC_STA_LINK_METRICS_QUERY if v.len() >= 2 => {
+                let op_class = v[0];
+                let count = v[1] as usize;
+                let mut off = 2;
+                let mut channels = Vec::with_capacity(count);
+                for _ in 0..count {
+                    if off + 2 > v.len() {
+                        return Tlv::Unknown(raw.clone());
+                    }
+                    let channel = v[off];
+                    let sta_count = v[off + 1] as usize;
+                    off += 2;
+                    if off + sta_count * 6 > v.len() {
+                        return Tlv::Unknown(raw.clone());
+                    }
+                    let mut stas = Vec::with_capacity(sta_count);
+                    for _ in 0..sta_count {
+                        stas.push(v[off..off + 6].try_into().unwrap());
+                        off += 6;
+                    }
+                    channels.push((channel, stas));
+                }
+                Tlv::UnassociatedStaLinkMetricsQuery { op_class, channels }
+            }
+            TLV_UNASSOC_STA_LINK_METRICS_RESPONSE if v.len() >= 2 => {
+                let op_class = v[0];
+                let count = v[1] as usize;
+                if v.len() != 2 + count * 12 {
+                    return Tlv::Unknown(raw.clone());
+                }
+                let mut entries = Vec::with_capacity(count);
+                for c in v[2..].as_chunks::<12>().0 {
+                    entries.push(UnassocStaMetric {
+                        sta_mac: c[0..6].try_into().unwrap(),
+                        channel: c[6],
+                        age_ms: u32::from_be_bytes([c[7], c[8], c[9], c[10]]),
+                        rcpi: c[11],
+                    });
+                }
+                Tlv::UnassociatedStaLinkMetricsResponse { op_class, entries }
+            }
+            TLV_BEACON_METRICS_QUERY if v.len() >= 17 => {
+                let slen = v[15] as usize;
+                if 16 + slen >= v.len() {
+                    return Tlv::Unknown(raw.clone());
+                }
+                Tlv::BeaconMetricsQuery {
+                    sta_mac: v[0..6].try_into().unwrap(),
+                    op_class: v[6],
+                    channel: v[7],
+                    bssid: v[8..14].try_into().unwrap(),
+                    reporting_detail: v[14],
+                    ssid: String::from_utf8_lossy(&v[16..16 + slen]).into_owned(),
+                }
+            }
+            TLV_BEACON_METRICS_RESPONSE if v.len() >= 8 => {
+                let sta_mac = v[0..6].try_into().unwrap();
+                let status = v[6];
+                let count = v[7] as usize;
+                let mut off = 8;
+                let mut elements = Vec::with_capacity(count);
+                for _ in 0..count {
+                    if off >= v.len() {
+                        return Tlv::Unknown(raw.clone());
+                    }
+                    let elen = v[off] as usize;
+                    off += 1;
+                    if off + elen > v.len() {
+                        return Tlv::Unknown(raw.clone());
+                    }
+                    elements.push(v[off..off + elen].to_vec());
+                    off += elen;
+                }
+                Tlv::BeaconMetricsResponse { sta_mac, status, elements }
+            }
+            TLV_STEERING_REQUEST if v.len() >= 13 => {
+                let bssid = v[0..6].try_into().unwrap();
+                let flags = v[6];
+                let window_sec = u16::from_be_bytes([v[7], v[8]]);
+                let disassoc_timer = u16::from_be_bytes([v[9], v[10]]);
+                let sta_count = v[11] as usize;
+                let mut off = 12;
+                if off + sta_count * 6 + 1 > v.len() {
+                    return Tlv::Unknown(raw.clone());
+                }
+                let mut sta_macs = Vec::with_capacity(sta_count);
+                for _ in 0..sta_count {
+                    sta_macs.push(v[off..off + 6].try_into().unwrap());
+                    off += 6;
+                }
+                let target_count = v[off] as usize;
+                off += 1;
+                if off + target_count * 8 != v.len() {
+                    return Tlv::Unknown(raw.clone());
+                }
+                let mut targets = Vec::with_capacity(target_count);
+                for _ in 0..target_count {
+                    targets.push(SteerTargetBss {
+                        bssid: v[off..off + 6].try_into().unwrap(),
+                        op_class: v[off + 6],
+                        channel: v[off + 7],
+                    });
+                    off += 8;
+                }
+                Tlv::SteeringRequest {
+                    bssid,
+                    mandate: flags & 0x80 != 0,
+                    disassoc_imminent: flags & 0x40 != 0,
+                    abridged: flags & 0x20 != 0,
+                    window_sec,
+                    disassoc_timer,
+                    sta_macs,
+                    targets,
+                }
+            }
+            TLV_STEERING_BTM_REPORT if v.len() == 13 || v.len() == 19 => Tlv::SteeringBtmReport {
+                bssid: v[0..6].try_into().unwrap(),
+                sta_mac: v[6..12].try_into().unwrap(),
+                status_code: v[12],
+                target_bssid: (v.len() == 19).then(|| v[13..19].try_into().unwrap()),
+            },
+            TLV_CLIENT_ASSOC_CONTROL_REQUEST if v.len() >= 10 => {
+                let count = v[9] as usize;
+                if v.len() != 10 + count * 6 {
+                    return Tlv::Unknown(raw.clone());
+                }
+                let sta_macs = v[10..].as_chunks::<6>().0.to_vec();
+                Tlv::ClientAssocControlRequest {
+                    bssid: v[0..6].try_into().unwrap(),
+                    block: v[6] == 0x00,
+                    validity_sec: u16::from_be_bytes([v[7], v[8]]),
+                    sta_macs,
+                }
+            }
             TLV_BACKHAUL_STEERING_REQUEST if v.len() == 14 => Tlv::BackhaulSteeringRequest {
                 sta_mac: v[0..6].try_into().unwrap(),
                 target_bssid: v[6..12].try_into().unwrap(),
@@ -498,6 +906,57 @@ mod tests {
             }]),
             Tlv::VendorSpecific { oui: [0x00, 0x37, 0x2a], data: vec![1, 2, 3] },
             Tlv::OperatingChannelReport { ruid: [0x02, 1, 2, 3, 4, 5], classes: vec![(115, 36)], tx_power: 20 },
+            Tlv::ApMetrics { bssid: [0x02, 0, 0, 0, 1, 1], channel_util: 42, sta_count: 3, esp_be: [0xf9, 0x0f, 0x00] },
+            Tlv::AssociatedStaLinkMetrics {
+                sta_mac: [0x02, 0, 0, 0, 9, 1],
+                entries: vec![StaLinkMetric {
+                    bssid: [0x02, 0, 0, 0, 1, 1],
+                    age_ms: 250,
+                    dl_kbps: 866_700,
+                    ul_kbps: 400_000,
+                    rcpi: 120,
+                }],
+            },
+            Tlv::UnassociatedStaLinkMetricsQuery { op_class: 115, channels: vec![(36, vec![[0x02, 0, 0, 0, 9, 1]])] },
+            Tlv::UnassociatedStaLinkMetricsResponse {
+                op_class: 115,
+                entries: vec![UnassocStaMetric { sta_mac: [0x02, 0, 0, 0, 9, 1], channel: 36, age_ms: 500, rcpi: 132 }],
+            },
+            Tlv::BeaconMetricsQuery {
+                sta_mac: [0x02, 0, 0, 0, 9, 1],
+                op_class: 115,
+                channel: 36,
+                bssid: [0xff; 6],
+                reporting_detail: 1,
+                ssid: "Main".into(),
+            },
+            Tlv::BeaconMetricsResponse {
+                sta_mac: [0x02, 0, 0, 0, 9, 1],
+                status: 0,
+                elements: vec![vec![0x27, 0x02, 0xaa, 0xbb]],
+            },
+            Tlv::SteeringRequest {
+                bssid: [0x02, 0, 0, 0, 1, 1],
+                mandate: true,
+                disassoc_imminent: true,
+                abridged: true,
+                window_sec: 10,
+                disassoc_timer: 49,
+                sta_macs: vec![[0x02, 0, 0, 0, 9, 1]],
+                targets: vec![SteerTargetBss { bssid: [0x02, 0, 0, 0, 2, 1], op_class: 115, channel: 36 }],
+            },
+            Tlv::SteeringBtmReport {
+                bssid: [0x02, 0, 0, 0, 1, 1],
+                sta_mac: [0x02, 0, 0, 0, 9, 1],
+                status_code: 0,
+                target_bssid: Some([0x02, 0, 0, 0, 2, 1]),
+            },
+            Tlv::ClientAssocControlRequest {
+                bssid: [0x02, 0, 0, 0, 1, 1],
+                block: true,
+                validity_sec: 10,
+                sta_macs: vec![[0x02, 0, 0, 0, 9, 1]],
+            },
             Tlv::BackhaulSteeringRequest {
                 sta_mac: [0x02, 0, 0, 0, 2, 1],
                 target_bssid: [0x02, 0, 0, 0, 1, 1],

@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 dot1os-bus.workspace = true
 dot1os-easymesh.workspace = true
+dot1os-net.workspace = true
 dot1os-pppox.workspace = true
 dot1os-sdk.workspace = true
 

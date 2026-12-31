@@ -204,6 +204,36 @@ object! {
 
 /// Looks who else is on the air, which takes some seconds.
 pub const LOOK_AROUND: &str = "Device.WiFi.NeighboringWiFiDiagnostic()";
+pub const STEER_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_Steer()";
+pub const ASSOC_CONTROL_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_AssocControl()";
+pub const REQ_BEACON_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_ReqBeacon()";
+
+object! {
+    pub status struct SteerArgs in "" {
+        MACAddress: Mac,
+        TargetBSSID: Mac,
+        OperatingClass: Number<0, 255>,
+        Channel: Number<0, 255>,
+        DisassocImminent: bool,
+        DisassocTimer: Number<0, 65535>,
+    }
+}
+
+object! {
+    pub status struct AssocControlArgs in "" {
+        MACAddress: Mac,
+        Block: bool,
+    }
+}
+
+object! {
+    pub status struct ReqBeaconArgs in "" {
+        MACAddress: Mac,
+        OperatingClass: Number<0, 255>,
+        Channel: Number<0, 255>,
+        SSID: Text<32>,
+    }
+}
 
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
@@ -212,6 +242,9 @@ pub fn defs() -> Vec<Def> {
     defs.extend([EndPoint::defs(), EndPointProfile::defs(), EndPointSecurity::defs(), EndPointState::defs()].concat());
     defs.extend(Moves::defs());
     defs.push(command(LOOK_AROUND, &[], &[Nearby::defs(), Neighbour::defs()].concat()));
+    defs.push(command(STEER_CMD, &SteerArgs::defs(), &[]));
+    defs.push(command(ASSOC_CONTROL_CMD, &AssocControlArgs::defs(), &[]));
+    defs.push(command(REQ_BEACON_CMD, &ReqBeaconArgs::defs(), &[]));
     defs.extend([crate::associations::defs(), crate::refusals::defs(), crate::history::defs()].concat());
     defs.extend(Stats::defs().into_iter().filter(|def| def.path.starts_with("Device.WiFi.")));
     defs
