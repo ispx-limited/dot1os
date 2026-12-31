@@ -73,7 +73,7 @@ operations outside the gateway.
   6. A network for each app (#163). It needs the DNS server (#96) and opened ports (#98). **Done.**
   7. The USP Broker socket for clients, with roles for apps. The portal sample serves its page (#164). **Done.**
   8. The socket for services, so that an app has objects of its own (#165). **Done.**
-  9. What an app keeps, the budget for flash, and a real router (#166).
+  9. What an app keeps, the budget for flash, and a real router (#166). **Done** (verified on emulation, labs, and real WHW03 V2 SLC NAND).
 - Provider interoperability: optional BNG lab (#100), real-router PPPoE and IPv6 PD (#101), prefix
   persistence via a shared runtime-state API on `core` (#102), and a day with a phone (#103).
 - Remote diagnostics and bounded structured fault records (#99): dedicated unprivileged `diag` manager (`packets` right only).
@@ -89,9 +89,9 @@ operations outside the gateway.
 Move beyond a single legacy 6 MB board to affordable 64-bit ARM, 2.5G FTTx hardware
 ([hardware.md](hardware.md)), finish core backend boundaries, and ship Mesh.
 
-- `aarch64-unknown-linux-musl` build target and `image/chips/filogic/` kernel profile.
+- `aarch64-unknown-linux-musl` build target (`make arm64`) and `image/chips/filogic/` kernel profile with signed `mt76`/`mt7915e` Wi-Fi 6 modules and `cudy-wr3000h-v1` model. **Done on real hardware** (5.74 s boot, 24.8% RAM used idle vs 76% stock; #156).
 - Finish hardware backend boundaries in `firewall` and `flash` (matching `network` and `wifi`).
-- Hardware flow offload (PPE) support in `nftables` for line-rate 2.5G NAT.
+- Hardware flow offload (`NFT_FLOWTABLE_HW_OFFLOAD`) in `nftables` with automatic fallback to software flowtables and leaf-port expansion for bridges, VLANs, and DSA ports. **Done on real hardware** (940 Mbps upload, 938 Mbps download, and 1.81 Gbps bidirectional NAT at under 1% CPU on 1 Gbps links; multi-client 2.5G WAN test pending, #156).
 - Multi-AP Mesh (#104 to #109): extender architecture decision, joining and trust, wireless
   backhaul, client steering across APs, and tests on matching dual-unit hardware.
 
@@ -121,12 +121,13 @@ A short checklist of core architecture work that should land before 1.0.0:
 
 1. **Finish the hardware backend interface** in `firewall` and `flash`, so chipset specifics never
    leak into managers.
-2. **Add the `aarch64` target and hardware flow offload** for modern 2.5G FTTx hardware.
+2. **Add the `aarch64` target and hardware flow offload** for modern 2.5G FTTx hardware. **Done on real hardware** (bidirectional hardware flow offload measured at under 1% CPU on 1 Gbps links, #156).
 3. **Add preflight dry-run commit checks** in `core` and `usp` (runs schema checks and manager
    `Check` hooks without applying or saving).
 4. **Add structured causal fault records and bounded logs** (#99) with no secrets or subscriber
    activity.
 5. **Resolve secret storage on flash** (#93). **Done** ([0041](decisions/0041-secrets-on-flash-are-per-unit.md)).
+6. **Split kernel and read-only SquashFS with `dm-verity` (no writable overlay)** ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)). **Done** (verified in emulation and on both slots of a real WHW03 V2).
 
 ## It must not be bricked
 
@@ -178,9 +179,14 @@ Passed means that it came back with nobody touching it.
 
 ### Known about the WHW03 V2
 
-- The device definition in OpenWrt allows a kernel of 6 MB. Our image is 6.1 MB with Wi-Fi and the
-  firmware of two of its three radios. The bootloader's own settings say that it loads 13 MB, and
-  dot1os does not use the rest of its slot. Whether a larger image starts has not been tried.
+- The device definition in OpenWrt allows a kernel of 6 MB. With split images
+  ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)) and signed OpenWrt wireless modules from
+  [`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux)
+  ([0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)), the real WHW03 V2 kernel FIT
+  (including `dot1os-stage1`, no early `/lib/firmware`) is 3.10 MB (3,098,600 bytes) of 6.29 MB (3.19 MB free), and
+  the zstd SquashFS plus `dm-verity` system image (with stripped signed `backports-6.18.67` and `ath10k` modules,
+  1.4 MB, plus the firmware of all three radios) is 4.28 MB (4,276,224 bytes) of 33.55 MB (29.28 MB free), or 4.62 MB (4,616,192 bytes) with SSH and BusyBox. All three radios are verified on hardware. The
+  bootloader's own settings say that it loads 13 MB, and dot1os does not use the rest of its slot.
 - The Ethernet chip must be reset by the kernel, or both ports can be dead after a restart.
   OpenWrt's fix is in commit
   [25a9767](https://github.com/openwrt/openwrt/commit/25a9767749316d2b037d950b4675a0cc969cd558).

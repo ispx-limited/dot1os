@@ -8,7 +8,7 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> apps & broker & device & dhcp-server & dhcp & firewall & network & ppp & ssh & time & usp & wifi
+        core <--> apps & broker & device & dhcp-server & dhcp & diag & firewall & network & ppp & ssh & time & usp & wifi
         linux[Linux: ports, radios, addresses, routes, firewall, NAT]
         firewall & network & ppp & wifi -->|set up| linux
     end
@@ -26,8 +26,7 @@ This is what runs on a router today. `init`, the core and each manager around it
 - **`init` is the first program.** It starts the core, and watches whether the start is good. A small manager that is
   not in the picture, `proof`, helps it.
 
-Decided and not there yet: a local API, apps, and [a layer](#hardware-interface) between the managers and Linux. Of apps, the kernel has its part
-([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)): namespaces, limits, a link and UBI. No manager uses them yet.
+Decided and not there yet: a local API, and [a layer](#hardware-interface) between the managers and Linux. Apps use the kernel's namespaces, limits, veth links and UBI static volumes ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), and split-image routers use a small kernel FIT with `dot1os-stage1` and read-only SquashFS verified by `dm-verity` ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)).
 
 ## Configuration and commits
 
@@ -259,6 +258,20 @@ only be proved by an external controller. Roles with `X_ISPX-CO_InspectsHome`, `
 or `HostObject` mounts mark the app in `ExecutionUnit.{i}.X_ISPX-CO_Marked` and `ExecEnv.{i}.X_ISPX-CO_MarkedApps`.
 Install and update parameters in `EnvVariable.{i}.` are passed into the container environment.
 
+**Persistent app data and flash wear.** Each `ExecEnv.{i}.ApplicationData.{i}.` row gives an app a memory-backed
+`tmpfs` mount capped at `Capacity` MiB (no direct flash writes by the app). `apps` packs the folder into one
+deterministic POSIX ustar tar archive and writes it atomically through the store: either debounced after a change or
+once when the app stops. On routers with raw NAND, `apps` stores OCI layers (`b-<sha256>`) and saved app archives
+(`d-<key>`) in `UBI_STATIC_VOLUME` volumes so exact byte lengths and per-block CRC-32 checksums are enforced by the
+kernel. Updates write to a `~<name>` staging volume and swap atomically with `UBI_IOCRNVOL`, leaving the previous
+copy intact on a power cut. A daily flash write budget derived from partition size, rated `erase_cycles`, and
+`X_ISPX-CO_FlashLifeYears` (or overridden by `X_ISPX-CO_DailyFlashBudgetKiB`) is split evenly across installed apps;
+both data saves and app configuration commits (`Hear::AppCommit`) count against it, and exceeding the share sets
+`X_ISPX-CO_FlashBudgetExceeded` so `core` and `broker` refuse further commits from that app until the next day.
+`ExecEnv.{i}.` reports `AvailableDiskSpace`, `X_ISPX-CO_FlashMaxEraseCount`, `X_ISPX-CO_FlashEraseCycles`,
+`X_ISPX-CO_FlashWearPercent`, `X_ISPX-CO_FlashBadBlocks`, `X_ISPX-CO_FlashDailyBudgetKiB`, and
+`X_ISPX-CO_FlashWrittenTodayKiB`.
+
 ## The time
 
 Most routers have no clock that runs without power. `time` asks servers over NTP and sets the clock of the kernel
@@ -329,12 +342,13 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `core` | Starts the managers, carries the bus, holds the commits |
 | `device` | The device manager: identity, uptime, memory |
 | `dhcp` | The DHCP manager: clients towards the providers and servers for the networks at home. They read the network, so they have no rights |
+| `diag` | Remote TR-181 diagnostics and bounded in-memory logs |
 | `dns` | DNS relay with bounded caching, local DHCP names, failover, and rebind protection |
 | `dot1os` | The executable, its settings, and the tests of the whole |
 | `firewall` | The firewall manager: what may pass, NAT, and forwarding, which it turns on last |
 | `flash` | Reads, writes and erases raw flash. It has unsafe code, for the call that erases |
 | `hostapd` | hostapd, as a part of the program, so that both have one copy of OpenSSL. It has unsafe code, for the one call that starts it |
-| `init` | The first program: mounts, the watchdog, and the proof of a good start |
+| `init` | The first program: mounts, signed kernel modules, the watchdog, and the proof of a good start |
 | `jail` | Linux container isolation: namespaces, mounts, cgroup v2, capabilities and seccomp. It has unsafe code for kernel calls that Rust has no safe form of |
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
 | `net` | How to talk to the kernel, the calls that change ports, bridges, VLANs, addresses and routes, and the state of a port |
@@ -343,6 +357,7 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 | `pppox` | The kernel's side of PPPoE: frames to find a provider with, and a session that the kernel carries traffic over. It has unsafe code, for calls that Rust has no safe form of |
 | `sdk` | What a manager is made with: objects of the data model described once, and a bus that says only what is new |
 | `speed` | Measures a processor by the work dot1os does, to set the emulated routers by. Never in an image |
+| `stage1` | Stage-1 init for split images: exposes ubiblock or block slot, verifies dm-verity, mounts read-only SquashFS and execs /init. It has unsafe code for dm-ioctl, chroot and execv |
 | `time` | The time manager: asks servers what time it is over NTP, and sets the clock. That is its only right |
 | `tls` | An encrypted connection to somebody whom the provider's authority vouches for. Everything that calls out uses this one, by the same rules |
 | `wifi` | The Wi-Fi manager: what each radio can do, the networks on it, and who is connected. It runs hostapd |
@@ -350,18 +365,35 @@ Links over several bands at once, which came with Wi-Fi 7, are not built.
 
 `image/` holds the rest of the system
 ([0015](decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md),
-[0016](decisions/0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md)):
+[0016](decisions/0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md),
+[0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)):
 
 | Folder | What it holds |
 |---|---|
-| `chips` | One folder for each chip family, with the configuration of its kernel |
-| `routers` | A folder for each [model](routers.md#describe-a-model): its parts, its flash, and what it starts with |
-| `kernel` | How a kernel is built, and what every one of them has |
+| `chips` | One folder for each chip family: its pinned `dot1os-linux` commit, kernel config, and optional `wifi.config` |
+| `routers` | A folder for each [model](routers.md#describe-a-model): its parts, its flash, optional `board.dts` override, and what it starts with |
+| `kernel` | How a kernel is fetched (`fetch.sh`), built, verified (`check.sh`, `order.py`), and signed with an ephemeral key |
 | `tools` | OpenSSL and hostapd, to be linked into the program. SSH and a shell, for images made to find faults with |
 | `container` | How dot1os starts [in a container](containers.md) |
 | `emulator` | An emulated router that is as fast as a real one |
 
-`pack.sh` puts it all in one file for one router.
+**Kernel and wireless drivers (`dot1os-linux`).** The kernel and wireless stack live in
+[`ispx-limited/dot1os-linux`](https://github.com/ispx-limited/dot1os-linux) (GPL-2.0), crediting and
+preserving original licenses from [Linux](https://kernel.org/), [OpenWrt](https://openwrt.org/)
+([`openwrt/openwrt`](https://github.com/openwrt/openwrt)), OpenWrt's
+[`mac80211` backports](https://github.com/openwrt/backports), and
+[`mt76`](https://github.com/openwrt/mt76). It uses a common `linux-6.12` base branch plus one
+`chip/<chip>-6.12` branch per chip family. That layout is built for AI coding agents and security
+audits: every line of compiled C for each chip sits directly in git (no stacked `.patch` files),
+shared fixes land once on `linux-6.12` and propagate via `git merge linux-6.12` (never rebase or
+force-push on shared branches) so every pinned `KERNEL_COMMIT` stays permanently reachable, and each
+chip takes security updates and hardware proof independently. Boot-path and wired drivers stay built
+in; wireless drivers build as signed `.ko` modules (`CONFIG_MODULE_SIG_FORCE=y`, SHA-256) signed with
+an ephemeral per-build key that is deleted before committing the kernel image. `dot1os-init` loads
+`/lib/modules/modules.order` via Linux `finit_module` with `/proc/cmdline` parameters, without
+bundling `kmod`.
+
+`pack.sh` puts it all in one file (or a split kernel FIT plus SquashFS/`dm-verity` image) for one router.
 
 The settings and the data model are in [the reference](reference.md).
 
@@ -369,7 +401,14 @@ The settings and the data model are in [the reference](reference.md).
 
 ## How a router starts
 
-1. The kernel starts `init`, which is dot1os. It mounts what programs expect and starts the hardware
+On a split-image router ([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)), the kernel
+starts `dot1os-stage1` first. It opens the active slot's backing device (`ubiblock` over `UBI_STATIC_VOLUME`
+`system-1` or `system-2` on raw NAND, or a plain block partition on eMMC/NVMe), wraps it in read-only `dm-verity`
+(`restart_on_corruption`) using the root hash embedded inside the signed kernel FIT, mounts the SquashFS image
+read-only with no writable overlay, and executes `/init`. Mutable runtime files (`/run`, `/tmp`, `/var/lib`,
+`/etc/resolv.conf`, `/etc/dropbear`) live in `tmpfs`.
+
+1. The kernel (or `dot1os-stage1`) starts `init`, which is dot1os. It mounts what programs expect and starts the hardware
    watchdog's clock.
 2. `init` starts the core, and the core starts the managers.
 3. The network manager finds the sockets and makes the networks. The DHCP clients, which have no rights, ask for

@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
@@ -659,12 +660,52 @@ fn read(values: &Values, runtime: &Runtime) -> (Known, Picture) {
 }
 
 impl Known {
-    /// The ports that packets go between.
+    /// Leaf network devices that packets pass between for the nftables flowtable.
+    /// Bridges and VLANs are expanded through sysfs `lower_*` links down to Ethernet
+    /// or DSA user ports so both ingress directions match `nft_dev_forward_path()`.
     fn short(&self) -> Vec<String> {
+        self.short_in(Path::new("/sys/class/net"))
+    }
+
+    fn short_in(&self, net: &Path) -> Vec<String> {
         let open = self.policies.iter().filter(|(.., may)| *may);
-        let ports = open.flat_map(|(from, to, _)| [from.clone(), to.clone()]).gather::<BTreeSet<_>>();
         // A port that is not there would spoil the whole set.
-        ports.into_iter().filter(|port| fs::exists(format!("/sys/class/net/{port}")).unwrap_or(false)).collect()
+        let policy_ports = open
+            .flat_map(|(from, to, _)| [from.clone(), to.clone()])
+            .filter(|port| net.join(port).exists())
+            .gather::<BTreeSet<_>>();
+        if policy_ports.len() < 2 {
+            return Vec::new();
+        }
+        let mut leaves = BTreeSet::new();
+        for port in policy_ports {
+            resolve_flow_port(net, &port, &mut BTreeSet::new(), &mut leaves);
+        }
+        leaves.into_iter().collect()
+    }
+}
+
+fn resolve_flow_port(net: &Path, port: &str, seen: &mut BTreeSet<String>, out: &mut BTreeSet<String>) {
+    if !seen.insert(port.to_string()) {
+        return;
+    }
+    let dir = net.join(port);
+    if !dir.exists() {
+        return;
+    }
+    let lowers = fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.file_name().to_str()?.strip_prefix("lower_").map(str::to_string))
+        .collect::<Vec<_>>();
+    // Stop at DSA user ports rather than descending into their shared conduit.
+    if lowers.is_empty() || lowers.iter().any(|child| net.join(child).join("dsa").exists()) {
+        out.insert(port.to_string());
+        return;
+    }
+    for child in lowers {
+        resolve_flow_port(net, &child, seen, out);
     }
 }
 
@@ -1187,5 +1228,85 @@ mod tests {
             && r.0.contains(&Match::To("app2".into()))
             && r.1 == Then::Accept));
         assert!(known.hairpin.is_empty(), "apps do not need hairpin masquerade");
+    }
+
+    struct TempSysfs(std::path::PathBuf);
+
+    impl TempSysfs {
+        fn new(label: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("dot1os-fw-sysfs-{}-{label}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn dev(&self, name: &str, lowers: &[&str], is_dsa_conduit: bool) {
+            let dev = self.0.join(name);
+            fs::create_dir_all(&dev).unwrap();
+            if is_dsa_conduit {
+                fs::create_dir_all(dev.join("dsa")).unwrap();
+            }
+            for lower in lowers {
+                fs::create_dir_all(dev.join(format!("lower_{lower}"))).unwrap();
+            }
+        }
+    }
+
+    impl Drop for TempSysfs {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn known_with_policies(pairs: &[(&str, &str, bool)]) -> Known {
+        let mut known = Known::default();
+        for &(from, to, may) in pairs {
+            known.policies.push((from.into(), to.into(), may));
+        }
+        known
+    }
+
+    #[test]
+    fn flowtable_expands_bridge_over_dsa_ports_and_stops_at_conduit() {
+        let sys = TempSysfs::new("dsa");
+        sys.dev("eth0", &[], true);
+        sys.dev("eth1", &[], false);
+        for lan in ["lan1", "lan2", "lan3", "lan4"] {
+            sys.dev(lan, &["eth0"], false);
+        }
+        sys.dev("br1", &["lan1", "lan2", "lan3", "lan4"], false);
+
+        let known = known_with_policies(&[("br1", "eth1", true)]);
+        assert_eq!(known.short_in(&sys.0), vec!["eth1", "lan1", "lan2", "lan3", "lan4"]);
+    }
+
+    #[test]
+    fn flowtable_expands_nested_vlans_across_multiple_bridges_and_wans() {
+        let sys = TempSysfs::new("vlans");
+        sys.dev("eth0", &[], true);
+        sys.dev("eth1", &[], false);
+        sys.dev("sfp0", &[], false);
+        sys.dev("wlan0", &[], false);
+        sys.dev("lan1", &["eth0"], false);
+        sys.dev("lan2", &["eth0"], false);
+        sys.dev("br1", &["lan1", "wlan0"], false);
+        sys.dev("br2", &["lan2"], false);
+        sys.dev("br1.10", &["br1"], false);
+        sys.dev("eth1.100", &["eth1"], false);
+
+        let known =
+            known_with_policies(&[("br1.10", "eth1.100", true), ("br2", "sfp0", true), ("br2", "eth1.100", false)]);
+        assert_eq!(known.short_in(&sys.0), vec!["eth1", "lan1", "lan2", "sfp0", "wlan0"]);
+    }
+
+    #[test]
+    fn flowtable_keeps_plain_ethernet_and_drops_single_sided_policy() {
+        let sys = TempSysfs::new("plain");
+        sys.dev("eth0", &[], false);
+        sys.dev("eth1", &[], false);
+        assert_eq!(known_with_policies(&[("eth0", "eth1", true)]).short_in(&sys.0), vec!["eth0", "eth1"]);
+
+        sys.dev("br1", &["eth0"], false);
+        assert!(known_with_policies(&[("br1", "missing0", true)]).short_in(&sys.0).is_empty());
     }
 }

@@ -51,7 +51,18 @@ pub fn socket_base() -> PathBuf {
         return run_dir;
     }
     let root = std::env::var("DOT1OS_APPS").unwrap_or_else(|_| "/var/lib/dot1os/apps".into());
-    PathBuf::from(root).join(".broker")
+    if root.starts_with("ubi:") { PathBuf::from("/run/dot1os/broker") } else { PathBuf::from(root).join(".broker") }
+}
+
+fn app_flash_budget_exceeded(model: &Model, euid: &str) -> bool {
+    model.values.iter().any(|(k, v)| {
+        k.starts_with("Device.SoftwareModules.ExecutionUnit.")
+            && k.ends_with(".EUID")
+            && v == euid
+            && k.strip_suffix("EUID").is_some_and(|row| {
+                model.values.get(&format!("{row}X_ISPX-CO_FlashBudgetExceeded")).is_some_and(|b| b == "true")
+            })
+    })
 }
 
 /// Token bucket for per-app request and event rate limits.
@@ -946,7 +957,21 @@ impl BrokerState {
                     send_record_bounded(&writer, &slot.agent, &msg_id, rec);
                 }
                 let owner = format!("app:{euid}");
+                let budget_exceeded = app_flash_budget_exceeded(&self.model, &euid);
                 for (local_id, ops) in out.commits {
+                    if budget_exceeded {
+                        let refusal = dot1os_bus::Refusal {
+                            op: 0,
+                            path: String::new(),
+                            reason: dot1os_bus::Reason::TooMany,
+                            why: "daily flash write budget exceeded".into(),
+                        };
+                        let rejected = slot.agent.heard(&Hear::Committed { id: local_id, result: Err(refusal) });
+                        for rec in rejected.records {
+                            send_record_bounded(&writer, &slot.agent, &msg_id, rec);
+                        }
+                        continue;
+                    }
                     self.next_commit += 1;
                     let global_id = self.next_commit;
                     slot.pending_commits.insert(local_id, global_id);

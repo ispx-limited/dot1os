@@ -134,7 +134,7 @@ pub fn run() -> io::Result<()> {
             }
             Next::Own(From::Four((port, bytes))) => servers.heard(&port, &bytes),
             Next::Own(From::Six(heard)) => home.heard(heard, &bus.values),
-            Next::Own(From::Dns) => {}
+            Next::Own(From::Dns) | Next::Log { .. } => {}
             _ => {}
         }
         let now = Instant::now();

@@ -18,10 +18,10 @@ dot1os is the whole software stack inside an ISP home router, from Linux up, wri
 
 | Metric | Measured | Details |
 |---|---|---|
-| Throughput | [922 Mbps](docs/goals.md#measured) | NAT and firewall on, VLAN-aware bridge, 8 streams |
+| Throughput | [922 Mbps](docs/goals.md#measured) | NAT and firewall on, VLAN-aware bridge, 8 streams (940 Mbps up, 938 Mbps down, 1.81 Gbps bidirectional at under 1% CPU with hardware flow offload) |
 | Boot to managed and Wi-Fi | **Online in under 10 seconds.** | Real home router, kernel start to TLS USP and Wi-Fi |
 | Image size | one file of 4.6 MB | Linux, Rust control plane, Wi-Fi, SSH, and shell |
-| Memory in use | runs in 12 MB | Kernel included, measured at router speed |
+| Memory in use | runs in 15 MB | Kernel included, measured at router speed |
 
 ## Built for AIOps (with zero LLM on the router)
 
@@ -35,7 +35,7 @@ flowchart LR
     twin -.->|verified change| bridge
 ```
 
-- **Typed state over USP, not syslog soup.** TR-181 is the internal data model, not a wrapper added on top. Wi-Fi steering history, join refusal codes, and `X_ISPX-CO_ChangeUndone!` already report structured causes. [Decision 0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md) proposes extending that same pattern to WAN, IPv6, DNS, and bounded fault records (#99), so an agent asks why a line dropped and receives a compact typed answer instead of parsing logs.
+- **Typed state over USP, not syslog soup.** TR-181 is the internal data model, not a wrapper added on top. Wi-Fi steering history, join refusal codes, `X_ISPX-CO_ChangeUndone!`, remote TR-181 diagnostics (`IPPing`, `TraceRoute`, `NSLookupDiagnostics`, TR-143 download and upload), and bounded secret-redacted `VendorLogFile` rings already run on the gateway. [Decision 0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md) proposes extending that same pattern to structured WAN, IPv6, and DNS cause records.
 - **Router-enforced agent permissions (works now).** Each AI operator connects as a normal USP controller with its own `ControllerTrust.Role`, scoped down to a single path or command. Support agents can read telemetry and run diagnostics while `Controller.`, `ControllerTrust.`, and `X_ISPX-CO_ImageKey.` stay hard-denied.
 - **8 MB digital twins before touching a home (proposed).** `dot1os-router` runs the exact same control plane in an 8 MB container today. Under [0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md), an agent pulls a sanitized snapshot, boots a containerlab twin, verifies a candidate change against simulated traffic, and commits to the live router only after it passes.
 - **Preflight checks and 90-second self-undo.** [0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md) proposes dry-run commit validation across schema rules, references, and every manager's `Check` hook before anything applies. If a valid change still cuts the gateway off from its controller, dot1os already rolls itself back in about 90 seconds and reports what it undid.
@@ -50,6 +50,8 @@ Most gateway codebases fight coding agents with slow monolithic builds, loose C 
 - **Define each object once.** One `object!` block in `crates/sdk` produces validation, storage, bus diffing, subscriptions, row counts, and reference docs. There is no second schema to drift.
 - **Mechanical guardrails, not guidelines.** `unsafe` is forbidden across the workspace outside four narrow kernel and hostapd wrappers. `scripts/check.py` checks SDK usage, commented dependencies, doc parity, synced numbers, and live code snippets on every pull request.
 - **Clear contracts for agents.** `AGENTS.md` and [docs/decisions/](docs/decisions/README.md) state what is settled, what is open, and what may never be assumed.
+- **Branch-per-chip kernel tree built for LLMs and security.** [`ispx-limited/dot1os-linux`](https://github.com/ispx-limited/dot1os-linux) keeps a common `linux-6.12` base branch plus one `chip/<chip>-6.12` branch per chip family so every line of compiled C sits directly in git instead of fragile `.patch` stacks, and shared fixes propagate with `git merge linux-6.12` (never rebase or force-push) so every pinned commit stays permanently reachable ([0044](docs/decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)).
+- **Fast hardware onboarding.** Adding a new 64-bit ARM architecture, chipset family, signed Wi-Fi 6 driver stack, and board model went from zero to green build and full tests in under 50 minutes, and to live boot on a vendor-locked retail router in 1 hour 50 minutes (greenfield ODM and integrator builds skip the retail unlock and recovery steps; [measured](docs/goals.md#measured), [routers](docs/routers.md)).
 
 Paste this into your coding agent to start right away:
 
@@ -60,7 +62,7 @@ Clone https://github.com/ispx-limited/dot1os, read AGENTS.md and docs/plan.md, a
 ## Built for real FTTx fleets, open at every boundary
 
 - **Never bricks a home.** Every change is an atomic TR-181 commit. Upgrades are signed, written to the spare flash slot, and revert after three unproved starts. Each domain runs in its own isolated process.
-- **Fits the open broadband ecosystem.** Linux carries [OpenWrt](https://openwrt.org/)'s hardware patches ([0015](docs/decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md)). Management is native Broadband Forum TR-181 over USP ([0006](docs/decisions/0006-tr-181-is-the-data-model.md), [0018](docs/decisions/0018-usp-is-the-only-way-to-manage-a-gateway.md)), alongside prplOS and RDK-B controllers. App support targets unmodified [`cpecontainers`](https://github.com/cpecontainers) OCI images ([0039](docs/decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)).
+- **Fits the open broadband ecosystem.** The pinned [`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux) kernel tree carries [OpenWrt](https://openwrt.org/)'s hardware patches, [`mac80211` backports](https://github.com/openwrt/backports), and [`mt76`](https://github.com/openwrt/mt76) wireless drivers as signed `.ko` modules ([0015](docs/decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md), [0044](docs/decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)), keeping original licenses and credits intact. Management is native Broadband Forum TR-181 over USP ([0006](docs/decisions/0006-tr-181-is-the-data-model.md), [0018](docs/decisions/0018-usp-is-the-only-way-to-manage-a-gateway.md)), alongside prplOS and RDK-B controllers. App support targets unmodified [`cpecontainers`](https://github.com/cpecontainers) OCI images ([0039](docs/decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)).
 - **Edge analytics stay private and sandboxed.** Local intelligence belongs in OCI apps under explicit TR-181 roles that the subscriber can see ([0011](docs/decisions/0011-traffic-is-inspected-only-for-a-service-the-subscriber-can-see.md), [0039](docs/decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)).
 
 ## Try a whole router in 60 seconds
@@ -140,7 +142,7 @@ flowchart TB
     controller([controller]) <-->|USP| usp
     subgraph gateway
         core[core: the bus and the commits]
-        core <--> apps & broker & device & dhcp & firewall & network & ppp & time & usp & wifi
+        core <--> apps & broker & device & dhcp & diag & firewall & network & ppp & time & usp & wifi
         linux[Linux: ports, radios, routes, firewall, NAT]
         firewall & network & ppp & wifi -->|set up| linux
     end
@@ -153,14 +155,18 @@ Managers never talk to each other. They share state through `core`, and packet f
 
 | Stage | Focus |
 |---|---|
-| Works now | Multi-network VLANs, NAT, firewall, IPv4 port forwarding with hairpin NAT, MAC-tracked IPv6 pinholes, DHCPv4/v6 (RFC 9818), DNS relay (UDP/TCP, cache, `.lan` names, rebind protection, failover), PPPoE, NTPv4, WPA3 Wi-Fi with channel choice and steering, multi-controller USP over TLS with roles, signed A/B upgrades, 90 s auto-rollback, 8 MB containerlab router |
+| Works now | Split kernel FIT and `dm-verity` read-only SquashFS system slots (no writable overlay), multi-network VLANs, NAT, firewall, IPv4 port forwarding with hairpin NAT, MAC-tracked IPv6 pinholes, DHCPv4/v6 (RFC 9818), DNS relay (UDP/TCP, cache, `.lan` names, rebind protection, failover), PPPoE, NTPv4, WPA3 Wi-Fi with channel choice and steering, multi-controller USP over TLS with roles, signed A/B upgrades, 90 s auto-rollback, 8 MB containerlab router |
 | 0.1.0 | Secrets on flash, flaw reporting, CI checks, public release readiness |
-| 0.2.0 | Subscriber layer (`0042`), OCI apps (`0039`; `Device.SoftwareModules.`, HTTPS OCI registry fetch, isolated container runner, per-app networking, and unprivileged USP Broker client and service sockets work now), remote diagnostics, AI-first AIOps primitives ([0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md)) |
-| 0.3.0 | 64-bit ARM and 2.5G FTTx hardware offload ([hardware](docs/hardware.md)), Mesh across multiple APs |
+| 0.2.0 | Subscriber layer (`0042`), OCI apps (`0039`; verified on real NAND hardware with `Device.SoftwareModules.`, HTTPS OCI registry fetch, isolated container runner, per-app networking, unprivileged USP Broker client and service sockets, persistent `ApplicationData`, UBI app storage, daily flash write budget, and flash wear reporting), remote diagnostics, AI-first AIOps primitives ([0040](docs/decisions/0040-the-gateway-is-built-for-ai-operators.md)) |
+| 0.3.0 | 64-bit ARM (`aarch64-unknown-linux-musl`), signed Wi-Fi 6 modules, and bidirectional `nftables` hardware flow offload with software fallback verified on real hardware (5.74 s boot, 940 Mbps up, 938 Mbps down, 1.81 Gbps bidirectional NAT at under 1% CPU on 1 Gbps links, 24.8% RAM used idle vs 76% stock, [hardware](docs/hardware.md)), Mesh across multiple APs |
 | 1.0.0 | 20 restarts with power cuts, second hardware model, 30-day multi-home soak |
 | After 1.0 | 10G FTTx, Wi-Fi 7 MLO, per-gateway certificates, isolated managers for integrated PON gateways |
 
 Full details: [roadmap](docs/plan.md), [goals](docs/goals.md), and [standards](docs/standards.md).
+
+## Commercial support
+
+dot1os is open source and works with any Broadband Forum USP controller. For ISPs and hardware makers that want signed LTS builds with security SLAs and compliance artifacts, hardware bring-up and certification, certified or custom OCI apps, priority interop fixes, or brownfield migration images, ispx offers optional commercial support. See [commercial support](docs/support.md) or write to [hello@ispx.co](mailto:hello@ispx.co).
 
 ## Open by design
 

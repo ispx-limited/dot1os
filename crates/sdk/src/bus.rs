@@ -32,6 +32,8 @@ pub enum Next<E> {
     /// Somebody wants a command done: its path, and what it is given. `Bus::ran` says what came
     /// of it, now or later.
     Run(u64, String, Values),
+    /// A log line captured by core (only delivered to managers with `"logs": true`).
+    Log { source: String, time: u64, line: String },
     /// Something of the manager's own.
     Own(E),
     /// Nothing, for as long as it was told to wait.
@@ -86,6 +88,8 @@ pub struct Line {
     numbers: BTreeMap<String, Numbers>,
     /// The row of each part of the hardware that was found, by its table and place.
     places: BTreeMap<(String, String), Option<String>>,
+    /// Persisted app commits waiting for the manager to drain.
+    app_commits: Vec<(String, u64)>,
 }
 
 /// What something that was heard comes to.
@@ -94,6 +98,7 @@ enum Taken {
     Changed,
     Check(u64, Values),
     Run(u64, String, Values),
+    Log { source: String, time: u64, line: String },
 }
 
 /// The numbers of rows that come and go. One keeps its number while it is there.
@@ -204,6 +209,7 @@ impl<E: Send + PartialEq + 'static> Bus<E> {
                     }
                     Taken::Check(id, wanted) => Next::Check(id, wanted),
                     Taken::Run(id, path, values) => Next::Run(id, path, values),
+                    Taken::Log { source, time, line } => Next::Log { source, time, line },
                 },
                 Err(RecvTimeoutError::Timeout) => Next::Quiet,
                 Err(RecvTimeoutError::Disconnected) => return Err(io::ErrorKind::BrokenPipe.into()),
@@ -247,6 +253,7 @@ impl Line {
             config: defs.iter().filter(|def| def.writable).map(|def| def.path.clone()).gather(),
             numbers: BTreeMap::new(),
             places: BTreeMap::new(),
+            app_commits: Vec::new(),
         };
         line.send(&Say::Own { defs, first_rows })?;
         line.send(&Say::Watch { prefixes: watch.iter().map(|prefix| prefix.to_string()).collect() })?;
@@ -274,8 +281,18 @@ impl Line {
                 Taken::Check(id, wanted)
             }
             Hear::Run { id, path, values } => Taken::Run(id, path, values),
+            Hear::AppCommit { owner, bytes } => {
+                self.app_commits.push((owner, bytes));
+                Taken::Changed
+            }
+            Hear::Log { source, time, line } => Taken::Log { source, time, line },
             _ => Taken::Nothing,
         }
+    }
+
+    /// Drains app-attributed configuration commits persisted since the last call.
+    pub fn take_app_commits(&mut self) -> Vec<(String, u64)> {
+        std::mem::take(&mut self.app_commits)
     }
 
     /// Says whether a change can be.
@@ -326,6 +343,11 @@ impl Line {
             Err(why) => (Values::new(), Some(why)),
         };
         self.send(&Say::Ran { id, values, wrong })
+    }
+
+    /// Says what came of a command using raw field name/value pairs.
+    pub fn ran_values(&mut self, id: u64, values: Values) -> io::Result<()> {
+        self.send(&Say::Ran { id, values, wrong: None })
     }
 
     /// The controller answered after the change that a `Prove` was about.

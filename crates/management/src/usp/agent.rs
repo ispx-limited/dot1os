@@ -420,9 +420,9 @@ impl Agent {
                 }
             }
             // It does not ask for these.
-            Hear::Check { .. } | Hear::Place { .. } | Hear::Run { .. } => {}
+            Hear::Check { .. } | Hear::Place { .. } | Hear::Run { .. } | Hear::AppCommit { .. } => {}
             // The group finds out whose it is.
-            Hear::Ran { .. } => {}
+            Hear::Ran { .. } | Hear::Log { .. } => {}
             Hear::Committed { id, result } => {
                 if let Some((change, objects)) = self.asked.remove(id) {
                     out.records.extend(self.committed(change, &objects, result.clone()));
@@ -1537,7 +1537,13 @@ fn reason(refusal: &Refusal) -> &str {
         Reason::UnknownPath => "there is no such path",
         Reason::NotWritable => "this cannot be changed",
         Reason::BadValue => "this value is not allowed",
-        Reason::TooMany => "there are too many",
+        Reason::TooMany => {
+            if refusal.why.is_empty() {
+                "there are too many"
+            } else {
+                &refusal.why
+            }
+        }
         Reason::NotSaved => "the change could not be saved",
         Reason::NoAnswer => "what this belongs to did not answer",
         Reason::Refused => &refusal.why,

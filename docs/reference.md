@@ -21,7 +21,8 @@ that reads it.
 | `DOT1OS_START_COUNT` | proof | The part of the flash where the bootloader counts starts. Set to zero after a good one. |
 | `DOT1OS_SLOT_SETTING` | slot, proof | The part of the flash with the bootloader's settings, and the one that says which system it starts. |
 | `DOT1OS_SLOTS` | slot, proof | The parts of the flash that hold the two systems, with a comma between them. |
-| `DOT1OS_PROOF_SECONDS` | init | How long a start has to be proven good before the router restarts. 300 if not set. |
+| `DOT1OS_SYSTEM_STORE` | slot, proof | Where read-only SquashFS system slots live for split images: `ubi:<part>` or `block:<slot1>,<slot2>`. |
+| `DOT1OS_PROOF_SECONDS` | init | How long a start has to be proven good before the router restarts when `DOT1OS_PROOF` is set. 300 if not set. |
 | `DOT1OS_OUI` | device | The maker's six hexadecimal digits, the first part of the gateway's name. |
 | `DOT1OS_SERIAL` | device | The serial number, the second part of the gateway's name. What the factory wrote if not set. |
 | `DOT1OS_FACTORY_SERIAL` | init | The part of the flash where the factory wrote about this unit, and what it calls the serial number there. |
@@ -35,9 +36,10 @@ that reads it.
 | `DOT1OS_USP_BROKER` | core | Address of the MQTT broker: `mqtts://name:port` for TLS, or `mqtt://name:port`, which is also what `name:port` means. It is the first row of `Device.MQTT.Client.`, unless the image has rows there. |
 | `DOT1OS_USP_CONTROLLER` | core | The endpoint ID of the first controller, unless the image has rows for them. |
 | `DOT1OS_USP_PASSWORD_FILE` | core | A file with the password for that broker. The user name is the gateway's name. |
-| `DOT1OS_USP_AUTHORITY` | usp, proof, apps | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
+| `DOT1OS_USP_AUTHORITY` | usp, proof, apps, diag | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
 | `DOT1OS_USP_CERTIFICATE` | usp | For TLS: a file with the gateway's own certificate and its key, to show to the broker. None is shown if not set. |
-| `DOT1OS_APPS` | apps, broker | A folder with app images verified by SHA-256 digest. Enables `Device.SoftwareModules.` and the USP Broker when set. |
+| `DOT1OS_APPS` | apps, broker | Where app images and saved data are kept: a folder, or `ubi:` and a part of the flash. Enables `Device.SoftwareModules.` and the USP Broker when set. |
+| `DOT1OS_FLASH_CYCLES` | apps | Rated erase cycles of the apps flash part, used to compute the shared daily flash write budget. Defaults to 100000 on UBI and 10000 on a folder. |
 
 ## Data model
 
@@ -139,6 +141,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DNS.Client.Server.{i}.Type` | one of `Static`, `DHCPv4`, `DHCPv6`, `IPCP` | no | - |
 | `Device.DNS.Client.ServerNumberOfEntries` | unsigned number | no | - |
 | `Device.DNS.Client.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.DNS.Diagnostics.NSLookupDiagnostics()` | command that takes `Interface`, `HostName`, `DNSServer`, `Timeout`, `NumberOfRepetitions` and gives `Status`, `SuccessCount`, `Result.{i}.Status`, `Result.{i}.AnswerType`, `Result.{i}.HostNameReturned`, `Result.{i}.IPAddresses`, `Result.{i}.DNSServerIP`, `Result.{i}.ResponseTime` | no | - |
 | `Device.DNS.RebindProtection.DomainExceptions` | list of 32 at most: text, up to 256 | yes | - |
 | `Device.DNS.RebindProtection.Enable` | boolean | yes | `true` |
 | `Device.DNS.RebindProtection.IPExceptions` | list of 32 at most: text, up to 256 | yes | - |
@@ -174,6 +177,13 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DeviceInfo.SerialNumber` | text, up to 64 | no | - |
 | `Device.DeviceInfo.SoftwareVersion` | text, up to 64 | no | - |
 | `Device.DeviceInfo.UpTime` | unsigned number | no | - |
+| `Device.DeviceInfo.VendorLogFile.{i}.Alias` | text, up to 64 | no | - |
+| `Device.DeviceInfo.VendorLogFile.{i}.MaximumSize` | unsigned number | no | - |
+| `Device.DeviceInfo.VendorLogFile.{i}.Name` | text, up to 64 | no | - |
+| `Device.DeviceInfo.VendorLogFile.{i}.Persistent` | boolean | no | - |
+| `Device.DeviceInfo.VendorLogFile.{i}.Upload()` | command that takes `URL`, `Username`, `Password`, `CABundle` and gives nothing | no | - |
+| `Device.DeviceInfo.VendorLogFile.{i}.X_ISPX-CO_Content` | text, up to 16384 | no | - |
+| `Device.DeviceInfo.VendorLogFileNumberOfEntries` | unsigned number | no | - |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Enable` | boolean | yes | `true` |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Key` | text, up to 128 | yes | - |
@@ -221,6 +231,22 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Firewall.Policy.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.Firewall.Policy.{i}.TargetChain` | one of `Drop`, `Accept` | yes | `Drop` |
 | `Device.Firewall.PolicyNumberOfEntries` | unsigned number | no | - |
+| `Device.IP.Diagnostics.DownloadDiagnostics()` | command that takes `Interface`, `DownloadURL`, `DSCP`, `ProtocolVersion`, `NumberOfConnections`, `TimeBasedTestDuration` and gives `Status`, `IPAddressUsed`, `ROMTime`, `BOMTime`, `EOMTime`, `TCPOpenRequestTime`, `TCPOpenResponseTime`, `TestBytesReceived`, `TotalBytesReceived`, `TotalBytesSent` | no | - |
+| `Device.IP.Diagnostics.DownloadDiagnosticsMaxConnections` | unsigned number | no | - |
+| `Device.IP.Diagnostics.DownloadTransports` | text, up to 32 | no | - |
+| `Device.IP.Diagnostics.IPPing()` | command that takes `Interface`, `ProtocolVersion`, `Host`, `NumberOfRepetitions`, `Timeout`, `DataBlockSize`, `DSCP` and gives `Status`, `IPAddressUsed`, `SuccessCount`, `FailureCount`, `AverageResponseTime`, `MinimumResponseTime`, `MaximumResponseTime`, `AverageResponseTimeDetailed`, `MinimumResponseTimeDetailed`, `MaximumResponseTimeDetailed` | no | - |
+| `Device.IP.Diagnostics.IPv4DownloadDiagnosticsSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv4PingSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv4TraceRouteSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv4UploadDiagnosticsSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv6DownloadDiagnosticsSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv6PingSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv6TraceRouteSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPv6UploadDiagnosticsSupported` | boolean | no | - |
+| `Device.IP.Diagnostics.TraceRoute()` | command that takes `Interface`, `ProtocolVersion`, `Host`, `NumberOfTries`, `Timeout`, `DataBlockSize`, `DSCP`, `MaxHopCount` and gives `Status`, `IPAddressUsed`, `ResponseTime`, `RouteHops.{i}.Host`, `RouteHops.{i}.HostAddress`, `RouteHops.{i}.ErrorCode`, `RouteHops.{i}.RTTimes` | no | - |
+| `Device.IP.Diagnostics.UploadDiagnostics()` | command that takes `Interface`, `UploadURL`, `DSCP`, `TestFileLength`, `ProtocolVersion`, `NumberOfConnections`, `TimeBasedTestDuration` and gives `Status`, `IPAddressUsed`, `ROMTime`, `BOMTime`, `EOMTime`, `TCPOpenRequestTime`, `TCPOpenResponseTime`, `TestBytesSent`, `TotalBytesReceived`, `TotalBytesSent` | no | - |
+| `Device.IP.Diagnostics.UploadDiagnosticsMaxConnections` | unsigned number | no | - |
+| `Device.IP.Diagnostics.UploadTransports` | text, up to 32 | no | - |
 | `Device.IP.Interface.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.IP.Interface.{i}.Enable` | boolean | yes | `true` |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.Alias` | text, up to 64 | yes | - |
@@ -383,13 +409,23 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.DeploymentUnit.{i}.URL` | text, up to 2048 | yes | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.UUID` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.Uninstall()` | command that takes `RetainData` and gives nothing | no | - |
-| `Device.SoftwareModules.DeploymentUnit.{i}.Update()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `RetainData`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options`, `EnvVariable.{i}.Key`, `EnvVariable.{i}.Value` and gives nothing | no | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.Update()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `RetainData`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options`, `EnvVariable.{i}.Key`, `EnvVariable.{i}.Value`, `ApplicationData.{i}.Name`, `ApplicationData.{i}.Capacity`, `ApplicationData.{i}.Encrypted`, `ApplicationData.{i}.Retain`, `ApplicationData.{i}.AccessPath` and gives nothing | no | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.Version` | text, up to 32 | yes | - |
 | `Device.SoftwareModules.DeploymentUnitNumberOfEntries` | unsigned number | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.ExecEnv.{i}.AllocatedCPUPercent` | number, -1 to 100 | yes | `50` |
 | `Device.SoftwareModules.ExecEnv.{i}.AllocatedDiskSpace` | number, -1 to 4194304 | yes | `8192` |
 | `Device.SoftwareModules.ExecEnv.{i}.AllocatedMemory` | number, -1 to 4194304 | yes | `65536` |
+| `Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}.AccessPath` | text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}.ApplicationUUID` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}.Capacity` | number, 1 to 4096 | yes | `1` |
+| `Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}.Encrypted` | boolean | yes | `false` |
+| `Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}.Name` | text, up to 64 | yes | - |
+| `Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}.Retain` | one of `UntilStopped`, `Forever` | yes | `Forever` |
+| `Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}.Utilization` | unsigned number | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.ApplicationDataNumberOfEntries` | unsigned number | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.AvailableDiskSpace` | number, -1 to 4194304 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.AvailableRoles` | list of 32 at most: text, up to 256 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.Enable` | boolean | yes | `true` |
 | `Device.SoftwareModules.ExecEnv.{i}.Name` | text, up to 64 | no | - |
@@ -398,6 +434,14 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecEnv.{i}.Vendor` | text, up to 64 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.Version` | text, up to 32 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_Allowed` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_DailyFlashBudgetKiB` | number, 0 to 4194304 | yes | `0` |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_FlashBadBlocks` | unsigned number | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_FlashDailyBudgetKiB` | unsigned number | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_FlashEraseCycles` | unsigned number | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_FlashLifeYears` | number, 1 to 100 | yes | `10` |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_FlashMaxEraseCount` | unsigned number | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_FlashWearPercent` | unsigned number | no | - |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_FlashWrittenTodayKiB` | unsigned number | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_MarkedApps` | list of 32 at most: text, up to 256 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_NetworkRange` | text, up to 64 | yes | `172.30.0.0/16` |
 | `Device.SoftwareModules.ExecEnvNumberOfEntries` | unsigned number | no | - |
@@ -405,6 +449,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecutionUnit.{i}.AllocatedCPUPercent` | number, -1 to 100 | yes | `-1` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AllocatedDiskSpace` | number, -1 to 4194304 | yes | `0` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AllocatedMemory` | number, -1 to 4194304 | yes | `8192` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.ApplicationDataList` | list of 32 at most: text, up to 256 | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart.Enable` | boolean | yes | `false` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart.MaximumRetryCount` | unsigned number | yes | `5` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart.ResetPeriod` | unsigned number | yes | `600` |
@@ -412,6 +457,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart.RetryMaximumWaitInterval` | unsigned number | yes | `300` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AutoRestart.RetryMinimumWaitInterval` | unsigned number | yes | `5` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AutoStart` | boolean | yes | `true` |
+| `Device.SoftwareModules.ExecutionUnit.{i}.DiskSpaceInUse` | number, -1 to 4194304 | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.EUID` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.EnvVariable.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.EnvVariable.{i}.Key` | text, up to 128 | yes | - |
@@ -448,10 +494,12 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecutionUnit.{i}.SetRequestedState()` | command that takes `RequestedState` and gives nothing | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.Status` | one of `Idle`, `Starting`, `Active`, `Stopping`, `Restarting` | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.Version` | text, up to 32 | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.X_ISPX-CO_FlashBudgetExceeded` | boolean | no | - |
+| `Device.SoftwareModules.ExecutionUnit.{i}.X_ISPX-CO_FlashWrittenTodayKiB` | unsigned number | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.X_ISPX-CO_Marked` | boolean | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.X_ISPX-CO_MarkedReasons` | list of 32 at most: text, up to 256 | no | - |
 | `Device.SoftwareModules.ExecutionUnitNumberOfEntries` | unsigned number | no | - |
-| `Device.SoftwareModules.InstallDU()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `UUID`, `ExecutionEnvRef`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options`, `EnvVariable.{i}.Key`, `EnvVariable.{i}.Value` and gives `UUID`, `Version`, `ExecEnvRef` | no | - |
+| `Device.SoftwareModules.InstallDU()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `UUID`, `ExecutionEnvRef`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options`, `EnvVariable.{i}.Key`, `EnvVariable.{i}.Value`, `ApplicationData.{i}.Name`, `ApplicationData.{i}.Capacity`, `ApplicationData.{i}.Encrypted`, `ApplicationData.{i}.Retain`, `ApplicationData.{i}.AccessPath` and gives `UUID`, `Version`, `ExecEnvRef` | no | - |
 | `Device.Time.Client.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Time.Client.{i}.Enable` | boolean | yes | `true` |
 | `Device.Time.Client.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
@@ -585,6 +633,7 @@ of each row.
 | `Device.DNS.Client.Server.{i}.` | `DNSServer` |
 | `Device.DNS.Relay.Forwarding.{i}.` | `Alias` |
 | `Device.DeviceInfo.FirmwareImage.{i}.` | `Alias` |
+| `Device.DeviceInfo.VendorLogFile.{i}.` | `Alias` |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.` | `Key` |
 | `Device.Ethernet.Interface.{i}.` | `Alias`, `Name` |
 | `Device.Ethernet.VLANTermination.{i}.` | `Alias`, `Name` |
@@ -608,6 +657,7 @@ of each row.
 | `Device.SSH.Server.{i}.` | `Alias` |
 | `Device.SoftwareModules.DeploymentUnit.{i}.` | `UUID` |
 | `Device.SoftwareModules.ExecEnv.{i}.` | `Alias` |
+| `Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}.` | `Alias` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.` | `EUID` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.EnvVariable.{i}.` | `Alias` |
 | `Device.SoftwareModules.ExecutionUnit.{i}.HostObject.{i}.` | `Alias` |

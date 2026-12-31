@@ -58,9 +58,14 @@ pub const SETTINGS: &[Setting] = &[
         "The parts of the flash that hold the two systems, with a comma between them.",
     ),
     setting(
+        "DOT1OS_SYSTEM_STORE",
+        "slot, proof",
+        "Where read-only SquashFS system slots live for split images: `ubi:<part>` or `block:<slot1>,<slot2>`.",
+    ),
+    setting(
         "DOT1OS_PROOF_SECONDS",
         "init",
-        "How long a start has to be proven good before the router restarts. 300 if not set.",
+        "How long a start has to be proven good before the router restarts when `DOT1OS_PROOF` is set. 300 if not set.",
     ),
     setting("DOT1OS_OUI", "device", "The maker's six hexadecimal digits, the first part of the gateway's name."),
     setting(
@@ -109,7 +114,7 @@ pub const SETTINGS: &[Setting] = &[
     ),
     setting(
         "DOT1OS_USP_AUTHORITY",
-        "usp, proof, apps",
+        "usp, proof, apps, diag",
         "For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may.",
     ),
     setting(
@@ -120,6 +125,11 @@ pub const SETTINGS: &[Setting] = &[
     setting(
         "DOT1OS_APPS",
         "apps, broker",
-        "A folder with app images verified by SHA-256 digest. Enables `Device.SoftwareModules.` and the USP Broker when set.",
+        "Where app images and saved data are kept: a folder, or `ubi:` and a part of the flash. Enables `Device.SoftwareModules.` and the USP Broker when set.",
+    ),
+    setting(
+        "DOT1OS_FLASH_CYCLES",
+        "apps",
+        "Rated erase cycles of the apps flash part, used to compute the shared daily flash write budget. Defaults to 100000 on UBI and 10000 on a folder.",
     ),
 ];

@@ -30,6 +30,13 @@ fn main() -> ExitCode {
         dot1os_wifi::HOSTAPD => dot1os_hostapd::run(std::env::args().skip(2)),
         dot1os_ppp::DOOR => dot1os_ppp::door(),
         "slot" => dot1os_init::slot::run(),
+        "modload" => match std::env::args().nth(2) {
+            Some(file) => {
+                let params = std::env::args().nth(3).unwrap_or_default();
+                dot1os_init::modules::load_file(Path::new(&file), &params)
+            }
+            None => Err(io::Error::other("usage: dot1os modload FILE [PARAMS]")),
+        },
         "fetch" => dot1os_init::fetch::run(),
         "app-run" => dot1os_apps::run_container(),
         _ if let Some(ours) = OURS.iter().find(|ours| ours.name == name) => (ours.run)(),

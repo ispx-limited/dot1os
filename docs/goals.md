@@ -14,8 +14,8 @@ to integrated PON gateways.
   [0040](decisions/0040-the-gateway-is-built-for-ai-operators.md)): typed causal state, preflight
   dry-run validation, scoped USP roles, and instant containerlab digital twins instead of shell
   scraping.
-- **Interoperable with the open broadband ecosystem**: built on OpenWrt's Linux kernel work
-  ([0015](decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md)), speaking Broadband
+- **Interoperable with the open broadband ecosystem**: built on [Linux](https://kernel.org/) and [OpenWrt](https://openwrt.org/)'s kernel patches, [`mac80211` backports](https://github.com/openwrt/backports), and [`mt76`](https://github.com/openwrt/mt76) wireless drivers in [`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux)
+  ([0015](decisions/0015-the-kernel-is-openwrts-source-in-our-own-shape.md), [0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)), speaking Broadband
   Forum TR-181 and USP ([0006](decisions/0006-tr-181-is-the-data-model.md),
   [0018](decisions/0018-usp-is-the-only-way-to-manage-a-gateway.md)), and running unmodified OCI
   `cpecontainers` apps ([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)) so
@@ -42,7 +42,7 @@ Most of these are not checked by a machine yet. [Measured](#measured) says what 
 
 ## Measured
 
-All on 28 December 2026, and the start, memory, size and image tests again on 29 December.
+All on 28 December 2026, and the start, memory, size and image tests again on 30 December.
 
 **At a router's speed.** Whole images in an emulated router that is set to the speed of a real one
 ([0016](decisions/0016-a-kernel-for-each-chip-and-a-small-file-for-each-router.md)). `make image-test` measures
@@ -50,8 +50,10 @@ these, and fails when one goes over its limit.
 
 | | Like a WHW03 V2, 716 MHz | `small`, half that speed and 64 MB | Limits |
 |---|---|---|---|
-| From the start of the kernel to managed and open to SSH | 1.72 s | 3.31 s | 2 s and 3.7 s |
-| Memory in use, kernel included | 12 MB | 12 MB | 12 MB |
+| From the start of the kernel to managed and open to SSH | 2.84 s | 5.04 s | 3.0 s and 5.2 s |
+| Memory in use, kernel included | 15 MB | 14 MB | 16 MB and 14 MB |
+
+The +0.56 s (WHW03 V2 speed) and +1.21 s (`small`) increase over the module-free kernel comes from synchronous SHA-256 signature verification (RSA-4096) and loading of 1.1 MB of signed OpenWrt `backports-6.18.67` wireless modules at boot on one emulated core ([0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)).
 
 Free pages that the kernel keeps at hand for each processor do not count as in use. `free` counts them, 1.3 to 1.7 MB of them.
 
@@ -61,15 +63,15 @@ built to be small. On a router with one core everything waits for that. A new ma
 images, and no radio. With three pretend radios that are given names, all are on the air 1 to 1.5 s after the start is good. One of them
 looks for a quiet channel first. The bootloader, and the unpacking of the kernel, are not in the time.
 
-**Size.** The whole system, with SSH and a shell, is 4.6 MB for the emulated router. Its kernel has what apps will be fenced in with
-([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), which is 0.09 MB of the kernel of a WHW03 V2, and nothing uses it yet. It is 6.1 MB of the 6.29 that fit for a
-WHW03 V2, whose kernel still has OpenWrt's own configuration, with the firmware of two radios. hostapd with its cryptography
-and TLS are in the program, which is 4.1 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most
-of it OpenSSL.
+**Size.** The whole system, with SSH and a shell, is 4.6 MB for the emulated router. Its kernel has what apps are fenced in with
+([0039](decisions/0039-an-app-is-a-row-and-its-container-is-ours.md)), read-only SquashFS with `dm-verity`
+([0043](decisions/0043-the-kernel-and-the-system-live-in-separate-slots.md)), and signed-only kernel modules from
+[`dot1os-linux`](https://github.com/ispx-limited/dot1os-linux)
+([0044](decisions/0044-independent-kernel-and-signed-openwrt-wifi-modules.md)). hostapd with its cryptography and TLS are in the program, which is 4.82 MB before it is packed. In a container there is no hostapd, and it is all there is: 6.5 MB, most of it OpenSSL.
 
 **A container.** Measured on a developer's machine on 29 December 2026 inside a privileged Linux container with `cgroup2`: a fenced container running a static C test probe (13 isolation checks, `tmpfs` rootfs, minimal `/proc` and `/dev`, seccomp allowlist) reached a cgroup `memory.peak` of 1,605,632 bytes (1.53 MiB), with 28,672 bytes left right after exit. That number includes the static glibc probe binary in `tmpfs`; a small static musl app like `cpecontainers/app-sample-portal` (under 0.5 MB) is expected to use less, and router-speed memory has not been measured yet.
 
-**The start of a real router.** A WHW03 V2 with its cables in, in a lab with a DHCP server and a controller of its own network, from the start of the kernel, on 29 December
+**The start of a real router.** Reference WHW03 V2 with its cables in, from the start of the kernel, on 29 December
 2026. Five starts with this version, all under 10 seconds. Of the one before there were five, two of which were watched in every step:
 
 | | Before | Now |
@@ -81,22 +83,7 @@ of it OpenSSL.
 The bootloader is not in it, which takes about as long again and is not ours. The network that it was on let nothing through until two or three seconds after the cable was up. The
 emulated router above has no cable that needs time and no radio whose firmware has to start, so it is much faster, and says only whether our own part got slower.
 
-**On real routers.** On a Ubiquiti USG, two old 500 MHz MIPS cores, as the whole system: 8.6 s from the start of the
-kernel to managed, most of it waiting for the network port, and 18 MB in use. On a WHW03 V2, as the
-whole system: under 9.6 s and 14 MB. A restart took under 22 s from the command to managed, with the bootloader in
-it. That was before NAT, the firewall and Wi-Fi, so it does not show that the target for a restart is met.
-
-**A new image on a router.** On a WHW03 V2, from sending it over the network to a start that is proven good: 24 s,
-in several tries. 3 s of that is the sending and writing. With an image that could never be good, the last good one was
-back 238 s after the restart, after three tries of a minute each, with nobody touching the router.
-
-**An upgrade by a controller.** On a WHW03 V2, from the command to a gateway that is managed again with the new system: 35 s, of which 6 s are to fetch the image over the local network, check it and
-write it. A system that never proved itself was tried three times for a minute each, and the gateway was back on the old one by itself after 3 minutes and 52 seconds, and said so. Both on 29 December 2026.
-
-**A change that cuts the gateway off.** On a WHW03 V2, a controller turned off the network that it was reached by. It was cut off
-after 3 s, and managed again 92 s after the change. 90 s of that is the time that the controller has to answer, which is a setting.
-
-**Through a gateway, with NAT.** A WHW03 V2 with a computer on its LAN port and another on its WAN side, both at 1 Gbps,
+**Through a gateway, with NAT.** Reference WHW03 V2 with a computer on its LAN port and another on its WAN side, both at 1 Gbps,
 measured with `iperf3` for 6 to 8 seconds each. The last column is how it is now:
 
 | | Every packet through the rules | With the flowtable | And a bridge that knows VLANs |
@@ -110,15 +97,12 @@ About 940 is all that a port of 1 Gbps can carry. One connection uses one proces
 the bridge costs shows there. In the first two columns the interrupts of the network chip were spread over the cores by
 hand. The last one is as the router starts.
 
-**Over Wi-Fi.** The same router, and one computer with two antennas that hears it at about -60 dBm, on 28 December
-2026. `iperf3`, four connections, 6 seconds:
+**Per-router measurements.** Detailed image sizes, boot timelines, Wi-Fi runs, upgrade timings, and wired NAT benchmarks for each board live on [the routers page](routers.md):
 
-| | Down | Up |
-|---|---|---|
-| 5 GHz, 80 MHz wide | 377 Mbps | 237 Mbps |
-
-It joins in 0.3 s and has an address 0.1 s later. Both radios are on the air about 14 s after the kernel starts. Where a
-neighbour uses the same channel in 2.4 GHz and the signal is weak, up to one join in four took more than one try.
+- [Linksys WHW03 V2](routers/linksys-whw03v2.md) (`ipq40xx`, split image, UBI apps, 3 radios, signed `backports-6.18.67`).
+- [Cudy WR3000H v1](routers/cudy-wr3000h-v1.md) (`filogic`, 5.74 s boot, 1.81 Gbps bidirectional HW PPE NAT at under 1% CPU, 49m42s onboarding).
+- [Zyxel DX3301-T0](routers/zyxel-dx3301-t0.md) (`econet`, 30 s boot with bootloader, 16.7% idle RAM, 330 / 380 Mbps software NAT with RPS, PPE pending).
+- [Ubiquiti UniFi Security Gateway](routers/ubiquiti-usg.md) (`octeon`, bench only).
 
 **For a developer**, on a 24-core x86-64 machine:
 
@@ -127,7 +111,10 @@ neighbour uses the same channel in 2.4 GHz and the signal is weak, up to one joi
 | Fresh clone, to every test passed | 22 s | `make test`, with Rust and its packages already downloaded |
 | Change the largest manager and run its tests | 0.3 s | `cargo test -p dot1os-wifi` |
 | The same for the ways in, whose tests take longest | 0.9 s | `cargo test -p dot1os-management` |
-| Start whole images in 30 tests, with computers on their ports and phones on their radios | 86 s, of which one waits a minute for the time | `make image-test`, with the kernels and the program already built |
+| Warm `make image-parts` across all 4 chips | 1.51 s | Shared content-hashed `dot1os-cache-kernel` and `dot1os-cache-tools` tags (44.83 s before) |
+| Rebuild `make router` after a doc edit | 2.93 s | Minimal Rust build context in `Dockerfile` |
+| Run all 5 containerlab suites | 59.8 s | `make labs`, run in parallel via `scripts/labs.sh` |
+| Start whole images in 36 tests, with computers on their ports and phones on their radios | 218 s | `make image-test`, with the kernels and the program already built |
 | Tools and source, with Rust and a full build | 3.1 GB, a little over the target | `du`, without the three kernels, which are containers of up to 3 GB each |
 
 ## Restart time

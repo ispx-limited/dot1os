@@ -59,6 +59,7 @@ nav:
   - Guides:
       - Architecture: architecture.md
       - Routers: routers.md
+      - Onboarding: onboarding.md
       - Containers: containers.md
       - Write a manager: managers.md
       - Provider profile: profile.md
@@ -67,4 +68,5 @@ nav:
       - Standards: standards.md
       - Reference: reference.md
   - Decisions: decisions/README.md
+  - Commercial support: support.md
   - Changelog: changelog.md

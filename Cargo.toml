@@ -31,6 +31,7 @@ dot1os-clock = { path = "crates/clock" }
 dot1os-core = { path = "crates/core" }
 dot1os-device = { path = "crates/device" }
 dot1os-dhcp = { path = "crates/dhcp" }
+dot1os-diag = { path = "crates/diag" }
 dot1os-dns = { path = "crates/dns" }
 dot1os-firewall = { path = "crates/firewall" }
 dot1os-flash = { path = "crates/flash" }

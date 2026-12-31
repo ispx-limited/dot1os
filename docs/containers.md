@@ -26,6 +26,7 @@ scripts/lab.sh pppoe down
 | `dhcp` | DHCP and DHCPv6, by ISC Kea, with a prefix for each home, and a server of the time, by chrony |
 | `pppoe` | PPPoE with CHAP on VLAN 101, full packets of 1500 bytes, and IPv6 on the same link |
 | `two-routers` | The same as `dhcp`. The home has a second router in it, with a home of its own |
+| `diag` | An `away` host behind `isp`, verifying IPv4 and IPv6 ping, 2-hop traceroute, DNS lookup, TR-143 HTTP speed tests, and redacted `VendorLogFile` upload |
 
 `make labs` starts each of them, does what a home does, and takes it away. A lab is a folder in `labs`: a file for containerlab, what the
 provider runs, and for each router a folder with a `router.toml`, which says what is different about it. If it has a `check.sh`, that is tried as well.

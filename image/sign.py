@@ -2,10 +2,9 @@
 """Says what an image is, and signs it. A controller can only upgrade a gateway to an image that somebody signed whom the
 gateway knows. pack.sh does both, if it has a key.
 
-sign.py <image> <key>...                          signs an image, with one key or with several. It can be done on another
-                                                  machine, so that the key need not be where images are made
-sign.py --label <made> <version> <provider> <image>   puts what it is behind it, without a signature
-sign.py --key <key>                               makes a key, and says what to put in a profile
+sign.py <image> <key>...                                             signs an image, with one key or with several.
+sign.py --label <made> <version> <provider> [--system <file>] <image>  puts what it is behind it, without a signature.
+sign.py --key <key>                                                  makes a key, and says what to put in a profile.
 
 A key is a file, and is on the curve P-256. It needs `openssl` on this machine.
 """
@@ -30,11 +29,19 @@ def openssl(*words):
 
 
 def split(data):
-    """The image, and what is behind it. An image says itself how long it is."""
+    """The kernel FIT image, the label text, and any trailing system payload (decision 0043)."""
     if data[:4] != b"\xd0\x0d\xfe\xed":
         sys.exit("this is no image for a router with two systems")
     length = int.from_bytes(data[4:8], "big")
-    return data[:length], data[length:]
+    image, behind = data[:length], data[length:]
+    match = re.search(rb"^system_size (\d+)\n", behind, flags=re.M)
+    if match:
+        sys_size = int(match.group(1))
+        if sys_size > len(behind):
+            sys.exit("system payload is cut short")
+        if sys_size > 0:
+            return image, behind[:-sys_size], behind[-sys_size:]
+    return image, behind, b""
 
 
 def public(key):
@@ -42,16 +49,20 @@ def public(key):
     return "".join(openssl("pkey", "-in", key, "-pubout").decode().splitlines()[1:-1])
 
 
-def label(path, made, version, provider):
+def label(path, made, version, provider, system_path=None):
     if not re.fullmatch(r"[\w.+-]{1,32}", version, re.A) or not re.fullmatch(r"[\w.-]{0,64}", provider, re.A):
         sys.exit("a version and the name of a provider are letters, digits, and . _ -")
-    image, _ = split(path.read_bytes())
-    lines = f"size {len(image)}\nsha256 {hashlib.sha256(image).hexdigest()}\nmade {int(made)}\nversion {version}\nprovider {provider}\n"
-    path.write_bytes(image + MARK + lines.encode())
+    image, _, _ = split(path.read_bytes())
+    system = Path(system_path).read_bytes() if system_path else b""
+    lines = f"size {len(image)}\nsha256 {hashlib.sha256(image).hexdigest()}\n"
+    if system:
+        lines += f"system_size {len(system)}\nsystem_sha256 {hashlib.sha256(system).hexdigest()}\n"
+    lines += f"made {int(made)}\nversion {version}\nprovider {provider}\n"
+    path.write_bytes(image + MARK + lines.encode() + system)
 
 
 def sign(path, keys):
-    image, behind = split(path.read_bytes())
+    image, behind, system = split(path.read_bytes())
     if not behind.startswith(MARK):
         sys.exit(f"{path} does not say what it is. Make it with pack.sh")
     signed = re.split(rb"^signature ", behind, maxsplit=1, flags=re.M)[0]
@@ -61,13 +72,18 @@ def sign(path, keys):
             text.flush()
             made = openssl("dgst", "-sha256", "-sign", key, text.name)
         behind += b"signature " + base64.b64encode(made) + b"\n"
-    path.write_bytes(image + behind)
+    path.write_bytes(image + behind + system)
 
 
 if __name__ == "__main__":
     words = sys.argv[1:]
-    if len(words) == 5 and words[0] == "--label":
-        label(Path(words[4]), *words[1:4])
+    if len(words) >= 5 and words[0] == "--label":
+        if len(words) == 5:
+            label(Path(words[4]), *words[1:4])
+        elif len(words) == 7 and words[4] == "--system":
+            label(Path(words[6]), words[1], words[2], words[3], words[5])
+        else:
+            sys.exit(__doc__)
     elif len(words) == 2 and words[0] == "--key":
         if Path(words[1]).exists():
             sys.exit(f"{words[1]} is there already, and gateways may need it")

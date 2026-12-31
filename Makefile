@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help docs lint test arm mips image-parts image-test router lab labs checks-image advisories coverage fuzz
+.PHONY: help docs lint test arm arm64 mips mips32 image-parts image-test router lab labs checks-image advisories coverage fuzz
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "%-11s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -8,8 +8,9 @@ docs: ## Write the generated parts of the documents
 	@UPDATE_DOCS=1 cargo test -q --locked -p dot1os --test docs >/dev/null
 	@python3 scripts/check.py --write
 
-lint: ## Check the documents, the format and the code
+lint: ## Check the documents, kernel branch parity, the format and the code
 	@python3 scripts/check.py
+	@sh scripts/check-kernel.sh
 	cargo fmt --check
 	cargo clippy --locked --all-targets -- -D warnings
 
@@ -19,6 +20,7 @@ test: ## Run every test
 	python3 image/model_test.py
 
 MIPS = mips64-unknown-linux-gnuabi64
+MIPS32 = mips-unknown-linux-gnu
 
 # The largest the program may be on a router, in bytes. See decision 0013. It was 1000000 until the
 # firewall came, 1500000 until Wi-Fi did, 1600000 until PPPoE and IPv6, and 1800000 until TLS. Since then hostapd is in
@@ -31,11 +33,15 @@ MIPS = mips64-unknown-linux-gnuabi64
 # 4550000 was needed for per-app veth networking, policies, and port mappings.
 # 4620000 was needed for the USP Broker client sockets, budgets, provenance, and rollback.
 # 4750000 was needed for the USP Broker service sockets and dynamic service proxying.
+# 4830000 was needed for ApplicationData persistence, UBI storage, flash budget, and wear telemetry.
+# 4920000 was needed for remote TR-181 diagnostics and bounded in-memory logs.
 # The smallest room for an image is 6 MB.
-LIMIT = 4750000
+LIMIT = 4920000
+STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)
 ARM = target/armv7-unknown-linux-musleabihf/release/dot1os
+STAGE1 = target/armv7-unknown-linux-musleabihf/release/dot1os-stage1
 # OpenSSL and hostapd, which are linked into it (decision 0032). They are the same for every chip of this kind. Of the C
 # compiler of this machine only the part that reads headers is used, so it need not know ARM.
 ARM_PARTS = $(CURDIR)/target/parts/virt
@@ -45,7 +51,24 @@ ARM_WITH = HOSTAPD_PARTS=$(ARM_PARTS) ARMV7_UNKNOWN_LINUX_MUSLEABIHF_OPENSSL_DIR
 arm: ## Build the program for a 32-bit ARM router, and check its size. Needs `make image-parts` once
 	@image/parts.sh virt
 	$(ARM_WITH) cargo build --locked --release --target armv7-unknown-linux-musleabihf -p dot1os --features hostapd
+	cargo build --locked --release --target armv7-unknown-linux-musleabihf -p dot1os-stage1
 	@size=$$(wc -c < $(ARM)); echo "$(ARM): $$size bytes of $(LIMIT)"; test $$size -le $(LIMIT)
+	@s1=$$(wc -c < $(STAGE1)); echo "$(STAGE1): $$s1 bytes of $(STAGE1_LIMIT)"; test $$s1 -le $(STAGE1_LIMIT)
+
+LIMIT_ARM64 = 6200000
+STAGE1_LIMIT_ARM64 = 450000
+ARM64 = target/aarch64-unknown-linux-musl/release/dot1os
+STAGE1_ARM64 = target/aarch64-unknown-linux-musl/release/dot1os-stage1
+ARM64_PARTS = $(CURDIR)/target/parts/filogic
+ARM64_WITH = HOSTAPD_PARTS=$(ARM64_PARTS) AARCH64_UNKNOWN_LINUX_MUSL_OPENSSL_DIR=$(ARM64_PARTS) \
+    AARCH64_UNKNOWN_LINUX_MUSL_OPENSSL_STATIC=1 CC_aarch64_unknown_linux_musl=cc CRATE_CC_NO_DEFAULTS=1
+
+arm64: ## Build the program for a 64-bit ARM router, and check its size. Needs `make image-parts CHIPS=filogic` once
+	@image/parts.sh filogic
+	$(ARM64_WITH) cargo build --locked --release --target aarch64-unknown-linux-musl -p dot1os --features hostapd
+	cargo build --locked --release --target aarch64-unknown-linux-musl -p dot1os-stage1
+	@size=$$(wc -c < $(ARM64)); echo "$(ARM64): $$size bytes of $(LIMIT_ARM64)"; test $$size -le $(LIMIT_ARM64)
+	@s1=$$(wc -c < $(STAGE1_ARM64)); echo "$(STAGE1_ARM64): $$s1 bytes of $(STAGE1_LIMIT_ARM64)"; test $$s1 -le $(STAGE1_LIMIT_ARM64)
 
 mips: ## Build the program for a 64-bit MIPS bench router, and run the unit tests as MIPS code
 	docker build -q -t $(IMAGES)-program:octeon -f image/program/Dockerfile .
@@ -57,15 +80,33 @@ mips: ## Build the program for a 64-bit MIPS bench router, and run the unit test
 	    cargo build -q --locked --release -Zbuild-std=std,panic_abort --target $(MIPS) -p dot1os 2>/dev/null; \
 	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS)/release/dot1os /out/$(MIPS)/release/dot1os'
 
-image-parts: ## Build the kernels, the tools and the emulator. Once, and then only when they change
-	for chip in $(notdir $(wildcard image/chips/*)); do \
-	    docker build -q --build-arg CHIP=$$chip -t $(IMAGES)-kernel:$$chip -f image/kernel/Dockerfile image || exit 1; \
-	    docker build -q --build-arg CHIP=$$chip -t $(IMAGES)-tools:$$chip -f image/tools/Dockerfile image || exit 1; done
-	docker build -q -t $(IMAGES)-emulator image/emulator
+mips32: ## Build dot1os and stage1 for a 32-bit big-endian MIPS router (EcoNet EN751627)
+	docker build -q -t $(IMAGES)-program:octeon -f image/program/Dockerfile .
+	@image/parts.sh econet
+	@mkdir -p target/$(MIPS32)/release # or Docker makes them, as root
+	docker run --rm -v $(IMAGES)-mips32:/src/target -v $(CURDIR)/target:/out -v $(CURDIR)/target/parts/econet:/parts:ro \
+	    -e HOSTAPD_PARTS=/parts \
+	    -e MIPS_UNKNOWN_LINUX_GNU_OPENSSL_DIR=/parts \
+	    -e MIPS_UNKNOWN_LINUX_GNU_OPENSSL_STATIC=1 \
+	    -e CARGO_TARGET_MIPS_UNKNOWN_LINUX_GNU_LINKER=mips-linux-gnu-gcc \
+	    -e CARGO_TARGET_MIPS_UNKNOWN_LINUX_GNU_RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-latomic" \
+	    -e CC_mips_unknown_linux_gnu=mips-linux-gnu-gcc \
+	    $(IMAGES)-program:octeon sh -euc ' \
+	    cargo build --locked --release -Zbuild-std=std,panic_abort --target $(MIPS32) -p dot1os --features hostapd; \
+	    cargo build --locked --release -Zbuild-std=std,panic_abort --target $(MIPS32) -p dot1os-stage1; \
+	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS32)/release/dot1os /out/$(MIPS32)/release/dot1os; \
+	    install -D -o $(shell id -u) -g $(shell id -g) target/$(MIPS32)/release/dot1os-stage1 /out/$(MIPS32)/release/dot1os-stage1'
+	@echo "$(MIPS32)/dot1os: $$(wc -c < target/$(MIPS32)/release/dot1os) bytes"
+	@echo "$(MIPS32)/dot1os-stage1: $$(wc -c < target/$(MIPS32)/release/dot1os-stage1) bytes"
+
+CHIPS ?= $(notdir $(wildcard image/chips/*))
+
+image-parts: ## Build kernels, tools and emulator in parallel. Use CHIPS=virt to rebuild one chip
+	@image/build-parts.sh $(CHIPS)
 
 image-gone: ## Take away the images that were built from this tree, such as before a worktree is removed
 	docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^$(IMAGES)-(kernel|tools|emulator|router|checks|program):' | xargs -r docker image rm
-	docker volume rm -f $(IMAGES)-mips >/dev/null
+	docker volume rm -f $(IMAGES)-mips $(IMAGES)-mips32 >/dev/null
 
 image-test: arm ## Start whole images in emulated routers, as fast as real ones
 	cargo test --locked -p dot1os --test image -- --ignored --nocapture
@@ -78,8 +119,8 @@ LAB = pppoe
 lab: router ## Start a provider, a router and a home in containerlab: LAB=dhcp or LAB=pppoe
 	scripts/lab.sh $(LAB) up
 
-labs: router ## Try what a home does in each lab
-	for lab in $(notdir $(wildcard labs/*)); do scripts/lab.sh $$lab check || exit 1; done
+labs: router ## Try what a home does in each lab (in parallel)
+	@scripts/labs.sh
 
 # In a container that has the tools, as whoever runs this.
 CHECKS = docker run --rm --init -u $(shell id -u):$(shell id -g) -v $(CURDIR):/work $(IMAGES)-checks

@@ -4,8 +4,12 @@
 //! writes through symlinks, char/block devices and FIFOs; strips setuid/setgid bits;
 //! enforces a decompression byte cap; handles OCI whiteouts.
 
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+#[cfg(test)]
+use std::fs::File;
+use std::fs::{self, OpenOptions};
+#[cfg(test)]
+use std::io::Read;
+use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
 
@@ -552,22 +556,28 @@ pub fn extract_tar(tar: &[u8], root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Extracts an OCI layer payload (gzip-compressed or raw tar) safely into `root`.
+pub fn unpack_layer_bytes(raw: &[u8], root: &Path, max_bytes: usize) -> Result<(), String> {
+    if raw.len() > max_bytes {
+        return Err("layer file exceeds memory cap".into());
+    }
+    if raw.len() >= 2 && raw[0] == GZIP_MAGIC[0] && raw[1] == GZIP_MAGIC[1] {
+        let tar = gunzip(raw, max_bytes)?;
+        extract_tar(&tar, root)
+    } else {
+        extract_tar(raw, root)
+    }
+}
+
 /// Reads an OCI layer file (gzip-compressed or raw tar) and extracts it safely into `root`.
+#[cfg(test)]
 pub fn unpack_layer_file(path: &Path, root: &Path, max_bytes: usize) -> Result<(), String> {
     let file = File::open(path).map_err(|err| format!("cannot open layer {}: {err}", path.display()))?;
     let mut raw = Vec::new();
     file.take((max_bytes as u64).saturating_add(1))
         .read_to_end(&mut raw)
         .map_err(|err| format!("cannot read layer {}: {err}", path.display()))?;
-    if raw.len() > max_bytes {
-        return Err("layer file exceeds memory cap".into());
-    }
-    if raw.len() >= 2 && raw[0] == GZIP_MAGIC[0] && raw[1] == GZIP_MAGIC[1] {
-        let tar = gunzip(&raw, max_bytes)?;
-        extract_tar(&tar, root)
-    } else {
-        extract_tar(&raw, root)
-    }
+    unpack_layer_bytes(&raw, root, max_bytes)
 }
 
 #[cfg(test)]

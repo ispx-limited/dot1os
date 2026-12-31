@@ -1,0 +1,62 @@
+[router]
+# Zyxel DX3301-T0 (EcoNet EN751627 MIPS 1004Kc, 1G WAN/LAN, MT7915D Wi-Fi 6).
+maker = "Zyxel"
+model = "DX3301-T0"
+chip = "econet"
+device_tree = "econet/en751627_zyxel_dx3301-t0"
+memory_mb = 256
+country = "GB"
+
+# Device paths verified from /init parts on live DX3301-T0 hardware.
+[ports]
+1 = { label = "LAN 1", at = "1fb58000.ethernet-switch-p3" }
+2 = { label = "LAN 2", at = "1fb58000.ethernet-switch-p2" }
+3 = { label = "LAN 3", at = "1fb58000.ethernet-switch-p1" }
+4 = { label = "LAN 4", at = "1fb58000.ethernet-switch-p0" }
+5 = { label = "WAN", at = "1fb58000.ethernet-switch-p4" }
+
+[radios]
+1 = { at = "0000:01:00.0" }
+2 = { at = "0000:01:00.0-2" }
+
+[start]
+"IP.Interface.1" = { Alias = "internet", LowerLayers = "Ethernet.Interface.5" }
+"DHCPv4.Client.1" = { Interface = "IP.Interface.1" }
+"DHCPv6.Client.1" = { Interface = "IP.Interface.1" }
+"RouterAdvertisement.InterfaceSetting.1" = { Alias = "home", Interface = "IP.Interface.2" }
+"DHCPv6.Server.Pool.1" = { Alias = "home", Interface = "IP.Interface.2" }
+"NAT.InterfaceSetting.1" = { Alias = "internet", Interface = "IP.Interface.1" }
+
+"Bridging.Bridge.1" = { Alias = "home" }
+"Bridging.Bridge.1.Port.1" = { Alias = "gateway", ManagementPort = true }
+"Bridging.Bridge.1.Port.2" = { Alias = "lan1", LowerLayers = "Ethernet.Interface.1" }
+"Bridging.Bridge.1.Port.3" = { Alias = "lan2", LowerLayers = "Ethernet.Interface.2" }
+"Bridging.Bridge.1.Port.4" = { Alias = "lan3", LowerLayers = "Ethernet.Interface.3" }
+"Bridging.Bridge.1.Port.5" = { Alias = "lan4", LowerLayers = "Ethernet.Interface.4" }
+"IP.Interface.2" = { Alias = "home", LowerLayers = "Bridging.Bridge.1.Port.1" }
+"IP.Interface.2.IPv4Address.1" = { IPAddress = "192.168.1.1", SubnetMask = "255.255.255.0" }
+
+[start."DHCPv4.Server.Pool.1"]
+Alias = "home"
+Interface = "IP.Interface.2"
+MinAddress = "192.168.1.100"
+MaxAddress = "192.168.1.249"
+LeaseTime = 3600
+
+[start."Firewall.Policy.1"]
+Alias = "home to internet"
+SourceInterface = "IP.Interface.2"
+DestinationInterface = "IP.Interface.1"
+TargetChain = "Accept"
+
+[image]
+# Split tclinux TRX image: 256-byte header + LZMA kernel padded to 4 MiB,
+# followed by read-only SquashFS + dm-verity system image (decision 0043).
+most_bytes = 4194304
+most_system_bytes = 35651584
+trx = "be"
+load = 0x80020000
+
+[flash]
+# Dual-slot tclinux flash: stage1 mounts nested `rootfs` MTD partition with dm-verity.
+system = "mtd:rootfs"

@@ -1,0 +1,17 @@
+{
+  "name": "diag",
+  "user": 112,
+  "rights": ["packets"],
+  "logs": true,
+  "owns": [
+    "Device.IP.Diagnostics.",
+    "Device.DNS.Diagnostics.",
+    "Device.DeviceInfo.VendorLogFile."
+  ],
+  "reads": [
+    "Device.IP.Interface.",
+    "Device.DNS.Client.",
+    "Device.DNS.Relay."
+  ],
+  "settings": ["DOT1OS_USP_AUTHORITY"]
+}

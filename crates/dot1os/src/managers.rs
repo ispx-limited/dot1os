@@ -39,5 +39,6 @@ pub const OURS: &[Ours] = ours! {
     "ssh": dot1os_management::ssh::run, dot1os_management::ssh::defs;
     "proof": dot1os_init::proof, dot1os_init::defs;
     "apps": dot1os_apps::run, dot1os_apps::defs;
+    "diag": dot1os_diag::run, dot1os_diag::defs;
     "broker": dot1os_management::usp::broker::run, Vec::new;
 };

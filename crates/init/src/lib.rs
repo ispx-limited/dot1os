@@ -10,6 +10,7 @@ mod factory;
 pub mod fetch;
 mod image;
 mod label;
+pub mod modules;
 pub mod slot;
 mod upgrade;
 
@@ -41,7 +42,7 @@ pub const PROVEN: &str = "/run/dot1os/proven";
 /// After that it looks after upgrades.
 pub fn proof() -> io::Result<()> {
     let names = std::env::var("DOT1OS_PROOF").unwrap_or_default();
-    let mut missing = names.split(',').map(str::to_string).gather::<BTreeSet<_>>();
+    let mut missing = names.split(',').filter(|name| !name.is_empty()).map(str::to_string).gather::<BTreeSet<_>>();
     let watched = names.split(',').chain(upgrade::WATCHED).collect::<Vec<_>>();
     let mut bus = Bus::<upgrade::Event>::open(upgrade::defs(), &watched, || {})?;
     let mut upgrades = None::<Upgrades>;
@@ -89,10 +90,10 @@ const PET_EVERY: Duration = Duration::from_secs(5);
 /// Runs as the first program. It never returns.
 pub fn run() -> ! {
     mounts();
+    modules::load_all();
     let mut settings = settings(&fs::read_to_string(SETTINGS).unwrap_or_default());
-    let limit =
-        settings.iter().find(|(name, _)| name == "DOT1OS_PROOF_SECONDS").and_then(|(_, value)| value.parse().ok());
-    thread::spawn(move || watch(Duration::from_secs(limit.unwrap_or(300))));
+    let limit = proof_limit(&settings);
+    thread::spawn(move || watch(limit));
 
     slot::remember(&settings);
     factory::add(&mut settings);
@@ -108,6 +109,10 @@ pub fn run() -> ! {
     // Allow unprivileged ping sockets (used by sandboxed apps with ShareParentNetwork).
     let _ = fs::write("/proc/sys/net/ipv4/ping_group_range", "0 2147483647");
     let _ = fs::write("/proc/sys/kernel/hostname", "dot1os");
+    enable_rps_in(
+        Path::new("/sys/class/net"),
+        fs::read_to_string("/sys/devices/system/cpu/online").map_or(1, |s| online_cpus(&s)),
+    );
     let console = settings.iter().any(|(name, value)| name == "DOT1OS_CONSOLE" && value == "yes");
     let (mut core, mut shell) = (None, None);
     loop {
@@ -156,6 +161,7 @@ fn mounts() {
         ("cgroup2", "/sys/fs/cgroup", quiet, None),
         ("tmpfs", "/run", quiet, Some(c"mode=755")),
         ("tmpfs", "/tmp", quiet, None),
+        ("tmpfs", "/var/lib", quiet, Some(c"mode=755")),
     ] {
         let _ = fs::create_dir_all(place);
         if let Err(error) = mount(kind, place, kind, flags, data) {
@@ -164,6 +170,26 @@ fn mounts() {
     }
     for place in ["/run/dot1os", "/var/lib/dot1os"] {
         let _ = fs::create_dir_all(place);
+    }
+    let _ = fs::create_dir_all("/run/dropbear");
+    let _ = fs::set_permissions("/run/dropbear", fs::Permissions::from_mode(0o700));
+    let resolv = "/run/dot1os/resolv.conf";
+    if !Path::new(resolv).exists() {
+        let _ = fs::write(resolv, "");
+        let _ = fs::set_permissions(resolv, fs::Permissions::from_mode(0o644));
+    }
+    if let Ok(passwd) = fs::read_to_string("/etc/passwd")
+        && let Some((uid, gid)) = passwd.lines().find_map(|line| {
+            let mut parts = line.split(':');
+            if parts.next()? == "network" {
+                let _ = parts.next();
+                Some((parts.next()?.parse::<u32>().ok()?, parts.next()?.parse::<u32>().ok()?))
+            } else {
+                None
+            }
+        })
+    {
+        let _ = std::os::unix::fs::chown(resolv, Some(uid), Some(gid));
     }
 }
 
@@ -174,9 +200,73 @@ fn settings(text: &str) -> Vec<(String, String)> {
     text.lines().filter(|text| !text.trim_start().starts_with('#')).filter_map(line).collect()
 }
 
+fn online_cpus(text: &str) -> usize {
+    text.trim().split(',').fold(0, |n, part| match part.split_once('-') {
+        Some((a, b)) => match (a.parse::<usize>(), b.parse::<usize>()) {
+            (Ok(a), Ok(b)) if b >= a => n + (b - a + 1),
+            _ => n,
+        },
+        None => n + usize::from(part.parse::<usize>().is_ok()),
+    })
+}
+
+/// Spreads receive packet processing across secondary CPUs on multi-core
+/// hardware when a physical NIC has only one receive queue.
+fn enable_rps_in(sys_net: &Path, cpus: usize) {
+    if cpus <= 1 {
+        return;
+    }
+    let mut mask = ((1u64 << cpus.min(64)) - 1) & !1;
+    let mut buf = [0u8; 16];
+    let mut i = buf.len();
+    while mask != 0 {
+        i -= 1;
+        let d = (mask & 0xf) as u8;
+        buf[i] = if d < 10 { b'0' + d } else { b'a' + (d - 10) };
+        mask >>= 4;
+    }
+    let hex = &buf[i..];
+    let Ok(entries) = fs::read_dir(sys_net) else { return };
+    for entry in entries.flatten() {
+        let iface = entry.path();
+        if !iface.join("device").exists() {
+            continue;
+        }
+        let Ok(queues) = fs::read_dir(iface.join("queues")) else { continue };
+        let mut single = None;
+        let mut many = false;
+        for queue in queues.flatten() {
+            if queue.file_name().as_encoded_bytes().starts_with(b"rx-") {
+                if single.is_some() {
+                    many = true;
+                    break;
+                }
+                single = Some(queue.path());
+            }
+        }
+        if !many && let Some(q) = single {
+            let _ = fs::write(q.join("rps_cpus"), hex);
+        }
+    }
+}
+
+/// Returns the deadline for proving a start when `DOT1OS_PROOF` is configured.
+fn proof_limit(settings: &[(String, String)]) -> Option<Duration> {
+    let has_proof = settings.iter().any(|(name, value)| name == "DOT1OS_PROOF" && !value.is_empty());
+    if !has_proof {
+        return None;
+    }
+    let seconds = settings
+        .iter()
+        .find(|(name, _)| name == "DOT1OS_PROOF_SECONDS")
+        .and_then(|(_, value)| value.parse().ok())
+        .unwrap_or(300);
+    Some(Duration::from_secs(seconds))
+}
+
 /// Keeps the watchdog quiet while there is hope, and after that only if the
-/// start was proven.
-fn watch(limit: Duration) {
+/// start was proven or no `DOT1OS_PROOF` check is configured.
+fn watch(limit: Option<Duration>) {
     let started = Instant::now();
     let mut watchdog = OpenOptions::new().write(true).open("/dev/watchdog");
     if let Err(error) = &watchdog {
@@ -191,18 +281,20 @@ fn watch(limit: Duration) {
             }
             petted = Some(Instant::now());
         }
-        // It is there a moment before there is something in it.
-        if !proven && let Some(up) = fs::read_to_string(PROVEN).ok().filter(|up| !up.is_empty()) {
-            proven = true;
-            println!(
-                "init: this start is good, {} s after the kernel started",
-                up.split(' ').next().unwrap_or_default()
-            );
+        if let Some(limit) = limit {
+            // It is there a moment before there is something in it.
+            if !proven && let Some(up) = fs::read_to_string(PROVEN).ok().filter(|up| !up.is_empty()) {
+                proven = true;
+                println!(
+                    "init: this start is good, {} s after the kernel started",
+                    up.split(' ').next().unwrap_or_default()
+                );
+            }
+            if !proven && started.elapsed() > limit {
+                restart("this start was not proven in time");
+            }
         }
-        if !proven && started.elapsed() > limit {
-            restart("this start was not proven in time");
-        }
-        thread::sleep(if proven { PET_EVERY } else { Duration::from_millis(100) });
+        thread::sleep(if limit.is_none() || proven { PET_EVERY } else { Duration::from_millis(100) });
     }
 }
 
@@ -226,5 +318,52 @@ mod tests {
         let text = "# lab\nDOT1OS_OUI=02D105\n\nOTHER = a=b \nnonsense\n";
         let expected = [("DOT1OS_OUI", "02D105"), ("OTHER", "a=b")];
         assert_eq!(settings(text), expected.map(|(name, value)| (name.to_string(), value.to_string())));
+    }
+
+    #[test]
+    fn proof_limit_requires_non_empty_proof() {
+        assert_eq!(proof_limit(&[]), None);
+        assert_eq!(proof_limit(&settings("DOT1OS_PROOF=\nDOT1OS_PROOF_SECONDS=60\n")), None);
+        assert_eq!(proof_limit(&settings("DOT1OS_PROOF=ssh.Listening\n")), Some(Duration::from_secs(300)));
+        assert_eq!(
+            proof_limit(&settings("DOT1OS_PROOF=ssh.Listening\nDOT1OS_PROOF_SECONDS=60\n")),
+            Some(Duration::from_secs(60))
+        );
+    }
+
+    #[test]
+    fn enable_rps_targets_only_single_queue_physical_nics() {
+        let root = std::env::temp_dir().join(format!("dot1os-rps-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mk = |name: &str, device: bool, rx: &[&str]| {
+            let dir = root.join(name);
+            fs::create_dir_all(dir.join("queues")).unwrap();
+            if device {
+                fs::create_dir_all(dir.join("device")).unwrap();
+            }
+            for q in rx {
+                let qdir = dir.join("queues").join(q);
+                fs::create_dir_all(&qdir).unwrap();
+                fs::write(qdir.join("rps_cpus"), "0").unwrap();
+            }
+        };
+        mk("single", true, &["rx-0"]);
+        mk("multi", true, &["rx-0", "rx-1"]);
+        mk("virtual", false, &["rx-0"]);
+
+        assert_eq!(online_cpus("0"), 1);
+        assert_eq!(online_cpus("0-3\n"), 4);
+        assert_eq!(online_cpus("0,2-3"), 3);
+
+        enable_rps_in(&root, 1);
+        assert_eq!(fs::read_to_string(root.join("single/queues/rx-0/rps_cpus")).unwrap(), "0");
+
+        enable_rps_in(&root, 4);
+        assert_eq!(fs::read_to_string(root.join("single/queues/rx-0/rps_cpus")).unwrap(), "e");
+        assert_eq!(fs::read_to_string(root.join("multi/queues/rx-0/rps_cpus")).unwrap(), "0");
+        assert_eq!(fs::read_to_string(root.join("multi/queues/rx-1/rps_cpus")).unwrap(), "0");
+        assert_eq!(fs::read_to_string(root.join("virtual/queues/rx-0/rps_cpus")).unwrap(), "0");
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -1,6 +1,8 @@
 //! Raw flash, as the kernel shows it. A part of it is read freely, written one
 //! page at a time, and written again only after it was erased.
 
+pub mod ubi;
+
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::os::unix::fs::FileExt;
@@ -87,6 +89,49 @@ impl Part {
         unsafe { ioctl(&self.device, Setter::<MEMERASE, EraseInfo>::new(info))? };
         Ok(())
     }
+
+    /// Returns whether the eraseblock starting at `at` is marked bad by the flash driver.
+    #[allow(unsafe_code)]
+    pub fn is_bad(&self, at: u32) -> io::Result<bool> {
+        use rustix::ioctl::{Ioctl, IoctlOutput, Opcode, ioctl, opcode};
+        use std::os::raw::c_void;
+        const MEMGETBADBLOCK: Opcode = opcode::write::<i64>(b'M', 11);
+        struct GetBadBlock(i64);
+        // SAFETY: `MEMGETBADBLOCK` matches `_IOW('M', 11, __kernel_loff_t)`, reads one `i64`
+        // offset, and returns 0 (good), 1 (bad), or a negative errno without writing back.
+        unsafe impl Ioctl for GetBadBlock {
+            type Output = i32;
+            const IS_MUTATING: bool = false;
+            fn opcode(&self) -> Opcode {
+                MEMGETBADBLOCK
+            }
+            fn as_ptr(&mut self) -> *mut c_void {
+                (&mut self.0 as *mut i64).cast()
+            }
+            unsafe fn output_from_ptr(out: IoctlOutput, _extract_output: *mut c_void) -> rustix::io::Result<i32> {
+                Ok(out)
+            }
+        }
+        // SAFETY: `GetBadBlock` implements `Ioctl` for `MEMGETBADBLOCK` with an initialized `i64` offset.
+        match unsafe { ioctl(&self.device, GetBadBlock(i64::from(at))) } {
+            Ok(val) => Ok(val > 0),
+            Err(err) if err == rustix::io::Errno::OPNOTSUPP || err == rustix::io::Errno::NOSYS => Ok(false),
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// Erases every good eraseblock in this partition, skipping factory or worn bad blocks.
+    pub fn erase_all(&self) -> io::Result<()> {
+        let mut at = 0u32;
+        while at < self.size {
+            let len = self.block.min(self.size - at);
+            if !self.is_bad(at)? {
+                self.erase(at, len)?;
+            }
+            at = at.saturating_add(self.block);
+        }
+        Ok(())
+    }
 }
 
 /// CRC-32, as in Ethernet and zlib. Whatever is kept on flash has one.
@@ -113,4 +158,45 @@ static SUMS: [u32; 256] = {
 
 fn read(folder: &Path, file: &str) -> io::Result<String> {
     Ok(fs::read_to_string(folder.join(file))?.trim().to_string())
+}
+
+/// Reads the slot digit (`b'1'` or `b'2'`) from a CRC-32 U-Boot environment partition.
+pub fn read_uboot_slot(part_name: &str, key: &str) -> io::Result<u8> {
+    let part = Part::open_to_read(part_name)?;
+    let mut bytes = vec![0u8; 16384.min(part.size as usize)];
+    part.read(0, &mut bytes)?;
+    parse_uboot_slot(&bytes, key)
+}
+
+/// Parses `key=1` or `key=2` from a U-Boot environment blob whose first 4 bytes are CRC-32.
+/// Does not require the full partition size so stage-1 boot stays fast.
+pub fn parse_uboot_slot(bytes: &[u8], key: &str) -> io::Result<u8> {
+    let texts = bytes.get(4..).ok_or_else(|| io::Error::other("bootloader settings too short"))?;
+    for text in texts.split(|&b| b == 0).take_while(|t| !t.is_empty()) {
+        if let Some(value) = text.strip_prefix(key.as_bytes()).and_then(|rest| rest.strip_prefix(b"=")) {
+            return match value {
+                b"1" => Ok(b'1'),
+                b"2" => Ok(b'2'),
+                _ => Err(io::Error::other("bootloader slot is neither 1 nor 2")),
+            };
+        }
+    }
+    Err(io::Error::other("bootloader has no setting for the slot"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_uboot_slot_setting() {
+        let mut buf = vec![0u8; 128];
+        let body = b"boot_part_ready=3\0boot_part=2\0baudrate=115200\0";
+        buf[4..4 + body.len()].copy_from_slice(body);
+        assert_eq!(parse_uboot_slot(&buf, "boot_part").unwrap(), b'2');
+        assert!(parse_uboot_slot(&buf, "missing").is_err());
+        let mut bad = vec![0u8; 64];
+        bad[4..15].copy_from_slice(b"boot_part=3");
+        assert!(parse_uboot_slot(&bad, "boot_part").is_err());
+    }
 }

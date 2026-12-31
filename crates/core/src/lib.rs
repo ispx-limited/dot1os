@@ -17,7 +17,7 @@ use rustix::thread::{
 };
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, chown};
@@ -114,6 +114,9 @@ pub struct Manager {
     /// It is asked before a change to what it owns is accepted.
     #[serde(default)]
     pub checks: bool,
+    /// It receives scrubbed log lines emitted by core, managers and apps.
+    #[serde(default)]
+    pub logs: bool,
     /// The user it runs as, when the core is root.
     #[serde(default)]
     pub user: Option<u32>,
@@ -236,6 +239,12 @@ enum Event {
     Unproven(u64),
     /// A dynamic service proxy waited too long for an answer.
     ProxyTimeout(u64),
+    /// A log line emitted by core, a manager, or an app.
+    Log {
+        source: String,
+        time: u64,
+        line: String,
+    },
 }
 
 /// A commit that somebody asked for.
@@ -253,6 +262,8 @@ struct Saving {
     /// since, and rows that a new gateway starts with were asked for by nobody.
     asker: Option<(usize, u64)>,
     made: Option<Prepared>,
+    owner: Option<String>,
+    bytes: u64,
 }
 
 /// A commit that its owners are asked about.
@@ -261,6 +272,7 @@ struct Checking {
     asker: (usize, u64),
     made: Prepared,
     waiting: BTreeSet<usize>,
+    owner: Option<String>,
 }
 
 /// A change that may have cut the gateway off, until the controller answers.
@@ -334,6 +346,10 @@ struct Core {
     /// In-flight proxied requests to dynamic services.
     proxying: Vec<Proxying>,
     proxies: u64,
+    /// Non-trivial secret values seen in config or defaults, scrubbed from log lines.
+    secrets: BTreeSet<String>,
+    /// Log lines buffered until a manager with `logs: true` sends `Say::Own`.
+    early_logs: VecDeque<(String, u64, String)>,
 }
 
 /// Runs until the process is stopped. `program` is started once for each
@@ -362,7 +378,9 @@ pub fn run(
         for bytes in work {
             let result = keep.save(&bytes);
             if let Err(error) = &result {
-                eprintln!("core: cannot save the configuration: {error}");
+                let line = format!("core: cannot save the configuration: {error}");
+                eprintln!("{line}");
+                let _ = saved.send(Event::Log { source: "core".into(), time: dot1os_clock::read().as_secs(), line });
             }
             if saved.send(Event::Saved(result.is_ok())).is_err() {
                 return;
@@ -392,6 +410,8 @@ pub fn run(
         services: BTreeMap::new(),
         proxying: Vec::new(),
         proxies: 0,
+        secrets: BTreeSet::new(),
+        early_logs: VecDeque::new(),
     };
     for index in 0..count {
         core.start(index);
@@ -400,6 +420,18 @@ pub fn run(
         core.handle(event);
     }
     Ok(())
+}
+
+fn app_flash_budget_exceeded(store: &Store, owner: Option<&str>) -> bool {
+    let Some(euid) = owner.and_then(|o| o.strip_prefix("app:")) else { return false };
+    let vals = store.values(&["Device.SoftwareModules.ExecutionUnit.".into()]);
+    vals.iter().any(|(k, v)| {
+        k.ends_with(".EUID")
+            && v.as_deref() == Some(euid)
+            && k.strip_suffix("EUID").is_some_and(|row| {
+                vals.get(&format!("{row}X_ISPX-CO_FlashBudgetExceeded")).and_then(|b| b.as_deref()) == Some("true")
+            })
+    })
 }
 
 /// Returns true when `path` belongs solely to an app's own `app::` USP Controller row.
@@ -441,8 +473,50 @@ impl Core {
                     self.refuse(Refusal { op: 0, path: String::new(), reason: Reason::NoAnswer, why: String::new() });
                 }
             }
+            Event::Log { source, time, line } => self.record_log(source, time, line),
         }
         self.save_next();
+    }
+
+    fn log_core(&mut self, line: String) {
+        eprintln!("{line}");
+        self.record_log("core".into(), dot1os_clock::read().as_secs(), line);
+    }
+
+    fn record_secrets(&mut self, changes: &Changes) {
+        for (path, value) in changes {
+            if let Some(val) = value
+                && self.store.is_secret(path)
+                && val.len() >= 4
+            {
+                self.secrets.insert(val.clone());
+            }
+        }
+    }
+
+    fn scrub(&self, text: &str) -> String {
+        let mut out = text.to_string();
+        for secret in &self.secrets {
+            if !secret.is_empty() && out.contains(secret.as_str()) {
+                out = out.replace(secret.as_str(), "[redacted]");
+            }
+        }
+        out
+    }
+
+    fn record_log(&mut self, source: String, time: u64, line: String) {
+        let line = self.scrub(&line);
+        let consumers: Vec<usize> = self.running.keys().copied().filter(|i| self.managers[*i].logs).collect();
+        if consumers.is_empty() {
+            if self.early_logs.len() >= 128 {
+                self.early_logs.pop_front();
+            }
+            self.early_logs.push_back((source, time, line));
+            return;
+        }
+        for i in consumers {
+            self.tell(i, Hear::Log { source: source.clone(), time, line: line.clone() });
+        }
     }
 
     /// Sends the next thing to the disk, if it is free. A commit goes past its owners first.
@@ -462,8 +536,18 @@ impl Core {
                             && managers.iter().any(|manager| manager.is_link(path))
                     })
                 };
+                if app_flash_budget_exceeded(&self.store, asked.owner.as_deref()) {
+                    let refusal = Refusal {
+                        op: 0,
+                        path: String::new(),
+                        reason: Reason::TooMany,
+                        why: "daily flash write budget exceeded".into(),
+                    };
+                    self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) });
+                    continue;
+                }
                 match self.store.prepare(&managers[asked.by].name, asked.ops, may_cut_off, asked.owner.as_deref()) {
-                    Ok(made) => self.check((asked.by, asked.id), made),
+                    Ok(made) => self.check((asked.by, asked.id), made, asked.owner),
                     Err(refusal) => self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) }),
                 }
             } else if let Some(bytes) = self.store.unsaved() {
@@ -477,7 +561,7 @@ impl Core {
 
     /// Asks each owner that wants to be asked about its part of a commit. Nothing waits for
     /// the answers but the commits behind it.
-    fn check(&mut self, asker: (usize, u64), made: Prepared) {
+    fn check(&mut self, asker: (usize, u64), made: Prepared, owner: Option<String>) {
         self.checks += 1;
         let number = self.checks;
         let mut waiting = BTreeSet::new();
@@ -494,7 +578,7 @@ impl Core {
             }
         }
         let asked = !waiting.is_empty();
-        self.checking = Some(Checking { number, asker, made, waiting });
+        self.checking = Some(Checking { number, asker, made, waiting, owner });
         if asked {
             let events = self.events.clone();
             thread::spawn(move || {
@@ -509,7 +593,13 @@ impl Core {
     fn checked(&mut self) {
         if let Some(mut checking) = self.checking.take_if(|checking| checking.waiting.is_empty()) {
             let bytes = std::mem::take(&mut checking.made.bytes);
-            self.saving = Some(Saving { asker: Some(checking.asker), made: Some(checking.made) });
+            let byte_len = bytes.len() as u64;
+            self.saving = Some(Saving {
+                asker: Some(checking.asker),
+                made: Some(checking.made),
+                owner: checking.owner,
+                bytes: byte_len,
+            });
             let _ = self.disk.send(bytes);
         }
     }
@@ -527,7 +617,15 @@ impl Core {
         self.store.settle(ok);
         let Some(made) = done.made else { return };
         if ok {
+            self.record_secrets(&made.changes);
             self.store.changed(&made.changes);
+            if let Some(owner) = done.owner.filter(|o| o.starts_with("app:")) {
+                for index in 0..self.managers.len() {
+                    if self.managers[index].owns.iter().any(|p| p == "Device.SoftwareModules.") {
+                        self.tell(index, Hear::AppCommit { owner: owner.clone(), bytes: done.bytes });
+                    }
+                }
+            }
         }
         // The change goes out first, so whoever asked for it has seen it when
         // the answer arrives.
@@ -571,7 +669,7 @@ impl Core {
         }
         let changes = self.store.swap();
         let which = if self.store.is_back() { "undone" } else { "tried again" };
-        eprintln!("core: the controller does not answer, so the last change is {which}");
+        self.log_core(format!("core: the controller does not answer, so the last change is {which}"));
         self.spread(&changes);
         let time = if self.store.is_back() { trial.time } else { (trial.time * 2).min(LONGEST_TRY.max(self.undo)) };
         self.try_out(trial.by, trial.maker, trial.paths, time.max(self.undo));
@@ -592,7 +690,7 @@ impl Core {
     fn start(&mut self, index: usize) {
         self.started[index] = Some(Instant::now());
         if let Err(error) = self.try_start(index) {
-            eprintln!("core: cannot start {}: {error}", self.managers[index].name);
+            self.log_core(format!("core: cannot start {}: {error}", self.managers[index].name));
             self.gone(index);
         }
     }
@@ -603,14 +701,49 @@ impl Core {
         let mut command = Command::new(manager.program.as_ref().unwrap_or(&self.program));
         command.arg(&manager.name).env_clear().envs(manager.environment.iter().cloned());
         command.stdin(Stdio::from(OwnedFd::from(theirs)));
+        command.stderr(Stdio::piped());
+        let mut folder_err = None;
         if let Some(user) = manager.user.filter(|_| std::fs::metadata("/proc/self").is_ok_and(|me| me.uid() == 0)) {
             // One that needs it will say so. The others work without.
             if let Err(error) = own_folder(&manager.name, user) {
-                eprintln!("core: no folder for {}: {error}", manager.name);
+                folder_err = Some(format!("core: no folder for {}: {error}", manager.name));
             }
             command.uid(user).gid(user);
         }
+        let mgr_name = manager.name.clone();
         let mut child = with_rights(&manager.rights, || command.spawn())?;
+        if let Some(line) = folder_err {
+            self.log_core(line);
+        }
+
+        if let Some(stderr) = child.stderr.take() {
+            let log_events = self.events.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                    let mut line = line;
+                    if line.len() > 1024 {
+                        let mut end = 1024;
+                        while !line.is_char_boundary(end) {
+                            end -= 1;
+                        }
+                        line.truncate(end);
+                    }
+                    eprintln!("{line}");
+                    let (source, text) = if mgr_name == "apps"
+                        && let Some(rest) = line.strip_prefix("[app:")
+                        && let Some((alias, msg)) = rest.split_once("] ")
+                    {
+                        (format!("app:{alias}"), msg.to_string())
+                    } else {
+                        (mgr_name.clone(), line)
+                    };
+                    let time = dot1os_clock::read().as_secs();
+                    if log_events.send(Event::Log { source, time, line: text }).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
 
         let (queue, outbox) = sync_channel::<Hear>(QUEUE);
         let mut writer = ours.try_clone()?;
@@ -674,7 +807,7 @@ impl Core {
         }
         let pause = pause(self.failures[index]);
         self.failures[index] += 1;
-        eprintln!("core: {} stopped, starting it again in {pause:?}", self.managers[index].name);
+        self.log_core(format!("core: {} stopped, starting it again in {pause:?}", self.managers[index].name));
         let events = self.events.clone();
         thread::spawn(move || {
             thread::sleep(pause);
@@ -698,6 +831,8 @@ impl Core {
                 let tables = all.iter().flat_map(|row| self.store.tables_in(row)).collect::<Vec<_>>();
                 changes.extend(self.count(tables));
                 changes.extend(self.store.first_rows(&name, first_rows));
+                self.secrets.extend(self.store.secret_values());
+                self.record_secrets(&changes);
                 for watcher in self.running.keys().copied().collect::<Vec<_>>() {
                     let watches = &self.running[&watcher].watches;
                     let watches = watches.iter().map(|prefix| template(prefix)).collect::<Vec<_>>();
@@ -712,17 +847,28 @@ impl Core {
                     && let Some(changes) = self.store.first()
                 {
                     self.first = false;
+                    self.record_secrets(&changes);
                     self.spread(&changes);
+                }
+                if self.managers[index].logs {
+                    while let Some((source, time, line)) = self.early_logs.pop_front() {
+                        let line = self.scrub(&line);
+                        self.tell(index, Hear::Log { source, time, line });
+                    }
                 }
             }
             Say::Publish { mut values } => {
+                let mut refused = Vec::new();
                 values.retain(|path, _| {
                     let granted = manager.may_publish(path);
                     if !granted {
-                        eprintln!("core: {name} may not publish {path}");
+                        refused.push(format!("core: {name} may not publish {path}"));
                     }
                     granted
                 });
+                for line in refused {
+                    self.log_core(line);
+                }
                 let changes = self.store.publish(values);
                 self.spread(&changes);
             }
@@ -730,7 +876,7 @@ impl Core {
                 let static_ok = manager.may_publish(&path) && self.store.happens(&path, &values);
                 let dynamic_ok = self.service_event_ok(index, &path, &values);
                 if !static_ok && !dynamic_ok {
-                    return eprintln!("core: {name} may not say {path}");
+                    return self.log_core(format!("core: {name} may not say {path}"));
                 }
                 for watcher in self.running.keys().copied().filter(|watcher| *watcher != index).collect::<Vec<_>>() {
                     if self.running[&watcher].watches.iter().any(|prefix| under(&path, prefix)) {
@@ -740,7 +886,7 @@ impl Core {
             }
             Say::Found { table, place } => {
                 if !manager.owns.iter().any(|prefix| under(&table, prefix)) {
-                    return eprintln!("core: {name} may not find {table}");
+                    return self.log_core(format!("core: {name} may not find {table}"));
                 }
                 let (row, changes) = self.store.found(&name, &table, &place);
                 self.spread(&changes);
@@ -790,14 +936,14 @@ impl Core {
             }
             Say::Commit { id, ops, owner } => {
                 if !manager.commits {
-                    eprintln!("core: {name} may not commit");
+                    self.log_core(format!("core: {name} may not commit"));
                     return self.cut(index);
                 }
                 self.asked.push_back(Asked { by: index, id, ops, owner });
             }
             Say::Run { id, path, values } => {
                 if !manager.commits {
-                    eprintln!("core: {name} may not run commands");
+                    self.log_core(format!("core: {name} may not run commands"));
                     return self.cut(index);
                 }
                 if let Err(why) = self.run((index, id), path, values) {
@@ -826,11 +972,11 @@ impl Core {
             }
             Say::Register { prefix, mut defs, mut creatable } => {
                 if !manager.services {
-                    eprintln!("core: {name} may not register services");
+                    self.log_core(format!("core: {name} may not register services"));
                     return;
                 }
                 if !self.can_register(&prefix) {
-                    eprintln!("core: {name} cannot register {prefix}");
+                    self.log_core(format!("core: {name} cannot register {prefix}"));
                     return;
                 }
                 defs.retain(|def| under(&def.path, &prefix));
@@ -876,7 +1022,7 @@ impl Core {
             }
             Say::Proxy { id, prefix, msg_type, body } => {
                 if !manager.commits {
-                    eprintln!("core: {name} may not proxy service requests");
+                    self.log_core(format!("core: {name} may not proxy service requests"));
                     return self.cut(index);
                 }
                 self.start_proxy((index, id), prefix, msg_type, body);
@@ -1089,7 +1235,7 @@ impl Core {
     fn tell(&mut self, index: usize, message: Hear) {
         let full = self.running.get(&index).is_some_and(|to| to.queue.try_send(message).is_err());
         if full {
-            eprintln!("core: {} is not listening", self.managers[index].name);
+            self.log_core(format!("core: {} is not listening", self.managers[index].name));
             self.cut(index);
         }
     }
@@ -1202,6 +1348,8 @@ mod tests {
             services: BTreeMap::new(),
             proxying: Vec::new(),
             proxies: 0,
+            secrets: BTreeSet::new(),
+            early_logs: VecDeque::new(),
         };
         let heard = [0, 1].map(|index| {
             let (queue, heard) = sync_channel(QUEUE);
@@ -1649,6 +1797,76 @@ mod tests {
         core.handle(Event::Gone(1));
         assert!(core.services.is_empty());
         assert!(one.try_iter().any(|h| matches!(h, Hear::ServiceGone { prefix } if prefix == "Device.X_SVC.")));
+    }
+
+    #[test]
+    fn app_commits_notify_apps_manager_and_respect_budget_flag() {
+        let (mut core, [one, two], _written) = on_trial("app-budget");
+        core.managers[1].owns = vec!["Device.SoftwareModules.".into()];
+        let eu_defs = [
+            Def::config("Device.SoftwareModules.ExecutionUnit.{i}.EUID", Kind::Text { max: 64 }, ""),
+            Def::status("Device.SoftwareModules.ExecutionUnit.{i}.X_ISPX-CO_FlashBudgetExceeded", Kind::Bool),
+        ];
+        core.handle(Event::Said(1, Say::Own { defs: eu_defs.into(), first_rows: vec![] }));
+        let add_eu = Op::Add {
+            table: "Device.SoftwareModules.ExecutionUnit.".into(),
+            number: None,
+            values: [("EUID".into(), "u1".into())].into(),
+        };
+        core.handle(Event::Said(1, Say::Commit { id: 1, ops: vec![add_eu], owner: None }));
+        core.handle(Event::Saved(true));
+        two.try_iter().for_each(drop);
+
+        // App commit succeeds and sends Hear::AppCommit with non-zero byte count to apps manager.
+        let op = Op::Set { path: "Device.Wan.Name".into(), value: "app-set".into() };
+        core.handle(Event::Said(1, Say::Commit { id: 2, ops: vec![op.clone()], owner: Some("app:u1".into()) }));
+        core.handle(Event::Saved(true));
+        let noted =
+            two.try_iter().any(|h| matches!(h, Hear::AppCommit { owner, bytes } if owner == "app:u1" && bytes > 0));
+        assert!(noted, "apps manager should receive AppCommit");
+
+        // Once ExecutionUnit publishes X_ISPX-CO_FlashBudgetExceeded=true, app commits are refused.
+        let flag =
+            [("Device.SoftwareModules.ExecutionUnit.1.X_ISPX-CO_FlashBudgetExceeded".into(), "true".into())].into();
+        core.handle(Event::Said(1, Say::Publish { values: flag }));
+        two.try_iter().for_each(drop);
+        core.handle(Event::Said(1, Say::Commit { id: 3, ops: vec![op], owner: Some("app:u1".into()) }));
+        let got: Vec<_> = two.try_iter().collect();
+        let refused = got.iter().any(|h| {
+            matches!(h, Hear::Committed { id: 3, result: Err(r) } if r.reason == Reason::TooMany && r.why.contains("budget"))
+        });
+        let _ = one;
+        assert!(
+            refused,
+            "budget-exceeded app commit must be refused: vals={:?} got={:?}",
+            core.store.values(&["Device.SoftwareModules.ExecutionUnit.".into()]),
+            got
+        );
+    }
+
+    #[test]
+    fn logs_are_scrubbed_and_delivered_only_to_log_consumers() {
+        let (mut core, [one, two], _written) = core("logs");
+        let defs = vec![Def::config("Device.Name", Kind::Secret { max: 64 }, "s3cr3t-pass")];
+        core.handle(Event::Said(0, Say::Own { defs, first_rows: vec![] }));
+        core.handle(Event::Log { source: "usp".into(), time: 100, line: "auth failed for s3cr3t-pass".into() });
+        assert!(one.try_iter().all(|h| !matches!(h, Hear::Log { .. })));
+        assert!(two.try_iter().all(|h| !matches!(h, Hear::Log { .. })));
+        assert_eq!(core.early_logs.len(), 1);
+        core.managers[1].logs = true;
+        core.handle(Event::Said(1, Say::Own { defs: vec![], first_rows: vec![] }));
+        let got: Vec<_> = two
+            .try_iter()
+            .filter_map(|h| if let Hear::Log { source, time, line } = h { Some((source, time, line)) } else { None })
+            .collect();
+        assert_eq!(got, vec![("usp".into(), 100, "auth failed for [redacted]".into())]);
+        core.handle(Event::Log { source: "wifi".into(), time: 101, line: "ok s3cr3t-pass".into() });
+        assert!(one.try_iter().all(|h| !matches!(h, Hear::Log { .. })));
+        let got2: Vec<_> = two
+            .try_iter()
+            .filter_map(|h| if let Hear::Log { source, time, line } = h { Some((source, time, line)) } else { None })
+            .collect();
+        assert_eq!(got2, vec![("wifi".into(), 101, "ok [redacted]".into())]);
     }
 
     #[test]
