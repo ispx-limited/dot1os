@@ -4664,6 +4664,38 @@
         }
       }
     },
+    "Device.WiFi.DataElements.AssociationEvent.": {
+      "checks": true,
+      "events": {
+        "Associated!": {
+          "fields": [
+            "BSSID",
+            "MACAddress",
+            "StatusCode",
+            "TimeStamp"
+          ]
+        }
+      },
+      "managers": [
+        "wifi"
+      ]
+    },
+    "Device.WiFi.DataElements.DisassociationEvent.": {
+      "checks": true,
+      "events": {
+        "Disassociated!": {
+          "fields": [
+            "BSSID",
+            "MACAddress",
+            "ReasonCode",
+            "TimeStamp"
+          ]
+        }
+      },
+      "managers": [
+        "wifi"
+      ]
+    },
     "Device.WiFi.DataElements.FailedConnectionEvent.": {
       "checks": true,
       "events": {

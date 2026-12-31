@@ -35,6 +35,9 @@ pub struct Joins {
     trying: BTreeMap<(String, Mac), Try>,
     refused: Vec<Refused>,
     moved: BTreeSet<(String, Mac)>,
+    joined: Vec<(String, Mac)>,
+    left: Vec<(String, Mac, u32)>,
+    reasons: BTreeMap<(String, Mac), u32>,
 }
 
 impl Joins {
@@ -49,10 +52,18 @@ impl Joins {
         match first {
             "AP-STA-CONNECTED" => {
                 self.trying.remove(&who);
+                self.reasons.remove(&who);
+                if self.joined.len() < MOST {
+                    self.joined.push(who.clone());
+                }
                 self.moved.insert(who);
                 return;
             }
             "AP-STA-DISCONNECTED" => {
+                let reason = self.reasons.remove(&who).unwrap_or(0);
+                if self.left.len() < MOST {
+                    self.left.push((who.0.clone(), who.1, reason));
+                }
                 self.moved.insert(who);
                 return;
             }
@@ -78,8 +89,17 @@ impl Joins {
         if has("reject association") {
             return self.fail(who, OTHER, 0);
         }
-        if let Some(reason) = rest.split("MLME-DEAUTHENTICATE.indication(").nth(1) {
+        if let Some(reason) = rest
+            .split("MLME-DEAUTHENTICATE.indication(")
+            .nth(1)
+            .or_else(|| rest.split("MLME-DISASSOCIATE.indication(").nth(1))
+        {
             let reason = reason.trim_end_matches(')').rsplit(' ').next().and_then(|reason| reason.parse().ok());
+            if let Some(code) = reason
+                && (self.reasons.contains_key(&who) || self.reasons.len() < MOST)
+            {
+                self.reasons.insert(who.clone(), code);
+            }
             let wrong_password = known.filter(|attempt| attempt.joined).map(|attempt| attempt.wrong_password);
             if let Some(wrong_password) = wrong_password {
                 let status = if wrong_password { WRONG_PASSWORD } else { 0 };
@@ -110,6 +130,16 @@ impl Joins {
     /// Who joined or left since the last time.
     pub fn moved(&mut self) -> BTreeSet<(String, Mac)> {
         std::mem::take(&mut self.moved)
+    }
+
+    /// Stations that completed association since the last time.
+    pub fn joined(&mut self) -> Vec<(String, Mac)> {
+        std::mem::take(&mut self.joined)
+    }
+
+    /// Stations that disassociated since the last time, with any reported reason code.
+    pub fn left(&mut self) -> Vec<(String, Mac, u32)> {
+        std::mem::take(&mut self.left)
     }
 
     /// Those who could not join since the last time.
@@ -186,6 +216,23 @@ mod tests {
     }
 
     #[test]
+    fn tracks_joined_and_left_with_reason_codes() {
+        let (mut joins, now) = (Joins::default(), Instant::now());
+        let mac = Mac::parse(WHO).unwrap();
+        joins.heard(&format!("wifi2: AP-STA-CONNECTED {WHO} auth_alg=sae"), now);
+        assert_eq!(joins.joined(), vec![("wifi2".to_string(), mac)]);
+        assert!(joins.joined().is_empty());
+
+        joins.heard(&format!("wifi2: STA {WHO} MLME: MLME-DISASSOCIATE.indication({WHO}, 8)"), now);
+        joins.heard(&format!("wifi2: AP-STA-DISCONNECTED {WHO}"), now);
+        assert_eq!(joins.left(), vec![("wifi2".to_string(), mac, 8)]);
+        assert!(joins.left().is_empty());
+
+        joins.heard(&format!("wifi2: AP-STA-DISCONNECTED {WHO}"), now);
+        assert_eq!(joins.left(), vec![("wifi2".to_string(), mac, 0)]);
+    }
+
+    #[test]
     fn strangers_cannot_fill_the_memory() {
         let (mut joins, now) = (Joins::default(), Instant::now());
         for number in 0..5000u32 {
@@ -199,5 +246,6 @@ mod tests {
             joins.heard(&format!("wifi1: AP-REJECTED-MAX-STA 02:00:00:01:{a:02x}:{b:02x}"), now);
         }
         assert!(joins.trying.len() <= MOST && joins.refused.len() <= MOST);
+        assert!(joins.joined.len() <= MOST && joins.left.len() <= MOST && joins.reasons.len() <= MOST);
     }
 }
