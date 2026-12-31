@@ -1,6 +1,6 @@
 # Onboarding a new chipset or router
 
-This guide is the repeatable workflow for bringing a new chipset family, vendor, or router model onto dot1os. Any developer or AI tool should follow these steps in order before writing manager code or flashing hardware. For agents, the same workflow lives as a reusable skill in [`.agents/skills/onboard-hardware/SKILL.md`](../.agents/skills/onboard-hardware/SKILL.md).
+This guide is the repeatable workflow for bringing a new chipset family, vendor, or router model onto dot1os. Any developer or AI tool should follow these steps in order before writing manager code or flashing hardware. For agents, the same workflow lives as a reusable skill in [`.agents/skills/onboard-hardware/SKILL.md`](https://github.com/ispx-limited/dot1os/blob/main/.agents/skills/onboard-hardware/SKILL.md).
 
 ## 1. Study the hardware and kernel reference first
 

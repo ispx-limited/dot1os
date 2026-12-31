@@ -32,10 +32,14 @@ Back to [routers](../routers.md) and [goals](../goals.md#measured).
 - Control-plane responsiveness (`scripts/check-control-plane.sh`, 5 samples each, ICMP limit 50 ms, DNS limit 250 ms, SSH limit 3,000 ms via jump host):
   - Idle: ICMP median 1.3 ms (max 1.6 ms), DNS (`cloudflare.com`) median 1.7 ms (max 16.2 ms), SSH median 599.4 ms (max 610.6 ms), 0 failures.
   - Under saturated 8-stream bidirectional load: ICMP median 1.9 ms (max 2.1 ms), DNS median 2.0 ms (max 2.4 ms), SSH median 658.0 ms (max 670.4 ms), 0 failures.
+- Wi-Fi 5 GHz smoke test (`skwb8-irq-verify2.uimage`, mobile client on `wifi2`, channel 40, 80 MHz `802.11ac`, `WPA3-Personal-Transition`, `country_code=GB`, bridged on `br1`, NAT over `eth1` WAN, automatic IRQ steering and aligned RPS active):
+  - Throughput (Speedtest): 349.88 Mbps download, 107.77 Mbps upload; ping 13 ms idle, 47 ms download, 44 ms upload, 1 ms jitter.
+  - Link and router counters: negotiated PHY rate 866.7 Mbps downlink and 585.1 Mbps uplink at -50 dBm; `wifi2` transferred 1,032.6 MB TX and 295.3 MB RX with 0 new `rx_dropped` and 0 new `tx_dropped`; `tx_hang_reset` = `0` on both `phy0` and `phy1`; zero `MCU` or timeout errors in `dmesg`; `MemAvailable: 68928 kB`.
+  - IRQ distribution during the test: IRQ 19 (`1e100000.ethernet`) +147,122 on CPU 0 (`eth1` `rps_cpus=e`), IRQ 25 (`mt76x2e` 5 GHz `wifi2`) +167,522 on CPU 2 (`wifi2` `rps_cpus=b`), IRQ 26 (`mt76x2e` 2.4 GHz `wifi1`) +8,818 on CPU 1 (`wifi1` `rps_cpus=d`).
 - USP controller check-in: verified live against a local Herder dev instance (`MQTT.Client.1` over TCP/IP port 1883). Herder logged active `GET_RESP` and `ADD_RESP` traffic for the board.
 
 ## Open findings and remaining work
 
 - **Persistent flash layout and OTA**: stock's `1.81 MiB` `recovery` partition (`0xe30000..0x1000000`) is preserved as `read-only` in `dot1os-linux` `mt7621-6.12.122-3`, bounding `firmware` to `0x50000..0xe30000` (`13.875 MiB`, matching `most_bytes = 14548992` in `router.toml`). This validation unit stays RAM-boot only with no flash writes; if persistent flashing is enabled later, carve `0x50000..0xe30000` into a `13.375 MiB` `firmware` partition and a `512 KB` (8 eraseblock) `state` partition.
-- **Wi-Fi client throughput**: not measured yet (the bench host's only wireless interface is its management link).
+- **2.4 GHz Wi-Fi throughput and multi-client soak**: 5 GHz client throughput is measured above; 2.4 GHz (`wifi1`) client throughput and multi-client soak are not measured yet.
 - **Harmless boot log line**: kernel prints `Problem parsing in-kernel X.509 certificate list` once at boot before `cfg80211` loads regulatory database certificates cleanly.
