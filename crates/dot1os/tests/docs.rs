@@ -1,6 +1,8 @@
-//! Keeps `docs/reference.md` the same as the code. `make docs` writes it.
+//! Keeps `docs/reference.md` and `docs/schema.json` the same as the code. `make docs` writes them.
 
 use dot1os_bus::{Def, Kind, under};
+use dot1os_core::{Link, Manager};
+use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -62,7 +64,7 @@ fn tables(defs: &[Def]) -> BTreeMap<&str, Vec<&str>> {
 
 fn reference() -> String {
     let mut out = String::from(
-        "# Reference\n\nMade from the code by `make docs`. Do not edit it.\n\n## Settings\n\n\
+        "# Reference\n\nMade from the code by `make docs`. Do not edit it. A machine-readable JSON copy lives at [schema.json](schema.json).\n\n## Settings\n\n\
          Taken from the environment when the control plane starts. Each one is passed only to the process\n\
          that reads it.\n\n| Name | Read by | Meaning |\n|---|---|---|\n",
     );
@@ -99,6 +101,274 @@ fn every_table_has_a_key() {
     let defs = defs();
     let found = tables(&defs).into_iter().filter(|(_, keys)| keys.is_empty()).map(|(table, _)| table);
     assert_eq!(found.collect::<Vec<_>>(), without, "say what a row is known by, with `by`");
+}
+
+#[derive(Default)]
+struct ObjectSchema {
+    managers: BTreeSet<String>,
+    checks: bool,
+    table: bool,
+    hardware: bool,
+    creatable: bool,
+    keys: BTreeSet<String>,
+    parameters: BTreeMap<String, Value>,
+    commands: BTreeMap<String, Value>,
+    events: BTreeMap<String, Value>,
+}
+
+fn kind_json(kind: &Kind) -> Value {
+    let mut obj = Map::new();
+    match kind {
+        Kind::Bool => {
+            obj.insert("type".into(), json!("bool"));
+        }
+        Kind::Uint => {
+            obj.insert("type".into(), json!("uint"));
+        }
+        Kind::Ulong => {
+            obj.insert("type".into(), json!("ulong"));
+        }
+        Kind::Int { min, max } => {
+            obj.insert("type".into(), json!("int"));
+            obj.insert("min".into(), json!(min));
+            obj.insert("max".into(), json!(max));
+        }
+        Kind::DateTime => {
+            obj.insert("type".into(), json!("datetime"));
+        }
+        Kind::Text { max } => {
+            obj.insert("type".into(), json!("text"));
+            obj.insert("max".into(), json!(max));
+        }
+        Kind::Secret { max } => {
+            obj.insert("type".into(), json!("secret"));
+            obj.insert("max".into(), json!(max));
+        }
+        Kind::Hex { max } => {
+            obj.insert("type".into(), json!("hex"));
+            obj.insert("max".into(), json!(max));
+        }
+        Kind::Place => {
+            obj.insert("type".into(), json!("place"));
+            obj.insert("max".into(), json!(64));
+        }
+        Kind::Choice(words) => {
+            obj.insert("type".into(), json!("choice"));
+            obj.insert("values".into(), json!(words));
+        }
+        Kind::Ipv4 => {
+            obj.insert("type".into(), json!("ipv4"));
+        }
+        Kind::Ipv6 => {
+            obj.insert("type".into(), json!("ipv6"));
+        }
+        Kind::Mac => {
+            obj.insert("type".into(), json!("mac"));
+        }
+        Kind::Row(tables) => {
+            obj.insert("type".into(), json!("row"));
+            obj.insert("tables".into(), json!(tables));
+        }
+        Kind::List { of, most } => {
+            obj.insert("type".into(), json!("list"));
+            obj.insert("max_items".into(), json!(most));
+            obj.insert("of".into(), kind_json(of));
+        }
+        Kind::Event(_) | Kind::Command { .. } => unreachable!("handled separately"),
+    }
+    Value::Object(obj)
+}
+
+fn is_link_path(manager: &Manager, path: &str) -> bool {
+    match &manager.link {
+        Link::All(all) => *all,
+        Link::Under(prefixes) => prefixes.iter().any(|prefix| under(path, prefix)),
+    }
+}
+
+fn schema() -> String {
+    let mut objects = BTreeMap::<String, ObjectSchema>::new();
+    let root = objects.entry("Device.".into()).or_default();
+    root.events.insert("Boot!".into(), json!({ "fields": ["Cause", "CommandKey", "FirmwareUpdated", "ParameterMap"] }));
+
+    for ours in OURS {
+        let manager = Manager::read(ours.file).unwrap();
+        let mut mgr_defs = (ours.defs)();
+        mgr_defs.extend(dot1os_core::counts(&mgr_defs));
+        for def in mgr_defs.iter().filter(|def| def.path.starts_with("Device.")) {
+            let dot = def.path.rfind('.').expect("TR-181 path has a dot");
+            let (object, name) = def.path.split_at(dot + 1);
+            let entry = objects.entry(object.to_string()).or_default();
+            entry.managers.insert(manager.name.clone());
+            if manager.checks {
+                entry.checks = true;
+            }
+            match &def.kind {
+                Kind::Event(fields) => {
+                    entry.events.insert(name.to_string(), json!({ "fields": fields }));
+                }
+                Kind::Command { input, output, longest } => {
+                    let mut cmd = Map::new();
+                    cmd.insert("input".into(), json!(input));
+                    cmd.insert("output".into(), json!(output));
+                    if *longest > 0 {
+                        cmd.insert("longest".into(), json!(longest));
+                    }
+                    entry.commands.insert(name.to_string(), Value::Object(cmd));
+                }
+                _ => {
+                    let Value::Object(mut param) = kind_json(&def.kind) else { unreachable!() };
+                    param.insert("writable".into(), json!(def.writable));
+                    if def.writable && !def.default.is_empty() && !matches!(def.kind, Kind::Secret { .. }) {
+                        param.insert("default".into(), json!(def.default));
+                    }
+                    if def.key {
+                        param.insert("key".into(), json!(true));
+                        entry.keys.insert(name.to_string());
+                    }
+                    if def.writable && is_link_path(&manager, &def.path) {
+                        param.insert("link".into(), json!(true));
+                    }
+                    if object.ends_with("{i}.") {
+                        entry.table = true;
+                        if matches!(def.kind, Kind::Place) {
+                            entry.hardware = true;
+                        }
+                        if def.writable {
+                            entry.creatable = true;
+                        }
+                    }
+                    entry.parameters.insert(name.to_string(), Value::Object(param));
+                }
+            }
+        }
+    }
+
+    let mut json_objects = Map::new();
+    for (path, entry) in objects {
+        let mut obj = Map::new();
+        if !entry.managers.is_empty() {
+            let managers: Vec<&str> = entry.managers.iter().map(String::as_str).collect();
+            obj.insert("managers".into(), json!(managers));
+        }
+        if entry.checks {
+            obj.insert("checks".into(), json!(true));
+        }
+        if path.ends_with("{i}.") {
+            obj.insert("table".into(), json!(true));
+            if entry.hardware {
+                obj.insert("hardware".into(), json!(true));
+                obj.insert("creatable".into(), json!(false));
+            } else {
+                obj.insert("creatable".into(), json!(entry.creatable));
+            }
+            if !entry.keys.is_empty() {
+                let keys: Vec<&str> = entry.keys.iter().map(String::as_str).collect();
+                obj.insert("keys".into(), json!(keys));
+            }
+        }
+        if !entry.parameters.is_empty() {
+            let mut params = Map::new();
+            for (k, v) in entry.parameters {
+                params.insert(k, v);
+            }
+            obj.insert("parameters".into(), Value::Object(params));
+        }
+        if !entry.commands.is_empty() {
+            let mut cmds = Map::new();
+            for (k, v) in entry.commands {
+                cmds.insert(k, v);
+            }
+            obj.insert("commands".into(), Value::Object(cmds));
+        }
+        if !entry.events.is_empty() {
+            let mut evts = Map::new();
+            for (k, v) in entry.events {
+                evts.insert(k, v);
+            }
+            obj.insert("events".into(), Value::Object(evts));
+        }
+        json_objects.insert(path, Value::Object(obj));
+    }
+
+    let mut root_json = Map::new();
+    root_json.insert("schema_version".into(), json!(1));
+    root_json.insert("data_model".into(), json!("urn:broadband-forum-org:tr-181-2-18-1-usp"));
+    root_json.insert("objects".into(), Value::Object(json_objects));
+    let mut out = serde_json::to_string_pretty(&Value::Object(root_json)).unwrap();
+    out.push('\n');
+    out
+}
+
+#[test]
+fn the_schema_is_up_to_date() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schema.json");
+    let wanted = schema();
+    if std::env::var_os("UPDATE_DOCS").is_some() {
+        std::fs::write(&path, &wanted).unwrap();
+    }
+    assert!(std::fs::read_to_string(&path).unwrap_or_default() == wanted, "docs/schema.json is old, run make docs");
+}
+
+#[test]
+fn the_schema_is_valid_and_complete() {
+    let raw = if std::env::var_os("UPDATE_DOCS").is_some() {
+        schema()
+    } else {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/schema.json");
+        std::fs::read_to_string(&path).expect("docs/schema.json exists")
+    };
+    let parsed: Value = serde_json::from_str(&raw).expect("docs/schema.json is valid JSON");
+    assert_eq!(parsed["schema_version"], json!(1));
+    assert_eq!(parsed["data_model"], json!("urn:broadband-forum-org:tr-181-2-18-1-usp"));
+
+    let objects = parsed["objects"].as_object().expect("objects map");
+    for expected in [
+        "Device.",
+        "Device.DeviceInfo.",
+        "Device.LocalAgent.",
+        "Device.MQTT.Client.{i}.",
+        "Device.WiFi.Radio.{i}.",
+        "Device.IP.Interface.{i}.",
+        "Device.Firewall.",
+        "Device.LEDs.LED.{i}.",
+        "Device.SoftwareModules.",
+        "Device.IP.Diagnostics.",
+    ] {
+        assert!(objects.contains_key(expected), "missing {expected} in docs/schema.json");
+    }
+    assert!(objects["Device."]["events"]["Boot!"]["fields"].is_array());
+    assert!(objects["Device.LocalAgent."]["commands"]["X_ISPX-CO_Validate()"].is_object());
+    assert_eq!(objects["Device.WiFi.Radio.{i}."]["hardware"], json!(true));
+    assert_eq!(objects["Device.WiFi.Radio.{i}."]["creatable"], json!(false));
+    assert_eq!(objects["Device.MQTT.Client.{i}."]["table"], json!(true));
+    assert_eq!(objects["Device.MQTT.Client.{i}."]["creatable"], json!(true));
+    assert_eq!(objects["Device.MQTT.Client.{i}."]["parameters"]["BrokerPort"]["link"], json!(true));
+
+    for (obj_path, obj_val) in objects {
+        assert!(obj_path.starts_with("Device.") && obj_path.ends_with('.'), "bad object path {obj_path}");
+        if let Some(params) = obj_val.get("parameters").and_then(Value::as_object) {
+            for (name, param) in params {
+                let kind = param["type"].as_str().expect("param type");
+                if kind == "secret" {
+                    assert!(param.get("default").is_none(), "secret {obj_path}{name} must not expose a default");
+                }
+                if kind == "int" {
+                    let min = param["min"].as_i64().expect("int min");
+                    let max = param["max"].as_i64().expect("int max");
+                    assert!(min <= max, "bad int range on {obj_path}{name}");
+                }
+                if kind == "choice" {
+                    let vals = param["values"].as_array().expect("choice values");
+                    assert!(!vals.is_empty(), "empty choice on {obj_path}{name}");
+                }
+                if kind == "row" {
+                    let tables = param["tables"].as_array().expect("row tables");
+                    assert!(!tables.is_empty(), "empty row tables on {obj_path}{name}");
+                }
+            }
+        }
+    }
 }
 
 #[test]

@@ -29,7 +29,7 @@ Four capabilities complete the loop:
 
 1. **Causal fault records (#152, planned).** Extend structured state beyond Wi-Fi and rollback to WAN, IPv6 prefixes, and DNS so agents get a compact typed cause instead of parsing logs.
 2. **Preflight dry-run validation (#150, works now).** `Device.LocalAgent.X_ISPX-CO_Validate()` runs role, schema, reference, and manager `Check` hooks without applying changes, writing to flash, or disturbing traffic.
-3. **JSON schema export (#151, proposed).** Generate a compact machine-readable TR-181 schema straight from `crates/sdk`.
+3. **JSON schema export (#151, works now).** `make docs` generates a compact machine-readable TR-181 schema at [schema.json](schema.json) straight from `crates/sdk`, checked by `scripts/check.py`.
 4. **USP-to-MCP bridge and digital twins (#153, proposed).** Test risky changes in an 8 MB `dot1os-router` container ([containers.md](containers.md)) before committing them to a subscriber's gateway.
 
 ### Safety boundaries enforced by the gateway
@@ -56,6 +56,6 @@ Every app uses explicit TR-181 roles that subscribers can see, keeps raw connect
 | Sandboxed OCI app runtime, USP Broker sockets, and flash budgets | Works now |
 | Causal fault records (#152) | Planned (0.2.0) |
 | Preflight dry-run commit checks (`Device.LocalAgent.X_ISPX-CO_Validate()`, #150) | Works now |
-| JSON schema export from `crates/sdk` (#151) | Proposed (0.2.0) |
+| JSON schema export from `crates/sdk` ([schema.json](schema.json), #151) | Works now |
 | External USP-to-MCP bridge and digital twin workflow (#153) | Proposed (0.2.0) |
 | Analytics OCI apps | Not built yet |
