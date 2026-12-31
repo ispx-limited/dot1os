@@ -140,6 +140,31 @@ def test_stage_firmware():
         assert r.returncode == 0, f"no-declared-firmware case failed: {r.stderr}"
         assert (out / "intree.bin").read_bytes() == b"ok"
 
+    # 8. Accepts firmware declared in modules.builtin.modinfo alongside a .ko declaring another blob.
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        src = td / "linux" / "vendor" / "fw"
+        mods = td / "modules"
+        out = td / "firmware"
+        src.mkdir(parents=True)
+        mods.mkdir(parents=True)
+        (src / "wo.bin").write_bytes(b"wofw")
+        (src / "wifi.bin").write_bytes(b"wififw")
+        (mods / "wifi.ko").write_bytes(b"\0firmware=mediatek/wifi.bin\0")
+        (td / "linux" / "modules.builtin.modinfo").write_bytes(b"mtk_eth.firmware=mediatek/wo.bin\0")
+        r = run_stage_fw(
+            td / "linux",
+            mods,
+            out,
+            {
+                "CHIP_FIRMWARE": "wifi.bin wo.bin",
+                "CHIP_FIRMWARE_SRC": "vendor/fw",
+                "CHIP_FIRMWARE_DIR": "mediatek",
+            },
+        )
+        assert r.returncode == 0, f"builtin modinfo firmware failed: {r.stderr}"
+        assert (out / "mediatek" / "wo.bin").read_bytes() == b"wofw"
+
 
 def make_stub_repo(tmp: Path) -> Path:
     repo = tmp / "repo"
