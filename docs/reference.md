@@ -308,6 +308,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.IP.Interface.{i}.IPv6AddressNumberOfEntries` | unsigned number | no | - |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.Origin` | one of `PrefixDelegation`, `Child` | no | - |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.Prefix` | text, up to 43 | no | - |
+| `Device.IP.Interface.{i}.IPv6Prefix.{i}.PrefixStatus` | one of `Preferred`, `Deprecated` | no | - |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.X_ISPX-CO_Excluded` | text, up to 43 | no | - |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.X_ISPX-CO_PreferredUntil` | large unsigned number | no | - |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.X_ISPX-CO_ValidUntil` | large unsigned number | no | - |

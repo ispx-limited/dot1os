@@ -1611,7 +1611,8 @@ fn kea6(port: &str, prefix: &str) -> String {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_home_has_ipv6_and_hears_when_the_prefix_changes() {
-    let settings = "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E7\nDOT1OS_SSH=yes\n";
+    let settings =
+        "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=E7\nDOT1OS_SSH=yes\nDOT1OS_STATE=flash:NAND simulator partition 4\n";
     let rows = format!("{HOME}{SIX}");
     let router = Router::start_from("linksys-whw03v2", settings, 22084, &cable("wan"), "quick", &[], &rows);
     let home = Computer::start(&router, "lan");
@@ -1679,10 +1680,60 @@ fn a_home_has_ipv6_and_hears_when_the_prefix_changes() {
     assert!(said.contains("Source address failed ingress/egress policy"), "{said}");
     assert!(said.contains("rdnss option (25)") && said.contains("route info option (24)"), "{said}");
 
+    // Power cut with the same prefix (2001:db8:200::): zero new flash records, prefix stays preferred.
+    home.dhcp();
+    let ssh_gw = "ssh -i /lab/key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR root@192.168.1.1";
+    let count_records = || -> usize {
+        let (ok, out) = home.run(&format!("{ssh_gw} \"hexdump -C /dev/mtd4 | grep -c '|d1cf' || true\""));
+        assert!(ok, "failed reading /dev/mtd4: {out}");
+        out.trim().parse().unwrap_or_else(|e| panic!("bad count '{out}': {e}"))
+    };
+    let power_cut = || {
+        let cmd = "sh -c 'core=$(ps w | grep \"[/]init core\" | sed \"s/^ *//; s/ .*//\"); kill -STOP $core; for p in $(ps w | grep \"[/]init \" | grep -v \" core\" | grep -v \" ssh\" | sed \"s/^ *//; s/ .*//\"); do kill -9 $p 2>/dev/null; done; for a in $(ip -6 -o addr show dev br1 scope global | sed \"s/.*inet6 \\([^ ]*\\).*/\\1/\"); do ip -6 addr del $a dev br1 2>/dev/null; done; ip -6 route show | grep \"metric 4242\" | while read r; do ip -6 route del $r 2>/dev/null; done; rm -rf /run/managers/*; kill -9 $core' >/dev/null 2>&1 &";
+        let _ = home.run(&format!("{ssh_gw} \"{cmd}\""));
+        // Give init a moment to restart core and managers cleanly.
+        std::thread::sleep(Duration::from_secs(2));
+    };
+    // Wait until the persisted 2001:db8:200:2:: record hits /dev/mtd4.
+    let before_same = {
+        let started = Instant::now();
+        let mut n = count_records();
+        while n == 0 && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(300));
+            n = count_records();
+        }
+        assert!(n >= 1, "expected persisted prefix record in /dev/mtd4");
+        n
+    };
+    power_cut();
+    wait(&home, "ip -6 address show eth0 | grep '2001:db8:200:2:.*global' | grep -qv deprecated");
+    let after_same = count_records();
+    assert_eq!(after_same, before_same, "restart with same prefix must not write to flash");
+
+    // Power cut while provider switches prefix from 2001:db8:200:: to 2001:db8:100::.
+    // The gateway must restore 2001:db8:200:2:: from flash, deprecate it immediately,
+    // keep RFC 7084 L-14 policy rejection active, and write exactly one new flash record.
+    let addr_200 = home
+        .run("ip -6 -o address show eth0 scope global | grep '2001:db8:200:2:' | head -n 1 | grep -o '2001:[^/]*'")
+        .1
+        .trim()
+        .to_string();
+    provider.run("busybox killall kea-dhcp6; sleep 1");
+    kea("kea6.json");
+    home.run("echo > /tmp/icmp");
+    power_cut();
+    wait(&home, "ip -6 address show eth0 | grep '2001:db8:100:2:.*global' | grep -qv deprecated");
+    wait(&home, "ip -6 address show eth0 | grep -q '2001:db8:200:2:.*deprecated'");
+    wait(&home, "ping -c 1 -W 1 2001:db8:53::1");
+    let (_, said) = home.run(&format!("ping -c 2 -W 2 -I {addr_200} 2001:db8:53::1; cat /tmp/icmp"));
+    assert!(said.contains("Source address failed ingress/egress policy"), "{said}");
+    let after_change = count_records();
+    assert_eq!(after_change, before_same + 1, "prefix change across restart must write exactly one flash record");
+
     // Without a router of the provider the gateway is none either, and the home keeps its addresses.
     provider.run("busybox killall radvd");
     wait(&home, "! ip -6 route | grep -q '^default'");
-    assert!(home.run("ip -6 address show eth0 | grep '2001:db8:200:2:'").0);
+    assert!(home.run("ip -6 address show eth0 | grep '2001:db8:100:2:'").0);
 }
 
 /// Each time the gateway calls, somebody else answers. It says nothing to those that its provider's authority does not

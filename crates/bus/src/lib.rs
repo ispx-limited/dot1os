@@ -391,6 +391,10 @@ pub enum Say {
         msg_type: u64,
         body: String,
     },
+    /// Keeps a small runtime-state record across restarts (for example, old IPv6 prefixes).
+    Remember {
+        value: String,
+    },
     /// The answer to a `Hear::Proxy`. When `code == 0`, `body` is hex-encoded USP `Msg.body`.
     Proxied {
         id: u64,
@@ -460,6 +464,8 @@ pub enum Hear {
     Proxied { id: u64, msg_type: u64, code: u32, body: String },
     /// An app-attributed configuration commit was persisted to flash.
     AppCommit { owner: String, bytes: u64 },
+    /// The manager's saved runtime-state record from before a restart.
+    Remembered { value: String },
     /// A log line emitted by core, a manager, or an app, scrubbed of configured secrets.
     Log { source: String, time: u64, line: String },
 }
@@ -582,6 +588,16 @@ mod tests {
         let mut wire = Vec::new();
         send(&mut wire, &replay).unwrap();
         assert_eq!(receive::<Say>(&mut wire.as_slice()).unwrap(), replay);
+
+        let remember = Say::Remember { value: "Device.IP.Interface.2.=2001:db8:1:2::\n".into() };
+        let mut wire = Vec::new();
+        send(&mut wire, &remember).unwrap();
+        assert_eq!(receive::<Say>(&mut wire.as_slice()).unwrap(), remember);
+
+        let remembered = Hear::Remembered { value: "Device.IP.Interface.2.=2001:db8:1:2::\n".into() };
+        let mut wire = Vec::new();
+        send(&mut wire, &remembered).unwrap();
+        assert_eq!(receive::<Hear>(&mut wire.as_slice()).unwrap(), remembered);
 
         let replayed = Hear::Replayed {
             id: 12,

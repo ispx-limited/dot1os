@@ -11,15 +11,16 @@ mod picture;
 
 use dot1os_net::{Changes, Netlink, Stats, carrier};
 use dot1os_sdk::{Bus, Gather, Object, Picture as Said, Values};
-use hardware::{Hardware, Linux, devices, ours, router6};
+use hardware::{GONE, Hardware, Linux, devices, ours, router6};
 use objects::{
-    Address, Address6, AddressState, Bridge, Named, Network, Origin6, PORTS, PPP, Port, Ppp, Prefix6, Router6,
-    SocketState, State, Status, Termination,
+    Address, Address6, AddressState, Bridge, Named, Network, Origin6, PORTS, PPP, Port, Ppp, Prefix6, PrefixState,
+    Router6, SocketState, Source, State, Status, Termination,
 };
 use picture::{Drawn, Picture, draw};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
+use std::net::Ipv6Addr;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -35,6 +36,70 @@ struct PortChanged;
 /// The name that Linux has for each socket, and where it is. `lan2` is before `lan10`, and
 /// those that no model knows get their numbers in this order.
 type Sockets = BTreeMap<(String, u32), (String, String)>;
+
+/// Remembers each home network's last IPv6 prefix across restarts (RFC 9096, 3.5).
+struct PrefixHistory {
+    saved: BTreeMap<String, Ipv6Addr>,
+    deprecated: BTreeMap<(String, Ipv6Addr), Instant>,
+    dirty: bool,
+}
+
+impl PrefixHistory {
+    fn parse(text: &str) -> PrefixHistory {
+        let mut saved = BTreeMap::new();
+        for line in text.lines() {
+            if let Some((row, addr)) = line.split_once('=')
+                && !row.is_empty()
+                && let Ok(prefix) = addr.trim().parse::<Ipv6Addr>()
+            {
+                saved.insert(row.trim().to_string(), prefix);
+            }
+        }
+        PrefixHistory { saved, deprecated: BTreeMap::new(), dirty: false }
+    }
+
+    fn encode(&self) -> String {
+        self.saved.iter().map(|(row, addr)| format!("{row}={addr}\n")).collect()
+    }
+
+    fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+
+    fn deprecated(&self) -> &BTreeMap<(String, Ipv6Addr), Instant> {
+        &self.deprecated
+    }
+
+    /// Compares current child prefixes against saved ones, queuing old prefixes for deprecation.
+    /// Returns true if a new deprecated entry was added.
+    fn update(&mut self, values: &Values, drawn: &Drawn, now: Instant) -> bool {
+        let mut added_gone = false;
+        let existing: BTreeSet<String> = Network::all(values).into_iter().map(|(row, _)| row).collect();
+        let before = self.saved.len();
+        self.saved.retain(|row, _| existing.contains(row));
+        if self.saved.len() != before {
+            self.dirty = true;
+        }
+        for prefix in drawn.prefixes.iter().filter(|p| p.from == Source::Child) {
+            match self.saved.get(&prefix.network).copied() {
+                Some(old) if old == prefix.address => {}
+                Some(old) => {
+                    self.deprecated.insert((prefix.network.clone(), old), now + GONE);
+                    self.saved.insert(prefix.network.clone(), prefix.address);
+                    self.dirty = true;
+                    added_gone = true;
+                }
+                None => {
+                    self.saved.insert(prefix.network.clone(), prefix.address);
+                    self.dirty = true;
+                }
+            }
+            self.deprecated.remove(&(prefix.network.clone(), prefix.address));
+        }
+        self.deprecated.retain(|_, until| *until > now);
+        added_gone
+    }
+}
 
 pub fn run() -> io::Result<()> {
     let changes = Changes::open()?;
@@ -56,6 +121,7 @@ pub fn run() -> io::Result<()> {
     ];
     // If the core goes, so do we. The network stays as it is.
     let mut bus = Bus::<PortChanged>::open(defs(), &watched, || {})?;
+    let mut history = PrefixHistory::parse(bus.remembered());
     let tell = bus.teller();
     thread::spawn(move || while changes.wait().is_ok() && tell(PortChanged) {});
 
@@ -100,18 +166,33 @@ pub fn run() -> io::Result<()> {
             }
         }
         let drawn = draw(&bus.values);
+        let now_instant = Instant::now();
+        let added_gone = history.update(&bus.values, &drawn, now_instant);
+        for ((network_row, old_prefix), until) in history.deprecated() {
+            if let Some(device) = drawn.names.get(network_row) {
+                hardware.keep_gone(device, *old_prefix, *until);
+            }
+        }
+        if history.take_dirty() {
+            bus.remember(history.encode())?;
+        }
         // The same picture is made again when a port comes back, and now and then after a fault.
         // Not on every event, because making it causes events.
         let now = (drawn.picture.clone(), there(&drawn.picture));
         // Nothing is made before it is known which row each socket is. A bridge would get its address without its ports,
         // and it cannot be another one later, because others are on it by then.
         let is_ready = made.is_some() || all_known && !sockets.is_empty();
+        let mut ran_make = false;
         if is_ready && (made.as_ref() != Some(&now) || count && !faults.is_empty()) {
             faults = hardware.make(&drawn.picture);
             made = Some(now);
+            ran_make = true;
+        }
+        if added_gone && !ran_make {
+            hardware.tidy();
         }
         states(&bus.values, &drawn, &faults, &mut said);
-        six(&bus.values, &drawn, &kernel, &mut said)?;
+        six(&bus.values, &drawn, &history, &kernel, &mut said)?;
         let complaints = drawn.wrong.clone().into_iter().chain(faults.clone()).gather::<BTreeMap<_, _>>();
         for (at, why) in complaints.iter().filter(|(at, why)| complained.get(*at) != Some(*why)) {
             eprintln!("network: {}: {why}", at.trim_end_matches('.'));
@@ -158,7 +239,7 @@ fn states(values: &Values, drawn: &Drawn, faults: &BTreeMap<String, String>, sai
 }
 
 /// What there is of IPv6 on each network. Some of it comes from routers, and Linux takes it by itself.
-fn six(values: &Values, drawn: &Drawn, kernel: &Netlink, said: &mut Said) -> io::Result<()> {
+fn six(values: &Values, drawn: &Drawn, history: &PrefixHistory, kernel: &Netlink, said: &mut Said) -> io::Result<()> {
     let there = kernel.addresses6()?;
     let routes = fs::read_to_string("/proc/net/ipv6_route").unwrap_or_default();
     for (network, _) in Network::all(values) {
@@ -182,15 +263,34 @@ fn six(values: &Values, drawn: &Drawn, kernel: &Netlink, said: &mut Said) -> io:
             said.say_in(&format!("{network}IPv6Address."), &address);
         }
     }
+    let mut active_children = BTreeSet::new();
     for prefix in &drawn.prefixes {
+        if prefix.from == Source::Child {
+            active_children.insert((prefix.network.clone(), prefix.address));
+        }
         let shown = Prefix6 {
             Prefix: format!("{}/{}", prefix.address, prefix.length).into(),
+            PrefixStatus: PrefixState::Preferred,
             Origin: prefix.from,
             Excluded: prefix.kept.map(|(address, length)| format!("{address}/{length}")).unwrap_or_default().into(),
             PreferredUntil: Some(prefix.preferred),
             ValidUntil: Some(prefix.valid),
         };
         said.say_in(&format!("{}IPv6Prefix.", prefix.network), &shown);
+    }
+    for (network_row, old_prefix) in history.deprecated().keys() {
+        if active_children.contains(&(network_row.clone(), *old_prefix)) {
+            continue;
+        }
+        let shown = Prefix6 {
+            Prefix: format!("{old_prefix}/64").into(),
+            PrefixStatus: PrefixState::Deprecated,
+            Origin: Source::Child,
+            Excluded: "".into(),
+            PreferredUntil: Some(0),
+            ValidUntil: Some(0),
+        };
+        said.say_in(&format!("{network_row}IPv6Prefix."), &shown);
     }
     Ok(())
 }
@@ -235,4 +335,84 @@ fn is_socket(device: &str) -> bool {
     let ethernet = fs::read_to_string(format!("{folder}/type")).is_ok_and(|kind| kind.trim() == "1");
     let is_app = device.strip_prefix("app").is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()));
     ethernet && !ours(device) && !is_app && !["bridge", "phy80211", "dsa", "tun_flags"].into_iter().any(there)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn values_with(networks: &[&str]) -> Values {
+        let mut values = Values::new();
+        for net in networks {
+            values.insert(format!("{net}Enable"), "true".into());
+        }
+        values
+    }
+
+    fn drawn_with(children: &[(&str, &str)]) -> Drawn {
+        let mut drawn = Drawn::default();
+        for (net, addr) in children {
+            drawn.prefixes.push(picture::Prefix {
+                network: (*net).into(),
+                address: addr.parse().unwrap(),
+                length: 64,
+                from: Source::Child,
+                kept: None,
+                preferred: 1000,
+                valid: 2000,
+            });
+        }
+        drawn
+    }
+
+    #[test]
+    fn prefix_history_handles_restart_renewal_and_daily_changes() {
+        let nets = ["Device.IP.Interface.2.", "Device.IP.Interface.3."];
+        let values = values_with(&nets);
+        let t0 = Instant::now();
+
+        // First boot records prefixes for both home networks in one write.
+        let mut h = PrefixHistory::parse("");
+        assert!(!h.update(&values, &drawn_with(&[(nets[0], "2001:db8:1:2::"), (nets[1], "2001:db8:1:3::")]), t0));
+        assert!(h.take_dirty());
+        let saved = h.encode();
+        assert_eq!(PrefixHistory::parse(&saved).encode(), saved);
+
+        // Restart with the same prefixes: zero writes, zero deprecated.
+        let mut h = PrefixHistory::parse(&saved);
+        assert!(!h.update(&values, &drawn_with(&[]), t0));
+        assert!(!h.take_dirty(), "empty prefixes during boot must not wipe saved state");
+        assert!(!h.update(&values, &drawn_with(&[(nets[0], "2001:db8:1:2::"), (nets[1], "2001:db8:1:3::")]), t0));
+        assert!(!h.take_dirty());
+        assert!(h.deprecated().is_empty());
+
+        // Restart with new prefixes: one write, both old prefixes deprecated for GONE seconds.
+        let mut h = PrefixHistory::parse(&saved);
+        assert!(h.update(&values, &drawn_with(&[(nets[0], "2001:db8:2:2::"), (nets[1], "2001:db8:2:3::")]), t0));
+        assert!(h.take_dirty());
+        assert_eq!(h.deprecated().len(), 2);
+        assert_eq!(h.deprecated().get(&(nets[0].into(), "2001:db8:1:2::".parse().unwrap())), Some(&(t0 + GONE)));
+        assert_eq!(h.deprecated().get(&(nets[1].into(), "2001:db8:1:3::".parse().unwrap())), Some(&(t0 + GONE)));
+
+        // Renewing the same prefix triggers zero writes; changing daily triggers one write per change.
+        let mut writes = 0usize;
+        for day in 3..=5 {
+            let addr = format!("2001:db8:{day}:2::");
+            h.update(&values, &drawn_with(&[(nets[0], &addr)]), t0 + Duration::from_secs(day * 86_400));
+            if h.take_dirty() {
+                writes += 1;
+            }
+            h.update(&values, &drawn_with(&[(nets[0], &addr)]), t0 + Duration::from_secs(day * 86_400 + 3600));
+            if h.take_dirty() {
+                writes += 1;
+            }
+        }
+        assert_eq!(writes, 3);
+
+        // Deleted interface is pruned from saved state.
+        let one_net = values_with(&[nets[0]]);
+        h.update(&one_net, &drawn_with(&[(nets[0], "2001:db8:5:2::")]), t0 + Duration::from_secs(6 * 86_400));
+        assert!(h.take_dirty());
+        assert!(!h.encode().contains(nets[1]));
+    }
 }

@@ -1028,6 +1028,9 @@ impl Core {
                         self.tell(index, Hear::Log { source, time, line });
                     }
                 }
+                if let Some(value) = self.store.remembered(&name) {
+                    self.tell(index, Hear::Remembered { value: value.into() });
+                }
             }
             Say::Publish { mut values } => {
                 let mut refused = Vec::new();
@@ -1151,6 +1154,9 @@ impl Core {
                 if self.trial.as_ref().is_some_and(|trial| trial.number == id && trial.by == index) {
                     self.proved();
                 }
+            }
+            Say::Remember { value } => {
+                self.store.remember(&name, value);
             }
             Say::Checked { id, wrong } => {
                 let Some(checking) = self.checking.as_mut().filter(|checking| checking.number == id) else { return };
@@ -2248,5 +2254,25 @@ mod tests {
         core.handle(Event::Saved(true));
         assert!(!core.store.on_trial());
         assert_eq!(is(&core), "30");
+    }
+
+    #[test]
+    fn runtime_state_saves_once_per_change_and_replays_on_own() {
+        let (mut core, heard, written) = on_trial("runtime-replay");
+        core.handle(Event::Said(0, Say::Remember { value: "Device.IP.Interface.2.=2001:db8:1:2::\n".into() }));
+        let _first = written.recv_timeout(Duration::from_secs(1)).expect("first save");
+        core.handle(Event::Saved(true));
+        // Repeating the identical value triggers no second write.
+        core.handle(Event::Said(0, Say::Remember { value: "Device.IP.Interface.2.=2001:db8:1:2::\n".into() }));
+        assert!(written.try_recv().is_err(), "duplicate runtime value must not trigger write");
+        // Re-registering the manager replays Hear::Remembered.
+        core.handle(Event::Said(0, Say::Own { defs: Vec::new(), first_rows: Vec::new() }));
+        let mut saw = false;
+        while let Ok(msg) = heard[0].try_recv() {
+            if matches!(msg, Hear::Remembered { ref value } if value == "Device.IP.Interface.2.=2001:db8:1:2::\n") {
+                saw = true;
+            }
+        }
+        assert!(saw, "expected Hear::Remembered on Say::Own");
     }
 }

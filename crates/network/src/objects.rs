@@ -189,11 +189,13 @@ object! {
     }
 }
 choice!(Source { PrefixDelegation, Child });
+choice!(PrefixState { Preferred, Deprecated });
 object! {
     /// What the provider gave, on its network, and the parts of it, on the networks at home. The times are in
     /// seconds since the gateway started.
     pub status struct Prefix6 in "Device.IP.Interface.{i}.IPv6Prefix.{i}." by Prefix {
         Prefix: Text<43>,
+        PrefixStatus: PrefixState,
         Origin: Source,
         /// A part of it that the provider keeps for the line.
         Excluded as "X_ISPX-CO_Excluded": Text<43>,

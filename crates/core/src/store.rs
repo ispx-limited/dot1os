@@ -16,6 +16,8 @@ const OPS_IN_A_COMMIT: usize = 256;
 const ROWS_IN_A_TABLE: usize = 64;
 const MAX_APP_ROWS: usize = 64;
 const MAX_APP_BYTES: usize = 64 * 1024;
+const MAX_RUNTIME_BYTES: usize = 4096;
+const MAX_RUNTIME_TOTAL: usize = 32 * 1024;
 
 pub type Changes = BTreeMap<String, Option<String>>;
 
@@ -59,6 +61,9 @@ struct Config {
     /// Per-app provenance for rows created and prior parameter values modified by apps.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     app_writes: BTreeMap<String, AppWrites>,
+    /// Small per-manager runtime state kept across restarts and never reverted by trials.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    runtime: BTreeMap<String, String>,
 }
 
 /// What an image brought, so that the next one can bring something else.
@@ -235,6 +240,7 @@ impl Store {
             *own = (*own).max(*next);
         }
         (other.commits, other.last_commit) = (std::mem::take(&mut self.config.commits), self.config.last_commit);
+        other.runtime = std::mem::take(&mut self.config.runtime);
         let one = |path: &String| (path.clone(), other.values.get(path).cloned());
         let mut changes = Vec::new();
         for path in self.config.values.keys().filter(|path| self.config.values.get(*path) != other.values.get(*path)) {
@@ -267,6 +273,42 @@ impl Store {
     /// The bytes to keep. One that failed is not among them.
     fn encoded(&self, config: &Config) -> Vec<u8> {
         if self.back { encode(&Config { before: None, ..config.clone() }) } else { encode(config) }
+    }
+
+    /// Returns the small runtime-state record persisted for `owner`.
+    pub fn remembered(&self, owner: &str) -> Option<&str> {
+        self.config.runtime.get(owner).map(String::as_str)
+    }
+
+    /// Stores a small runtime-state record for `owner`, marking flash dirty only when it changes.
+    pub fn remember(&mut self, owner: &str, value: String) -> bool {
+        if value.len() > MAX_RUNTIME_BYTES {
+            eprintln!("core: {owner} runtime state exceeds {MAX_RUNTIME_BYTES} bytes");
+            return false;
+        }
+        let current = self.config.runtime.get(owner).map(String::as_str).unwrap_or("");
+        if current == value {
+            return false;
+        }
+        let total: usize =
+            self.config.runtime.iter().filter(|(k, _)| k.as_str() != owner).map(|(k, v)| k.len() + v.len()).sum();
+        if !value.is_empty() && total + owner.len() + value.len() > MAX_RUNTIME_TOTAL {
+            eprintln!("core: runtime state total exceeds {MAX_RUNTIME_TOTAL} bytes");
+            return false;
+        }
+        if value.is_empty() {
+            self.config.runtime.remove(owner);
+            if let Some(waiting) = &mut self.waiting {
+                waiting.runtime.remove(owner);
+            }
+        } else {
+            self.config.runtime.insert(owner.into(), value.clone());
+            if let Some(waiting) = &mut self.waiting {
+                waiting.runtime.insert(owner.into(), value);
+            }
+        }
+        self.unsaved = true;
+        true
     }
 
     /// Takes over the parameters a manager answers for, and returns the
@@ -728,7 +770,8 @@ impl Store {
     ) -> Result<Prepared, Refusal> {
         let (mut config, touched, changes) = self.next(&self.config, author, ops, true, owner)?;
         if config.before.is_none() && may_cut_off(&changes) {
-            config.before = Some(Box::new(Config { commits: VecDeque::new(), ..self.config.clone() }));
+            config.before =
+                Some(Box::new(Config { commits: VecDeque::new(), runtime: BTreeMap::new(), ..self.config.clone() }));
         }
         let bytes = encode(&config);
         self.waiting = Some(config);
@@ -1811,5 +1854,98 @@ mod tests {
         assert!(pairs.contains(&(5, Reason::InUse)), "{refusals:?}");
         assert_eq!(store.values(&["Device.".into()]), before);
         assert!(store.unsaved().is_none());
+    }
+
+    #[test]
+    fn runtime_state_persists_survives_undo_and_writes_once_per_change() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct CountingFlash {
+            bytes: Vec<u8>,
+            writes: Arc<AtomicUsize>,
+        }
+        impl crate::log::Flash for CountingFlash {
+            fn shape(&self) -> (u32, u32, u32) {
+                (2048, 8192, 65536)
+            }
+            fn read(&self, at: u32, into: &mut [u8]) -> io::Result<()> {
+                let s = at as usize;
+                into.copy_from_slice(&self.bytes[s..s + into.len()]);
+                Ok(())
+            }
+            fn write(&mut self, at: u32, data: &[u8]) -> io::Result<()> {
+                let s = at as usize;
+                for (dst, src) in self.bytes[s..s + data.len()].iter_mut().zip(data) {
+                    *dst &= *src;
+                }
+                self.writes.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            }
+            fn erase(&mut self, at: u32) -> io::Result<()> {
+                let s = at as usize;
+                self.bytes[s..s + 8192].fill(0xff);
+                Ok(())
+            }
+        }
+
+        let path = directory("runtime");
+        let mut store = open(&path);
+        assert_eq!(store.remembered("network"), None);
+        assert!(!store.remember("network", String::new()));
+        assert!(store.unsaved().is_none());
+
+        let writes = Arc::new(AtomicUsize::new(0));
+        let (mut log, initial) =
+            crate::log::Log::open(CountingFlash { bytes: vec![0xff; 65536], writes: Arc::clone(&writes) }).unwrap();
+        assert!(initial.is_none());
+
+        // Oversized values are refused and do not mark dirty.
+        assert!(!store.remember("network", "x".repeat(MAX_RUNTIME_BYTES + 1)));
+        assert!(store.unsaved().is_none());
+
+        // First change writes once; repeating the same value writes zero times.
+        let p1 = "Device.IP.Interface.2.=2001:db8:1:2::\n";
+        assert!(store.remember("network", p1.into()));
+        let bytes = store.unsaved().unwrap();
+        log.save(&bytes).unwrap();
+        assert_eq!(writes.load(Ordering::Relaxed), 1);
+        assert!(!store.remember("network", p1.into()));
+        assert!(store.unsaved().is_none());
+        assert_eq!(writes.load(Ordering::Relaxed), 1);
+
+        // Simulate daily prefix changes: exactly one flash write per change, zero on renewal.
+        for day in 2..=4 {
+            let p = format!("Device.IP.Interface.2.=2001:db8:{day}:2::\n");
+            assert!(store.remember("network", p));
+            let b = store.unsaved().unwrap();
+            log.save(&b).unwrap();
+            assert!(!store.remember("network", format!("Device.IP.Interface.2.=2001:db8:{day}:2::\n")));
+            assert!(store.unsaved().is_none());
+        }
+        assert_eq!(writes.load(Ordering::Relaxed), 4);
+
+        // Save latest state to disk and verify reopen + reachability trial swap keep runtime state.
+        let latest = "Device.IP.Interface.2.=2001:db8:9:2::\n";
+        assert!(store.remember("network", latest.into()));
+        let b = store.unsaved().unwrap();
+        log.save(&b).unwrap();
+        save(&path, &b).unwrap();
+
+        let mut disk_store = open(&path);
+        assert_eq!(disk_store.remembered("network"), Some(latest));
+        disk_store.own(vec![Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 32 }, "")]);
+        let prepared =
+            disk_store.prepare("usp", vec![set("Device.DeviceInfo.FriendlyName", "trial")], |_| true, None).unwrap();
+        disk_store.settle(true);
+        assert!(disk_store.on_trial());
+        assert_eq!(Store::read(Some(&prepared.bytes)).remembered("network"), Some(latest));
+        disk_store.swap();
+        assert_eq!(disk_store.remembered("network"), Some(latest));
+        disk_store.prove();
+        let _ = disk_store.unsaved().unwrap();
+
+        let reopened = Store::read(Some(&b));
+        assert_eq!(reopened.remembered("network"), Some(latest));
     }
 }

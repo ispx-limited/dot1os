@@ -58,6 +58,7 @@ fn main() -> std::io::Result<()> {
 | Hear every word as it comes, such as events and new rows of others, and keep no picture | `Bus::relay`, and `bus.hear` |
 | Change the configuration, if your file says `commits` | `bus.commit`. The answer is a `Committed` |
 | Have the command of another manager done, if your file says `commits` | `bus.run`. The answer is a `Ran` |
+| Keep a small runtime-state record across restarts, written only when it changes | `bus.remember` and `bus.remembered` |
 
 You never write the number of rows of a table. The core counts them all, as `LampNumberOfEntries`.
 

@@ -142,6 +142,7 @@ object! {
     /// A part of the provider's prefix that a network has.
     pub view struct Prefix in "Device.IP.Interface.{i}.IPv6Prefix.{i}." {
         Prefix: Text<43>,
+        PrefixStatus: Text<16>,
         Origin: Text<16>,
     }
 }
@@ -645,7 +646,9 @@ fn read(values: &Values, runtime: &Runtime) -> (Known, Picture) {
         .gather();
     for (row, one) in Served6::all(values).into_iter().filter(|(_, one)| one.Enable) {
         let (Some(port), Some(network)) = (one.Interface.port(values), &one.Interface.0) else { continue };
-        let child = Prefix::inside(values, network).into_iter().find(|(_, prefix)| &*prefix.Origin == "Child");
+        let child = Prefix::inside(values, network)
+            .into_iter()
+            .find(|(_, prefix)| &*prefix.Origin == "Child" && &*prefix.PrefixStatus != "Deprecated");
         let prefix: Option<Ipv6Addr> = child.and_then(|(_, prefix)| prefix.Prefix.split_once('/')?.0.parse().ok());
         let behind = Delegated::all(values).into_iter().filter(|(prefix, _)| prefix.starts_with(&row));
         let behind = behind.filter_map(|(_, one)| one.Prefix.split_once('/')?.0.parse().ok());
@@ -1168,10 +1171,20 @@ mod tests {
         assert!(known.forwards[0].0.contains(&Match::DestPort(8080, 8082)));
 
         // Rotate prefix while stale neighbor entry still exists: old address closes immediately.
-        values.insert("Device.IP.Interface.3.IPv6Prefix.1.Prefix".into(), "2001:db8:2:3::/64".into());
+        values.insert("Device.IP.Interface.3.IPv6Prefix.1.PrefixStatus".into(), "Deprecated".into());
+        values.insert("Device.IP.Interface.3.IPv6Prefix.2.Prefix".into(), "2001:db8:2:3::/64".into());
+        values.insert("Device.IP.Interface.3.IPv6Prefix.2.PrefixStatus".into(), "Preferred".into());
+        values.insert("Device.IP.Interface.3.IPv6Prefix.2.Origin".into(), "Child".into());
         let (known, state) = read(&values, &rt);
         assert_eq!(state.get("Device.Firewall.Pinhole.1.Status"), Some("Inactive"));
         assert!(known.forwards.iter().all(|r| !r.0.contains(&Match::Dest(IpAddr::V6(old_ip), 128))));
+        assert!(
+            known
+                .served6
+                .get("br1")
+                .is_some_and(|p| p.iter().any(|ip| *ip == "2001:db8:2:3::".parse::<Ipv6Addr>().unwrap())
+                    && !p.iter().any(|ip| *ip == "2001:db8:1:3::".parse::<Ipv6Addr>().unwrap()))
+        );
 
         // Once the host gets its new address, the pinhole opens for the new address only.
         rt.neighbors6.push(("br1".into(), mac, new_ip));

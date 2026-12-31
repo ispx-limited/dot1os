@@ -75,7 +75,7 @@ to the hardware address looks at the message itself, or sets option 61 in `SentO
 | [4861](https://www.rfc-editor.org/rfc/rfc4861), [4862](https://www.rfc-editor.org/rfc/rfc4862) | Router advertisements and SLAAC. Towards the provider it is Linux that does it | Step by step, against radvd and Linux |
 | [8106](https://www.rfc-editor.org/rfc/rfc8106), [4191](https://www.rfc-editor.org/rfc/rfc4191) | DNS servers, and the provider's prefix as a route, in what the home is told | In a whole image |
 | [7084](https://www.rfc-editor.org/rfc/rfc7084) | What a home router has to do: a /64 for each network, no router without a way out, nothing sent round, and a word to who uses an old address | In a whole image |
-| [9096](https://www.rfc-editor.org/rfc/rfc9096) | A prefix that changes: short times, the old one taken back at once, the same names after a restart, and nothing released then | A provider that changes the prefix, in a whole image |
+| [9096](https://www.rfc-editor.org/rfc/rfc9096) | A prefix that changes: short times, the old one taken back at once, the same names after a restart, old prefixes remembered across restarts (written only on change), and nothing released then | A provider that changes the prefix, with and without a power cut, in a whole image |
 
 **Where we do something else**
 
@@ -86,7 +86,6 @@ to the hardware address looks at the message itself, or sets option 61 in `SentO
 | 9915, 18.2.7: a release SHOULD be sent more than once | Once | It is only when a row is deleted, and the server forgets by itself |
 | 9915, 18.2.12: nobody answers after a cable was pulled | We keep what we had, and look for a server at the same time | A provider that forgot us with the last PPPoE session never answers for it |
 | 7084, WPD-4: ask for a prefix when the router says so | Ask always | Some do not say so and have one |
-| 9096, 3.5: SHOULD remember prefixes over a restart | Do not yet | A computer that did not notice the restart may use an old address for 45 minutes. It would be written to flash only when a prefix changes |
 | [6092](https://www.rfc-editor.org/rfc/rfc6092): let IPsec in | Nothing gets in | A home does not expect it. A provider can open a policy |
 | 8106: DNS servers in the provider's own router advertisements | Not read | They come over DHCPv6 as well |
 | 7084, 4.4: 6rd and DS-Lite | Not there | Nobody has asked for them |
