@@ -27,8 +27,17 @@ Measured with `iperf3` on 1 Gbps WAN and LAN links (10 s unidirectional, 15 s bi
 
 Before expanding bridge and VLAN interfaces down to DSA leaf ports in the flowtable, only the upload direction bound in PPE hardware (9.9% CPU up, 37.4% CPU down, about 4,200 Ethernet IRQs/s). Post-test RAM was 180,168 KiB available of 241,688 KiB, with no crashes or reboots.
 
+## Wi-Fi 6 smoke test (31 December 2026)
+
+Tested in RAM (`WPA3-Personal-Transition`, `country_code=GB`, bridged on `br1`, `wed_enable=N` so Wi-Fi forwarding ran on CPU plus `nftables` flowtable while wired NAT uses HW PPE):
+
+| Band | Config | Down / Up | Ping / Jitter | Notes |
+|---|---|---|---|---|
+| 2.4 GHz (`wifi1`) | Ch 1, 20 MHz, `802.11ax` | 95 / 85 Mbps | 14 ms / 1 ms | 0 drops (106.0 MB TX, 139.2 MB RX) |
+| 5 GHz (`wifi2`) | Ch 36, 80 MHz, `802.11ax` | 533 / 110 Mbps | 13 ms / 1 ms | 0 drops (461.0 MB TX, 132.7 MB RX); 175.9 MB available RAM under load |
+
 ## Missing or not tried
 
 - Multi-client 2.5G WAN aggregate throughput.
-- Wi-Fi client traffic, IPv6 PD, and PPPoE.
+- Multi-client Wi-Fi soak, WED Wi-Fi hardware offload (`wed_enable=Y`), IPv6 PD, and PPPoE.
 - Single-slot remote upgrades.
