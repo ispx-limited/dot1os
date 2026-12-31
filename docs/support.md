@@ -1,37 +1,46 @@
-# Commercial support
+# Commercial support and integration
 
-dot1os (Apache-2.0) and `dot1os-linux` (GPL-2.0) are open source and work with
-any Broadband Forum USP controller. ISPs and hardware makers can build, flash,
-and operate dot1os without a commercial agreement.
+dot1os is fully open source. You can build it, install it on your gateways and manage
+your fleet with your choice of USP controller. You don't need Herder or a commercial
+agreement with ispx.
 
-For Tier-2 and Tier-3 ISPs and ODMs that do not want to maintain a firmware
-pipeline in house, ispx offers standalone commercial services around dot1os:
+## Included with Herder
 
-- **Managed LTS builds and security SLAs.** Signed, hardware-soaked release
-  images tailored to each ISP's profile and supported router models, predictable
-  CVE turnaround, long-term support branches, and EU Cyber Resilience Act (CRA)
-  and UK PSTI compliance artifacts including SBOMs generated from
-  `image.contents`.
-- **Hardware enablement and certification.** Board bring-up (`router.toml` and
-  `board.dts`), automated soak testing, and certification reports. ODMs can
-  certify boards to ship pre-flashed SKUs to regional ISPs without maintaining
-  bespoke firmware forks. ISPs can commission bring-up for hardware they already
-  source.
-- **Certified and custom OCI apps.** Security-reviewed add-on apps (such as
-  parental controls, threat isolation, local QoE telemetry, or home VPN) and
-  custom ISP apps (such as branded local subscriber portals or onboarding tools)
-  that run in sandboxed containers over the USP Broker without changing core
-  firmware.
-- **Priority interop and bug-fix retainers.** Fast reproduction of real BNG,
-  PPPoE, IPv6, or Wi-Fi faults in containerlab, clean fixes, and signed builds
-  on defined response targets. General fixes go back into open-source dot1os.
-- **Brownfield fleet migration.** Tested one-shot remote migration images for
-  supported deployed hardware with migration-capable bootloaders, moving
-  existing devices to signed dot1os with A/B rollback.
+When you buy [Herder](https://docs.herder.ispx.co/), our commercial ACS, ispx integrates
+dot1os with **up to three CPE models** and leads a proof of concept on **up to 1,000 devices**
+at no additional cost. You can split those 1,000 devices across the selected models in
+any combination.
 
-Basic gateway capabilities are never held back as paid add-ons. Commercial
-support is optional and controller-agnostic.
+| Stage | What we do |
+|---|---|
+| Hardware assessment | Work directly with your CPE manufacturers or vendors to confirm which models can run dot1os. |
+| Integration | Adapt dot1os to each agreed model and test its hardware and management functions. |
+| Proof of concept | Lead the initial deployment with your team and verify the process on your network. |
+| Handover | Document the migration process and walk your team through it. |
 
-Contact [hello@ispx.co](mailto:hello@ispx.co) or visit
-[ispx.co](https://ispx.co) to discuss LTS builds, hardware certification, or app
-development.
+## New and existing hardware
+
+Integration depends on technical feasibility. We assess each model with you and your vendor
+before deployment.
+
+**New deployments (greenfield).** If you're choosing hardware, we can work with the
+manufacturer before production to integrate dot1os and validate the gateways before they ship.
+
+**Existing fleets (brownfield).** If gateways are already in subscribers' homes, we first
+check how to install dot1os and recover a device if an update fails. Your existing vendor
+may need to provide hardware access, chipset and board documentation, or help with firmware
+signing and recovery. Without that cooperation, migration may be impractical for some models.
+
+## After the proof of concept
+
+Your team takes over the rollout using the documented process. You can continue beyond
+1,000 devices at your own pace, with **basic technical support from ispx** during the migration.
+
+If you'd like ispx to manage the wider rollout, we offer that as a separate paid service.
+You can also arrange integration for additional CPE models, long-term firmware maintenance
+and security updates, custom gateway applications, or dedicated support with agreed response times.
+
+## Discuss your hardware
+
+Email [hello@ispx.co](mailto:hello@ispx.co) with the models you're considering and whether
+they're already in service. We'll help you assess what's feasible.

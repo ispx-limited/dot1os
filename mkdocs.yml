@@ -68,5 +68,5 @@ nav:
       - Standards: standards.md
       - Reference: reference.md
   - Decisions: decisions/README.md
-  - Commercial support: support.md
+  - Commercial support and integration: support.md
   - Changelog: changelog.md
