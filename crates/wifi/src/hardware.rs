@@ -3,8 +3,8 @@
 //! the rows, the checks and what a controller sees stay the same.
 
 use crate::neighbours::Heard;
-use crate::objects::Device;
-use crate::plan::OnAir;
+use crate::objects::{Device, EndPointState};
+use crate::plan::{EndPointPlan, OnAir};
 use crate::steer::{About, Act};
 use dot1os_sdk::Mac;
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,6 +103,14 @@ pub trait Hardware {
     /// port of Linux with the name it has here. A network that stays the same is not
     /// interrupted if that can be helped. What does not work is in the state of its radio.
     fn make(&mut self, wanted: &BTreeMap<String, OnAir>);
+
+    /// Reconciles 4-address WDS backhaul STA endpoints (`Device.WiFi.EndPoint.{i}.`).
+    fn make_endpoints(&mut self, _wanted: &BTreeMap<String, EndPointPlan>) {}
+
+    /// Live status for each active endpoint keyed by `EndPoint` row.
+    fn endpoint_states(&mut self) -> BTreeMap<String, EndPointState> {
+        BTreeMap::new()
+    }
 
     fn states(&mut self) -> BTreeMap<String, State>;
 

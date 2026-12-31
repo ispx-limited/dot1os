@@ -10,7 +10,7 @@ mod objects;
 mod picture;
 
 use dot1os_net::{Changes, Netlink, Stats, carrier};
-use dot1os_sdk::{Bus, Gather, Object, Picture as Said, Values};
+use dot1os_sdk::{Bus, Gather, Next, Object, Picture as Said, Values};
 use hardware::{GONE, Hardware, Linux, devices, ours, router6};
 use objects::{
     Address, Address6, AddressState, Bridge, Named, Network, Origin6, PORTS, PPP, Port, Ppp, Prefix6, PrefixState,
@@ -28,6 +28,7 @@ pub use objects::defs;
 
 /// How often the counters are read.
 const COUNT_EVERY: Duration = Duration::from_secs(10);
+const BACKHAUL_CHANGE: &str = "Device.WiFi.DataElements.Network.BackhaulChange!";
 
 /// A port of Linux changed.
 #[derive(PartialEq)]
@@ -113,6 +114,8 @@ pub fn run() -> io::Result<()> {
         "Device.Bridging.",
         "Device.IP.",
         "Device.WiFi.SSID.",
+        "Device.WiFi.EndPoint.",
+        "Device.WiFi.DataElements.Network.",
         "Device.DHCPv4.Client.",
         "Device.PPP.",
         "Device.DHCPv6.",
@@ -185,6 +188,9 @@ pub fn run() -> io::Result<()> {
         let mut ran_make = false;
         if is_ready && (made.as_ref() != Some(&now) || count && !faults.is_empty()) {
             faults = hardware.make(&drawn.picture);
+            for bridge in drawn.picture.bridges.keys() {
+                hardware.sync_bridge_offload(bridge);
+            }
             made = Some(now);
             ran_make = true;
         }
@@ -199,7 +205,15 @@ pub fn run() -> io::Result<()> {
         }
         complained = complaints;
         bus.show(said)?;
-        bus.next(COUNT_EVERY.saturating_sub(counted.elapsed()))?;
+        if matches!(
+            bus.next(COUNT_EVERY.saturating_sub(counted.elapsed()))?,
+            Next::Event { path, .. } if path == BACKHAUL_CHANGE
+        ) {
+            for bridge in drawn.picture.bridges.keys() {
+                hardware.flush_offload(bridge);
+            }
+            made = None;
+        }
         bus.moment()?;
     }
 }
@@ -298,7 +312,13 @@ fn six(values: &Values, drawn: &Drawn, history: &PrefixHistory, kernel: &Netlink
 /// The numbers that Linux has for the ports in the picture. One that went and came back has
 /// another one, and has to be set up again.
 fn there(picture: &Picture) -> Vec<Option<u32>> {
-    picture.sockets.iter().map(|socket| dot1os_net::number(socket).ok()).collect()
+    let mut ids: Vec<Option<u32>> = picture.sockets.iter().map(|socket| dot1os_net::number(socket).ok()).collect();
+    for socket in &picture.sockets {
+        for wds in hardware::wds_children(std::path::Path::new("/sys/class/net"), socket) {
+            ids.push(dot1os_net::number(&wds).ok());
+        }
+    }
+    ids
 }
 
 /// The sockets that are here: the name that Linux has for each, and where it is.

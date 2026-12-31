@@ -42,6 +42,21 @@ if [ "$stage" = hostapd ]; then
     "$PRE-ar" rc /parts/lib/libhostapd.a $objects
     cp /build/nl/lib/libnl-3.a /build/nl/lib/libnl-genl-3.a /build/nl/lib/libnl-route-3.a /parts/lib/
     cd /build
+    # Build wpa_supplicant as a relocatable, symbol-localized archive for 4-address WDS backhaul (ADR 0032).
+    if [ -n "${CLIENT_SHA256:-}" ] && [ -f /build/client.config ]; then
+        get https://w1.fi/releases "wpa_supplicant-$HOSTAPD.tar.gz" "$CLIENT_SHA256"
+        (
+            wifi_program wpa_supplicant /build/client.config
+            objects=$(grep -E -- ' -o wpa_supplicant ' log | tail -1 | tr ' ' '\n' | grep '\.o$')
+            "$PRE-objcopy" --redefine-sym main=wpa_supplicant_main "$(echo "$objects" | grep -E '(^|/)main\.o$')"
+            # shellcheck disable=SC2086
+            "$PRE-gcc" -r -nostdlib -Wl,--gc-sections -Wl,-u,wpa_supplicant_main -o wpas_all.o $objects
+            "$PRE-objcopy" --keep-global-symbol=wpa_supplicant_main --strip-debug wpas_all.o
+            rm -f /parts/lib/libwpasupplicant.a
+            "$PRE-ar" rc /parts/lib/libwpasupplicant.a wpas_all.o
+        )
+        rm -rf "wpa_supplicant-$HOSTAPD"
+    fi
     get https://www.kernel.org/pub/software/network/wireless-regdb "wireless-regdb-$REGDB.tar.xz" "$REGDB_SHA256"
     tar xJf "wireless-regdb-$REGDB.tar.xz"
     cp "wireless-regdb-$REGDB/regulatory.db" "wireless-regdb-$REGDB/regulatory.db.p7s" /wifi/

@@ -9,6 +9,7 @@ tables!(Radios = "Device.WiFi.Radio.");
 tables!(Names = "Device.WiFi.SSID.");
 choice!(Status { Down, Up, Dormant, NotPresent, LowerLayerDown, Error });
 choice!(PointStatus { Disabled, Enabled, Misconfigured = "Error_Misconfigured", Error });
+choice!(EndPointStatus { Disabled, Enabled, Misconfigured = "Error_Misconfigured", Error });
 choice!(
     /// What somebody has to know to join. The last one is both of the others.
     Mode { Wpa2 = "WPA2-Personal", Wpa3 = "WPA3-Personal", Both = "WPA3-Personal-Transition" }
@@ -77,6 +78,8 @@ object! {
         IsolationEnable: bool = "false",
         /// 0 is as many as the radio takes.
         MaxAllowedAssociations: u32 = "0",
+        /// 0 = normal, 1 = backhaul BSS (hidden + wds_sta), 2 = fronthaul BSS, 3 = both.
+        MultiAP as "X_ISPX-CO_MultiAP": Number<0, 3> = "0",
     }
 }
 object! {
@@ -100,6 +103,43 @@ object! {
         /// In dBm.
         SignalStrength: Option<Number<-200, 0>>,
         /// In kbps, towards the device and from it.
+        LastDataDownlinkRate: Option<u32>,
+        LastDataUplinkRate: Option<u32>,
+    }
+}
+
+object! {
+    pub config struct EndPoint in "Device.WiFi.EndPoint.{i}." by Alias {
+        Alias: Text<64> = "",
+        Enable: bool = "false",
+        LowerLayers: Link<Radios> = "",
+        TargetBSSID as "X_ISPX-CO_TargetBSSID": Option<Mac> = "",
+    }
+}
+
+object! {
+    pub config struct EndPointProfile in "Device.WiFi.EndPoint.{i}.Profile.{i}." by Alias {
+        Alias: Text<64> = "",
+        Enable: bool = "true",
+        SSID: Text<32> = "",
+    }
+}
+
+object! {
+    pub config struct EndPointSecurity in "Device.WiFi.EndPoint.{i}.Profile.{i}.Security." {
+        ModeEnabled: Mode = "WPA3-Personal",
+        KeyPassphrase: Secret<63> = "",
+        SAEPassphrase: Secret<63> = "",
+    }
+}
+
+object! {
+    pub status struct EndPointState in "Device.WiFi.EndPoint.{i}." by Name {
+        Status: EndPointStatus,
+        Name: Text<16>,
+        BSSID: Option<Mac>,
+        SignalStrength: Option<Number<-200, 0>>,
+        Channel: Option<Number<0, 255>>,
         LastDataDownlinkRate: Option<u32>,
         LastDataUplinkRate: Option<u32>,
     }
@@ -169,6 +209,7 @@ pub const LOOK_AROUND: &str = "Device.WiFi.NeighboringWiFiDiagnostic()";
 pub fn defs() -> Vec<Def> {
     let mut defs = [Radio::defs(), RadioState::defs(), Name::defs(), NameState::defs(), Point::defs()].concat();
     defs.extend([PointState::defs(), Security::defs(), SecurityState::defs(), Device::defs()].concat());
+    defs.extend([EndPoint::defs(), EndPointProfile::defs(), EndPointSecurity::defs(), EndPointState::defs()].concat());
     defs.extend(Moves::defs());
     defs.push(command(LOOK_AROUND, &[], &[Nearby::defs(), Neighbour::defs()].concat()));
     defs.extend([crate::associations::defs(), crate::refusals::defs(), crate::history::defs()].concat());

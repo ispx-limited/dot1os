@@ -1,0 +1,97 @@
+{
+  "default_signal_dbm": -98,
+  "radios": [
+    {
+      "name": "cpe-2g",
+      "node": "cpe",
+      "mac": "02:d1:05:70:01:00",
+      "no_vif": true,
+      "config": {
+        "RegulatoryDomain": "GB",
+        "OperatingFrequencyBand": "2.4GHz",
+        "AutoChannelEnable": false,
+        "Channel": 1
+      }
+    },
+    {
+      "name": "cpe-5g",
+      "node": "cpe",
+      "mac": "02:d1:05:70:02:00",
+      "no_vif": true,
+      "config": {
+        "RegulatoryDomain": "GB",
+        "OperatingFrequencyBand": "5GHz",
+        "AutoChannelEnable": false,
+        "Channel": 36
+      }
+    },
+    {
+      "name": "ext1-2g",
+      "node": "ext1",
+      "mac": "02:d1:05:71:01:00",
+      "no_vif": true,
+      "config": {
+        "RegulatoryDomain": "GB",
+        "OperatingFrequencyBand": "2.4GHz",
+        "AutoChannelEnable": false,
+        "Channel": 6
+      }
+    },
+    {
+      "name": "ext1-5g",
+      "node": "ext1",
+      "mac": "02:d1:05:71:02:00",
+      "no_vif": true,
+      "config": {
+        "RegulatoryDomain": "GB",
+        "OperatingFrequencyBand": "5GHz",
+        "AutoChannelEnable": false,
+        "Channel": 36
+      }
+    },
+    {
+      "name": "ext2-2g",
+      "node": "ext2",
+      "mac": "02:d1:05:72:01:00",
+      "no_vif": true,
+      "config": {
+        "RegulatoryDomain": "GB",
+        "OperatingFrequencyBand": "2.4GHz",
+        "AutoChannelEnable": false,
+        "Channel": 11
+      }
+    },
+    {
+      "name": "ext2-5g",
+      "node": "ext2",
+      "mac": "02:d1:05:72:02:00",
+      "no_vif": true,
+      "config": {
+        "RegulatoryDomain": "GB",
+        "OperatingFrequencyBand": "5GHz",
+        "AutoChannelEnable": false,
+        "Channel": 36
+      }
+    },
+    {
+      "name": "phone1",
+      "node": "phone1",
+      "mac": "02:d1:05:73:01:00",
+      "no_vif": false
+    },
+    {
+      "name": "phoneguest",
+      "node": "phoneguest",
+      "mac": "02:d1:05:73:02:00",
+      "no_vif": false
+    }
+  ],
+  "signals": [
+    { "a": "ext1-5g", "b": "cpe-5g", "dbm": -48 },
+    { "a": "ext1-5g", "b": "ext2-5g", "dbm": -62 },
+    { "a": "ext2-5g", "b": "cpe-5g", "dbm": -48 },
+    { "a": "phone1", "b": "ext1-5g", "dbm": -45 },
+    { "a": "phone1", "b": "ext1-2g", "dbm": -55 },
+    { "a": "phoneguest", "b": "ext1-5g", "dbm": -45 }
+  ]
+}

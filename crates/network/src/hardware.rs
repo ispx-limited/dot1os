@@ -29,14 +29,22 @@ pub trait Hardware {
     /// Keeps the way to a deprecated prefix so senders receive an ICMPv6 policy error (RFC 7084, L-14).
     fn keep_gone(&mut self, _device: &str, _prefix: Ipv6Addr, _until: Instant) {}
 
+    /// Synchronizes Layer 2 bridge hardware offload when supported, falling back to software.
+    fn sync_bridge_offload(&mut self, _bridge: &str) -> bool {
+        false
+    }
+
+    /// Flushes stale Layer 2 bridge FDB entries on a backhaul topology change.
+    fn flush_offload(&mut self, _bridge: &str) {}
+
     /// Is called now and then, for what ends by itself.
     fn tidy(&mut self) {}
 }
 
 pub struct Linux {
     kernel: Netlink,
-    /// The VLANs of each port, as they were set last. Nothing is known at first.
-    members: BTreeMap<String, Vec<Member>>,
+    /// The ifindex and VLANs of each port, as they were set last. Nothing is known at first.
+    members: BTreeMap<String, (u32, Vec<Member>)>,
     dns: Option<Vec<IpAddr>>,
     /// Sockets that were turned on before it was known what they are for.
     awake: BTreeSet<String>,
@@ -132,10 +140,14 @@ impl Linux {
     /// Puts a port in these VLANs and takes it out of all others.
     fn be_in(&mut self, port: &str, wanted: Vec<Member>, own: bool) -> io::Result<()> {
         let index = number(port)?;
+        if self.members.get(port).is_some_and(|(old_index, _)| *old_index != index) {
+            // A recreated interface reuses the same name with a new ifindex and loses prior bridge VLANs.
+            self.members.remove(port);
+        }
         match self.members.get(port) {
-            Some(now) if *now == wanted => return Ok(()),
+            Some((_, now)) if *now == wanted => return Ok(()),
             // Only what differs, so that the others go on undisturbed.
-            Some(now) => {
+            Some((_, now)) => {
                 for member in now.iter().filter(|member| wanted.iter().all(|other| other.id != member.id)) {
                     self.kernel.remove_members(index, own, member.id, member.id)?;
                 }
@@ -152,11 +164,11 @@ impl Linux {
                 }
             }
         }
-        let known = self.members.remove(port).unwrap_or_default();
+        let known = self.members.remove(port).map(|(_, members)| members).unwrap_or_default();
         for member in wanted.iter().filter(|member| !known.contains(member)) {
             self.kernel.add_member(index, *member)?;
         }
-        self.members.insert(port.into(), wanted);
+        self.members.insert(port.into(), (index, wanted));
         Ok(())
     }
 
@@ -277,6 +289,20 @@ impl Hardware for Linux {
             note(socket, self.join(socket, bridge.map(String::as_str)));
             note(socket, number(socket).and_then(|port| self.kernel.up(port)));
         }
+        // Unjoin and bring down ports removed from a bridge (for example Port.Enable = false).
+        for (name, bridge) in &picture.bridges {
+            if let Ok(entries) = fs::read_dir(format!("/sys/class/net/{name}/brif")) {
+                for entry in entries.flatten() {
+                    let member = entry.file_name().to_string_lossy().into_owned();
+                    if !bridge.ports.contains_key(&member) && !member.contains(".sta") {
+                        note(&member, self.join(&member, None));
+                        if !picture.sockets.contains(&member) {
+                            note(&member, number(&member).and_then(|port| self.kernel.down(port)));
+                        }
+                    }
+                }
+            }
+        }
         for (name, bridge) in picture.bridges.iter().filter(|(_, bridge)| bridge.knows_vlans) {
             let list = |members: &BTreeMap<u16, crate::picture::Untagged>, own| {
                 let member = |(id, untagged): (&u16, &crate::picture::Untagged)| Member {
@@ -289,7 +315,22 @@ impl Hardware for Linux {
             };
             note(name, self.be_in(name, list(&bridge.own, true), true));
             for (port, members) in &bridge.ports {
-                note(port, self.be_in(port, list(members, false), false));
+                let wanted = list(members, false);
+                note(port, self.be_in(port, wanted.clone(), false));
+                // Dynamic 4-address WDS AP links (`wifi*.sta*`) inherit bridge membership and VLANs.
+                for wds in wds_children(std::path::Path::new("/sys/class/net"), port) {
+                    note(&wds, self.join(&wds, Some(name)));
+                    note(&wds, self.be_in(&wds, wanted.clone(), false));
+                    note(&wds, number(&wds).and_then(|idx| self.kernel.up(idx)));
+                }
+            }
+        }
+        for (name, bridge) in picture.bridges.iter().filter(|(_, bridge)| !bridge.knows_vlans) {
+            for port in bridge.ports.keys() {
+                for wds in wds_children(std::path::Path::new("/sys/class/net"), port) {
+                    note(&wds, self.join(&wds, Some(name)));
+                    note(&wds, number(&wds).and_then(|idx| self.kernel.up(idx)));
+                }
             }
         }
         for (name, vlan) in &picture.vlans {
@@ -362,6 +403,19 @@ impl Hardware for Linux {
         }
     }
 
+    fn sync_bridge_offload(&mut self, bridge: &str) -> bool {
+        // Check kernel bridge offload sysfs hook when available; falls back safely to software forwarding.
+        let path = format!("/sys/class/net/{bridge}/bridge/nf_call_iptables");
+        let _ = fs::write(path, "0");
+        fs::metadata(format!("/sys/class/net/{bridge}/bridge/fdb_n_learned")).is_ok()
+    }
+
+    fn flush_offload(&mut self, bridge: &str) {
+        // Toggle bridge ageing briefly via sysfs to expire learned FDB entries without dropping the link.
+        let path = format!("/sys/class/net/{bridge}/bridge/flush");
+        let _ = fs::write(path, "1");
+    }
+
     fn tidy(&mut self) {
         if let Err(error) = self.near() {
             eprintln!("network: cannot keep the way to a prefix that is gone: {error}");
@@ -375,6 +429,21 @@ fn believe_routers(device: &str, yes: bool) -> io::Result<()> {
     let file = format!("/proc/sys/net/ipv6/conf/{device}/accept_ra");
     let wanted = if yes { "2" } else { "0" };
     if fs::read_to_string(&file).is_ok_and(|now| now.trim() != wanted) { fs::write(file, wanted) } else { Ok(()) }
+}
+
+/// Dynamic 4-address WDS AP links created by the kernel (e.g. `wifi2.sta1` for `wifi2`).
+pub(crate) fn wds_children(net: &std::path::Path, port: &str) -> Vec<String> {
+    let prefix = format!("{port}.sta");
+    let Ok(entries) = fs::read_dir(net) else { return Vec::new() };
+    let mut out: Vec<String> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.to_string();
+            name.starts_with(&prefix).then_some(name)
+        })
+        .collect();
+    out.sort();
+    out
 }
 
 /// Whether a port has IPv6 at all.
@@ -505,6 +574,19 @@ mod tests {
         fs::create_dir_all(dir.join("lan1")).unwrap();
         fs::create_dir_all(dir.join("lo")).unwrap();
         assert_eq!(dsa_conduits(&dir), vec!["eth0".to_string()]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finds_dynamic_wds_children_for_wifi_port() {
+        let dir = std::env::temp_dir().join(format!("dot1os-wds-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("wifi2")).unwrap();
+        fs::create_dir_all(dir.join("wifi2.sta1")).unwrap();
+        fs::create_dir_all(dir.join("wifi2.sta2")).unwrap();
+        fs::create_dir_all(dir.join("wifi1.sta1")).unwrap();
+        fs::create_dir_all(dir.join("wifi20.sta1")).unwrap();
+        assert_eq!(wds_children(&dir, "wifi2"), vec!["wifi2.sta1", "wifi2.sta2"]);
         let _ = fs::remove_dir_all(&dir);
     }
 

@@ -28,6 +28,7 @@ scripts/lab.sh pppoe down
 | `diag` | An `away` host behind `isp`, verifying IPv4 and IPv6 ping, 2-hop traceroute, DNS lookup, TR-143 HTTP speed tests, and redacted `VendorLogFile` upload |
 | `wifi` | Two dot1os routers and three phones over virtual `mac80211_hwsim` radios, verifying WPA3, online traffic, live signal attenuation, and band steering from 5 GHz to 2.4 GHz |
 | `mesh` | A dot1os Controller, a dot1os `Agent` extender, a raw `0x893a` stranger, and two phones over virtual `mac80211_hwsim` radios, verifying `agent_off`, direct dial-out MQTT USP from both nodes, deny-by-default onboarding, `InitiateWPSPBC()`, `Renew` passphrase rotation, and restart persistence |
+| `mesh-backhaul` | A dot1os Controller and two dot1os `Agent` extenders over virtual `mac80211_hwsim` radios, verifying random hidden backhaul SSIDs, Ethernet flap debounce, 4-address WDS wireless failover, VLAN 10/20 traffic separation over WDS, RSSI health hysteresis, 2-extender anti-flapping, 5 GHz channel change recovery, and Ethernet re-plug switchback |
 
 Labs with a `radios.json` manifest (such as `wifi`) require root (`sudo`) to load `mac80211_hwsim` and manage virtual radios. `scripts/lab.sh` starts `scripts/hwsim.py` inside a private network namespace (`netgroup`) so parallel labs never interfere, adjusts per-link signal strength in dBm over a local Unix socket instead of `wmediumd` (which is minimally maintained and absent from Debian/Ubuntu packages), and destroys every virtual radio on teardown.
 

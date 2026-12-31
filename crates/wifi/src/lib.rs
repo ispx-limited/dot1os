@@ -36,7 +36,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use steer::{LOOK, Place, Policy, Steering};
 
-pub use linux::HOSTAPD;
+pub use linux::{HOSTAPD, WPA_SUPPLICANT};
 pub use objects::defs;
 
 /// How often the counters, and how well each device is heard, are read.
@@ -454,6 +454,16 @@ impl Wifi {
         self.resting
             .retain(|at, rest| wanted.get(at).is_some_and(|air| rest.asked.get_or_insert_with(|| air.clone()) == air));
         wanted.retain(|at, _| self.resting.get(at).is_none_or(|rest| rest.until <= Instant::now()));
+        let mut endpoints = BTreeMap::new();
+        for (row, ep) in &plan.endpoints {
+            if let Some(place) = self.place(&ep.radio_row) {
+                let mut ep = ep.clone();
+                // Carry radio place in `radio_row` so Linux backend matches `Found::place` without row numbers.
+                ep.radio_row = place.to_string();
+                endpoints.insert(row.clone(), ep);
+            }
+        }
+        self.hardware.make_endpoints(&endpoints);
         self.hardware.make(&wanted);
         self.states = self.hardware.states();
         self.plan = plan;
@@ -486,6 +496,23 @@ impl Wifi {
         }
         for (row, asked) in Point::all(values) {
             self.point(&row, &asked, values, &mut picture);
+        }
+        let ep_states = self.hardware.endpoint_states();
+        for (row, asked) in objects::EndPoint::all(values) {
+            if let Some(state) = ep_states.get(&row) {
+                picture.say(&row, state);
+            } else {
+                let status = if asked.Enable {
+                    if self.plan.wrong_with(&row).is_some() {
+                        objects::EndPointStatus::Misconfigured
+                    } else {
+                        objects::EndPointStatus::Enabled
+                    }
+                } else {
+                    objects::EndPointStatus::Disabled
+                };
+                picture.say(&row, &objects::EndPointState { Status: status, ..objects::EndPointState::default() });
+            }
         }
         self.refusals.show(&mut picture);
         self.nodes(values, &mut picture);

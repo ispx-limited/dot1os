@@ -4,8 +4,8 @@
 //! do comes from the radio, and no name of a band means anything here.
 
 use crate::hardware::{Band, Channel, Radio};
-use crate::objects::{Mode, Name, Point, Radio as Asked, Security};
-use dot1os_sdk::{Object, Values};
+use crate::objects::{EndPoint, EndPointProfile, EndPointSecurity, Mode, Name, Point, Radio as Asked, Security};
+use dot1os_sdk::{Mac, Object, Values};
 use std::collections::BTreeMap;
 
 /// What one radio should do.
@@ -35,6 +35,21 @@ pub struct Network {
     /// The passwords. One that is not there is not a way in.
     pub wpa2: Option<String>,
     pub wpa3: Option<String>,
+    /// EasyMesh Multi-AP role: 0 = normal, 1 = backhaul BSS, 2 = fronthaul BSS, 3 = both.
+    pub multi_ap: u8,
+}
+
+/// Desired 4-address WDS backhaul STA (`Device.WiFi.EndPoint.{i}.`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EndPointPlan {
+    pub row: String,
+    pub device: String,
+    pub radio_row: String,
+    pub mac: [u8; 6],
+    pub ssid: String,
+    pub wpa2: Option<String>,
+    pub wpa3: Option<String>,
+    pub target_bssid: Option<Mac>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +64,8 @@ pub struct Wrong {
 pub struct Plan {
     /// By the row of the radio.
     pub radios: BTreeMap<String, OnAir>,
+    /// Desired 4-address WDS backhaul STAs keyed by EndPoint row.
+    pub endpoints: BTreeMap<String, EndPointPlan>,
     /// By the row, and with the field where one is to blame.
     pub wrong: BTreeMap<String, Wrong>,
 }
@@ -75,6 +92,7 @@ pub fn draw(values: &Values, radios: &[Radio], now: &str) -> Plan {
         }
     }
     drawing.networks(radios);
+    drawing.endpoints(radios);
     drawing.plan
 }
 
@@ -268,7 +286,53 @@ impl Drawing<'_> {
             most: Some(asked.MaxAllowedAssociations).filter(|most| *most > 0),
             wpa2,
             wpa3,
+            multi_ap: asked.MultiAP.0 as u8,
         })
+    }
+
+    fn endpoints(&mut self, radios: &[Radio]) {
+        for (row, asked) in EndPoint::all(self.values) {
+            if !asked.Enable {
+                continue;
+            }
+            let Some(radio_row) = asked.LowerLayers.0.clone() else {
+                self.not_yet(&row, "LowerLayers", "it is on no radio");
+                continue;
+            };
+            let Some(hardware) = radios.iter().find(|r| r.row == radio_row) else { continue };
+            let Some((prof_row, prof)) =
+                EndPointProfile::inside(self.values, &row).into_iter().find(|(_, p)| p.Enable && !p.SSID.is_empty())
+            else {
+                self.not_yet(&row, "Profile", "no enabled profile with SSID");
+                continue;
+            };
+            let sec_row = format!("{prof_row}Security.");
+            let sec = EndPointSecurity::read(self.values, &sec_row);
+            let (key, sae) = (sec.KeyPassphrase.0, sec.SAEPassphrase.0);
+            let either = |a: &String, b: &String| if a.is_empty() { b.clone() } else { a.clone() };
+            let wpa3 = (sec.ModeEnabled != Mode::Wpa2).then(|| either(&sae, &key));
+            let wpa2 = (sec.ModeEnabled == Mode::Wpa2 || sec.ModeEnabled == Mode::Both).then(|| either(&key, &sae));
+            if wpa2.iter().chain(&wpa3).any(String::is_empty) {
+                self.not_yet(&sec_row, "SAEPassphrase", "it has no password yet");
+                continue;
+            }
+            let number = row.trim_end_matches('.').rsplit('.').next().and_then(|n| n.parse::<u32>().ok()).unwrap_or(1);
+            let device = format!("bsta{number}");
+            let mac = own_address(hardware.mac, 32 + number);
+            self.plan.endpoints.insert(
+                row.clone(),
+                EndPointPlan {
+                    row,
+                    device,
+                    radio_row,
+                    mac,
+                    ssid: prof.SSID.0,
+                    wpa2,
+                    wpa3,
+                    target_bssid: asked.TargetBSSID,
+                },
+            );
+        }
     }
 }
 

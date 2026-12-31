@@ -99,7 +99,8 @@
           "link": true,
           "tables": [
             "Device.Ethernet.Interface.",
-            "Device.WiFi.SSID."
+            "Device.WiFi.SSID.",
+            "Device.WiFi.EndPoint."
           ],
           "type": "row",
           "writable": true
@@ -4533,6 +4534,10 @@
           "type": "uint",
           "writable": false
         },
+        "EndPointNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
         "RadioNumberOfEntries": {
           "type": "uint",
           "writable": false
@@ -4601,6 +4606,13 @@
             "Error"
           ],
           "writable": false
+        },
+        "X_ISPX-CO_MultiAP": {
+          "default": "0",
+          "max": 3,
+          "min": 0,
+          "type": "int",
+          "writable": true
         }
       },
       "table": true
@@ -4778,6 +4790,13 @@
             "AlreadyEnrolled"
           ]
         },
+        "BackhaulChange!": {
+          "fields": [
+            "ID",
+            "BackhaulMACAddress",
+            "BackhaulMediaType"
+          ]
+        },
         "X_ISPX-CO_OnboardingFault!": {
           "fields": [
             "ID",
@@ -4826,6 +4845,20 @@
           "type": "list",
           "writable": true
         },
+        "X_ISPX-CO_EthDebounceSec": {
+          "default": "5",
+          "max": 60,
+          "min": 1,
+          "type": "int",
+          "writable": true
+        },
+        "X_ISPX-CO_PrimaryVLANID": {
+          "default": "0",
+          "max": 4094,
+          "min": 0,
+          "type": "int",
+          "writable": true
+        },
         "X_ISPX-CO_Role": {
           "default": "Controller",
           "type": "choice",
@@ -4835,6 +4868,11 @@
             "Auto"
           ],
           "writable": true
+        },
+        "X_ISPX-CO_TrafficSeparation": {
+          "max": 256,
+          "type": "text",
+          "writable": true
         }
       }
     },
@@ -4843,6 +4881,12 @@
       "commands": {
         "InitiateWPSPBC()": {
           "input": [],
+          "output": []
+        },
+        "SteerWiFiBackhaul()": {
+          "input": [
+            "TargetBSS"
+          ],
           "output": []
         }
       },
@@ -4920,6 +4964,71 @@
       },
       "table": true
     },
+    "Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.": {
+      "checks": true,
+      "managers": [
+        "mesh"
+      ],
+      "parameters": {
+        "BackhaulALID": {
+          "max": 17,
+          "type": "text",
+          "writable": false
+        },
+        "BackhaulMACAddress": {
+          "max": 17,
+          "type": "text",
+          "writable": false
+        },
+        "BackhaulMediaType": {
+          "max": 32,
+          "type": "text",
+          "writable": false
+        },
+        "BackhaulPHYRate": {
+          "type": "uint",
+          "writable": false
+        }
+      }
+    },
+    "Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.Stats.": {
+      "checks": true,
+      "managers": [
+        "mesh"
+      ],
+      "parameters": {
+        "BytesReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "BytesSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "ErrorsReceived": {
+          "type": "uint",
+          "writable": false
+        },
+        "ErrorsSent": {
+          "type": "uint",
+          "writable": false
+        },
+        "PacketsReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "PacketsSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "SignalStrength": {
+          "max": 255,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        }
+      }
+    },
     "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.": {
       "checks": true,
       "creatable": false,
@@ -4971,6 +5080,14 @@
         "BSSID": {
           "key": true,
           "type": "mac",
+          "writable": false
+        },
+        "BackhaulUse": {
+          "type": "bool",
+          "writable": false
+        },
+        "FronthaulUse": {
+          "type": "bool",
           "writable": false
         },
         "SSID": {
@@ -5128,6 +5245,143 @@
         "BlacklistSuccesses": {
           "type": "ulong",
           "writable": false
+        }
+      }
+    },
+    "Device.WiFi.EndPoint.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "keys": [
+        "Alias",
+        "Name"
+      ],
+      "managers": [
+        "wifi"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "BSSID": {
+          "type": "mac",
+          "writable": false
+        },
+        "Channel": {
+          "max": 255,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        },
+        "Enable": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "LastDataDownlinkRate": {
+          "type": "uint",
+          "writable": false
+        },
+        "LastDataUplinkRate": {
+          "type": "uint",
+          "writable": false
+        },
+        "LowerLayers": {
+          "tables": [
+            "Device.WiFi.Radio."
+          ],
+          "type": "row",
+          "writable": true
+        },
+        "Name": {
+          "key": true,
+          "max": 16,
+          "type": "text",
+          "writable": false
+        },
+        "ProfileNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "SignalStrength": {
+          "max": 0,
+          "min": -200,
+          "type": "int",
+          "writable": false
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Disabled",
+            "Enabled",
+            "Error_Misconfigured",
+            "Error"
+          ],
+          "writable": false
+        },
+        "X_ISPX-CO_TargetBSSID": {
+          "type": "mac",
+          "writable": true
+        }
+      },
+      "table": true
+    },
+    "Device.WiFi.EndPoint.{i}.Profile.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "wifi"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "Enable": {
+          "default": "true",
+          "type": "bool",
+          "writable": true
+        },
+        "SSID": {
+          "max": 32,
+          "type": "text",
+          "writable": true
+        }
+      },
+      "table": true
+    },
+    "Device.WiFi.EndPoint.{i}.Profile.{i}.Security.": {
+      "checks": true,
+      "managers": [
+        "wifi"
+      ],
+      "parameters": {
+        "KeyPassphrase": {
+          "max": 63,
+          "type": "secret",
+          "writable": true
+        },
+        "ModeEnabled": {
+          "default": "WPA3-Personal",
+          "type": "choice",
+          "values": [
+            "WPA2-Personal",
+            "WPA3-Personal",
+            "WPA3-Personal-Transition"
+          ],
+          "writable": true
+        },
+        "SAEPassphrase": {
+          "max": 63,
+          "type": "secret",
+          "writable": true
         }
       }
     },

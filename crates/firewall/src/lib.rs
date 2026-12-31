@@ -24,6 +24,7 @@ use std::time::Duration;
 
 /// The object that says that the rules are in place. A start without them is not a good one.
 const FIREWALL: &str = "Device.Firewall.";
+const BACKHAUL_CHANGE: &str = "Device.WiFi.DataElements.Network.BackhaulChange!";
 
 const ICMP: u8 = 1;
 const TCP: u8 = 6;
@@ -750,6 +751,7 @@ pub fn run() -> io::Result<()> {
         "Device.DNS.",
         "ssh.Listening",
         "Device.SSH.",
+        "Device.WiFi.DataElements.Network.",
     ];
     let mut bus = Bus::<()>::open(defs(), &watched, || {})?;
     let tell = bus.teller();
@@ -765,8 +767,14 @@ pub fn run() -> io::Result<()> {
     bus.say(FIREWALL, &Firewall { Enable: true })?;
     let mut state = State::default();
     loop {
-        if matches!(bus.next(Duration::from_secs(30))?, Next::Check(..) | Next::Run(..)) {
-            continue;
+        match bus.next(Duration::from_secs(30))? {
+            Next::Check(..) | Next::Run(..) => continue,
+            Next::Event { path, .. } if path == BACKHAUL_CHANGE => {
+                // Flush stale PPE/WED flowtable entries immediately on backhaul topology changes.
+                state.made.1.clear();
+                state.made.0 = Known::default();
+            }
+            _ => {}
         }
         let picture = reconcile(&bus.values, &mut hardware, &mut state)?;
         bus.show(picture)?;
@@ -1428,5 +1436,21 @@ mod tests {
         assert_eq!(empty_hw.applied[0].2, hardware::Offload::None);
         reconcile(&Values::new(), &mut empty_hw, &mut empty_state).unwrap();
         assert!(!empty_hw.forwarding_enabled);
+    }
+
+    #[test]
+    fn flow_ports_include_wds_and_bsta_leaf_devices() {
+        let dir = std::env::temp_dir().join(format!("dot1os-fw-wds-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("br1/lower_wifi2")).unwrap();
+        fs::create_dir_all(dir.join("br1/lower_wifi2.sta1")).unwrap();
+        fs::create_dir_all(dir.join("br1/lower_bsta1")).unwrap();
+        fs::create_dir_all(dir.join("eth1")).unwrap();
+        fs::create_dir_all(dir.join("wifi2")).unwrap();
+        fs::create_dir_all(dir.join("wifi2.sta1")).unwrap();
+        fs::create_dir_all(dir.join("bsta1")).unwrap();
+        let leaves = short_in(&[("br1".into(), "eth1".into(), true)], &dir);
+        assert_eq!(leaves, vec!["bsta1", "eth1", "wifi2", "wifi2.sta1"]);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

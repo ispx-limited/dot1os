@@ -151,7 +151,7 @@ Managers never talk to each other. They share state through `core`, and packet f
 
 | Stage | Focus |
 |---|---|
-| Works now | Split read-only SquashFS + `dm-verity` slots, VLANs, NAT, firewall, port forwarding, IPv6 pinholes, DHCPv4/v6 (RFC 9818), DNS relay, PPPoE, NTPv4, WPA3 Wi-Fi with steering, EasyMesh extender onboarding with deny-by-default trust, multi-controller USP over TLS with roles, signed A/B upgrades, preflight dry-run validation, JSON schema export, causal WAN/IPv6/DNS fault records, central in-memory event replay, 90 s rollback, remote diagnostics, OCI apps, hardware flow offload, LED management, 10 MB containerlab router with virtual Wi-Fi and mesh labs |
+| Works now | Split read-only SquashFS + `dm-verity` slots, VLANs, NAT, firewall, port forwarding, IPv6 pinholes, DHCPv4/v6 (RFC 9818), DNS relay, PPPoE, NTPv4, WPA3 Wi-Fi with steering, EasyMesh extender onboarding with deny-by-default trust, 4-address WDS wireless backhaul with VLAN separation and Ethernet failover, multi-controller USP over TLS with roles, signed A/B upgrades, preflight dry-run validation, JSON schema export, causal WAN/IPv6/DNS fault records, central in-memory event replay, 90 s rollback, remote diagnostics, OCI apps, hardware flow offload, LED management, 10 MB containerlab router with virtual Wi-Fi and mesh labs |
 | 0.1.0 | Automated CI checks, public repository readiness |
 | 0.2.0 | Subscriber role layer, provider interop, USP-to-MCP bridge |
 | 0.3.0 | Backend traits for `firewall` and `flash`, multi-client 2.5G WAN validation, multi-AP Mesh |

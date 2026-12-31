@@ -38,6 +38,19 @@ Pure-Rust onboarding in `crates/easymesh` and `crates/mesh` (#106) was checked a
 
 Automated third-party peer interop in CI awaits a reproducible container build of current `prplMesh` or IOPSYS `map-agent`: `prplmesh-runner:latest` and recent CI tags (`179525360`) on GitLab are 2020-07-01 Ubuntu dependency base images without compiled EasyMesh binaries, `iopsys/dockeropsys:latest` is from 2020-06-24, and current IOPSYS `ieee1905`/`map-agent` require OpenWrt `libubox`, `libubus`, `libuci`, `ubusd`, and `uci`. Today `labs/mesh/` validates dot1os Controller-to-Agent onboarding, raw `0x893a` stranger rejection, direct dial-out MQTT USP from both nodes, passphrase rotation via `Renew`, and restart persistence.
 
+### Backhaul wire-format invariants (#107)
+
+Wireless backhaul, traffic separation, and anti-flapping code in `crates/easymesh`, `crates/wifi`, `crates/network`, `crates/firewall`, and `crates/mesh` was verified against Wi-Fi EasyMesh v6.1, IEEE 1905.1-2013, and `prplMesh` headers (`eTlvTypeMap.h`, `eMessageType.h`, `tlvf`):
+
+- CMDUs: `Link Metric Query` (`0x0005`), `Link Metric Response` (`0x0006`), `Multi-AP Policy Config Request` (`0x8003`), `Operating Channel Report` (`0x8008`), `Backhaul Steering Request` (`0x8019`), and `Backhaul Steering Response` (`0x801a`).
+- TLVs: `TxLinkMetric` (`0x09`), `RxLinkMetric` (`0x0a`), `OperatingChannelReport` (`0x8f`), `BackhaulSteeringRequest` (`0x9e`), `BackhaulSteeringResponse` (`0x9f`), `Default8021QSettings` (`0xb5`), `TrafficSeparationPolicy` (`0xb6`), and `BackhaulBssConfiguration` (`0xd0`).
+- Backhaul credentials use a random 16-hex-character hidden SSID (`ignore_broadcast_ssid=1`, `multi_ap=1`, never derived from the fronthaul SSID or suffixed with `bh`) and a random 32-character WPA3-SAE passphrase.
+- Embedded `wpa_supplicant` is built alongside `hostapd` as a relocatable, symbol-localized archive (`libwpasupplicant.a`) with `wpa_supplicant_main` as its sole global symbol ([0032](decisions/0032-one-program-one-openssl-and-whose-word-counts.md)) and dispatched from `dot1os wpa_supplicant`. It omits `CONFIG_CTRL_IFACE`, RC4, TKIP, stdout debug, config write, and config blobs, and links with `--gc-sections` and `--strip-debug` (5,725,404 bytes ARMv7, +333,848 bytes vs #106; 6,941,896 bytes ARM64, +517,032 bytes vs #106).
+- Single-channel AP + 4-address WDS backhaul STA operation holds colocated APs off while an active `bsta` is unlinked so `wpa_supplicant` can scan and follow the Controller across channel changes (for example `36` to `44`), then restarts colocated APs on the parent's channel.
+- Dynamic kernel-created WDS child interfaces (`wifi*.sta*`) inherit bridge membership and VLAN tags from their parent Wi-Fi port, and `network` keys its cached bridge VLAN state by `(ifindex, members)` so recreated interfaces reusing the same name re-receive VLAN programming.
+- Agents without a `Device.WiFi.EndPoint.1.` row skip backhaul `EndPoint.1.` writes so Ethernet-only extenders still apply 5 GHz fronthaul commits atomically.
+- In `labs/mesh-backhaul/`, `scripts/hwsim.py` acknowledges transmitted 802.11 frames unconditionally (`TX_INFO_OK`), so the client phone re-associates cleanly after the Controller and `ext1` move from channel `36` to channel `44`.
+
 ## Why compact Rust instead of embedding prplMesh
 
 Embedding `prplMesh` directly brings a large C++ runtime (`beerocks`, `libmapf`, `ambiorix`) that exceeds dot1os RAM and binary targets and duplicates existing `hostapd` and `DataElements` code.
@@ -55,7 +68,8 @@ Measured headroom at the time of this decision:
 ## Status
 
 - **Implemented and tested (#106):** `crates/easymesh` (IEEE 1905.1 CMDU codec, fragmentation/reassembly, MID deduplication, WSC M1/M2 with DH Group 5 `BigNum::mod_exp`, `Controller`/`Agent`/`Auto` state machines, allowlist and timed WPS PBC onboarding, `Renew` rotation), isolated `mesh` manager (`packets` right only, `reads_secrets` for `Device.WiFi.AccessPoint.`, `KEY_WPS_BUTTON` watcher), `agent_off` runtime pausing of router-only managers (`dhcp-server`, `ppp`, `apps`, `firewall`) in `Agent` mode, `wps` and `mesh` LED triggers watching `Device.WiFi.DataElements.`, and the `labs/mesh/` end-to-end containerlab test suite (dual-band WPA3 onboarding, raw-1905 stranger rejection, direct dial-out MQTT USP from both nodes, `Renew` rotation, and restart persistence).
-- **Planned (#107 to #109):** 4-address WDS wireless backhaul, VLAN traffic separation, hardware offload across backhauls (#107); AP/STA/link metrics, controller-only steering with anti-flapping guards (#108); and dual-unit hardware soak plus third-party EasyMesh extender interop (#109).
+- **Implemented and tested (#107):** Embedded `wpa_supplicant` (`libwpasupplicant.a`) with 4-address WDS backhaul (`Device.WiFi.EndPoint.`), random hidden per-home backhaul SSIDs (`BackhaulUse`/`FronthaulUse`), `X_ISPX-CO_PrimaryVLANID` / `X_ISPX-CO_TrafficSeparation` 802.1Q policy push, dynamic `wifi*.sta*` bridge and VLAN inheritance with `(ifindex, members)` tracking, `BackhaulChange!` offload sync/flush hooks in `network` and `firewall`, Ethernet flap debounce and loop prevention (`X_ISPX-CO_EthDebounceSec`), periodic `0x0006` link metrics and `MultiAPDevice.Backhaul.Stats.`, `TopologySteerer` anti-flapping policy (`SteerWiFiBackhaul()`), and the `labs/mesh-backhaul/` end-to-end containerlab test suite (51/51 checks passing, plus `labs/mesh/` 42/42 passing).
+- **Planned (#108 to #109):** AP/STA/link metrics, controller-only client steering with anti-flapping guards (#108); and dual-unit hardware soak, WED/PPE offload benchmarks, and third-party EasyMesh extender interop (#109).
 
 ## Release staging
 

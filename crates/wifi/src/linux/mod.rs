@@ -1,6 +1,7 @@
 //! Radios as Linux has them: the kernel says what they can do (nl80211), and hostapd runs
 //! them. What is special about one band is in here, and nowhere else.
 
+mod client;
 mod conf;
 mod joins;
 mod kernel;
@@ -9,10 +10,11 @@ mod server;
 
 use crate::hardware::{Band, Hardware, News, Radio, State};
 use crate::neighbours::{Heard, choose};
-use crate::objects::Device;
-use crate::plan::{OnAir, block};
+use crate::objects::{Device, EndPointState, EndPointStatus};
+use crate::plan::{EndPointPlan, OnAir, block};
 use crate::steer::{About, Act, Can};
-use dot1os_sdk::{Gather, Mac};
+use client::{Client, end_old_clients};
+use dot1os_sdk::{Gather, Mac, Number};
 use joins::Joins;
 use kernel::{Found, Kernel};
 use server::Server;
@@ -23,7 +25,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub use server::{HOSTAPD, end_old};
+pub use client::WPA_SUPPLICANT;
+pub use server::HOSTAPD;
+
+pub fn end_old() {
+    server::end_old();
+    end_old_clients();
+}
 
 /// How long the kernel has to read the rules of a country.
 const RULES: Duration = Duration::from_secs(1);
@@ -54,6 +62,7 @@ pub struct Linux {
     kernel: Kernel,
     found: Vec<Found>,
     servers: BTreeMap<String, Server>,
+    clients: BTreeMap<String, Client>,
     choices: BTreeMap<String, Choice>,
     /// The places of those that listen now.
     listening: BTreeSet<String>,
@@ -73,11 +82,12 @@ impl Linux {
     /// `wake` is called when a radio has something new to say.
     pub fn open(wake: Arc<dyn Fn() + Send + Sync>) -> io::Result<Linux> {
         let (sender, inbox) = channel();
-        let (kernel, found, servers) = (Kernel::open()?, Vec::new(), BTreeMap::new());
+        let (kernel, found, servers, clients) = (Kernel::open()?, Vec::new(), BTreeMap::new(), BTreeMap::new());
         Ok(Linux {
             kernel,
             found,
             servers,
+            clients,
             choices: BTreeMap::new(),
             listening: BTreeSet::new(),
             heard: Vec::new(),
@@ -198,10 +208,16 @@ impl Linux {
     /// hostapd may have left more. Another radio of the same device keeps its own.
     fn clear(&self, found: &Found) -> io::Result<()> {
         let listens = self.found.iter().filter(|found| self.listening.contains(&found.place));
-        let kept = self.servers.values().flat_map(Server::ports).chain(listens.map(scan::port));
+        let kept = self
+            .servers
+            .values()
+            .flat_map(Server::ports)
+            .chain(self.clients.values().map(|c| c.device.clone()))
+            .chain(listens.map(scan::port));
         let kept = kept.gather::<BTreeSet<_>>();
         for port in self.kernel.interfaces()? {
-            if port.device == found.device && !kept.contains(&port.name) {
+            // Preserve active bSTA interfaces and kernel-created dynamic 4-address WDS AP links (`wifi*.sta*`).
+            if port.device == found.device && !kept.contains(&port.name) && !port.name.contains(".sta") {
                 self.kernel.remove_interface(port.index)?;
             }
         }
@@ -261,8 +277,41 @@ impl Hardware for Linux {
         self.take_in();
         // A choice is for as long as the radio is meant to be on.
         self.choices.retain(|place, _| wanted.contains_key(place));
-        let with = wanted.iter().filter(|(_, air)| !air.networks.is_empty());
-        let with = with.map(|(place, air)| (place.clone(), air.clone())).collect::<Vec<_>>();
+        let ports = self.kernel.interfaces().unwrap_or_default();
+        let mut sta_channels = BTreeMap::<u32, u32>::new();
+        let mut unlinked_sta_phys = BTreeSet::<u32>::new();
+        for client in self.clients.values() {
+            if let Some(found) = self.found.iter().find(|f| f.place == client.radio_place) {
+                let port = ports.iter().find(|p| p.name == client.device);
+                let connected =
+                    port.and_then(|p| self.kernel.devices(p.index, None).ok()).is_some_and(|v| !v.is_empty());
+                if connected && let Some(ch) = port.and_then(|p| p.channel) {
+                    sta_channels.insert(found.device, ch);
+                } else {
+                    // Hold colocated APs off while an active backhaul bSTA scans/roams across channels.
+                    unlinked_sta_phys.insert(found.device);
+                }
+            }
+        }
+        let with = wanted.iter().filter(|(place, air)| {
+            !air.networks.is_empty()
+                && !self
+                    .found
+                    .iter()
+                    .find(|f| f.place == **place)
+                    .is_some_and(|f| unlinked_sta_phys.contains(&f.device))
+        });
+        let with = with
+            .map(|(place, air)| {
+                let mut air = air.clone();
+                if let Some(found) = self.found.iter().find(|f| f.place == *place)
+                    && let Some(&ch) = sta_channels.get(&found.device)
+                {
+                    air.channel = Some(ch);
+                }
+                (place.clone(), air)
+            })
+            .collect::<Vec<_>>();
         let ready = with.into_iter().map(|(place, air)| (place.clone(), self.with_channel(&place, &air)));
         let ready = ready.collect::<Vec<_>>().into_iter().gather::<BTreeMap<_, _>>();
         let wanted = &ready;
@@ -292,6 +341,72 @@ impl Hardware for Linux {
             }
         }
         self.listen_when_due();
+    }
+
+    fn make_endpoints(&mut self, wanted: &BTreeMap<String, EndPointPlan>) {
+        let stale: Vec<String> = self
+            .clients
+            .iter()
+            .filter(|(row, client)| {
+                let Some(plan) = wanted.get(*row) else { return true };
+                let Some(found) = self.found.iter().find(|f| f.place == plan.radio_row) else { return true };
+                !client.matches(found, plan)
+            })
+            .map(|(row, _)| row.clone())
+            .collect();
+        for row in stale {
+            if let Some(client) = self.clients.remove(&row) {
+                let dev = client.device.clone();
+                client.stop();
+                if let Ok(idx) = dot1os_net::number(&dev) {
+                    let _ = self.kernel.remove_interface(idx);
+                }
+            }
+        }
+        for (row, plan) in wanted {
+            if self.clients.contains_key(row) {
+                continue;
+            }
+            let Some(found) = self.found.iter().find(|f| f.place == plan.radio_row).cloned() else { continue };
+            if dot1os_net::number(&plan.device).is_err()
+                && let Err(e) = self.kernel.add_4addr_sta(&found, &plan.device, Some(plan.mac))
+            {
+                eprintln!("wifi: cannot add 4-addr bSTA {}: {e}", plan.device);
+                continue;
+            }
+            let wake = self.wake.clone();
+            match Client::start(&found, plan, move || wake()) {
+                Ok(client) => {
+                    self.clients.insert(row.clone(), client);
+                }
+                Err(e) => eprintln!("wifi: cannot start wpa_supplicant on {}: {e}", plan.device),
+            }
+        }
+    }
+
+    fn endpoint_states(&mut self) -> BTreeMap<String, EndPointState> {
+        let ports = self.kernel.interfaces().unwrap_or_default();
+        let mut out = BTreeMap::new();
+        for (row, client) in &mut self.clients {
+            client.poll_alive();
+            let port = ports.iter().find(|p| p.name == client.device);
+            let station = port.and_then(|p| self.kernel.devices(p.index, None).ok()).and_then(|mut v| v.pop());
+            client.connected = station.is_some();
+            let status = if client.failed.is_some() { EndPointStatus::Error } else { EndPointStatus::Enabled };
+            out.insert(
+                row.clone(),
+                EndPointState {
+                    Status: status,
+                    Name: client.device.as_str().into(),
+                    BSSID: station.as_ref().map(|s| s.MACAddress),
+                    SignalStrength: station.as_ref().and_then(|s| s.SignalStrength),
+                    Channel: port.and_then(|p| p.channel).map(|c| Number(c.into())),
+                    LastDataDownlinkRate: station.as_ref().and_then(|s| s.LastDataDownlinkRate),
+                    LastDataUplinkRate: station.as_ref().and_then(|s| s.LastDataUplinkRate),
+                },
+            );
+        }
+        out
     }
 
     fn states(&mut self) -> BTreeMap<String, State> {

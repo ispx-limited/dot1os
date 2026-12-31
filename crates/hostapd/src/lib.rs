@@ -26,3 +26,27 @@ pub fn run(arguments: impl Iterator<Item = String>) -> io::Result<()> {
 pub fn run(_: impl Iterator<Item = String>) -> io::Result<()> {
     Err(io::Error::new(io::ErrorKind::Unsupported, "there is no hostapd in this program"))
 }
+
+/// Is wpa_supplicant from here on, with these arguments, and ends as it does.
+#[cfg(all(feature = "linked", have_wpasupplicant))]
+#[allow(unsafe_code)]
+pub fn run_client(arguments: impl Iterator<Item = String>) -> io::Result<()> {
+    use std::ffi::{CString, c_char, c_int};
+    unsafe extern "C" {
+        fn wpa_supplicant_main(count: c_int, arguments: *const *const c_char) -> c_int;
+    }
+    let texts = std::iter::once("wpa_supplicant".to_string())
+        .chain(arguments)
+        .map(CString::new)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut pointers = texts.iter().map(|text| text.as_ptr()).collect::<Vec<_>>();
+    pointers.push(std::ptr::null());
+    // SAFETY: `wpa_supplicant_main` is the renamed `main` of wpa_supplicant in a symbol-localized archive.
+    let code = unsafe { wpa_supplicant_main(texts.len() as c_int, pointers.as_ptr()) };
+    std::process::exit(code)
+}
+
+#[cfg(not(all(feature = "linked", have_wpasupplicant)))]
+pub fn run_client(_: impl Iterator<Item = String>) -> io::Result<()> {
+    Err(io::Error::new(io::ErrorKind::Unsupported, "there is no wpa_supplicant in this program"))
+}

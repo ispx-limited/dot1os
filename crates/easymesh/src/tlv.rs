@@ -20,7 +20,13 @@ pub const TLV_SUPPORTED_SERVICE: u8 = 0x80;
 pub const TLV_SEARCHED_SERVICE: u8 = 0x81;
 pub const TLV_AP_RADIO_IDENTIFIER: u8 = 0x82;
 pub const TLV_AP_OPERATIONAL_BSS: u8 = 0x84;
+pub const TLV_OPERATING_CHANNEL_REPORT: u8 = 0x8f;
+pub const TLV_BACKHAUL_STEERING_REQUEST: u8 = 0x9e;
+pub const TLV_BACKHAUL_STEERING_RESPONSE: u8 = 0x9f;
 pub const TLV_MULTIAP_PROFILE: u8 = 0xb3;
+pub const TLV_DEFAULT_8021Q_SETTINGS: u8 = 0xb5;
+pub const TLV_TRAFFIC_SEPARATION_POLICY: u8 = 0xb6;
+pub const TLV_BACKHAUL_BSS_CONFIGURATION: u8 = 0xd0;
 
 pub const ROLE_REGISTRAR: u8 = 0x00;
 
@@ -126,6 +132,18 @@ pub struct OperationalBss {
     pub bsses: Vec<BssEntry>,
 }
 
+/// IEEE 1905.1 Link Metric entry carried inside Transmitter (`0x09`) or Receiver (`0x0a`) TLVs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkMetricEntry {
+    pub local_mac: [u8; 6],
+    pub neighbor_mac: [u8; 6],
+    pub media_type: u16,
+    /// Link PHY rate in Mbps.
+    pub phy_rate_mbps: u16,
+    /// RCPI (`0..=220`, or `255` when unmeasured).
+    pub rcpi: u8,
+}
+
 /// High-level decoded TLV variants (with `Unknown` preserving vendor/unhandled TLVs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Tlv {
@@ -133,6 +151,8 @@ pub enum Tlv {
     Mac([u8; 6]),
     DeviceInfo { al_mac: [u8; 6], interfaces: Vec<DeviceInterface> },
     NeighborDevice { al_mac: [u8; 6], neighbors: Vec<([u8; 6], bool)> },
+    TxLinkMetric { al_mac: [u8; 6], neighbor_al: [u8; 6], entries: Vec<LinkMetricEntry> },
+    RxLinkMetric { al_mac: [u8; 6], neighbor_al: [u8; 6], entries: Vec<LinkMetricEntry> },
     VendorSpecific { oui: [u8; 3], data: Vec<u8> },
     SearchedRole(u8),
     AutoconfigFreqBand(Band),
@@ -143,7 +163,13 @@ pub enum Tlv {
     SearchedService(Vec<Service>),
     ApRadioIdentifier([u8; 6]),
     ApOperationalBss(Vec<OperationalBss>),
+    OperatingChannelReport { ruid: [u8; 6], classes: Vec<(u8, u8)>, tx_power: i8 },
+    BackhaulSteeringRequest { sta_mac: [u8; 6], target_bssid: [u8; 6], op_class: u8, channel: u8 },
+    BackhaulSteeringResponse { sta_mac: [u8; 6], target_bssid: [u8; 6], result_code: u8 },
     MultiApProfile(u8),
+    Default8021QSettings { primary_vlan_id: u16, default_pcp: u8 },
+    TrafficSeparationPolicy(Vec<(String, u16)>),
+    BackhaulBssConfiguration { bssid: [u8; 6], flags: u8 },
     Unknown(RawTlv),
 }
 
@@ -172,6 +198,12 @@ impl Tlv {
                     v.push(if *bridges { 0x80 } else { 0x00 });
                 }
                 RawTlv { kind: TLV_NEIGHBOR_DEVICE, value: v }
+            }
+            Tlv::TxLinkMetric { al_mac, neighbor_al, entries } => {
+                RawTlv { kind: TLV_TX_LINK_METRIC, value: encode_link_metric(al_mac, neighbor_al, entries) }
+            }
+            Tlv::RxLinkMetric { al_mac, neighbor_al, entries } => {
+                RawTlv { kind: TLV_RX_LINK_METRIC, value: encode_link_metric(al_mac, neighbor_al, entries) }
             }
             Tlv::VendorSpecific { oui, data } => {
                 let mut v = Vec::with_capacity(3 + data.len());
@@ -211,7 +243,55 @@ impl Tlv {
                 }
                 RawTlv { kind: TLV_AP_OPERATIONAL_BSS, value: v }
             }
+            Tlv::OperatingChannelReport { ruid, classes, tx_power } => {
+                let mut v = Vec::with_capacity(8 + classes.len() * 2);
+                v.extend_from_slice(ruid);
+                v.push(classes.len() as u8);
+                for &(op_class, channel) in classes {
+                    v.push(op_class);
+                    v.push(channel);
+                }
+                v.push(*tx_power as u8);
+                RawTlv { kind: TLV_OPERATING_CHANNEL_REPORT, value: v }
+            }
+            Tlv::BackhaulSteeringRequest { sta_mac, target_bssid, op_class, channel } => {
+                let mut v = Vec::with_capacity(14);
+                v.extend_from_slice(sta_mac);
+                v.extend_from_slice(target_bssid);
+                v.push(*op_class);
+                v.push(*channel);
+                RawTlv { kind: TLV_BACKHAUL_STEERING_REQUEST, value: v }
+            }
+            Tlv::BackhaulSteeringResponse { sta_mac, target_bssid, result_code } => {
+                let mut v = Vec::with_capacity(13);
+                v.extend_from_slice(sta_mac);
+                v.extend_from_slice(target_bssid);
+                v.push(*result_code);
+                RawTlv { kind: TLV_BACKHAUL_STEERING_RESPONSE, value: v }
+            }
             Tlv::MultiApProfile(profile) => RawTlv { kind: TLV_MULTIAP_PROFILE, value: vec![*profile] },
+            Tlv::Default8021QSettings { primary_vlan_id, default_pcp } => {
+                let mut v = Vec::with_capacity(3);
+                v.extend_from_slice(&primary_vlan_id.to_be_bytes());
+                v.push(*default_pcp);
+                RawTlv { kind: TLV_DEFAULT_8021Q_SETTINGS, value: v }
+            }
+            Tlv::TrafficSeparationPolicy(entries) => {
+                let mut v = Vec::new();
+                v.push(entries.len() as u8);
+                for (ssid, vid) in entries {
+                    v.push(ssid.len() as u8);
+                    v.extend_from_slice(ssid.as_bytes());
+                    v.extend_from_slice(&vid.to_be_bytes());
+                }
+                RawTlv { kind: TLV_TRAFFIC_SEPARATION_POLICY, value: v }
+            }
+            Tlv::BackhaulBssConfiguration { bssid, flags } => {
+                let mut v = Vec::with_capacity(7);
+                v.extend_from_slice(bssid);
+                v.push(*flags);
+                RawTlv { kind: TLV_BACKHAUL_BSS_CONFIGURATION, value: v }
+            }
             Tlv::Unknown(raw) => raw.clone(),
         }
     }
@@ -250,6 +330,12 @@ impl Tlv {
                 }
                 Tlv::NeighborDevice { al_mac, neighbors }
             }
+            TLV_TX_LINK_METRIC => decode_link_metric(v)
+                .map(|(al_mac, neighbor_al, entries)| Tlv::TxLinkMetric { al_mac, neighbor_al, entries })
+                .unwrap_or_else(|| Tlv::Unknown(raw.clone())),
+            TLV_RX_LINK_METRIC => decode_link_metric(v)
+                .map(|(al_mac, neighbor_al, entries)| Tlv::RxLinkMetric { al_mac, neighbor_al, entries })
+                .unwrap_or_else(|| Tlv::Unknown(raw.clone())),
             TLV_VENDOR_SPECIFIC if v.len() >= 3 => {
                 Tlv::VendorSpecific { oui: v[0..3].try_into().unwrap(), data: v[3..].to_vec() }
             }
@@ -299,10 +385,94 @@ impl Tlv {
                 }
                 Tlv::ApOperationalBss(radios)
             }
+            TLV_OPERATING_CHANNEL_REPORT if v.len() >= 8 => {
+                let ruid = v[0..6].try_into().unwrap();
+                let count = v[6] as usize;
+                let end = 7 + count * 2;
+                if end + 1 != v.len() {
+                    return Tlv::Unknown(raw.clone());
+                }
+                let mut classes = Vec::with_capacity(count);
+                for chunk in v[7..end].as_chunks::<2>().0 {
+                    classes.push((chunk[0], chunk[1]));
+                }
+                Tlv::OperatingChannelReport { ruid, classes, tx_power: v[end] as i8 }
+            }
+            TLV_BACKHAUL_STEERING_REQUEST if v.len() == 14 => Tlv::BackhaulSteeringRequest {
+                sta_mac: v[0..6].try_into().unwrap(),
+                target_bssid: v[6..12].try_into().unwrap(),
+                op_class: v[12],
+                channel: v[13],
+            },
+            TLV_BACKHAUL_STEERING_RESPONSE if v.len() == 13 => Tlv::BackhaulSteeringResponse {
+                sta_mac: v[0..6].try_into().unwrap(),
+                target_bssid: v[6..12].try_into().unwrap(),
+                result_code: v[12],
+            },
             TLV_MULTIAP_PROFILE if v.len() == 1 => Tlv::MultiApProfile(v[0]),
+            TLV_DEFAULT_8021Q_SETTINGS if v.len() == 3 => {
+                Tlv::Default8021QSettings { primary_vlan_id: u16::from_be_bytes([v[0], v[1]]), default_pcp: v[2] }
+            }
+            TLV_TRAFFIC_SEPARATION_POLICY if !v.is_empty() => {
+                let count = v[0] as usize;
+                let mut off = 1;
+                let mut entries = Vec::with_capacity(count);
+                for _ in 0..count {
+                    if off >= v.len() {
+                        return Tlv::Unknown(raw.clone());
+                    }
+                    let slen = v[off] as usize;
+                    off += 1;
+                    if off + slen + 2 > v.len() {
+                        return Tlv::Unknown(raw.clone());
+                    }
+                    let ssid = String::from_utf8_lossy(&v[off..off + slen]).into_owned();
+                    off += slen;
+                    let vid = u16::from_be_bytes([v[off], v[off + 1]]);
+                    off += 2;
+                    entries.push((ssid, vid));
+                }
+                Tlv::TrafficSeparationPolicy(entries)
+            }
+            TLV_BACKHAUL_BSS_CONFIGURATION if v.len() == 7 => {
+                Tlv::BackhaulBssConfiguration { bssid: v[0..6].try_into().unwrap(), flags: v[6] }
+            }
             _ => Tlv::Unknown(raw.clone()),
         }
     }
+}
+
+fn encode_link_metric(al_mac: &[u8; 6], neighbor_al: &[u8; 6], entries: &[LinkMetricEntry]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(12 + entries.len() * 17);
+    v.extend_from_slice(al_mac);
+    v.extend_from_slice(neighbor_al);
+    for entry in entries {
+        v.extend_from_slice(&entry.local_mac);
+        v.extend_from_slice(&entry.neighbor_mac);
+        v.extend_from_slice(&entry.media_type.to_be_bytes());
+        v.extend_from_slice(&entry.phy_rate_mbps.to_be_bytes());
+        v.push(entry.rcpi);
+    }
+    v
+}
+
+fn decode_link_metric(v: &[u8]) -> Option<([u8; 6], [u8; 6], Vec<LinkMetricEntry>)> {
+    if v.len() < 12 || !(v.len() - 12).is_multiple_of(17) {
+        return None;
+    }
+    let al_mac = v[0..6].try_into().unwrap();
+    let neighbor_al = v[6..12].try_into().unwrap();
+    let mut entries = Vec::new();
+    for chunk in v[12..].as_chunks::<17>().0 {
+        entries.push(LinkMetricEntry {
+            local_mac: chunk[0..6].try_into().unwrap(),
+            neighbor_mac: chunk[6..12].try_into().unwrap(),
+            media_type: u16::from_be_bytes([chunk[12], chunk[13]]),
+            phy_rate_mbps: u16::from_be_bytes([chunk[14], chunk[15]]),
+            rcpi: chunk[16],
+        });
+    }
+    Some((al_mac, neighbor_al, entries))
 }
 
 #[cfg(test)]
@@ -327,6 +497,43 @@ mod tests {
                 bsses: vec![BssEntry { bssid: [0x02, 9, 8, 7, 6, 6], ssid: "HomeNet".into() }],
             }]),
             Tlv::VendorSpecific { oui: [0x00, 0x37, 0x2a], data: vec![1, 2, 3] },
+            Tlv::OperatingChannelReport { ruid: [0x02, 1, 2, 3, 4, 5], classes: vec![(115, 36)], tx_power: 20 },
+            Tlv::BackhaulSteeringRequest {
+                sta_mac: [0x02, 0, 0, 0, 2, 1],
+                target_bssid: [0x02, 0, 0, 0, 1, 1],
+                op_class: 115,
+                channel: 44,
+            },
+            Tlv::BackhaulSteeringResponse {
+                sta_mac: [0x02, 0, 0, 0, 2, 1],
+                target_bssid: [0x02, 0, 0, 0, 1, 1],
+                result_code: 0,
+            },
+            Tlv::Default8021QSettings { primary_vlan_id: 10, default_pcp: 0 },
+            Tlv::TrafficSeparationPolicy(vec![("Main".into(), 10), ("Guest".into(), 20)]),
+            Tlv::BackhaulBssConfiguration { bssid: [0x02, 0, 0, 0, 1, 9], flags: 0x40 },
+            Tlv::TxLinkMetric {
+                al_mac: [0x02, 0, 0, 0, 2, 0],
+                neighbor_al: [0x02, 0, 0, 0, 1, 0],
+                entries: vec![LinkMetricEntry {
+                    local_mac: [0x02, 0, 0, 0, 2, 1],
+                    neighbor_mac: [0x02, 0, 0, 0, 1, 1],
+                    media_type: 0x0107,
+                    phy_rate_mbps: 1201,
+                    rcpi: 110,
+                }],
+            },
+            Tlv::RxLinkMetric {
+                al_mac: [0x02, 0, 0, 0, 2, 0],
+                neighbor_al: [0x02, 0, 0, 0, 1, 0],
+                entries: vec![LinkMetricEntry {
+                    local_mac: [0x02, 0, 0, 0, 2, 1],
+                    neighbor_mac: [0x02, 0, 0, 0, 1, 1],
+                    media_type: 0x0001,
+                    phy_rate_mbps: 1000,
+                    rcpi: 255,
+                }],
+            },
             Tlv::Unknown(RawTlv { kind: 0xfe, value: vec![0xaa, 0xbb] }),
         ];
         for item in items {

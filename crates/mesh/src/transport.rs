@@ -26,7 +26,13 @@ impl Transport for LinuxTransport {
             ports.iter().map(|(name, idx, mac)| (name.as_str(), (*idx, *mac))).collect();
         self.wires.retain(|name, (idx, _, _)| wanted.get(name.as_str()).is_some_and(|(w, _)| *w == *idx));
         for (name, idx, mac) in ports {
-            if self.wires.contains_key(name) || *idx == 0 {
+            if *idx == 0 {
+                continue;
+            }
+            if let Some((_, stored_mac, _)) = self.wires.get_mut(name) {
+                if *mac != [0; 6] {
+                    *stored_mac = *mac;
+                }
                 continue;
             }
             match Wire::open(*idx, ETH_TYPE_1905) {
@@ -78,6 +84,6 @@ impl Transport for LinuxTransport {
     }
 
     fn first_mac(&self) -> Option<[u8; 6]> {
-        self.wires.values().next().map(|(_, mac, _)| *mac)
+        self.wires.values().map(|(_, mac, _)| *mac).find(|mac| *mac != [0; 6])
     }
 }

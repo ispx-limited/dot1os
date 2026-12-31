@@ -39,6 +39,7 @@ const SCAN_NAMES: u16 = 45;
 const NEIGHBOUR: u16 = 47;
 const CIPHERS: u16 = 57;
 const SURVEY: u16 = 84;
+const ATTR_4ADDR: u16 = 83;
 const COMBINATIONS: u16 = 120;
 const WIDTH: u16 = 159;
 const IN_PARTS: u16 = 174;
@@ -307,6 +308,21 @@ impl Kernel {
         }
         attribute(&mut asked, PORT_NAME, &[name.as_bytes(), b"\0"].concat());
         attribute(&mut asked, PORT_TYPE, &kind.to_ne_bytes());
+        if let Some(mac) = mac {
+            attribute(&mut asked, MAC, &mac);
+        }
+        self.radios.ask(NEW_INTERFACE, &asked).map(|_| ())
+    }
+
+    pub fn add_4addr_sta(&self, radio: &Found, name: &str, mac: Option<[u8; 6]>) -> io::Result<()> {
+        let mut asked = Vec::new();
+        attribute(&mut asked, WIPHY, &radio.device.to_ne_bytes());
+        if let Some(part) = radio.part {
+            attribute(&mut asked, PARTS_OF_PORT, &(1u32 << part).to_ne_bytes());
+        }
+        attribute(&mut asked, PORT_NAME, &[name.as_bytes(), b"\0"].concat());
+        attribute(&mut asked, PORT_TYPE, &CLIENT.to_ne_bytes());
+        attribute(&mut asked, ATTR_4ADDR, &[1u8]);
         if let Some(mac) = mac {
             attribute(&mut asked, MAC, &mac);
         }

@@ -13,9 +13,10 @@ WORKDIR /build
 COPY image/tools/openssl.sh .
 RUN PRE=musl OPENSSL_FOR="linux-$(uname -m)" sh openssl.sh /parts
 ENV HOSTAPD=2.12 HOSTAPD_SHA256=f43502561c28ba47ab77e18e1a973d07361c68cc8b14178e619bd5796b70eabd \
+    CLIENT_SHA256=08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6 \
     LIBNL=3.12.0 LIBNL_SHA256=fc51ca7196f1a3f5fdf6ffd3864b50f4f9c02333be28be4eeca057e103c0dd18 \
     REGDB=2026.09.03 REGDB_SHA256=b22e0901227b820cd1c280abe681a15b773a5103a5e10dc442e94ebb34cbf58d
-COPY image/tools/wifi.sh image/tools/hostapd.config ./
+COPY image/tools/wifi.sh image/tools/hostapd.config image/tools/client.config ./
 RUN printf 'PRE=musl HOST=%s-linux-musl\n' "$(uname -m)" > /pre \
     && WIFI=yes sh wifi.sh libraries \
     && cp -R /parts/. /build/nl/ \

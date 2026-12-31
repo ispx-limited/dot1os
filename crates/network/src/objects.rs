@@ -26,9 +26,10 @@ tables!(
     "Device.SoftwareModules.ExecutionUnit."
 );
 tables!(
-    /// What can be in a bridge. A name of a radio is a port, for as long as the radio is on the air.
+    /// What can be in a bridge. A name of a radio or backhaul STA is a port, for as long as it is up.
     Members = "Device.Ethernet.Interface.",
-    "Device.WiFi.SSID."
+    "Device.WiFi.SSID.",
+    "Device.WiFi.EndPoint."
 );
 tables!(Vlans = "Device.Bridging.Bridge.{i}.VLAN.");
 tables!(BridgePorts = "Device.Bridging.Bridge.{i}.Port.");

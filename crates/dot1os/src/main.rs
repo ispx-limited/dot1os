@@ -34,6 +34,7 @@ fn main() -> ExitCode {
                 Ok(())
             }
             dot1os_wifi::HOSTAPD => dot1os_hostapd::run(arguments),
+            dot1os_wifi::WPA_SUPPLICANT => dot1os_hostapd::run_client(arguments),
             dot1os_ppp::DOOR => dot1os_ppp::door(),
             "slot" => dot1os_init::slot::run(),
             "modload" => match arguments.next() {
