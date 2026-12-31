@@ -72,6 +72,14 @@ dot1os uses TR-369 (USP) over outbound MQTT with TLS ([0018](decisions/0018-usp-
 - The gateway runs the EasyMesh Controller and aggregates every mesh node (dot1os or third-party) under `Device.WiFi.DataElements.Network.Device.{i}.`.
 - Once a dot1os extender acquires a LAN IP over DHCP, it also opens its own dial-out MQTT over TLS USP session to the provider broker. Signed A/B `Download()` and `Activate()` upgrades, diagnostics, and `dot1oscli` reuse the exact same pipeline as the gateway with zero inbound ports.
 
+### LED feedback in a mesh
+
+The `led` manager stays decoupled from `mesh` by watching `Device.WiFi.DataElements.` over the `core` bus alongside its existing watched prefixes. `mesh` never touches `/sys/class/leds` directly.
+
+- **`wps` trigger (dedicated WPS LEDs):** Off when idle (`WPS.Status = Configured` or `Disabled`). Blinking during the 120-second pairing window (`WPS.Status = InProgress`), whether triggered by the physical button or USP `InitiateWPSPBC()`. Brief solid confirmation on join (`AgentOnboard!`), and rapid fault blink on timeout, `WPS.Status = Error`, or a rejected join.
+- **`mesh` trigger (extender status or online LEDs):** In `Agent` mode, WAN is off by design so a `wan`-triggered LED would stay dark. A `mesh` trigger pulses slowly while unconfigured or searching, blinks fast during `WPS.Status = InProgress` (covering single-LED boards with no separate WPS LED), stays solid when backhaul is healthy (Ethernet or Wi-Fi RCPI above -65 dBm), shows a warning color or slow warning blink when Wi-Fi backhaul is weak (RCPI below -70 dBm, guiding physical placement), and shows a fault color or fast fault blink when backhaul is down.
+- **Remote locate and night mode:** TR-181 `Device.LEDs.LED.{i}.CycleElement.{i}.` overrides default triggers over an extender's direct USP session to identify a specific node, and `Device.LEDs.BrightnessLimiter` dims or disables LEDs across every node.
+
 ## Backhaul links and hardware offload
 
 ### Topology and radio assignment
@@ -80,6 +88,16 @@ dot1os uses TR-369 (USP) over outbound MQTT with TLS ([0018](decisions/0018-usp-
 - Prefer Ethernet automatically when plugged in, with Layer 2 loop prevention when both wired and wireless paths exist.
 - On tri-band or higher hardware (for example 2.4, 5, and 6 GHz, or dual 5 GHz), a radio may be dedicated to backhaul while the remaining radios serve clients. On dual-band hardware, 5 GHz carries both fronthaul and backhaul.
 - Prefer star topology and cap wireless hops at 2.
+
+### Backhaul stability and anti-flapping
+
+Without explicit damping, a mesh with a gateway and multiple extenders will flip an extender back and forth between parents whenever signal strength fluctuates near a threshold, or form a parent cycle.
+
+- **Controller-only parent selection:** Joined agents do not autonomously hop between parents; they only re-scan on hard backhaul link loss. Only the EasyMesh Controller issues a `Backhaul Steering Request` (`SteerWiFiBackhaul()`).
+- **Hop penalty, hysteresis, and sustained dwell:** Prefer a direct 1-hop star link to the gateway over a 2-hop chain. Steer an extender to a new parent only when the candidate beats the current path by a clear hysteresis margin (for example at least 10 to 15 dB RCPI or net effective throughput after accounting for the shared-radio hop penalty) sustained across multiple consecutive metric intervals, never on a single noisy sample.
+- **Per-agent cooldown and churn guard:** Lock an extender's parent for a cooldown period (for example 5 to 10 minutes, unless the active backhaul drops) after any backhaul steer or parent change. Apply a longer backoff against steering back to the just-left parent, and track the `BackhaulChange!` rate to flag topology churn.
+- **Cycle prevention before steering:** Before steering agent A to parent B, verify B is not a descendant of A in the 1905 topology tree and that `hop_count(B) + 1 <= 2`, preventing mutual-parent loops.
+- **Ethernet link debounce:** Debounce brief Ethernet link flaps before falling back to wireless backhaul so a loose cable or switch renegotiation does not oscillate the backhaul path.
 
 ### Hardware offload across backhauls
 
@@ -112,6 +130,7 @@ Common vendor defects in EasyMesh and TR-181 implementations are captured as exp
 - **4-address WDS, VLANs, and loop prevention:** Dynamic 4-address bridge port handling differs across `mt76`, `ath10k`, and `mac80211_hwsim`, and plugging Ethernet into a wireless extender creates an immediate Layer 2 loop without prevention.
 - **Off-channel scanning and DFS:** Unassociated STA off-channel listening can stall active traffic on some radios, and uncoordinated 5 GHz DFS channel switches break wireless backhaul.
 - **Flow offload desync:** Stale PPE/WED entries after a client roams between APs or switches from wireless to wired backhaul drop packets until flushed.
+- **Backhaul topology oscillation:** An extender can flip repeatedly between the gateway and another extender when RSSI hovers near a threshold, or form a parent cycle unless controller-only selection, hysteresis, cooldowns, and DAG checks are enforced.
 - **Size and RAM limits:** Keep `crates/easymesh` compact with zero duplicated crypto ([0025](decisions/0025-openssl-is-the-one-cryptography-library.md)) and stop non-extender managers in `Agent` mode.
 
 ## Verification and certification ladder

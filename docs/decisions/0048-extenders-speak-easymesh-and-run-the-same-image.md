@@ -44,6 +44,7 @@ Decision [0023](0023-every-part-of-a-network-is-a-row.md) requires nodes, radios
   - Gateway Layer 3 NAT to Wi-Fi fronthaul and backhaul uses chipset Wireless Ethernet Dispatch (where supported) plus flowtable registration.
   - Extender Layer 2 bridged forwarding integrates kernel Layer 2 flow offload into the chipset PPE/WED path (following OpenWrt `bridger` or kernel bridge flow offload patterns where supported) alongside DSA switch FDB offload for Ethernet-to-Ethernet.
 - Stale hardware flow entries are flushed on client roam (`Disassociated!`), BTM steer, and backhaul topology change, and hardware counters must sync back into Linux netdev counters.
+- Backhaul parent selection is strictly controller-only (joined agents re-scan only on hard backhaul loss) with anti-flapping guards: 1-hop star preference with hop penalty, sustained hysteresis margin across multiple metric intervals, per-agent cooldown and reverse-steer backoff, DAG cycle check before steering (`hop_count(parent) + 1 <= 2`), and Ethernet link flap debounce.
 
 ### 6. Steering and 802.11r
 
@@ -61,12 +62,21 @@ Decision [0023](0023-every-part-of-a-network-is-a-row.md) requires nodes, radios
 
 - Progress through four stages: (1) pure-Rust unit, golden-packet, and TR-181 schema tests; (2) virtual `mac80211_hwsim` plus containerlab (#104) with dot1os-to-dot1os and bidirectional cross-interop against `prplMesh` or IOPSYS reference peers; (3) dual-unit real hardware soak (#109) plus at least one third-party EasyMesh-certified extender with offload benchmarks; (4) formal Wi-Fi Alliance EasyMesh and Data Elements certification targeted for 1.0.0 and commercialization.
 
+### 9. Physical LED feedback
+
+- The `led` manager watches `Device.WiFi.DataElements.` over the `core` bus alongside its existing watched prefixes; `mesh` never touches `/sys/class/leds` directly.
+- Dedicated WPS LEDs bind `wps` (off when idle, blinking during `WPS.Status = InProgress`, brief solid confirmation on `AgentOnboard!`, rapid fault blink on timeout, error, or rejected join).
+- Extender status LEDs bind `mesh` (slow pulse while unconfigured or searching, fast blink during `WPS.Status = InProgress` for single-LED hardware, solid on when backhaul is healthy, warning color or slow blink when Wi-Fi backhaul is weak, fault color or fast blink when backhaul is down).
+- Remote node identification uses TR-181 `Device.LEDs.LED.{i}.CycleElement.{i}.` over the extender's direct USP session, and night mode uses `Device.LEDs.BrightnessLimiter`.
+
 ## Consequences
 
 - Third-party EasyMesh extenders and standards-based USP controllers interoperate with dot1os without vendor-specific SSID regexes or multi-table client joins.
 - Parsing untrusted IEEE 1905.1 frames stays isolated in the `mesh` manager away from `hostapd` and `nl80211` privileges.
 - Each router model keeps a single signed OTA image and reuses existing dial-out USP upgrade workflows with no STUN or XMPP infrastructure.
 - Supporting hardware offload on Layer 2 extender bridges requires kernel and chipset work beyond `nftables` Layer 3 flowtables, plus explicit roam flow flushing to avoid blackholing moving clients.
+- Backhaul steering enforces hysteresis, cooldowns, and DAG checks so extenders do not oscillate between parents or form loops.
+- `led` watches `Device.WiFi.DataElements.` to give consistent pairing and placement feedback on both multi-LED and single-LED hardware without coupling `mesh` to `/sys/class/leds`.
 - Binary size must be watched as `crates/easymesh` lands; non-extender managers stay stopped in `Agent` mode to keep extender RAM low.
 - Issues #106, #107, #108, and #109 are updated to follow this design.
 
