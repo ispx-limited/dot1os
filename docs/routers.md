@@ -9,7 +9,7 @@ Supported chipsets and hardware models that dot1os has booted on. A router appea
 | `ipq40xx` | 32-bit ARM | IPQ4019 EDMA (4 queues) | Software flowtable | `ath10k` (3 radios, signed) | Yes (UBI) | IPv6 PD, PPPoE |
 | `filogic` | 64-bit ARM | MTK GMAC and MT7531 DSA | HW PPE (bidirectional) | `mt7915e` Wi-Fi 6 (signed) | No (single slot) | 2.5G multi-client, live single-slot OTA proof |
 | `econet` | 32-bit BE MIPS | `econet_eth` and MT7530 DSA | Software and RPS (PPE pending) | `mt7915e` Wi-Fi 6 (signed) | Yes (`reservearea` `eb5:4095:01`) | PPE offload, live dual-slot OTA proof |
-| `mt7621` | 32-bit LE MIPS | `mtk_soc_eth` and MT7530 DSA | Software flowtable | `mt76x2e` dual-radio Wi-Fi 5 (signed) | No (RAM boot only) | Flash layout, throughput tests |
+| `mt7621` | 32-bit LE MIPS | `mtk_soc_eth` and MT7530 DSA | HW PPE (bidirectional) | `mt76x2e` dual-radio Wi-Fi 5 (signed) | No (RAM boot only) | Flash layout, Wi-Fi client throughput |
 | `octeon` | 64-bit BE MIPS | Cavium Octeon GMAC | None (bench only) | None | No | Bench regression guard only |
 
 ## Routers
@@ -18,7 +18,7 @@ Supported chipsets and hardware models that dot1os has booted on. A router appea
 |---|---|---|---|---|---|---|
 | [Cudy WR3000H v1](routers/cudy-wr3000h-v1.md) | `filogic` | 5.74 s | 24.8% (181.7 MB free) | 940 / 938 Mbps | HW PPE (<1% CPU) | 1.81 Gbps bidir |
 | [Zyxel DX3301-T0](routers/zyxel-dx3301-t0.md) | `econet` | 30 s (with bootloader) | 16.7% (208.7 MB free) | 330 / 380 Mbps (RPS) | Software + RPS | PPE pending |
-| [SamKnows SK-WB8](routers/samknows-sk-wb8.md) | `mt7621` | RAM TFTP boot | 39.6% (72.9 MB free, initramfs) | - | Software | RAM-booted with Herder USP |
+| [SamKnows SK-WB8](routers/samknows-sk-wb8.md) | `mt7621` | RAM TFTP boot | 39.9% (70.8 MiB free, initramfs) | 939 / 936 Mbps | HW PPE (3.1% CPU) | 1.46 Gbps bidir, both radios verified |
 | [Linksys WHW03 V2](routers/linksys-whw03v2.md) | `ipq40xx` | 8.5 to 9.8 s | 48 to 85 MB / 507 MB | 923 / 922 Mbps | Software | Legacy Wi-Fi 5 regression guard |
 | [Ubiquiti UniFi Security Gateway](routers/ubiquiti-usg.md) | `octeon` | 8.6 s | 18 MB | - | None | Bench only |
 
