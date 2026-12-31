@@ -16,8 +16,14 @@ import shutil
 import sys
 
 
-def collect_declared(modules_dir: pathlib.Path) -> set[str]:
+def collect_declared(linux_dir: pathlib.Path, modules_dir: pathlib.Path) -> set[str]:
     declared: set[str] = set()
+    builtin = linux_dir / "modules.builtin.modinfo"
+    if builtin.is_file():
+        for entry in builtin.read_bytes().split(b"\0"):
+            _, sep, rest = entry.partition(b".firmware=")
+            if sep and rest:
+                declared.add(rest.decode("ascii", "ignore"))
     if not modules_dir.is_dir():
         return declared
     for ko in modules_dir.rglob("*.ko"):
@@ -60,7 +66,7 @@ def stage_and_verify(
     if not fw_out.exists():
         return 0
 
-    declared = collect_declared(modules_dir)
+    declared = collect_declared(linux_dir, modules_dir)
     staged: set[str] = set()
     bad: list[str] = []
     for path in sorted(fw_out.rglob("*")):
