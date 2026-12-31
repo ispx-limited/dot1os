@@ -53,4 +53,5 @@ a new record replaces it.
 | 0042 | [Subscriber settings are a USP role layer](0042-subscriber-settings-are-a-usp-role-layer.md) | Accepted |
 | 0043 | [The kernel and the system live in separate slots](0043-the-kernel-and-the-system-live-in-separate-slots.md) | Accepted |
 | 0044 | [An independent kernel tree and signed OpenWrt wireless modules](0044-independent-kernel-and-signed-openwrt-wifi-modules.md) | Accepted |
+| 0045 | [A local operator CLI over a root-only TR-369 socket](0045-local-cli-over-usp.md) | Proposed |
 <!-- index end -->
