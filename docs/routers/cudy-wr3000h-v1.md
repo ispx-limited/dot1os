@@ -11,6 +11,7 @@ Back to [routers](../routers.md) and [goals](../goals.md#measured).
 - Boot timeline from kernel start: `dm-verity` SquashFS mounted read-only with hardware `sha256-ce` at 2.25 s; all six signed `mt7915e` modules loaded and both Wi-Fi 6 radios (`18000000.wifi` 2.4 GHz, `18000000.wifi-2` 5 GHz) registered by 3.31 s; MT7531 DSA bridge (`br1`), all four LAN ports, and 2.5G WAN PHY up by 5.74 s.
 - Memory: 175,988 KiB free and 181,748 KiB available of 241,688 KiB total (24.8% used idle with all 12 managers, SSH, and both Wi-Fi 6 radios loaded), compared with 76% idle RAM load on stock firmware.
 - Onboarding time (starting from zero `aarch64` support, no Filogic kernel branch, and no board model): 49 minutes 42 seconds to green build, tests, images, and labs; 1 hour 50 minutes total including retail-CPE unlock, read-only MTD backups, TFTP recovery verification, and live boot. Greenfield ODM and integrator builds skip the retail unlock and recovery steps.
+- LEDs (`CONFIG_LEDS_GPIO=y` enabled in `image/chips/filogic/kernel.config`, verified live on 31 December 2026): `/init led` runs as UID `113` GID `113` with `CapEff: 0000000000000000` and owns all 12 `/sys/class/leds/*` entries (`113:113`), including `mt76-phy0`, `mt76-phy1`, and all 10 front-panel GPIO LEDs (all active low in `mt7981b-cudy-wr3000h-v1.dtsi`). Visual confirmation showed all 10 white indicators lit: `white:status` (`pio 5`, `default-on`), `white:wan-online` (`pio 11`, `wan`), `white:wan` (`pio 35`, `netdev:eth1`, read back `brightness=1` with carrier up), `white:lan-1` (`pio 8`, `netdev:lan1`, `brightness=1` with carrier up), `white:lan-2` (`pio 10`, `netdev:lan2`, `brightness=0`), `white:lan-3` (`pio 12`, `netdev:lan3`, `brightness=0`), `white:lan-4` (`pio 13`, `netdev:lan4`, `brightness=0`), `white:wlan-2ghz` (`pio 6`, `phy0tpt`), `white:wlan-5ghz` (`pio 7`, `phy1tpt`), and `white:wps` (`pio 9`, `none`). Build sizes with LEDs enabled: `dot1os` 6,008,752 bytes of 6,200,000; `dot1os-stage1` 382,736 bytes of 450,000; gzip kernel FIT 5,059,896 bytes of 8,388,608; zstd SquashFS plus `dm-verity` system image 4,567,040 bytes of 33,554,432.
 
 ## Wired NAT throughput (HW PPE)
 
@@ -30,4 +31,4 @@ Before expanding bridge and VLAN interfaces down to DSA leaf ports in the flowta
 
 - Multi-client 2.5G WAN aggregate throughput.
 - Wi-Fi client traffic, IPv6 PD, and PPPoE.
-- Single-slot remote upgrades and TR-181 LED control.
+- Single-slot remote upgrades.

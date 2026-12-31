@@ -19,6 +19,25 @@ country = "GB"
 1 = { at = "0000:01:00.0" }
 2 = { at = "0000:01:00.0-2" }
 
+# All 13 front-panel LEDs verified via /sys/class/leds timer blinking on live DX3301-T0 hardware
+# (dot1os-linux econet-6.12.122-4). Left to right:
+# LED 1 power green/red, LED 2 DSL green (gpio0 5, gpio1 7), LED 3 internet green/red,
+# LED 4 LAN green, LED 5 2.4 GHz green/amber, LED 6 5 GHz green/amber, LED 7 voice green/amber.
+[leds]
+1 = { label = "power-green", at = "green:power", Name = "Power", X_ISPX-CO_Trigger = "default-on" }
+2 = { label = "power-red", at = "red:power", Name = "Power Fault", X_ISPX-CO_Trigger = "none" }
+3 = { label = "dsl-green", at = "green:dsl", Name = "DSL", X_ISPX-CO_Trigger = "none" }
+4 = { label = "dsl-aux-green", at = "green:dsl-2", Name = "DSL Aux", X_ISPX-CO_Trigger = "none" }
+5 = { label = "internet-green", at = "green:internet", Name = "Internet", X_ISPX-CO_Trigger = "wan" }
+6 = { label = "internet-red", at = "red:internet", Name = "Internet Fault", X_ISPX-CO_Trigger = "none" }
+7 = { label = "lan-green", at = "green:lan", Name = "LAN", X_ISPX-CO_Trigger = "netdev:br1" }
+8 = { label = "wlan-2g-green", at = "green:wlan-2ghz", Name = "Wi-Fi 2.4GHz", X_ISPX-CO_Trigger = "phy0tpt" }
+9 = { label = "wlan-2g-amber", at = "amber:wlan-2ghz", Name = "Wi-Fi 2.4GHz Alert", X_ISPX-CO_Trigger = "none" }
+10 = { label = "wlan-5g-green", at = "green:wlan-5ghz", Name = "Wi-Fi 5GHz", X_ISPX-CO_Trigger = "phy1tpt" }
+11 = { label = "wlan-5g-amber", at = "amber:wlan-5ghz", Name = "Wi-Fi 5GHz Alert", X_ISPX-CO_Trigger = "none" }
+12 = { label = "voice-green", at = "green:voice", Name = "Voice", X_ISPX-CO_Trigger = "none" }
+13 = { label = "voice-amber", at = "amber:voice", Name = "Voice Alert", X_ISPX-CO_Trigger = "none" }
+
 [start]
 "IP.Interface.1" = { Alias = "internet", LowerLayers = "Ethernet.Interface.5" }
 "DHCPv4.Client.1" = { Interface = "IP.Interface.1" }
