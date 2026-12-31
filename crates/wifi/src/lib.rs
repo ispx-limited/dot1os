@@ -19,7 +19,7 @@ use associations::{ASSOCIATED, DISASSOCIATED};
 use dot1os_net::{Changes, Stats};
 use dot1os_sdk::{Bus, Gather, List, Mac, Next, Number, Object, Picture, Values};
 use hardware::{Hardware, Nothing, Radio, State};
-use history::{Bss, History, STEERED};
+use history::{History, STEERED};
 use linux::{Linux, end_old};
 #[cfg(fuzzing)]
 pub use linux::{fuzz_beacon, fuzz_joins};
@@ -143,7 +143,7 @@ pub fn run() -> io::Result<()> {
                 }
                 continue;
             }
-            Next::Quiet | Next::Log { .. } => {}
+            Next::Quiet | Next::Log { .. } | Next::Event { .. } => {}
         }
         let (changed, more) = bus.moment()?;
         all |= changed;
@@ -251,12 +251,30 @@ impl Wifi {
         }
     }
 
-    /// Finds the rows with what a provider wants of each radio.
+    /// Finds the rows with what a provider wants of each radio (owned by `mesh`).
     fn find_nodes(&mut self, bus: &mut Bus<Event>) -> io::Result<()> {
-        self.node = bus.find(objects::NODES, "gateway")?.unwrap_or_default();
-        for radio in self.radios.iter().filter(|_| !self.node.is_empty()) {
-            if let Some(row) = bus.find(&format!("{}Radio.", self.node), &radio.place)? {
-                self.node_radios.insert(radio.place.clone(), row);
+        self.node.clear();
+        self.node_radios.clear();
+        for (key, value) in &bus.values {
+            if let Some(rest) = key.strip_prefix(objects::NODES)
+                && let Some((num, field)) = rest.split_once('.')
+                && field == "ID"
+                && !value.is_empty()
+                && num == "1"
+            {
+                self.node = format!("{}{num}.", objects::NODES);
+            }
+        }
+        if !self.node.is_empty() {
+            let prefix = format!("{}Radio.", self.node);
+            for (key, value) in &bus.values {
+                if let Some(rest) = key.strip_prefix(&prefix)
+                    && let Some((num, field)) = rest.split_once('.')
+                    && field == "ID"
+                    && let Some(radio) = self.radios.iter().find(|r| base64(r.mac) == *value || r.place == *value)
+                {
+                    self.node_radios.insert(radio.place.clone(), format!("{prefix}{num}."));
+                }
             }
         }
         Ok(())
@@ -539,32 +557,9 @@ impl Wifi {
         }
     }
 
-    /// How this gateway and its radios are called among several.
-    fn nodes(&mut self, values: &Values, picture: &mut Picture) {
+    /// Publishes network-wide steering counts; `mesh` owns `DataElements.Network.Device.`.
+    fn nodes(&mut self, _values: &Values, picture: &mut Picture) {
         picture.say(objects::MOVES, &self.moves());
-        if let Some(first) = self.radios.first().filter(|_| !self.node.is_empty()) {
-            picture.say(&self.node, &objects::NodeName { ID: Mac(first.mac).to_string().as_str().into() });
-        }
-        for radio in &self.radios {
-            if let Some(row) = self.node_radios.get(&radio.place) {
-                picture.say(row, &objects::NodeName { ID: base64(radio.mac).as_str().into() });
-            }
-        }
-        for place in self.places(values) {
-            let network = &place.network;
-            let radio = self.radios.iter().find(|radio| {
-                self.plan
-                    .radios
-                    .get(&radio.row)
-                    .is_some_and(|air| air.networks.iter().any(|one| one.device == network.device))
-            });
-            let Some(row) = radio.and_then(|radio| self.node_radios.get(&radio.place)) else { continue };
-            // The number of its port, which stays the same.
-            let number = network.device.trim_start_matches(|letter: char| !letter.is_ascii_digit());
-            let bss = Bss { BSSID: Mac(network.mac), SSID: network.name.as_str().into() };
-            let connected = self.hardware.devices(&network.device).into_iter().map(|device| device.MACAddress);
-            self.history.show(picture, &format!("{row}BSS.{number}."), &bss, connected);
-        }
     }
 
     /// What a name is on the air, if it is.

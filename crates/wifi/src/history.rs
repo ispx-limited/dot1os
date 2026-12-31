@@ -16,12 +16,6 @@ const KEPT: usize = 16;
 const DEVICES: usize = 256;
 
 object! {
-    pub status struct Bss in "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}." by BSSID {
-        BSSID: Mac,
-        SSID: Text<32>,
-    }
-}
-object! {
     /// A device that is connected.
     pub status struct Station in "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}."
         by MACAddress { MACAddress: Mac }
@@ -46,14 +40,11 @@ object! {
 }
 
 pub fn defs() -> Vec<Def> {
-    let told = event(STEERED, &[Station::FIELDS, Past::FIELDS]);
-    [Bss::defs(), Station::defs(), Past::defs(), vec![told]].concat()
+    vec![event(STEERED, &[Station::FIELDS, Past::FIELDS])]
 }
 
 struct Device {
     who: Mac,
-    /// Its row, wherever it is connected.
-    number: u32,
     last: u32,
     past: VecDeque<(u32, Past)>,
 }
@@ -61,7 +52,6 @@ struct Device {
 #[derive(Default)]
 pub struct History {
     devices: Vec<Device>,
-    last: u32,
 }
 
 impl History {
@@ -71,8 +61,7 @@ impl History {
             if self.devices.len() >= DEVICES {
                 self.devices.remove(0);
             }
-            self.last += 1;
-            self.devices.push(Device { who, number: self.last, last: 0, past: VecDeque::new() });
+            self.devices.push(Device { who, last: 0, past: VecDeque::new() });
             self.devices.len() - 1
         });
         &mut self.devices[at]
@@ -103,19 +92,6 @@ impl History {
         }
         told
     }
-
-    /// Shows a name on a radio and who is connected to it, each with what became of its moves.
-    pub fn show(&mut self, picture: &mut Picture, row: &str, bss: &Bss, connected: impl Iterator<Item = Mac>) {
-        picture.say(row, bss);
-        for who in connected {
-            let device = self.device(who);
-            let row = format!("{row}STA.{}.", device.number);
-            picture.say(&row, &Station { MACAddress: who });
-            for (number, past) in &device.past {
-                picture.say(&format!("{row}MultiAPSTA.SteeringHistory.{number}."), past);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -144,26 +120,12 @@ mod tests {
         for _ in 0..KEPT {
             history.add(&record, 400);
         }
-        for radio in ["Radio.1.BSS.1.", "Radio.2.BSS.3."] {
-            let mut picture = Picture::default();
-            history.show(&mut picture, radio, &Bss::default(), [who].into_iter());
-            let of = |number: usize, name: &str| {
-                picture.get(&format!("{radio}STA.1.MultiAPSTA.SteeringHistory.{number}.{name}")).map(String::from)
-            };
-            assert_eq!(of(1, "SteeringApproach"), None, "the oldest made room");
-            assert_eq!(of(KEPT + 1, "X_ISPX-CO_Outcome").as_deref(), Some("CouldNotJoin"));
-            assert_eq!((of(2, "APDestination").as_deref(), of(2, "X_ISPX-CO_SignalAfter")), (Some(""), None));
+        assert_eq!(history.device(who).past.len(), KEPT);
+        assert_eq!(history.device(who).past.back().unwrap().1.Outcome, Outcome::CouldNotJoin);
+        for one in 0..=DEVICES as u32 {
+            let [a, b, c, d] = one.to_be_bytes();
+            history.device(Mac([4, 0, a, b, c, d]));
         }
-        let mut all = Picture::default();
-        history.show(
-            &mut all,
-            "x.",
-            &Bss::default(),
-            (0..=DEVICES as u32).map(|one| {
-                let [a, b, c, d] = one.to_be_bytes();
-                Mac([4, 0, a, b, c, d])
-            }),
-        );
         assert_eq!(history.devices.len(), DEVICES);
     }
 }

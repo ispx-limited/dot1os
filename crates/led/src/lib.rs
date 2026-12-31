@@ -17,7 +17,13 @@ use std::time::{Duration, Instant};
 pub use hardware::leds;
 pub use objects::defs;
 
-const WATCHED: &[&str] = &["Device.LEDs.", "Device.IP.Interface.", "Device.Ethernet.Interface.", "Device.WiFi.Radio."];
+const WATCHED: &[&str] = &[
+    "Device.LEDs.",
+    "Device.IP.Interface.",
+    "Device.Ethernet.Interface.",
+    "Device.WiFi.Radio.",
+    "Device.WiFi.DataElements.",
+];
 const IDLE_WAIT: Duration = Duration::from_secs(30);
 
 pub fn run() -> io::Result<()> {
@@ -43,7 +49,7 @@ pub fn run() -> io::Result<()> {
         match bus.next(wait)? {
             Next::Check(id, wanted) => bus.answer(id, engine::check(&wanted))?,
             Next::Run(id, ..) => bus.ran(id, Err("not supported".into()))?,
-            Next::Changed | Next::Quiet | Next::Log { .. } | Next::Own(()) => {}
+            Next::Changed | Next::Quiet | Next::Log { .. } | Next::Event { .. } | Next::Own(()) => {}
         }
     }
 }
@@ -291,5 +297,35 @@ mod tests {
         assert!(engine::check(&bad).is_none());
         bad.insert("Device.LEDs.LED.1.X_ISPX-CO_Trigger".into(), "heartbeat".into());
         assert!(engine::check(&bad).is_none());
+    }
+
+    #[test]
+    fn wps_and_mesh_triggers_react_to_dataelements() {
+        let mut hw = FakeHw::new(two_leds());
+        let mut eng = Engine::new(two_leds());
+        let mut values = Values::new();
+        values.insert("Device.LEDs.LED.1.X_ISPX-CO_Trigger".into(), "wps".into());
+        values.insert("Device.LEDs.LED.2.X_ISPX-CO_Trigger".into(), "mesh".into());
+
+        // Pairing window blinks both wps and single-LED mesh indicators.
+        values.insert("Device.WiFi.DataElements.Network.Device.1.WPS.Status".into(), "InProgress".into());
+        eng.reconcile(&mut hw, &values, &two_rows(), Instant::now());
+        assert_eq!(hw.triggers["green:power"], ("timer".into(), None));
+        assert_eq!(hw.triggers["blue:wan"], ("timer".into(), None));
+
+        // Joined confirmation and healthy backhaul turn solid on.
+        values.insert("Device.WiFi.DataElements.Network.Device.1.WPS.Status".into(), "Configured".into());
+        values.insert("Device.WiFi.DataElements.Network.Device.1.X_ISPX-CO_JoinState".into(), "Joined".into());
+        values.insert("Device.WiFi.DataElements.Network.Device.1.X_ISPX-CO_MeshState".into(), "Connected".into());
+        eng.reconcile(&mut hw, &values, &two_rows(), Instant::now());
+        assert_eq!(hw.brightness["green:power"], (255, None));
+        assert_eq!(hw.brightness["blue:wan"], (1, None));
+
+        // Weak backhaul pulses slowly; rejected WPS blinks fault.
+        values.insert("Device.WiFi.DataElements.Network.Device.1.WPS.Status".into(), "Error".into());
+        values.insert("Device.WiFi.DataElements.Network.Device.1.X_ISPX-CO_MeshState".into(), "Weak".into());
+        eng.reconcile(&mut hw, &values, &two_rows(), Instant::now());
+        assert_eq!(hw.triggers["green:power"], ("timer".into(), None));
+        assert_eq!(hw.triggers["blue:wan"], ("heartbeat".into(), None));
     }
 }

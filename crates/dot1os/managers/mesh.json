@@ -1,0 +1,26 @@
+{
+  "name": "mesh",
+  "when": "DOT1OS_MACHINE",
+  "user": 114,
+  "rights": ["packets"],
+  "commits": true,
+  "checks": true,
+  "reads_secrets": ["Device.WiFi.AccessPoint."],
+  "owns": [
+    "Device.WiFi.DataElements.Network.X_ISPX-CO_Role",
+    "Device.WiFi.DataElements.Network.X_ISPX-CO_AllowedAgents",
+    "Device.WiFi.DataElements.Network.ControllerID",
+    "Device.WiFi.DataElements.Network.ColocatedAgentID",
+    "Device.WiFi.DataElements.Network.AgentOnboard!",
+    "Device.WiFi.DataElements.Network.X_ISPX-CO_OnboardingFault!",
+    "Device.WiFi.DataElements.Network.Device."
+  ],
+  "reads": [
+    "Device.WiFi.",
+    "Device.Ethernet.Interface.",
+    "Device.IP.Interface.",
+    "Device.Bridging.",
+    "Device.DHCPv4.Client.",
+    "Device.DeviceInfo."
+  ]
+}

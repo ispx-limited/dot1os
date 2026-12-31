@@ -104,6 +104,12 @@ pub struct Manager {
     /// It may see values under these.
     #[serde(default)]
     pub reads: Vec<String>,
+    /// Secret paths this manager is explicitly allowed to read (deny by default).
+    #[serde(default)]
+    pub reads_secrets: Vec<String>,
+    /// Stopped while `Device.WiFi.DataElements.Network.X_ISPX-CO_Role` is `Agent`.
+    #[serde(default)]
+    pub agent_off: bool,
     #[serde(default)]
     pub commits: bool,
     /// It may register and serve dynamic USP Service subtrees (decision 0039).
@@ -149,7 +155,13 @@ impl Manager {
         if manager.root && !manager.rights.is_empty() {
             return Err("root has every right already".into());
         }
-        if manager.owns.iter().chain(&manager.reads).any(|path| path.is_empty() || path.contains('{')) {
+        if manager
+            .owns
+            .iter()
+            .chain(&manager.reads)
+            .chain(&manager.reads_secrets)
+            .any(|path| path.is_empty() || path.contains('{'))
+        {
             return Err("what it owns and reads must be real paths".into());
         }
         // Only what a maker may add by the rules of TR-181, with a name that is long enough
@@ -183,6 +195,10 @@ impl Manager {
 
     fn may_publish(&self, path: &str) -> bool {
         self.owns.iter().any(|prefix| under(path, prefix)) || self.adds(&template(path))
+    }
+
+    fn may_read_secret(&self, path: &str) -> bool {
+        self.may_publish(path) || self.reads_secrets.iter().any(|prefix| under(path, prefix))
     }
 }
 
@@ -394,7 +410,11 @@ struct Core {
     early_logs: VecDeque<(String, u64, String)>,
     /// Bounded in-memory ring of recent typed events for replay queries.
     replay: replay::EventRing,
+    /// Managers intentionally paused because the mesh role is `Agent`.
+    agent_stopped: BTreeSet<usize>,
 }
+
+const MESH_ROLE_PATH: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_Role";
 
 /// Runs until the process is stopped. `program` is started once for each
 /// manager, with the manager's name as its only argument. `built` is when this system was made, on a machine whose
@@ -457,8 +477,14 @@ pub fn run(
         secrets: BTreeSet::new(),
         early_logs: VecDeque::new(),
         replay: replay::EventRing::new(dot1os_clock::read().as_secs()),
+        agent_stopped: BTreeSet::new(),
     };
+    let agent_mode = core.is_agent_mode();
     for index in 0..count {
+        if agent_mode && core.managers[index].agent_off {
+            core.agent_stopped.insert(index);
+            continue;
+        }
         core.start(index);
     }
     while let Ok(event) = inbox.recv() {
@@ -974,6 +1000,9 @@ impl Core {
         while let Some(lost) = self.proxying.iter().find(|p| p.owner == index).map(|p| p.number) {
             self.finish_proxy(lost, 0, ERR_INVALID_PATH, "service disconnected".into());
         }
+        if self.agent_stopped.contains(&index) {
+            return;
+        }
         if self.started[index].is_some_and(|at| at.elapsed() > SETTLED) {
             self.failures[index] = 0;
         }
@@ -1084,8 +1113,8 @@ impl Core {
                 let defs = self.store.known(&prefixes);
                 let mut values = self.store.values(&prefixes);
                 for (path, value) in &mut values {
-                    let owner = manager.may_publish(path);
-                    *value = value.as_ref().map(|value| self.store.seen(path, value, owner));
+                    let can_see = manager.may_read_secret(path);
+                    *value = value.as_ref().map(|value| self.store.seen(path, value, can_see));
                 }
                 if let Some(running) = self.running.get_mut(&index) {
                     running.watches = prefixes;
@@ -1423,10 +1452,36 @@ impl Core {
         }
     }
 
+    fn is_agent_mode(&self) -> bool {
+        self.store.values(&[MESH_ROLE_PATH.into()]).get(MESH_ROLE_PATH).and_then(|v| v.as_deref()) == Some("Agent")
+    }
+
+    fn sync_agent_mode(&mut self) {
+        if self.is_agent_mode() {
+            for index in 0..self.managers.len() {
+                if self.managers[index].agent_off {
+                    self.agent_stopped.insert(index);
+                    if self.running.contains_key(&index) {
+                        self.cut(index);
+                    }
+                }
+            }
+        } else {
+            let resume: Vec<usize> = self.agent_stopped.iter().copied().collect();
+            self.agent_stopped.clear();
+            for index in resume {
+                if !self.running.contains_key(&index) {
+                    self.start(index);
+                }
+            }
+        }
+    }
+
     fn spread_values(&mut self, changes: &Changes) {
+        let role_changed = changes.contains_key(MESH_ROLE_PATH);
         for index in self.running.keys().copied().collect::<Vec<_>>() {
             let (watches, manager) = (&self.running[&index].watches, &self.managers[index]);
-            let seen = |path: &String, value: &String| self.store.seen(path, value, manager.may_publish(path));
+            let seen = |path: &String, value: &String| self.store.seen(path, value, manager.may_read_secret(path));
             let values = changes
                 .iter()
                 .filter(|(path, _)| watches.iter().any(|prefix| under(path, prefix)))
@@ -1435,6 +1490,9 @@ impl Core {
             if !values.is_empty() {
                 self.tell(index, Hear::Changed { values });
             }
+        }
+        if role_changed {
+            self.sync_agent_mode();
         }
     }
 
@@ -1557,6 +1615,7 @@ mod tests {
             secrets: BTreeSet::new(),
             early_logs: VecDeque::new(),
             replay: replay::EventRing::new(0),
+            agent_stopped: BTreeSet::new(),
         };
         let heard = [0, 1].map(|index| {
             let (queue, heard) = sync_channel(QUEUE);
@@ -2274,5 +2333,61 @@ mod tests {
             }
         }
         assert!(saw, "expected Hear::Remembered on Say::Own");
+    }
+
+    #[test]
+    fn reads_secrets_grants_explicit_secret_access_only() {
+        let (mut core, [one, two], _written) = core("reads-secrets");
+        core.managers[0].owns = paths(&["Device.WiFi.AccessPoint."]);
+        let defs =
+            vec![Def::config("Device.WiFi.AccessPoint.{i}.Security.KeyPassphrase", Kind::Secret { max: 63 }, "")];
+        core.handle(Event::Said(0, Say::Own { defs, first_rows: vec![] }));
+        let add = Op::Add {
+            table: "Device.WiFi.AccessPoint.".into(),
+            number: None,
+            values: [("Security.KeyPassphrase".into(), "hunter2pass".into())].into(),
+        };
+        core.handle(Event::Said(0, Say::Commit { id: 1, ops: vec![add], owner: None, no_trial: false }));
+        core.handle(Event::Saved(true));
+        assert!(
+            values(&one).contains(&"Device.WiFi.AccessPoint.1.Security.KeyPassphrase=Some(\"hunter2pass\")".into())
+        );
+        assert!(values(&two).contains(&"Device.WiFi.AccessPoint.1.Security.KeyPassphrase=Some(\"\")".into()));
+
+        core.managers[1].reads_secrets = paths(&["Device.WiFi.AccessPoint."]);
+        let set2 =
+            Op::Set { path: "Device.WiFi.AccessPoint.1.Security.KeyPassphrase".into(), value: "rotatedpass".into() };
+        core.handle(Event::Said(0, Say::Commit { id: 2, ops: vec![set2], owner: None, no_trial: false }));
+        core.handle(Event::Saved(true));
+        assert!(
+            values(&two).contains(&"Device.WiFi.AccessPoint.1.Security.KeyPassphrase=Some(\"rotatedpass\")".into())
+        );
+    }
+
+    #[test]
+    fn agent_mode_stops_agent_off_managers_without_restart() {
+        let (mut core, [_one, _two], _written) = core("agent-off");
+        core.managers[0].owns = paths(&[MESH_ROLE_PATH]);
+        core.managers[1].agent_off = true;
+        let defs = vec![Def::config(MESH_ROLE_PATH, Kind::choice(&["Controller", "Agent", "Auto"]), "Controller")];
+        core.handle(Event::Said(0, Say::Own { defs, first_rows: vec![] }));
+        assert!(core.running.contains_key(&1));
+
+        let op = Op::Set { path: MESH_ROLE_PATH.into(), value: "Agent".into() };
+        core.handle(Event::Said(0, Say::Commit { id: 1, ops: vec![op], owner: None, no_trial: false }));
+        core.handle(Event::Saved(true));
+        assert!(!core.running.contains_key(&1));
+        assert!(core.agent_stopped.contains(&1));
+
+        // Event::Gone for an agent-stopped manager must not schedule a crash restart.
+        core.handle(Event::Gone(1));
+        assert!(core.agent_stopped.contains(&1));
+        assert!(!core.running.contains_key(&1));
+
+        // Switching back to Controller clears agent_stopped and resumes.
+        let op2 = Op::Set { path: MESH_ROLE_PATH.into(), value: "Controller".into() };
+        core.handle(Event::Said(0, Say::Commit { id: 2, ops: vec![op2], owner: None, no_trial: false }));
+        core.handle(Event::Saved(true));
+        assert!(!core.agent_stopped.contains(&1));
     }
 }

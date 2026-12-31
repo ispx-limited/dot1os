@@ -88,6 +88,7 @@ dependencies = [
  "dot1os-init",
  "dot1os-led",
  "dot1os-management",
+ "dot1os-mesh",
  "dot1os-network",
  "dot1os-ppp",
  "dot1os-time",
@@ -182,6 +183,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dot1os-easymesh"
+version = "0.0.0"
+dependencies = [
+ "openssl",
+]
+
+[[package]]
 name = "dot1os-firewall"
 version = "0.0.0"
 dependencies = [
@@ -239,6 +247,16 @@ dependencies = [
  "dot1os-tls",
  "rustix",
  "serde_json",
+]
+
+[[package]]
+name = "dot1os-mesh"
+version = "0.0.0"
+dependencies = [
+ "dot1os-bus",
+ "dot1os-easymesh",
+ "dot1os-pppox",
+ "dot1os-sdk",
 ]
 
 [[package]]

@@ -1,6 +1,7 @@
 {
   "name": "dhcp-server",
   "when": "DOT1OS_MACHINE",
+  "agent_off": true,
   "user": 104,
   "rights": ["packets"],
   "owns": ["Device.DHCPv4.Server.", "Device.DHCPv6.Server.", "Device.RouterAdvertisement.", "Device.DNS.Client.", "Device.DNS.Relay.", "Device.DNS.RebindProtection."],

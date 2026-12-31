@@ -1,0 +1,70 @@
+{
+  "default_signal_dbm": -98,
+  "radios": [
+    {
+      "name": "cpe-2g",
+      "node": "cpe",
+      "mac": "02:d1:05:40:01:00",
+      "no_vif": true,
+      "config": {
+        "RegulatoryDomain": "GB",
+        "OperatingFrequencyBand": "2.4GHz",
+        "AutoChannelEnable": false,
+        "Channel": 1
+      }
+    },
+    {
+      "name": "cpe-5g",
+      "node": "cpe",
+      "mac": "02:d1:05:40:02:00",
+      "no_vif": true,
+      "config": {
+        "RegulatoryDomain": "GB",
+        "OperatingFrequencyBand": "5GHz",
+        "AutoChannelEnable": false,
+        "Channel": 36
+      }
+    },
+    {
+      "name": "ext-2g",
+      "node": "extender",
+      "mac": "02:d1:05:50:01:00",
+      "no_vif": true,
+      "config": {
+        "RegulatoryDomain": "GB",
+        "OperatingFrequencyBand": "2.4GHz",
+        "AutoChannelEnable": false,
+        "Channel": 6
+      }
+    },
+    {
+      "name": "ext-5g",
+      "node": "extender",
+      "mac": "02:d1:05:50:02:00",
+      "no_vif": true,
+      "config": {
+        "RegulatoryDomain": "GB",
+        "OperatingFrequencyBand": "5GHz",
+        "AutoChannelEnable": false,
+        "Channel": 44
+      }
+    },
+    {
+      "name": "phone1",
+      "node": "phone1",
+      "mac": "02:d1:05:60:01:00",
+      "no_vif": false
+    },
+    {
+      "name": "phone2",
+      "node": "phone2",
+      "mac": "02:d1:05:60:02:00",
+      "no_vif": false
+    }
+  ],
+  "signals": [
+    { "a": "phone1", "b": "cpe-5g", "dbm": -45 },
+    { "a": "phone2", "b": "ext-5g", "dbm": -45 },
+    { "a": "phone2", "b": "ext-2g", "dbm": -55 }
+  ]
+}

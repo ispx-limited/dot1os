@@ -25,6 +25,19 @@ Before implementing any EasyMesh sub-protocol in dot1os, contributors must:
 3. Capture known wire quirks as deterministic golden-packet tests in `crates/easymesh`.
 4. Run bidirectional container interop against reference EasyMesh stacks (`prplMesh` or IOPSYS peers) before claiming support on real hardware.
 
+### Verified wire-format invariants and reference peer status
+
+Pure-Rust onboarding in `crates/easymesh` and `crates/mesh` (#106) was checked against IEEE 1905.1-2013 Table 6-6, Wi-Fi EasyMesh Specification v6.1, `prplMesh`, RDK-B `Unified-WiFi-Mesh-Software`, and IOPSYS (`ieee1905d`, `map-agent`, `map-controller`):
+
+- EtherType `0x893a` with multicast destination `01:80:c2:00:00:13`, bound per port via `AF_PACKET` because Linux bridges drop link-local `01:80:c2:00:00:13` frames.
+- AP-Autoconfiguration TLVs `0x0d` (`SearchedRole`), `0x0e` (`AutoconfigFreqBand`), `0x0f` (`SupportedRole`), `0x10` (`SupportedFreqBand`), `0x11` (`WSC`), `0x80` (`SupportedService`), `0x81` (`SearchedService`), `0x82` (`AP Radio Identifier`), `0x84` (`AP Operational BSS`), and `0xb3` (`Multi-AP Profile`). Unknown and vendor-specific (`0x0b`) TLVs are preserved untouched during fragmentation and reassembly.
+- WSC DH Group 5 (1536-bit RFC 3526 MODP) public keys are zero-padded left to 192 bytes, and peer public keys are range-checked to `[2, p - 2]`. Modular exponentiation runs directly through OpenSSL `BigNum::mod_exp` so the stripped router OpenSSL build keeps `no-dh`.
+- WFA Vendor Extension (`0x1049`, OUI `00:37:2a`) parsers skip unknown or trailing subelements so Profile-2/3/4 extensions never break Profile-1/2 onboarding. Multi-AP Extension subelement `0x06` packs `bSTA` (`0x80`), `Backhaul BSS` (`0x40`), `Fronthaul BSS` (`0x20`), and `Tear Down` (`0x10`).
+- `kdf_256` uses `"Wi-Fi Easy and Secure Key Derivation"` to derive `auth_key` (32), `key_wrap_key` (16), and `emsk` (32).
+- Back-to-back multi-band `AP-Autoconfiguration Renew` frames are coalesced on the agent while WSC discovery is already in flight so earlier `pending_m1` contexts are not overwritten.
+
+Automated third-party peer interop in CI awaits a reproducible container build of current `prplMesh` or IOPSYS `map-agent`: `prplmesh-runner:latest` and recent CI tags (`179525360`) on GitLab are 2020-07-01 Ubuntu dependency base images without compiled EasyMesh binaries, `iopsys/dockeropsys:latest` is from 2020-06-24, and current IOPSYS `ieee1905`/`map-agent` require OpenWrt `libubox`, `libubus`, `libuci`, `ubusd`, and `uci`. Today `labs/mesh/` validates dot1os Controller-to-Agent onboarding, raw `0x893a` stranger rejection, direct dial-out MQTT USP from both nodes, passphrase rotation via `Renew`, and restart persistence.
+
 ## Why compact Rust instead of embedding prplMesh
 
 Embedding `prplMesh` directly brings a large C++ runtime (`beerocks`, `libmapf`, `ambiorix`) that exceeds dot1os RAM and binary targets and duplicates existing `hostapd` and `DataElements` code.
@@ -38,6 +51,11 @@ Measured headroom at the time of this decision:
 
 - ARMv7 `dot1os` check limit in `Makefile`: `5,270,000` bytes (with `4,616,192` of `33,554,432` bytes used on the WHW03 V2 split SquashFS volume, leaving `28.94 MB` free).
 - ARM64 `dot1os` check limit in `Makefile`: `6,350,000` bytes (with `4,567,040` of `33,554,432` bytes used on the Cudy WR3000H v1 split SquashFS volume).
+
+## Status
+
+- **Implemented and tested (#106):** `crates/easymesh` (IEEE 1905.1 CMDU codec, fragmentation/reassembly, MID deduplication, WSC M1/M2 with DH Group 5 `BigNum::mod_exp`, `Controller`/`Agent`/`Auto` state machines, allowlist and timed WPS PBC onboarding, `Renew` rotation), isolated `mesh` manager (`packets` right only, `reads_secrets` for `Device.WiFi.AccessPoint.`, `KEY_WPS_BUTTON` watcher), `agent_off` runtime pausing of router-only managers (`dhcp-server`, `ppp`, `apps`, `firewall`) in `Agent` mode, `wps` and `mesh` LED triggers watching `Device.WiFi.DataElements.`, and the `labs/mesh/` end-to-end containerlab test suite (dual-band WPA3 onboarding, raw-1905 stranger rejection, direct dial-out MQTT USP from both nodes, `Renew` rotation, and restart persistence).
+- **Planned (#107 to #109):** 4-address WDS wireless backhaul, VLAN traffic separation, hardware offload across backhauls (#107); AP/STA/link metrics, controller-only steering with anti-flapping guards (#108); and dual-unit hardware soak plus third-party EasyMesh extender interop (#109).
 
 ## Release staging
 

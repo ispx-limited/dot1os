@@ -34,6 +34,8 @@ pub enum Next<E> {
     Run(u64, String, Values),
     /// A log line captured by core (only delivered to managers with `"logs": true`).
     Log { source: String, time: u64, line: String },
+    /// A TR-181 event emitted by another manager under a watched prefix.
+    Event { path: String, values: Values },
     /// Something of the manager's own.
     Own(E),
     /// Nothing, for as long as it was told to wait.
@@ -101,6 +103,7 @@ enum Taken {
     Check(u64, Values),
     Run(u64, String, Values),
     Log { source: String, time: u64, line: String },
+    Event { path: String, values: Values },
 }
 
 /// The numbers of rows that come and go. One keeps its number while it is there.
@@ -212,6 +215,7 @@ impl<E: Send + PartialEq + 'static> Bus<E> {
                     Taken::Check(id, wanted) => Next::Check(id, wanted),
                     Taken::Run(id, path, values) => Next::Run(id, path, values),
                     Taken::Log { source, time, line } => Next::Log { source, time, line },
+                    Taken::Event { path, values } => Next::Event { path, values },
                 },
                 Err(RecvTimeoutError::Timeout) => Next::Quiet,
                 Err(RecvTimeoutError::Disconnected) => return Err(io::ErrorKind::BrokenPipe.into()),
@@ -293,6 +297,7 @@ impl Line {
                 Taken::Nothing
             }
             Hear::Log { source, time, line } => Taken::Log { source, time, line },
+            Hear::Event { path, values } => Taken::Event { path, values },
             _ => Taken::Nothing,
         }
     }

@@ -7,7 +7,7 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> apps & broker & device & dhcp-server & dhcp & diag & firewall & led & local & network & ppp & ssh & time & usp & wifi
+        core <--> apps & broker & device & dhcp-server & dhcp & diag & firewall & led & local & mesh & network & ppp & ssh & time & usp & wifi
         linux[Linux: ports, radios, addresses, routes, firewall, NAT]
         firewall & network & ppp & wifi -->|set up| linux
     end
@@ -139,6 +139,7 @@ Full signing, verification, and rollback details live in [upgrades](upgrades.md)
 | `diag` | Remote TR-181 diagnostics and bounded in-memory logs |
 | `dns` | DNS relay with bounded caching, local DHCP names, failover, and rebind protection |
 | `dot1os` | The executable, its settings, and the tests of the whole |
+| `easymesh` | Pure-Rust IEEE 1905.1, WSC M1/M2, and Wi-Fi EasyMesh onboarding protocol |
 | `firewall` | The firewall manager: what may pass, NAT, and forwarding, which it turns on last |
 | `flash` | Reads, writes and erases raw flash. It has unsafe code, for the call that erases |
 | `hostapd` | hostapd, as a part of the program, so that both have one copy of OpenSSL. It has unsafe code, for the one call that starts it |
@@ -146,6 +147,7 @@ Full signing, verification, and rollback details live in [upgrades](upgrades.md)
 | `jail` | Linux container isolation: namespaces, mounts, cgroup v2, capabilities and seccomp. It has unsafe code for kernel calls that Rust has no safe form of |
 | `led` | TR-181 LED manager over Linux /sys/class/leds |
 | `management` | The ways in: USP with its own MQTT client, and SSH for finding faults |
+| `mesh` | Isolated EasyMesh onboarding and DataElements manager speaking IEEE 1905.1 over raw Layer 2 frames |
 | `net` | How to talk to the kernel, the calls that change ports, bridges, VLANs, addresses and routes, and the state of a port |
 | `network` | The network manager: ports, VLANs, bridges, IP interfaces, addresses and routes, any number of each |
 | `ppp` | The PPP manager: finds a provider over PPPoE, logs in, and gets an address. The kernel carries the traffic |

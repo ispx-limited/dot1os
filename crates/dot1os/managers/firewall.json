@@ -1,6 +1,7 @@
 {
   "name": "firewall",
   "when": "DOT1OS_MACHINE",
+  "agent_off": true,
   "user": 108,
   "rights": ["network"],
   "owns": ["Device.Firewall.", "Device.NAT."],

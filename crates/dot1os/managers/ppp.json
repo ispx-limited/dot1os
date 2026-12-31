@@ -1,6 +1,7 @@
 {
   "name": "ppp",
   "when": "DOT1OS_MACHINE",
+  "agent_off": true,
   "user": 109,
   "rights": ["network", "packets"],
   "owns": ["Device.PPP."],

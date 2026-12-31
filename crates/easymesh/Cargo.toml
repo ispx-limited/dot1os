@@ -1,0 +1,13 @@
+[package]
+name = "dot1os-easymesh"
+description = "Pure-Rust IEEE 1905.1, WSC M1/M2, and Wi-Fi EasyMesh onboarding protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+openssl.workspace = true
+
+[lints]
+workspace = true

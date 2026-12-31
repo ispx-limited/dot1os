@@ -1,0 +1,47 @@
+# EasyMesh onboarding lab: dot1os Controller, dot1os Agent extender, raw-1905 stranger,
+# MQTT USP broker verifying direct dial-out from both nodes, and two Wi-Fi phones.
+name: ${DOT1OS_IMAGES:=dot1os}-mesh
+mgmt: { network: "${DOT1OS_IMAGES:=dot1os}-mesh", ipv4-subnet: "${DOT1OS_SUBNET:=172.31.237.0/24}" }
+topology:
+  kinds:
+    linux: { image: ${DOT1OS_IMAGES:=dot1os}-emulator, cmd: sleep infinity }
+  nodes:
+    isp:
+      kind: linux
+      sysctls: { net.ipv6.conf.all.forwarding: 1 }
+      binds:
+        - "../dhcp/isp:/isp"
+        - "./controller.py:/lab/controller.py:ro"
+      exec: ["sh /isp/start.sh"]
+    cpe:
+      kind: linux
+      image: ${DOT1OS_IMAGES:=dot1os}-router
+      cmd: ""
+      env:
+        DOT1OS_SERIAL: cpe-mesh-1
+      binds: ["../../target/labs/mesh/cpe/first.json:/etc/dot1os/first.json:ro"]
+    extender:
+      kind: linux
+      image: ${DOT1OS_IMAGES:=dot1os}-router
+      cmd: ""
+      env:
+        DOT1OS_SERIAL: ext-mesh-1
+      binds: ["../../target/labs/mesh/extender/first.json:/etc/dot1os/first.json:ro"]
+    stranger:
+      kind: linux
+      binds: ["./stranger.py:/lab/stranger.py:ro"]
+      exec: ["ip route del default"]
+    home:
+      kind: linux
+      exec: ["ip route del default"]
+    phone1:
+      kind: linux
+      exec: ["ip route del default"]
+    phone2:
+      kind: linux
+      exec: ["ip route del default"]
+  links:
+    - endpoints: ["isp:eth1", "cpe:eth1"]
+    - endpoints: ["cpe:eth2", "home:eth1"]
+    - endpoints: ["cpe:eth3", "extender:eth1"]
+    - endpoints: ["cpe:eth4", "stranger:eth1"]

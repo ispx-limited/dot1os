@@ -1,0 +1,65 @@
+# EasyMesh Agent extender running the same dot1os-router image as the gateway.
+# Router WAN and static LAN IP are disabled; eth1 bridges into br1 and DHCPv4 runs on br1.
+# [radios] is added dynamically by scripts/lab.sh from target/labs/mesh/radios.json.
+[start]
+"LocalAgent.X_ISPX-CO_LocalCLIEnable" = true
+"WiFi.DataElements.Network.X_ISPX-CO_Role" = "Agent"
+"IP.Interface.1" = { Enable = false }
+"DHCPv6.Client.1" = { Enable = false }
+"IP.Interface.2.IPv4Address.1" = { Enable = false }
+"DHCPv4.Client.1" = { Interface = "IP.Interface.2" }
+"Bridging.Bridge.1.Port.8" = { Alias = "uplink", LowerLayers = "Ethernet.Interface.1" }
+"WiFi.SSID.1" = { Alias = "ext-2g", Enable = false, LowerLayers = "WiFi.Radio.1", SSID = "unconfigured" }
+"WiFi.SSID.2" = { Alias = "ext-5g", Enable = false, LowerLayers = "WiFi.Radio.2", SSID = "unconfigured" }
+"Bridging.Bridge.1.Port.6" = { Alias = "wifi-2g", LowerLayers = "WiFi.SSID.1" }
+"Bridging.Bridge.1.Port.7" = { Alias = "wifi-5g", LowerLayers = "WiFi.SSID.2" }
+
+[start."WiFi.AccessPoint.1"]
+Alias = "ext-2g"
+Enable = false
+SSIDReference = "WiFi.SSID.1"
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "unconfigured-pass"
+
+[start."WiFi.AccessPoint.2"]
+Alias = "ext-5g"
+Enable = false
+SSIDReference = "WiFi.SSID.2"
+"Security.ModeEnabled" = "WPA3-Personal"
+"Security.SAEPassphrase" = "unconfigured-pass"
+
+[start."MQTT.Client.1"]
+Alias = "lab"
+Enable = true
+BrokerAddress = "203.0.113.1"
+BrokerPort = 1883
+TransportProtocol = "TCP/IP"
+
+[start."LocalAgent.ControllerTrust.Role.1"]
+Alias = "lab-admin"
+Name = "lab-admin"
+Enable = true
+
+[start."LocalAgent.ControllerTrust.Role.1.Permission.1"]
+Alias = "all"
+Enable = true
+Order = 1
+Targets = ["Device."]
+Param = "rwxn"
+Obj = "rwxn"
+InstantiatedObj = "rwxn"
+CommandEvent = "rwxn"
+
+[start."LocalAgent.Controller.1"]
+Alias = "lab"
+Enable = true
+EndpointID = "self::lab"
+AssignedRole = ["Device.LocalAgent.ControllerTrust.Role.1"]
+
+[start."LocalAgent.Controller.1.MTP.1"]
+Alias = "mqtt"
+Enable = true
+Protocol = "MQTT"
+
+[start."LocalAgent.Controller.1.MTP.1".MQTT]
+Reference = "Device.MQTT.Client.1"

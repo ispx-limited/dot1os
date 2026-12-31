@@ -156,7 +156,7 @@ pub fn run() -> io::Result<()> {
                     last_flush = Instant::now();
                 }
             }
-            Next::Changed | Next::Check(..) => {}
+            Next::Changed | Next::Check(..) | Next::Event { .. } => {}
         }
     }
 }

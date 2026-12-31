@@ -1,6 +1,7 @@
 {
   "name": "apps",
   "when": "DOT1OS_APPS",
+  "agent_off": true,
   "root": true,
   "owns": ["Device.SoftwareModules."],
   "reads": ["Device.SoftwareModules.", "Device.LocalAgent.", "Device.IP.", "Device.Firewall.", "Device.NAT."],
