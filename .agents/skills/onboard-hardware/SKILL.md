@@ -213,7 +213,7 @@ bootm <ram-addr>
 | Bench host loses TFTP IP on router reboot | Bare `ip addr` wiped by NetworkManager on link flap | Use `scripts/tftp-bench.sh` (`nmcli` + `dnsmasq --bind-dynamic`) |
 | `dnsmasq` fails to bind port 53 | Collision with `systemd-resolved` | Pass `--port=0` to disable DNS |
 | Board gets a new WAN MAC every reboot | Factory EEPROM offset for WAN is blank (all `0xff`) | Document it and derive a stable MAC from the populated base MAC |
-| Radio logs `MCU message ... timed out` | Firmware revision mismatch or PCIe/EEPROM quirk | Compare firmware build against stock OS and inspect `CMD_*` caller |
+| Radio logs `MCU message ... timed out` | Missing secondary PCIe `reset-gpios`/pinmux, or firmware/EEPROM quirk | Check if `BAR 0` stayed non-zero at boot and inspect `debugfs` `gpio` and `pinmux-pins` (for example, `gpio 8` on `uart3` for MT7621 slot 1); compare firmware build only after confirming hardware reset |
 | `reboot` hangs under dot1os `/init` | BusyBox `reboot` without `-f` waits for sysvinit | Use `reboot -f` on bench tests |
 
 ## Limitations
