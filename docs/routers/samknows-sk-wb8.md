@@ -16,11 +16,23 @@ Back to [routers](../routers.md) and [goals](../goals.md#measured).
   - `phy0` (`0000:01:00.0`, `0x14c3:0x7612`, 5 GHz): loaded signed `mt76x2e` modules under `CONFIG_MODULE_SIG_FORCE=y` with upstream `mt7662_firmware_e3_v2.3.bin` (`Build Time: 201607111443____`), preserved factory EEPROM MAC, `BAR 0` resets to `0x00000000`, `hostapd` running, `wifi2` `UP,LOWER_UP` on `br1`, `tx_hang_reset` = `0`.
   - `phy1` (`0000:02:00.0`, `0x14c3:0x7662`, 2.4 GHz): hardware-reset via `gpio 8` (`uart3` pinmux switched to `gpio` in `dot1os-linux` `mt7621-6.12.122-2`), `BAR 0` resets to `0x00000000` and enables `0000 to 0002`, loaded signed `mt76x2e` modules with upstream `mt7662_firmware_e3_v2.3.bin`, preserved factory EEPROM MAC, `hostapd` running, `wifi1` `UP,LOWER_UP` on `br1`, `tx_hang_reset` = `0`, zero MCU timeouts past 72 seconds uptime across a warm reboot (IRQ 25: 1,872; IRQ 26: 3,945; MCU TX/RX rings advancing cleanly with `0x730=0x80000001`).
   - LEDs discovered: `green:usb`, `green:wps`, `mt76-phy0`, `mt76-phy1`.
-- Memory (RAM-booted initramfs with `dot1os`, Dropbear, BusyBox, and 5 GHz `hostapd` active): `MemTotal: 120596 kB`, `MemAvailable: 72852 kB` (71.1 MiB free, 39.6% used).
+- Memory (RAM-booted initramfs with `dot1os`, Dropbear, BusyBox, and both 2.4 GHz and 5 GHz `hostapd` active): `MemTotal: 120596 kB`, `MemAvailable: 72480 kB` (70.8 MiB free, 39.9% used). Earlier with 5 GHz `hostapd` only: `MemAvailable: 72852 kB` (39.6% used).
+- Wired NAT throughput (`iperf3`, 10 s runs over `lan4` 1 Gbps/Full to a bench client using policy routing and a lab server on the WAN side):
+  - 1-stream upload: 921.0 Mbps received (923.1 Mbps sent).
+  - 1-stream download: 935.7 Mbps received (938.8 Mbps sent).
+  - 8-stream upload: 938.6 Mbps received (942.1 Mbps sent), 3.1% router CPU busy (96.9% idle), IRQ 19 (`1e100000.ethernet`) delta 547, conntrack sampled 7 `[HW_OFFLOAD]` flows.
+  - 8-stream download: 936.3 Mbps received (943.9 Mbps sent), 3.1% router CPU busy (96.9% idle), IRQ 19 delta 396, conntrack sampled 8 `[HW_OFFLOAD]` flows.
+  - 8-stream bidirectional: 913.2 Mbps up and 551.0 Mbps down received (1,464.3 Mbps combined), 3.0% router CPU busy (97.0% idle), IRQ 19 delta 686, conntrack sampled 14 `[HW_OFFLOAD]` flows.
+  - Hardware PPE bind evidence during a 25 s 8-stream bidirectional run: 32 `BND IPv4 5T` entries in `/sys/kernel/debug/ppe0/bind` covering both upload and download directions. All hardware IRQs (IRQ 19 Ethernet, IRQ 25 and 26 `mt76x2e`) fired on CPU 0; `eth0`, `eth1`, and `lan1` to `lan4` had `rps_cpus=e`, while `wifi1` and `wifi2` had `rps_cpus=0`.
+  - Post-load Wi-Fi health: zero `MCU` or timeout errors in `dmesg`, `tx_hang_reset` = `0` on both `phy0` and `phy1`, `wifi1` `rx_dropped=0` / `tx_dropped=2`, `wifi2` `rx_dropped=0` / `tx_dropped=0`.
+- Control-plane responsiveness (`scripts/check-control-plane.sh`, 5 samples each, ICMP limit 50 ms, DNS limit 250 ms, SSH limit 3,000 ms via jump host):
+  - Idle: ICMP median 1.3 ms (max 1.6 ms), DNS (`cloudflare.com`) median 1.7 ms (max 16.2 ms), SSH median 599.4 ms (max 610.6 ms), 0 failures.
+  - Under saturated 8-stream bidirectional load: ICMP median 1.9 ms (max 2.1 ms), DNS median 2.0 ms (max 2.4 ms), SSH median 658.0 ms (max 670.4 ms), 0 failures.
 - USP controller check-in: verified live against a local Herder dev instance (`MQTT.Client.1` over TCP/IP port 1883). Herder logged active `GET_RESP` and `ADD_RESP` traffic for the board.
 
 ## Open findings and remaining work
 
 - **Persistent flash layout and OTA**: not written to flash yet. Stock flash keeps a `1.81 MB` `recovery` partition at `0xe30000`; decide whether to preserve it before defining `[flash]`.
-- **Throughput and control-plane load tests**: not measured yet.
+- **Wi-Fi client throughput**: not measured yet (the bench host's only wireless interface is its management link).
+- **`wifi1`/`wifi2` RPS mask**: dynamically created `wifi1` and `wifi2` interfaces show `rps_cpus=0` (Ethernet and DSA ports have `rps_cpus=e`).
 - **Harmless boot log line**: kernel prints `Problem parsing in-kernel X.509 certificate list` once at boot before `cfg80211` loads regulatory database certificates cleanly.
