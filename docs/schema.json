@@ -1496,7 +1496,7 @@
         },
         "Key": {
           "key": true,
-          "max": 128,
+          "max": 4096,
           "type": "text",
           "writable": true
         }

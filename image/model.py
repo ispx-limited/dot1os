@@ -438,10 +438,11 @@ def signers(isp):
     keys = []
     for name in isp.data.get("images", {}).get("keys", []):
         lines = readable(isp.file.parent / str(name)).strip().splitlines()
-        if len(lines) < 3 or lines[0] != "-----BEGIN PUBLIC KEY-----" or not re.fullmatch(r"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE[\w+/]{86}==", "".join(lines[1:-1]), re.A):
+        body = "".join(lines[1:-1]) if len(lines) >= 3 else ""
+        if len(lines) < 3 or lines[0] != "-----BEGIN PUBLIC KEY-----" or not sign.is_supported_pub(body):
             isp.say(f"{name} is not the public half of a key from sign.py --key, beside this file", "images", "keys")
             continue
-        keys.append((Path(str(name)).name.split(".")[0], "".join(lines[1:-1])))
+        keys.append((Path(str(name)).name.split(".")[0], body))
     return keys
 
 

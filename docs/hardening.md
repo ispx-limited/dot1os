@@ -6,7 +6,8 @@ dot1os does not lock providers or makers out of their own gateways. It starts sh
 
 - Nothing listens until configuration asks for it.
 - Each manager runs under its own UID and sees only its declared paths; network-facing parsers are never root.
-- Controller-driven upgrades must be signed by a trusted key.
+- Controller-driven upgrades must be signed by a trusted ML-DSA-65 (or P-384) key.
+- Controller links and HTTPS upgrade fetches prefer hybrid post-quantum TLS 1.3 (`SecP384r1MLKEM1024`, `X25519MLKEM768`) with `P-384` fallback ([0047](decisions/0047-post-quantum-tls-and-firmware-signing.md)).
 - A controller without a role can do nothing.
 - A change that cuts off controller reachability reverts automatically.
 - Controllers rotate gateways from the bootstrap login to unique per-unit passwords.

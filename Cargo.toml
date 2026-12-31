@@ -22,6 +22,8 @@ libc = "0.2"
 # The one cryptography library, OpenSSL (decision 0025), for TLS. Safe to use from here. It is linked to the copy that the image has for
 # hostapd in any case (decision 0032).
 openssl = "0.10"
+# Verifies FIPS 204 ML-DSA-65 firmware signatures in pure safe Rust (decision 0047).
+ml-dsa = { version = "0.1", default-features = false }
 # Ties a socket to one port, which neither the standard library nor rustix can do safely.
 socket2 = { version = "0.6", features = ["all"] }
 

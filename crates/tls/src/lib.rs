@@ -244,7 +244,11 @@ fn rules(method: SslMethod) -> Result<SslContextBuilder, ErrorStack> {
     let mut context = SslContextBuilder::new(method)?;
     context.set_min_proto_version(Some(SslVersion::TLS1_2))?;
     context.set_cipher_list("ECDHE+AESGCM")?;
-    context.set_groups_list("P-256:X25519:P-384")?;
+    // Prefer NIST hybrid post-quantum key exchange (OpenSSL 3.5+ on all router and container images),
+    // falling back to P-384 when linked against older host OpenSSL (e.g. 3.0 in local unit tests).
+    if context.set_groups_list("SecP384r1MLKEM1024:X25519MLKEM768:P-384").is_err() {
+        context.set_groups_list("P-384")?;
+    }
     context.set_ciphersuites("TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384")?;
     context.set_options(SslOptions::NO_COMPRESSION | SslOptions::NO_RENEGOTIATION | SslOptions::NO_TICKET);
     // What was not taken yet may be somewhere else at the next try, and memory is given back in between.

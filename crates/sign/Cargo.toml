@@ -1,0 +1,13 @@
+[package]
+name = "dot1os-sign"
+description = "Host-only ML-DSA-65 firmware key generator and image signer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+ml-dsa.workspace = true
+
+[lints]
+workspace = true
