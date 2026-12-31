@@ -138,7 +138,7 @@ flowchart TB
     controller([controller]) <-->|USP| usp
     subgraph gateway
         core[core: the bus and the commits]
-        core <--> apps & broker & device & dhcp & diag & firewall & led & network & ppp & time & usp & wifi
+        core <--> apps & broker & device & dhcp & diag & firewall & led & local & network & ppp & time & usp & wifi
         linux[Linux: ports, radios, routes, firewall, NAT]
         firewall & network & ppp & wifi -->|set up| linux
     end

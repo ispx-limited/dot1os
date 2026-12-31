@@ -2,6 +2,7 @@
 //! `core` starts the others. As the first program of a kernel it is `init`,
 //! whatever its arguments.
 
+mod cli;
 mod managers;
 mod settings;
 
@@ -15,45 +16,51 @@ use std::time::Duration;
 
 fn main() -> ExitCode {
     let mut arguments = std::env::args();
+    let argv0 = arguments.next().unwrap_or_default();
     // The kernel hands its first program every word that the bootloader said and it
     // did not understand itself, so what follows the name means nothing here.
-    if std::process::id() == 1 && arguments.next().is_some_and(|program| program.ends_with("/init")) {
+    if std::process::id() == 1 && argv0.ends_with("/init") {
         dot1os_init::run();
     }
-    let name = std::env::args().nth(1).unwrap_or_default();
-    let result = match name.as_str() {
-        "core" => core(),
-        "parts" => {
-            print!("{}", parts(dot1os_network::sockets(), dot1os_wifi::radios(), dot1os_led::leds()));
-            Ok(())
-        }
-        dot1os_wifi::HOSTAPD => dot1os_hostapd::run(std::env::args().skip(2)),
-        dot1os_ppp::DOOR => dot1os_ppp::door(),
-        "slot" => dot1os_init::slot::run(),
-        "modload" => match std::env::args().nth(2) {
-            Some(file) => {
-                let params = std::env::args().nth(3).unwrap_or_default();
-                dot1os_init::modules::load_file(Path::new(&file), &params)
+    let result = if Path::new(&argv0).file_name().is_some_and(|n| n == "dot1oscli") {
+        cli::run(arguments)
+    } else {
+        let name = arguments.next().unwrap_or_default();
+        match name.as_str() {
+            "core" => core(),
+            "cli" => cli::run(arguments),
+            "parts" => {
+                print!("{}", parts(dot1os_network::sockets(), dot1os_wifi::radios(), dot1os_led::leds()));
+                Ok(())
             }
-            None => Err(io::Error::other("usage: dot1os modload FILE [PARAMS]")),
-        },
-        "fetch" => dot1os_init::fetch::run(),
-        "app-run" => dot1os_apps::run_container(),
-        _ if let Some(ours) = OURS.iter().find(|ours| ours.name == name) => (ours.run)(),
-        _ => {
-            eprintln!(
-                "usage: dot1os core\n       dot1os slot [1|2|write FILE]\n       dot1os parts\n\nSettings, from the environment:"
-            );
-            for setting in SETTINGS {
-                eprintln!("  {:<26}{:<13}{}", setting.name, setting.reader, setting.meaning.replace('`', ""));
+            dot1os_wifi::HOSTAPD => dot1os_hostapd::run(arguments),
+            dot1os_ppp::DOOR => dot1os_ppp::door(),
+            "slot" => dot1os_init::slot::run(),
+            "modload" => match arguments.next() {
+                Some(file) => {
+                    let params = arguments.next().unwrap_or_default();
+                    dot1os_init::modules::load_file(Path::new(&file), &params)
+                }
+                None => Err(io::Error::other("usage: dot1os modload FILE [PARAMS]")),
+            },
+            "fetch" => dot1os_init::fetch::run(),
+            "app-run" => dot1os_apps::run_container(),
+            _ if let Some(ours) = OURS.iter().find(|ours| ours.name == name) => (ours.run)(),
+            _ => {
+                eprintln!(
+                    "usage: dot1os core\n       dot1os cli <command> [args...]\n       dot1os slot [1|2|write FILE]\n       dot1os parts\n\nSettings, from the environment:"
+                );
+                for setting in SETTINGS {
+                    eprintln!("  {:<26}{:<13}{}", setting.name, setting.reader, setting.meaning.replace('`', ""));
+                }
+                return ExitCode::FAILURE;
             }
-            return ExitCode::FAILURE;
         }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("{name}: {error}");
+            eprintln!("error: {error}");
             ExitCode::FAILURE
         }
     }

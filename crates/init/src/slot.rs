@@ -20,11 +20,17 @@ const STARTED: &str = "/run/dot1os/slot";
 /// `dot1os slot` says which slot is next, `dot1os slot 2` changes it, and `dot1os slot
 /// write FILE` puts a new image in the slot that this system did not come from.
 pub fn run() -> io::Result<()> {
+    let args = std::env::args().skip(2).collect::<Vec<_>>();
+    run_args(&args)
+}
+
+/// Runs slot selection or slot flashing with explicit arguments (`[1|2|write FILE]`).
+pub fn run_args(args: &[String]) -> io::Result<()> {
     let settings = crate::settings(&std::fs::read_to_string(crate::SETTINGS)?);
-    let mut arguments = std::env::args().skip(2);
-    match (arguments.next().as_deref(), arguments.next()) {
-        (Some("write"), Some(file)) => write(&settings, Path::new(&file)),
-        (slot, None) => choose(&settings, slot),
+    match args {
+        [cmd, file] if cmd == "write" => write(&settings, Path::new(file)),
+        [] => choose(&settings, None),
+        [slot] => choose(&settings, Some(slot.as_str())),
         _ => Err(io::Error::other("say nothing, 1, 2, or write FILE")),
     }
 }

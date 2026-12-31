@@ -23,6 +23,7 @@ dot1os-network.workspace = true
 dot1os-ppp.workspace = true
 dot1os-time.workspace = true
 dot1os-wifi.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

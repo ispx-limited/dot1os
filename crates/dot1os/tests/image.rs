@@ -3027,3 +3027,59 @@ fn a_dual_slot_trx_upgrade_writes_slot_and_flips_eb_flag() {
     });
     router.wait_for("restarting: a controller asked for the other system", 30);
 }
+
+/// Verifies `/bin/dot1oscli` works in a booted image and `/run/dot1os/local.sock` toggles cleanly
+/// with mode `0600` via `Device.LocalAgent.X_ISPX-CO_LocalCLIEnable`.
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn local_usp_cli_works_in_a_running_image() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let settings = for_controller(&broker) + "DOT1OS_SSH=yes\nDOT1OS_VERSION=1.0.0\n";
+    let router = Router::start("linksys-whw03v2", &settings, 22127, &internet(22127));
+    let mut controller = Controller::accept(&broker, "os::02D105-E1");
+    controller.message();
+    controller.message();
+    assert_eq!(controller.read("Device.DeviceInfo.SoftwareVersion"), "1.0.0");
+
+    let ssh = |cmd: &str| router.ssh(22127, cmd);
+    let link = ssh("ls -l /bin/dot1oscli");
+    assert!(link.contains("-> /init"), "unexpected /bin/dot1oscli link: {link}");
+    let parts = ssh("/bin/dot1oscli parts");
+    assert!(parts.contains("[ports]"), "unexpected parts output: {parts}");
+    assert_eq!(ssh("test ! -e /run/dot1os/local.sock && echo absent").trim(), "absent");
+    let disabled = ssh(
+        "if /bin/dot1oscli get Device.DeviceInfo.SoftwareVersion >/tmp/cli.out 2>&1; then echo OK; else echo FAIL; cat /tmp/cli.out; fi",
+    );
+    assert!(disabled.starts_with("FAIL\n"), "expected non-zero exit when disabled: {disabled}");
+    assert!(
+        disabled.contains("DOT1OS_LOCAL_USP=yes") || disabled.contains("X_ISPX-CO_LocalCLIEnable"),
+        "expected helpful error message: {disabled}"
+    );
+
+    let answer = controller.set_in("Device.LocalAgent.", "X_ISPX-CO_LocalCLIEnable", "true");
+    assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
+    let soon = Instant::now();
+    while ssh("test -S /run/dot1os/local.sock && echo up || echo down").trim() != "up" {
+        assert!(soon.elapsed() < Duration::from_secs(10), "local.sock did not appear: {}", router.console());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let sock_ls = ssh("ls -l /run/dot1os/local.sock");
+    assert!(sock_ls.starts_with("srw-------"), "expected 0600 socket permissions: {sock_ls}");
+
+    let ver = ssh("/bin/dot1oscli get Device.DeviceInfo.SoftwareVersion");
+    assert!(ver.contains("1.0.0"), "unexpected version output: {ver}");
+    let instances = ssh("/bin/dot1oscli instances Device.IP.Interface.");
+    assert!(instances.contains("Device.IP.Interface.1."), "unexpected instances output: {instances}");
+    let _ = ssh("/bin/dot1oscli set Device.DeviceInfo.FriendlyName=bench-box");
+    let name = ssh("/bin/dot1oscli get Device.DeviceInfo.FriendlyName");
+    assert!(name.contains("bench-box"), "unexpected FriendlyName output: {name}");
+    assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "bench-box");
+
+    let answer = controller.set_in("Device.LocalAgent.", "X_ISPX-CO_LocalCLIEnable", "false");
+    assert!(dig(&answer, &[3]).is_empty(), "{}", text_of(&answer));
+    let soon = Instant::now();
+    while ssh("test ! -e /run/dot1os/local.sock && echo gone || echo up").trim() != "gone" {
+        assert!(soon.elapsed() < Duration::from_secs(10), "local.sock did not disappear: {}", router.console());
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}

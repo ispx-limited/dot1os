@@ -2466,6 +2466,11 @@
         "SubscriptionNumberOfEntries": {
           "type": "uint",
           "writable": false
+        },
+        "X_ISPX-CO_LocalCLIEnable": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
         }
       }
     },

@@ -289,6 +289,7 @@ struct Asked {
     ops: Vec<Op>,
     owner: Option<String>,
     dry_run: bool,
+    no_trial: bool,
 }
 
 /// What is on its way to the disk.
@@ -631,6 +632,9 @@ impl Core {
                     self.proved();
                 }
                 let old_controllers = self.store.values(&["Device.LocalAgent.Controller.".into()]);
+                if asked.no_trial && self.store.on_trial() {
+                    self.proved();
+                }
                 let managers = &self.managers;
                 if app_flash_budget_exceeded(&self.store, asked.owner.as_deref()) {
                     let refusal = Refusal {
@@ -645,7 +649,7 @@ impl Core {
                 match self.store.prepare(
                     &managers[asked.by].name,
                     asked.ops,
-                    |changes| may_cut_off(managers, &old_controllers, changes),
+                    |changes| !asked.no_trial && may_cut_off(managers, &old_controllers, changes),
                     asked.owner.as_deref(),
                 ) {
                     Ok(made) => {
@@ -1107,19 +1111,19 @@ impl Core {
                     }
                 }
             }
-            Say::Commit { id, ops, owner } => {
+            Say::Commit { id, ops, owner, no_trial } => {
                 if !manager.commits {
                     self.log_core(format!("core: {name} may not commit"));
                     return self.cut(index);
                 }
-                self.asked.push_back(Asked { by: index, id, ops, owner, dry_run: false });
+                self.asked.push_back(Asked { by: index, id, ops, owner, dry_run: false, no_trial });
             }
             Say::Validate { id, ops } => {
                 if !manager.commits {
                     self.log_core(format!("core: {name} may not validate"));
                     return self.cut(index);
                 }
-                self.asked.push_back(Asked { by: index, id, ops, owner: None, dry_run: true });
+                self.asked.push_back(Asked { by: index, id, ops, owner: None, dry_run: true, no_trial: false });
             }
             Say::Replay { id, since, until } => {
                 if !manager.commits {
@@ -1571,7 +1575,7 @@ mod tests {
         values(&two);
         let set = |id, value: &str| {
             let ops = vec![Op::Set { path: "Device.Name".into(), value: value.into() }];
-            Event::Said(0, Say::Commit { id, ops, owner: None })
+            Event::Said(0, Say::Commit { id, ops, owner: None, no_trial: false })
         };
         core.handle(set(1, "b"));
         core.handle(set(2, "c"));
@@ -1650,7 +1654,7 @@ mod tests {
         core.handle(Event::Said(1, own));
         let set = |id, value: &str| {
             let ops = vec![Op::Set { path: "Device.Speed".into(), value: value.into() }];
-            Event::Said(0, Say::Commit { id, ops, owner: None })
+            Event::Said(0, Say::Commit { id, ops, owner: None, no_trial: false })
         };
         let asked = |heard: &Receiver<Hear>| {
             heard
@@ -1703,7 +1707,7 @@ mod tests {
         core.handle(Event::Said(0, Say::Own { defs, first_rows: vec![] }));
         let set = |id, path: &str, value: &str| {
             let ops = vec![Op::Set { path: path.into(), value: value.into() }];
-            Event::Said(0, Say::Commit { id, ops, owner: None })
+            Event::Said(0, Say::Commit { id, ops, owner: None, no_trial: false })
         };
         core.handle(set(1, "Device.Password", "correct horse"));
         core.handle(Event::Saved(true));
@@ -1771,7 +1775,12 @@ mod tests {
         core.handle(Event::Saved(true));
         core.handle(Event::Said(
             0,
-            Say::Commit { id: 1, ops: vec![person("me"), Op::Delete { path: "Device.Person.1.".into() }], owner: None },
+            Say::Commit {
+                id: 1,
+                ops: vec![person("me"), Op::Delete { path: "Device.Person.1.".into() }],
+                owner: None,
+                no_trial: false,
+            },
         ));
         assert_eq!(rows(&two), [], "nothing before it is saved");
         core.handle(Event::Saved(true));
@@ -1844,7 +1853,7 @@ mod tests {
 
     fn vlan(core: &mut Core, id: u64, value: &str) {
         let op = Op::Set { path: "Device.Wan.Vlan".into(), value: value.into() };
-        core.handle(Event::Said(1, Say::Commit { id, ops: vec![op], owner: None }));
+        core.handle(Event::Said(1, Say::Commit { id, ops: vec![op], owner: None, no_trial: false }));
         core.handle(Event::Saved(true));
     }
 
@@ -2010,13 +2019,16 @@ mod tests {
             number: None,
             values: [("EUID".into(), "u1".into())].into(),
         };
-        core.handle(Event::Said(1, Say::Commit { id: 1, ops: vec![add_eu], owner: None }));
+        core.handle(Event::Said(1, Say::Commit { id: 1, ops: vec![add_eu], owner: None, no_trial: false }));
         core.handle(Event::Saved(true));
         two.try_iter().for_each(drop);
 
         // App commit succeeds and sends Hear::AppCommit with non-zero byte count to apps manager.
         let op = Op::Set { path: "Device.Wan.Name".into(), value: "app-set".into() };
-        core.handle(Event::Said(1, Say::Commit { id: 2, ops: vec![op.clone()], owner: Some("app:u1".into()) }));
+        core.handle(Event::Said(
+            1,
+            Say::Commit { id: 2, ops: vec![op.clone()], owner: Some("app:u1".into()), no_trial: false },
+        ));
         core.handle(Event::Saved(true));
         let noted =
             two.try_iter().any(|h| matches!(h, Hear::AppCommit { owner, bytes } if owner == "app:u1" && bytes > 0));
@@ -2027,7 +2039,10 @@ mod tests {
             [("Device.SoftwareModules.ExecutionUnit.1.X_ISPX-CO_FlashBudgetExceeded".into(), "true".into())].into();
         core.handle(Event::Said(1, Say::Publish { values: flag }));
         two.try_iter().for_each(drop);
-        core.handle(Event::Said(1, Say::Commit { id: 3, ops: vec![op], owner: Some("app:u1".into()) }));
+        core.handle(Event::Said(
+            1,
+            Say::Commit { id: 3, ops: vec![op], owner: Some("app:u1".into()), no_trial: false },
+        ));
         let got: Vec<_> = two.try_iter().collect();
         let refused = got.iter().any(|h| {
             matches!(h, Hear::Committed { id: 3, result: Err(r) } if r.reason == Reason::TooMany && r.why.contains("budget"))
@@ -2184,6 +2199,7 @@ mod tests {
                 id: 5,
                 ops: vec![Op::Set { path: "Device.Wan.Vlan".into(), value: "5".into() }],
                 owner: None,
+                no_trial: false,
             },
         ));
         let c_real = check_id(&one).unwrap();
@@ -2208,5 +2224,29 @@ mod tests {
         for bad in ["", "ubi", "ubi:", ":config", "ubi:a:b"] {
             assert!(parse_ubi_state(bad).is_err(), "{bad} should fail");
         }
+    }
+
+    #[test]
+    fn local_break_glass_commit_skips_reachability_trial() {
+        let (mut core, _heard, _written) = on_trial("local-break-glass");
+
+        // Regular commit on a link path starts a reachability trial.
+        vlan(&mut core, 1, "10");
+        assert!(core.store.on_trial(), "regular link commit should start a trial");
+
+        // Break-glass local commit clears any pending trial and does not start a new one.
+        let op = Op::Set { path: "Device.Wan.Vlan".into(), value: "20".into() };
+        core.handle(Event::Said(1, Say::Commit { id: 2, ops: vec![op], owner: None, no_trial: true }));
+        core.handle(Event::Saved(true));
+        assert!(!core.store.on_trial(), "local break-glass commit must skip reachability trial");
+        assert_eq!(is(&core), "20");
+
+        // A subsequent fresh local break-glass commit on a link path also skips the trial.
+        let op = Op::Set { path: "Device.Wan.Vlan".into(), value: "30".into() };
+        core.handle(Event::Said(1, Say::Commit { id: 3, ops: vec![op], owner: None, no_trial: true }));
+        core.handle(Event::Saved(true));
+        core.handle(Event::Saved(true));
+        assert!(!core.store.on_trial());
+        assert_eq!(is(&core), "30");
     }
 }

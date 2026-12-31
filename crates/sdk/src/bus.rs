@@ -303,12 +303,17 @@ impl Line {
     /// Asks for a change of the configuration, which only a manager may whose file says so. It is
     /// answered by a `Committed` with this number.
     pub fn commit(&mut self, id: u64, ops: Vec<Op>) -> io::Result<()> {
-        self.send(&Say::Commit { id, ops, owner: None })
+        self.send(&Say::Commit { id, ops, owner: None, no_trial: false })
+    }
+
+    /// Asks for a local break-glass change that skips the remote-controller reachability rollback.
+    pub fn commit_local(&mut self, id: u64, ops: Vec<Op>) -> io::Result<()> {
+        self.send(&Say::Commit { id, ops, owner: None, no_trial: true })
     }
 
     /// Asks for a change attributed to a specific app owner so its writes can be budgeted and reverted.
     pub fn commit_as(&mut self, id: u64, ops: Vec<Op>, owner: String) -> io::Result<()> {
-        self.send(&Say::Commit { id, ops, owner: Some(owner) })
+        self.send(&Say::Commit { id, ops, owner: Some(owner), no_trial: false })
     }
 
     /// Asks the core to validate a proposed change without applying, saving, or announcing it.

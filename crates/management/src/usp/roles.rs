@@ -88,7 +88,6 @@ pub struct Permit {
 
 impl Permit {
     /// Everything.
-    #[cfg(any(test, fuzzing))]
     pub fn full() -> Permit {
         Permit { roles: Vec::new(), all: true }
     }

@@ -1,0 +1,8 @@
+{
+  "name": "local",
+  "root": true,
+  "owns": [],
+  "reads": ["Device.", "usp."],
+  "commits": true,
+  "settings": ["DOT1OS_LOCAL_USP", "DOT1OS_LOCAL_USP_SOCKET"]
+}

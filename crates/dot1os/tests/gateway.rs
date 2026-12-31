@@ -2816,3 +2816,162 @@ fn subscription_accepts_notif_expiration() {
     assert!(dig(&ans, &[3]).is_empty(), "add subscription failed: {}", String::from_utf8_lossy(&ans));
     assert_eq!(controller.read("Device.LocalAgent.Subscription.2.NotifExpiration"), "0");
 }
+
+#[test]
+fn local_usp_socket_toggles_and_dot1oscli_works_end_to_end() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("local-usp-toggle");
+    std::fs::create_dir_all(&state).unwrap();
+    let sock = state.join("local.sock");
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+    let _gateway = Gateway(
+        command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority)
+            .env("DOT1OS_LOCAL_USP_SOCKET", &sock)
+            .spawn()
+            .unwrap(),
+    );
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+
+    // Off by default: socket must not exist before opting in.
+    assert!(!sock.exists(), "local socket must stay closed by default");
+
+    // Enabling over TR-181 opens a mode 0600 socket.
+    let ans = controller.set_in("Device.LocalAgent.", "X_ISPX-CO_LocalCLIEnable", "true");
+    assert!(dig(&ans, &[3]).is_empty(), "enable failed: {}", String::from_utf8_lossy(&ans));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !sock.exists() {
+        assert!(Instant::now() < deadline, "local socket never appeared");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let mode = std::fs::metadata(&sock).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "local socket must be mode 0600, got {mode:o}");
+
+    let cli = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_dot1os")).arg("cli").arg("--socket").arg(&sock).args(args).output().unwrap()
+    };
+
+    // get, set, add, instances, del, operate, events.
+    let out = cli(&["get", "Device.DeviceInfo.FriendlyName"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Device.DeviceInfo.FriendlyName"));
+
+    let out = cli(&["set", &format!("{NAME}=bench-box")]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(controller.read(NAME), "bench-box");
+
+    let out = cli(&[
+        "add",
+        "Device.LocalAgent.Subscription.",
+        "ID=cli-sub",
+        "NotifType=ValueChange",
+        "ReferenceList=Device.DeviceInfo.",
+        "Enable=true",
+    ]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let added = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    assert!(added.starts_with("Device.LocalAgent.Subscription."), "{added}");
+
+    let out = cli(&["instances", "Device.LocalAgent.Subscription."]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains(&added));
+
+    let out = cli(&["del", &added]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+
+    let out = cli(&[
+        "operate",
+        "--json",
+        "Device.LocalAgent.X_ISPX-CO_Validate()",
+        r#"Operations=[{"Set":{"path":"Device.DeviceInfo.FriendlyName","value":"dry"}}]"#,
+    ]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("\"Valid\": \"true\""),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    let out = cli(&["events", "--json"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("EventCount"));
+
+    // Toggling off over TR-181 closes and removes the socket; toggling back on reopens it.
+    let ans = controller.set_in("Device.LocalAgent.", "X_ISPX-CO_LocalCLIEnable", "false");
+    assert!(dig(&ans, &[3]).is_empty(), "disable failed: {}", String::from_utf8_lossy(&ans));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while sock.exists() {
+        assert!(Instant::now() < deadline, "local socket remained after disabling");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let ans = controller.set_in("Device.LocalAgent.", "X_ISPX-CO_LocalCLIEnable", "true");
+    assert!(dig(&ans, &[3]).is_empty(), "re-enable failed: {}", String::from_utf8_lossy(&ans));
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !sock.exists() {
+        assert!(Instant::now() < deadline, "local socket did not reopen");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+
+    // Break-glass commit on a link path stays put even after disconnecting the controller.
+    drop(controller);
+    let out = cli(&["set", "Device.MQTT.Client.1.BrokerPort=1884"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    std::thread::sleep(Duration::from_secs(UNDO + 2));
+    let out = cli(&["get", "Device.MQTT.Client.1.BrokerPort"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("= 1884"), "{}", String::from_utf8_lossy(&out.stdout));
+}
+
+#[test]
+fn local_usp_env_enables_cli_and_leds_probe_restores_state() {
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("local-usp-leds");
+    let leds_dir = state.join("leds");
+    let led1 = leds_dir.join("green:power");
+    std::fs::create_dir_all(&led1).unwrap();
+    std::fs::write(led1.join("max_brightness"), "255\n").unwrap();
+    std::fs::write(led1.join("brightness"), "255\n").unwrap();
+    std::fs::write(led1.join("trigger"), "none [default-on] timer\n").unwrap();
+    let sock = state.join("local.sock");
+    let symlink = state.join("dot1oscli");
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+    let _ = std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dot1os"), &symlink);
+
+    let _gateway = Gateway(
+        command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority)
+            .env("DOT1OS_LOCAL_USP", "yes")
+            .env("DOT1OS_LOCAL_USP_SOCKET", &sock)
+            .env("DOT1OS_LEDS", &leds_dir)
+            .spawn()
+            .unwrap(),
+    );
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !sock.exists() {
+        assert!(Instant::now() < deadline, "local socket never appeared with DOT1OS_LOCAL_USP=yes");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let out = Command::new(&symlink)
+        .args(["--socket", sock.to_str().unwrap(), "leds", "probe", "--auto", "0"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("[leds]") && stdout.contains("green:power"), "{stdout}");
+    assert_eq!(controller.read("Device.LEDs.LED.1.Enable"), "true");
+    assert_eq!(controller.read("Device.LEDs.LED.1.X_ISPX-CO_Trigger"), "");
+
+    // Toggling off removes the socket when DOT1OS_LOCAL_USP is not set is tested above;
+    // here DOT1OS_LOCAL_USP=yes keeps it open and parts/capture work directly.
+    let cap = Command::new(&symlink).args(["capture"]).output().unwrap();
+    assert!(cap.status.success(), "{}", String::from_utf8_lossy(&cap.stderr));
+    assert!(String::from_utf8_lossy(&cap.stdout).contains("=== CMDLINE ==="));
+}
