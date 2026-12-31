@@ -98,12 +98,17 @@ def secrets():
 
 def links():
     skip = {".worktrees", "target"}
+    docs = (ROOT / "docs").resolve()
     for page in ROOT.rglob("*.md"):
         if skip & set(page.relative_to(ROOT).parts):
             continue
+        in_docs = docs in page.resolve().parents
         for found in LINK.findall(page.read_text()):
-            if not (page.parent / "".join(found)).exists():
+            target = page.parent / "".join(found)
+            if not target.exists():
                 errors.append(f"{page.relative_to(ROOT)}: broken link {''.join(found)}")
+            elif in_docs and docs not in target.resolve().parents and target.resolve() != docs:
+                errors.append(f"{page.relative_to(ROOT)}: link leaves docs/ (use a GitHub URL): {''.join(found)}")
 
 
 def examples():
