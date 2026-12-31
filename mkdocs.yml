@@ -60,6 +60,7 @@ nav:
       - Architecture: architecture.md
       - Routers: routers.md
       - Onboarding: onboarding.md
+      - Mesh: mesh.md
       - Containers: containers.md
       - Write a manager: managers.md
       - Provider profile: profile.md
