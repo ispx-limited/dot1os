@@ -51,7 +51,12 @@ if [ "$stage" = hostapd ]; then
             "$PRE-objcopy" --redefine-sym main=wpa_supplicant_main "$(echo "$objects" | grep -E '(^|/)main\.o$')"
             # shellcheck disable=SC2086
             "$PRE-gcc" -r -nostdlib -Wl,--gc-sections -Wl,-u,wpa_supplicant_main -o wpas_all.o $objects
-            "$PRE-objcopy" --keep-global-symbol=wpa_supplicant_main --strip-debug wpas_all.o
+            # Prefix defined globals instead of demoting them to STB_LOCAL: MIPS O32
+            # R_MIPS_GOT16 relocations against local symbols require paired LO16 relocs.
+            "$PRE-nm" --defined-only -g --format=posix wpas_all.o | while read -r sym _rest; do
+                [ -n "$sym" ] && [ "$sym" != wpa_supplicant_main ] && printf '%s __wpas_%s\n' "$sym" "$sym"
+            done > wpas.syms
+            "$PRE-objcopy" --redefine-syms=wpas.syms --strip-debug wpas_all.o
             rm -f /parts/lib/libwpasupplicant.a
             "$PRE-ar" rc /parts/lib/libwpasupplicant.a wpas_all.o
         )

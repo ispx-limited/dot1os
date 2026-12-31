@@ -317,8 +317,49 @@ EOF
         assert r.returncode != 0, "dtc failure must fail check-dtb.sh"
 
 
+def test_wpas_symbol_isolation():
+    wifi_sh = (ROOT / "image" / "tools" / "wifi.sh").read_text()
+    assert "--keep-global-symbol" not in wifi_sh, "wifi.sh must not demote wpa_supplicant globals to STB_LOCAL"
+    assert "--redefine-syms=wpas.syms" in wifi_sh, "wifi.sh must prefix wpa_supplicant globals via --redefine-syms"
+
+    with tempfile.TemporaryDirectory() as td:
+        td = Path(td)
+        (td / "wpas_a.c").write_text("int helper(void) { return 41; }\n")
+        (td / "wpas_main.c").write_text("int helper(void); int main(void) { return helper() + 1; }\n")
+        (td / "hostapd.c").write_text(
+            "int helper(void) { return 10; }\n"
+            "int wpa_supplicant_main(void);\n"
+            "int main(void) { return (helper() == 10 && wpa_supplicant_main() == 42) ? 0 : 1; }\n"
+        )
+        subprocess.run(["cc", "-ffunction-sections", "-fdata-sections", "-c", "wpas_a.c", "wpas_main.c"], cwd=td, check=True)
+        subprocess.run(["objcopy", "--redefine-sym", "main=wpa_supplicant_main", "wpas_main.o"], cwd=td, check=True)
+        subprocess.run(
+            ["cc", "-r", "-nostdlib", "-Wl,--gc-sections", "-Wl,-u,wpa_supplicant_main", "-o", "wpas_all.o", "wpas_a.o", "wpas_main.o"],
+            cwd=td,
+            check=True,
+        )
+        nm = subprocess.run(["nm", "--defined-only", "-g", "--format=posix", "wpas_all.o"], cwd=td, check=True, capture_output=True, text=True)
+        syms = [
+            f"{line.split()[0]} __wpas_{line.split()[0]}"
+            for line in nm.stdout.splitlines()
+            if line.strip() and line.split()[0] != "wpa_supplicant_main"
+        ]
+        (td / "wpas.syms").write_text("\n".join(syms) + "\n")
+        subprocess.run(["objcopy", "--redefine-syms=wpas.syms", "--strip-debug", "wpas_all.o"], cwd=td, check=True)
+        nm_after = subprocess.run(["nm", "--defined-only", "-g", "--format=posix", "wpas_all.o"], cwd=td, check=True, capture_output=True, text=True)
+        globals_after = {line.split()[0] for line in nm_after.stdout.splitlines() if line.strip()}
+        assert "wpa_supplicant_main" in globals_after, globals_after
+        assert "__wpas_helper" in globals_after, globals_after
+        assert "helper" not in globals_after, globals_after
+
+        subprocess.run(["ar", "rc", "libwpasupplicant.a", "wpas_all.o"], cwd=td, check=True)
+        subprocess.run(["cc", "hostapd.c", "libwpasupplicant.a", "-o", "combined"], cwd=td, check=True)
+        subprocess.run([str(td / "combined")], cwd=td, check=True)
+
+
 if __name__ == "__main__":
     test_stage_firmware()
     test_build_program()
     test_check_dtb()
-    print("ok: build-program, check-dtb, and stage-firmware")
+    test_wpas_symbol_isolation()
+    print("ok: build-program, check-dtb, stage-firmware, and wpas-symbol-isolation")
