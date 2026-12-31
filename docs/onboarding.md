@@ -69,6 +69,7 @@ python3 image/model.py image/routers/<model> --check
 - **Legacy U-Boot `vmlinuz.bin` load address:** do not assume `0x80001000` for self-decompressing MIPS `vmlinuz.bin`. `image/pack.sh` extracts the real ELF entry point from `vmlinuz` so the compressed payload sits above the decompressed kernel and below the relocated bootloader.
 - **TFTP bench host drops IP on reboot:** bare `ip addr` gets wiped by NetworkManager whenever a router reboots and drops Ethernet link. Use `.agents/skills/onboard-hardware/scripts/tftp-bench.sh` (`nmcli` with `ipv4.gateway ""` and `ipv4.never-default yes`, plus `dnsmasq --port=0 --enable-tftp --bind-dynamic`).
 - **Blank factory WAN MAC cells:** inspect every MAC offset referenced by the device tree (LAN, WAN, and radios). A blank (all `0xff`) WAN cell causes the kernel to generate a random MAC every reboot, breaking IPoE/DHCP lease stability.
+- **Secondary PCIe PERST# reset GPIO and pinmux:** if a secondary PCIe endpoint keeps a non-zero `BAR 0` across reboot in the kernel boot log while the primary slot resets to `0x00000000`, its `PERST#` GPIO is likely missing from `reset-gpios` or not muxed to `gpio`. On dual-radio boards this can let firmware download succeed while every response-waiting MCU command times out. Check `/sys/kernel/debug/gpio` and `pinmux-pins` (for example, `gpio 8` shared with `uart3` on MT7621).
 
 ## 5. Verify throughput and hardware offload
 
