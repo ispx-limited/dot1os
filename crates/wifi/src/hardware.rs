@@ -85,6 +85,8 @@ pub struct News {
     pub joined: Vec<(String, Mac)>,
     /// Stations that disassociated `(network, mac, reason_code)`.
     pub left: Vec<(String, Mac, u32)>,
+    /// 802.11k beacon reports `(sta_mac, target_bssid, rcpi)`.
+    pub beacons: Vec<(Mac, Mac, u8)>,
     pub refused: Vec<Refused>,
     /// What a radio heard that was asked to `listen`, by its place, or why it could not.
     pub heard: Vec<(String, Result<Heard, String>)>,
@@ -124,6 +126,11 @@ pub trait Hardware {
 
     /// Has a device go to another radio, or a step of that.
     fn steer(&mut self, _act: &Act) {}
+
+    /// Executes one controller-directed `hostapd` command on an AP port.
+    fn exec_ap_cmd(&mut self, _port: &str, _cmd: &str) -> io::Result<()> {
+        Ok(())
+    }
 
     /// Whom to ask about a device that is connected.
     fn about(&mut self) -> &mut dyn About;

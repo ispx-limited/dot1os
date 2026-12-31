@@ -17,7 +17,9 @@
     "Device.WiFi.DataElements.Network.AgentOnboard!",
     "Device.WiFi.DataElements.Network.BackhaulChange!",
     "Device.WiFi.DataElements.Network.X_ISPX-CO_OnboardingFault!",
-    "Device.WiFi.DataElements.Network.Device."
+    "Device.WiFi.DataElements.Network.X_ISPX-CO_ClientSteered!",
+    "Device.WiFi.DataElements.Network.Device.",
+    "Device.Hosts."
   ],
   "reads": [
     "Device.WiFi.",
@@ -25,6 +27,8 @@
     "Device.IP.Interface.",
     "Device.Bridging.",
     "Device.DHCPv4.Client.",
+    "Device.DHCPv4.Server.Pool.",
+    "Device.DHCPv6.Server.Pool.",
     "Device.DeviceInfo."
   ]
 }

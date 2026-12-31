@@ -15,7 +15,7 @@ mod plan;
 mod refusals;
 mod steer;
 
-use associations::{ASSOCIATED, DISASSOCIATED};
+use associations::{ASSOCIATED, BEACON_REPORT, DISASSOCIATED};
 use dot1os_net::{Changes, Stats};
 use dot1os_sdk::{Bus, Gather, List, Mac, Next, Number, Object, Picture, Values};
 use hardware::{Hardware, Nothing, Radio, State};
@@ -97,6 +97,9 @@ pub fn run() -> io::Result<()> {
                 bus.event(DISASSOCIATED, &associations::disassociated(Mac(network.mac), *mac, *reason))?;
             }
         }
+        for (sta, bssid, rcpi) in &news.beacons {
+            bus.event(BEACON_REPORT, &associations::beacon_report(*sta, *bssid, *rcpi))?;
+        }
         let failures = news.refused.iter().filter_map(|refused| wifi.refused(refused)).collect::<Vec<_>>();
         failures.iter().try_for_each(|failure| bus.event(FAILED, failure))?;
         // Whoever is on the way may have arrived.
@@ -132,14 +135,19 @@ pub fn run() -> io::Result<()> {
                 continue;
             }
             Next::Own(event) => events.push(event),
-            Next::Run(id, ..) => {
-                wifi.around.ids.push(id);
-                if wifi.around.waiting.is_empty() {
-                    wifi.around.waiting = wifi.hardware.listen();
-                }
-                // With no radio on, there is nothing to wait for.
-                if let Some(result) = wifi.nearby(Vec::new()) {
-                    wifi.around.ids.drain(..).try_for_each(|id| bus.ran(id, result.answer()))?;
+            Next::Run(id, path, args) => {
+                if path == objects::LOOK_AROUND {
+                    wifi.around.ids.push(id);
+                    if wifi.around.waiting.is_empty() {
+                        wifi.around.waiting = wifi.hardware.listen();
+                    }
+                    // With no radio on, there is nothing to wait for.
+                    if let Some(result) = wifi.nearby(Vec::new()) {
+                        wifi.around.ids.drain(..).try_for_each(|id| bus.ran(id, result.answer()))?;
+                    }
+                } else {
+                    let result = run_ap_command(&mut wifi, &bus.values, &path, &args);
+                    bus.ran(id, result)?;
                 }
                 continue;
             }
@@ -148,6 +156,64 @@ pub fn run() -> io::Result<()> {
         let (changed, more) = bus.moment()?;
         all |= changed;
         look = events.into_iter().chain(more).any(|event| event == Event::Port);
+    }
+}
+
+/// Dispatches a `Device.WiFi.AccessPoint.{i}.X_ISPX-CO_*()` command to the running `hostapd` port.
+fn run_ap_command(wifi: &mut Wifi, values: &Values, path: &str, args: &Values) -> Result<Picture, String> {
+    let ap_port = |wifi: &Wifi, ap_row: &str| -> Result<String, String> {
+        let ap_row = if ap_row.ends_with('.') { ap_row.to_string() } else { format!("{ap_row}.") };
+        if let Some(net) = wifi.plan.radios.values().flat_map(|air| &air.networks).find(|n| n.point == ap_row) {
+            return Ok(net.device.clone());
+        }
+        let ssid_ref = values
+            .get(&format!("{ap_row}SSIDReference"))
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "access point has no SSIDReference".to_string())?;
+        let ssid_row = format!("{}.", ssid_ref.trim_end_matches('.'));
+        values
+            .get(&format!("{ssid_row}Name"))
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .ok_or_else(|| "access point interface is not up".to_string())
+    };
+    let mac_arg = |key: &str| -> Result<Mac, String> {
+        args.get(key).and_then(|s| Mac::parse(s)).ok_or_else(|| format!("missing or invalid {key}"))
+    };
+
+    if let Some(ap_row) = path.strip_suffix("X_ISPX-CO_Steer()") {
+        let port = ap_port(wifi, ap_row)?;
+        let sta = mac_arg("MACAddress")?;
+        let target = mac_arg("TargetBSSID")?;
+        let op_class: u8 = args.get("OperatingClass").and_then(|s| s.parse().ok()).unwrap_or(115);
+        let channel: u8 = args.get("Channel").and_then(|s| s.parse().ok()).unwrap_or(0);
+        let imminent = args.get("DisassocImminent").is_some_and(|s| s == "true");
+        let timer: u16 = args.get("DisassocTimer").and_then(|s| s.parse().ok()).unwrap_or(0);
+        let (_, cmd) = linux::conf::btm_req(&port, sta, target, op_class, channel, imminent, timer);
+        wifi.hardware.exec_ap_cmd(&port, &cmd).map_err(|e| e.to_string())?;
+        Ok(Picture::default())
+    } else if let Some(ap_row) = path.strip_suffix("X_ISPX-CO_AssocControl()") {
+        let port = ap_port(wifi, ap_row)?;
+        let sta = mac_arg("MACAddress")?;
+        let block = args.get("Block").is_some_and(|s| s == "true");
+        if block {
+            wifi.hardware.exec_ap_cmd(&port, &format!("DENY_ACL ADD_MAC {sta}")).map_err(|e| e.to_string())?;
+            wifi.hardware.exec_ap_cmd(&port, &format!("DEAUTHENTICATE {sta} tx=0")).map_err(|e| e.to_string())?;
+        } else {
+            wifi.hardware.exec_ap_cmd(&port, &format!("DENY_ACL DEL_MAC {sta}")).map_err(|e| e.to_string())?;
+        }
+        Ok(Picture::default())
+    } else if let Some(ap_row) = path.strip_suffix("X_ISPX-CO_ReqBeacon()") {
+        let port = ap_port(wifi, ap_row)?;
+        let sta = mac_arg("MACAddress")?;
+        let op_class: u8 = args.get("OperatingClass").and_then(|s| s.parse().ok()).unwrap_or(0);
+        let channel: u8 = args.get("Channel").and_then(|s| s.parse().ok()).unwrap_or(0);
+        let ssid = args.get("SSID").map(String::as_str).unwrap_or("");
+        let (_, cmd) = linux::conf::req_beacon(&port, sta, op_class, channel, ssid);
+        wifi.hardware.exec_ap_cmd(&port, &cmd).map_err(|e| e.to_string())?;
+        Ok(Picture::default())
+    } else {
+        Err("unknown wifi command".into())
     }
 }
 

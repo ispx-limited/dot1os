@@ -1,0 +1,47 @@
+{
+  "default_signal_dbm": -98,
+  "radios": [
+    {
+      "name": "cpe-5g",
+      "node": "cpe",
+      "mac": "02:d1:05:41:02:00",
+      "no_vif": true,
+      "config": {
+        "RegulatoryDomain": "GB",
+        "OperatingFrequencyBand": "5GHz",
+        "AutoChannelEnable": false,
+        "Channel": 36
+      }
+    },
+    {
+      "name": "ext1-5g",
+      "node": "ext1",
+      "mac": "02:d1:05:51:02:00",
+      "no_vif": true,
+      "config": {
+        "RegulatoryDomain": "GB",
+        "OperatingFrequencyBand": "5GHz",
+        "AutoChannelEnable": false,
+        "Channel": 44
+      }
+    },
+    {
+      "name": "phone_btm",
+      "node": "phone_btm",
+      "mac": "02:d1:05:61:01:00",
+      "no_vif": false
+    },
+    {
+      "name": "phone_legacy",
+      "node": "phone_legacy",
+      "mac": "02:d1:05:61:02:00",
+      "no_vif": false
+    }
+  ],
+  "signals": [
+    { "a": "phone_btm", "b": "cpe-5g", "dbm": -46 },
+    { "a": "phone_btm", "b": "ext1-5g", "dbm": -88 },
+    { "a": "phone_legacy", "b": "cpe-5g", "dbm": -46 },
+    { "a": "phone_legacy", "b": "ext1-5g", "dbm": -88 }
+  ]
+}

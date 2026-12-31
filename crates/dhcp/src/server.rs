@@ -52,6 +52,13 @@ object! {
     pub status struct Held in "Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4Address.{i}." by IPAddress { IPAddress: Option<Ipv4Addr> }
 }
 object! {
+    /// DHCPv4 options supplied by a client (Tag 12 = hostname encoded as hexBinary).
+    pub status struct HeldOption in "Device.DHCPv4.Server.Pool.{i}.Client.{i}.Option.{i}." by Tag {
+        Tag: Number<0, 255>,
+        Value: Text<256>,
+    }
+}
+object! {
     /// An address of the gateway on a network.
     pub view struct Own in "Device.IP.Interface.{i}.IPv4Address.{i}." {
         Enable: bool,
@@ -79,7 +86,16 @@ object! {
 
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
-    [Range::defs(), RangeState::defs(), Holder::defs(), Held::defs(), home6::defs(), dot1os_dns::defs()].concat()
+    [
+        Range::defs(),
+        RangeState::defs(),
+        Holder::defs(),
+        Held::defs(),
+        HeldOption::defs(),
+        home6::defs(),
+        dot1os_dns::defs(),
+    ]
+    .concat()
 }
 
 /// What came from home, for one of the two halves.
@@ -308,6 +324,13 @@ impl Servers {
                 picture.say(&format!("{row}Client.{place}."), &Holder { Chaddr: Mac(lease.mac) });
                 let held = Held { IPAddress: Some(*address) };
                 picture.say(&format!("{row}Client.{place}.IPv4Address.1."), &held);
+                if let Some(name) = &lease.hostname
+                    && !name.is_empty()
+                {
+                    let hex: String = name.bytes().map(|b| format!("{b:02x}")).collect();
+                    let opt = HeldOption { Tag: Number(12), Value: hex.as_str().into() };
+                    picture.say(&format!("{row}Client.{place}.Option.1."), &opt);
+                }
             }
         }
         picture
@@ -664,5 +687,24 @@ mod tests {
         assert_eq!(pool.leases[&used].client, [5; 6], "only its own client may say so");
         pool.answer(&Request { client: vec![5; 6], ..decline }, now);
         assert_ne!(take(&mut pool, 5, now), used);
+    }
+
+    #[test]
+    fn publishes_dhcp_option_12_hostname_as_hex() {
+        let now = Instant::now();
+        let mut pool = pool();
+        let req = Request { hostname: Some("phone-btm".into()), ..request(DISCOVER, 7) };
+        let offer = pool.answer(&req, now).unwrap();
+        let accept = Request { kind: REQUEST, wanted: Some(offer.address), server: Some(SERVER), ..req };
+        assert_eq!(pool.answer(&accept, now).unwrap().kind, ACK);
+        let mut servers = Servers::default();
+        servers.pools.insert((1, "Device.DHCPv4.Server.Pool.1.".into()), pool);
+        let pic = servers.state(now);
+        let place = u32::from(offer.address) - u32::from(at(100)) + 1;
+        assert_eq!(pic.get(&format!("Device.DHCPv4.Server.Pool.1.Client.{place}.Option.1.Tag")), Some("12"));
+        assert_eq!(
+            pic.get(&format!("Device.DHCPv4.Server.Pool.1.Client.{place}.Option.1.Value")),
+            Some("70686f6e652d62746d")
+        );
     }
 }

@@ -1,0 +1,45 @@
+# EasyMesh R2 client steering & unified Hosts lab: dot1os Controller, wired Agent extender,
+# raw-0x893a EasyMesh R2 conformance peer, wired home client, BTM-capable phone, and legacy phone.
+name: ${DOT1OS_IMAGES:=dot1os}-mesh-steer
+mgmt: { network: "${DOT1OS_IMAGES:=dot1os}-mesh-steer", ipv4-subnet: "${DOT1OS_SUBNET:=172.31.239.0/24}" }
+topology:
+  kinds:
+    linux: { image: ${DOT1OS_IMAGES:=dot1os}-emulator, cmd: sleep infinity }
+  nodes:
+    isp:
+      kind: linux
+      sysctls: { net.ipv6.conf.all.forwarding: 1 }
+      binds: ["../dhcp/isp:/isp"]
+      exec: ["sh /isp/start.sh"]
+    cpe:
+      kind: linux
+      image: ${DOT1OS_IMAGES:=dot1os}-router
+      cmd: ""
+      env:
+        DOT1OS_SERIAL: cpe-steer-1
+      binds: ["../../target/labs/mesh-steer/cpe/first.json:/etc/dot1os/first.json:ro"]
+    ext1:
+      kind: linux
+      image: ${DOT1OS_IMAGES:=dot1os}-router
+      cmd: ""
+      env:
+        DOT1OS_SERIAL: ext1-steer-1
+      binds: ["../../target/labs/mesh-steer/ext1/first.json:/etc/dot1os/first.json:ro"]
+    peer:
+      kind: linux
+      binds: ["./peer.py:/lab/peer.py:ro"]
+      exec: ["ip route del default"]
+    home:
+      kind: linux
+      exec: ["ip route del default"]
+    phone_btm:
+      kind: linux
+      exec: ["ip route del default"]
+    phone_legacy:
+      kind: linux
+      exec: ["ip route del default"]
+  links:
+    - endpoints: ["isp:eth1", "cpe:eth1"]
+    - endpoints: ["cpe:eth2", "home:eth1"]
+    - endpoints: ["cpe:eth3", "ext1:eth1"]
+    - endpoints: ["cpe:eth4", "peer:eth1"]

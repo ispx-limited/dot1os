@@ -565,6 +565,10 @@
         "IPv4AddressNumberOfEntries": {
           "type": "uint",
           "writable": false
+        },
+        "OptionNumberOfEntries": {
+          "type": "uint",
+          "writable": false
         }
       },
       "table": true
@@ -581,6 +585,30 @@
         "IPAddress": {
           "key": true,
           "type": "ipv4",
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.DHCPv4.Server.Pool.{i}.Client.{i}.Option.{i}.": {
+      "creatable": false,
+      "keys": [
+        "Tag"
+      ],
+      "managers": [
+        "dhcp-server"
+      ],
+      "parameters": {
+        "Tag": {
+          "key": true,
+          "max": 255,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        },
+        "Value": {
+          "max": 256,
+          "type": "text",
           "writable": false
         }
       },
@@ -1860,6 +1888,79 @@
             "Accept"
           ],
           "writable": true
+        }
+      },
+      "table": true
+    },
+    "Device.Hosts.": {
+      "checks": true,
+      "managers": [
+        "mesh"
+      ],
+      "parameters": {
+        "HostNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        }
+      }
+    },
+    "Device.Hosts.Host.{i}.": {
+      "checks": true,
+      "creatable": false,
+      "keys": [
+        "PhysAddress"
+      ],
+      "managers": [
+        "mesh"
+      ],
+      "parameters": {
+        "Active": {
+          "type": "bool",
+          "writable": false
+        },
+        "ActiveLastChange": {
+          "type": "datetime",
+          "writable": false
+        },
+        "AssociatedDevice": {
+          "max": 256,
+          "type": "text",
+          "writable": false
+        },
+        "DHCPClient": {
+          "max": 256,
+          "type": "text",
+          "writable": false
+        },
+        "HostName": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "IPAddress": {
+          "max": 45,
+          "type": "text",
+          "writable": false
+        },
+        "InterfaceType": {
+          "max": 16,
+          "type": "text",
+          "writable": false
+        },
+        "Layer1Interface": {
+          "max": 256,
+          "type": "text",
+          "writable": false
+        },
+        "Layer3Interface": {
+          "max": 256,
+          "type": "text",
+          "writable": false
+        },
+        "PhysAddress": {
+          "key": true,
+          "type": "mac",
+          "writable": false
         }
       },
       "table": true
@@ -4550,6 +4651,35 @@
     },
     "Device.WiFi.AccessPoint.{i}.": {
       "checks": true,
+      "commands": {
+        "X_ISPX-CO_AssocControl()": {
+          "input": [
+            "MACAddress",
+            "Block"
+          ],
+          "output": []
+        },
+        "X_ISPX-CO_ReqBeacon()": {
+          "input": [
+            "MACAddress",
+            "OperatingClass",
+            "Channel",
+            "SSID"
+          ],
+          "output": []
+        },
+        "X_ISPX-CO_Steer()": {
+          "input": [
+            "MACAddress",
+            "TargetBSSID",
+            "OperatingClass",
+            "Channel",
+            "DisassocImminent",
+            "DisassocTimer"
+          ],
+          "output": []
+        }
+      },
       "creatable": true,
       "keys": [
         "Alias",
@@ -4694,6 +4824,21 @@
         }
       }
     },
+    "Device.WiFi.DataElements.": {
+      "checks": true,
+      "events": {
+        "X_ISPX-CO_BeaconReport!": {
+          "fields": [
+            "MACAddress",
+            "BSSID",
+            "SignalStrength"
+          ]
+        }
+      },
+      "managers": [
+        "wifi"
+      ]
+    },
     "Device.WiFi.DataElements.AssociationEvent.": {
       "checks": true,
       "events": {
@@ -4795,6 +4940,19 @@
             "ID",
             "BackhaulMACAddress",
             "BackhaulMediaType"
+          ]
+        },
+        "X_ISPX-CO_ClientSteered!": {
+          "fields": [
+            "MACAddress",
+            "APOrigin",
+            "TriggerEvent",
+            "SteeringApproach",
+            "APDestination",
+            "SteeringDuration",
+            "X_ISPX-CO_Outcome",
+            "X_ISPX-CO_SignalBefore",
+            "X_ISPX-CO_SignalAfter"
           ]
         },
         "X_ISPX-CO_OnboardingFault!": {
@@ -5044,6 +5202,10 @@
           "type": "uint",
           "writable": false
         },
+        "CurrentOperatingClassProfileNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
         "ID": {
           "key": true,
           "max": 64,
@@ -5063,6 +5225,10 @@
           "min": 0,
           "type": "int",
           "writable": true
+        },
+        "UnassociatedSTANumberOfEntries": {
+          "type": "uint",
+          "writable": false
         }
       },
       "table": true
@@ -5112,9 +5278,78 @@
         "mesh"
       ],
       "parameters": {
+        "BytesReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "BytesSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "ErrorsReceived": {
+          "type": "uint",
+          "writable": false
+        },
+        "ErrorsSent": {
+          "type": "uint",
+          "writable": false
+        },
+        "EstMACDataRateDownlink": {
+          "type": "uint",
+          "writable": false
+        },
+        "EstMACDataRateUplink": {
+          "type": "uint",
+          "writable": false
+        },
+        "Hostname": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "IPV4Address": {
+          "max": 15,
+          "type": "text",
+          "writable": false
+        },
+        "IPV6Address": {
+          "max": 45,
+          "type": "text",
+          "writable": false
+        },
+        "LastDataDownlinkRate": {
+          "type": "uint",
+          "writable": false
+        },
+        "LastDataUplinkRate": {
+          "type": "uint",
+          "writable": false
+        },
         "MACAddress": {
           "key": true,
           "type": "mac",
+          "writable": false
+        },
+        "PacketsReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "PacketsSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "RetransCount": {
+          "type": "uint",
+          "writable": false
+        },
+        "SignalStrength": {
+          "max": 255,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        },
+        "TimeStamp": {
+          "type": "datetime",
           "writable": false
         }
       },
@@ -5186,6 +5421,134 @@
         },
         "X_ISPX-CO_UpTime": {
           "type": "uint",
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringSummaryStats.": {
+      "checks": true,
+      "managers": [
+        "mesh"
+      ],
+      "parameters": {
+        "BTMAttempts": {
+          "type": "ulong",
+          "writable": false
+        },
+        "BTMFailures": {
+          "type": "ulong",
+          "writable": false
+        },
+        "BTMQueryResponses": {
+          "type": "ulong",
+          "writable": false
+        },
+        "BTMSuccesses": {
+          "type": "ulong",
+          "writable": false
+        },
+        "BlacklistAttempts": {
+          "type": "ulong",
+          "writable": false
+        },
+        "BlacklistFailures": {
+          "type": "ulong",
+          "writable": false
+        },
+        "BlacklistSuccesses": {
+          "type": "ulong",
+          "writable": false
+        },
+        "LastSteerTime": {
+          "type": "uint",
+          "writable": false
+        },
+        "NoCandidateAPFailures": {
+          "type": "ulong",
+          "writable": false
+        }
+      }
+    },
+    "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.CurrentOperatingClassProfile.{i}.": {
+      "checks": true,
+      "creatable": false,
+      "keys": [
+        "Class"
+      ],
+      "managers": [
+        "mesh"
+      ],
+      "parameters": {
+        "Channel": {
+          "max": 255,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        },
+        "Class": {
+          "key": true,
+          "max": 255,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        },
+        "TimeStamp": {
+          "type": "datetime",
+          "writable": false
+        },
+        "TransmitPowerLimit": {
+          "max": 127,
+          "min": -127,
+          "type": "int",
+          "writable": false
+        },
+        "TxPower": {
+          "max": 127,
+          "min": -127,
+          "type": "int",
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.UnassociatedSTA.{i}.": {
+      "checks": true,
+      "creatable": false,
+      "keys": [
+        "MACAddress"
+      ],
+      "managers": [
+        "mesh"
+      ],
+      "parameters": {
+        "Channel": {
+          "max": 255,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        },
+        "MACAddress": {
+          "key": true,
+          "type": "mac",
+          "writable": false
+        },
+        "MaxSupportedBandwidth": {
+          "max": 65535,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        },
+        "OperatingClass": {
+          "max": 255,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        },
+        "SignalStrength": {
+          "max": 255,
+          "min": 0,
+          "type": "int",
           "writable": false
         }
       },

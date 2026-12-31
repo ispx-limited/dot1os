@@ -107,6 +107,9 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.Chaddr` | MAC address | no | - |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4Address.{i}.IPAddress` | IPv4 address | no | - |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4AddressNumberOfEntries` | unsigned number | no | - |
+| `Device.DHCPv4.Server.Pool.{i}.Client.{i}.Option.{i}.Tag` | number, 0 to 255 | no | - |
+| `Device.DHCPv4.Server.Pool.{i}.Client.{i}.Option.{i}.Value` | text, up to 256 | no | - |
+| `Device.DHCPv4.Server.Pool.{i}.Client.{i}.OptionNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Server.Pool.{i}.ClientNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Server.Pool.{i}.DNSServers` | list of 4 at most: IPv4 address | yes | - |
 | `Device.DHCPv4.Server.Pool.{i}.DomainName` | text, up to 64 | yes | `lan` |
@@ -278,6 +281,17 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Firewall.Policy.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.Firewall.Policy.{i}.TargetChain` | one of `Drop`, `Accept` | yes | `Drop` |
 | `Device.Firewall.PolicyNumberOfEntries` | unsigned number | no | - |
+| `Device.Hosts.Host.{i}.Active` | boolean | no | - |
+| `Device.Hosts.Host.{i}.ActiveLastChange` | date and time | no | - |
+| `Device.Hosts.Host.{i}.AssociatedDevice` | text, up to 256 | no | - |
+| `Device.Hosts.Host.{i}.DHCPClient` | text, up to 256 | no | - |
+| `Device.Hosts.Host.{i}.HostName` | text, up to 64 | no | - |
+| `Device.Hosts.Host.{i}.IPAddress` | text, up to 45 | no | - |
+| `Device.Hosts.Host.{i}.InterfaceType` | text, up to 16 | no | - |
+| `Device.Hosts.Host.{i}.Layer1Interface` | text, up to 256 | no | - |
+| `Device.Hosts.Host.{i}.Layer3Interface` | text, up to 256 | no | - |
+| `Device.Hosts.Host.{i}.PhysAddress` | MAC address | no | - |
+| `Device.Hosts.HostNumberOfEntries` | unsigned number | no | - |
 | `Device.IP.Diagnostics.DownloadDiagnostics()` | command that takes `Interface`, `DownloadURL`, `DSCP`, `ProtocolVersion`, `NumberOfConnections`, `TimeBasedTestDuration` and gives `Status`, `IPAddressUsed`, `ROMTime`, `BOMTime`, `EOMTime`, `TCPOpenRequestTime`, `TCPOpenResponseTime`, `TestBytesReceived`, `TotalBytesReceived`, `TotalBytesSent` | no | - |
 | `Device.IP.Diagnostics.DownloadDiagnosticsMaxConnections` | unsigned number | no | - |
 | `Device.IP.Diagnostics.DownloadTransports` | text, up to 32 | no | - |
@@ -622,7 +636,10 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.AccessPoint.{i}.Security.ModesSupported` | list of 8 at most: one of `WPA2-Personal`, `WPA3-Personal`, `WPA3-Personal-Transition` | no | - |
 | `Device.WiFi.AccessPoint.{i}.Security.SAEPassphrase` | secret text, up to 63, reads as nothing | yes | - |
 | `Device.WiFi.AccessPoint.{i}.Status` | one of `Disabled`, `Enabled`, `Error_Misconfigured`, `Error` | no | - |
+| `Device.WiFi.AccessPoint.{i}.X_ISPX-CO_AssocControl()` | command that takes `MACAddress`, `Block` and gives nothing | no | - |
 | `Device.WiFi.AccessPoint.{i}.X_ISPX-CO_MultiAP` | number, 0 to 3 | yes | `0` |
+| `Device.WiFi.AccessPoint.{i}.X_ISPX-CO_ReqBeacon()` | command that takes `MACAddress`, `OperatingClass`, `Channel`, `SSID` and gives nothing | no | - |
+| `Device.WiFi.AccessPoint.{i}.X_ISPX-CO_Steer()` | command that takes `MACAddress`, `TargetBSSID`, `OperatingClass`, `Channel`, `DisassocImminent`, `DisassocTimer` and gives nothing | no | - |
 | `Device.WiFi.AccessPointNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.DataElements.AssociationEvent.Associated!` | event with `BSSID`, `MACAddress`, `StatusCode`, `TimeStamp` | no | - |
 | `Device.WiFi.DataElements.DisassociationEvent.Disassociated!` | event with `BSSID`, `MACAddress`, `ReasonCode`, `TimeStamp` | no | - |
@@ -657,6 +674,17 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.BackhaulUse` | boolean | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.FronthaulUse` | boolean | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.SSID` | text, up to 32 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.BytesReceived` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.BytesSent` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.ErrorsReceived` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.ErrorsSent` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.EstMACDataRateDownlink` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.EstMACDataRateUplink` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.Hostname` | text, up to 64 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.IPV4Address` | text, up to 15 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.IPV6Address` | text, up to 45 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.LastDataDownlinkRate` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.LastDataUplinkRate` | unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MACAddress` | MAC address | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.APDestination` | text, up to 17 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.APOrigin` | text, up to 17 | no | - |
@@ -669,11 +697,37 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.X_ISPX-CO_SignalBefore` | number, -200 to 0 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.X_ISPX-CO_UpTime` | unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistoryNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringSummaryStats.BTMAttempts` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringSummaryStats.BTMFailures` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringSummaryStats.BTMQueryResponses` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringSummaryStats.BTMSuccesses` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringSummaryStats.BlacklistAttempts` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringSummaryStats.BlacklistFailures` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringSummaryStats.BlacklistSuccesses` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringSummaryStats.LastSteerTime` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringSummaryStats.NoCandidateAPFailures` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.PacketsReceived` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.PacketsSent` | large unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.RetransCount` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.SignalStrength` | number, 0 to 255 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.TimeStamp` | date and time | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STANumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSSNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.CurrentOperatingClassProfile.{i}.Channel` | number, 0 to 255 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.CurrentOperatingClassProfile.{i}.Class` | number, 0 to 255 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.CurrentOperatingClassProfile.{i}.TimeStamp` | date and time | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.CurrentOperatingClassProfile.{i}.TransmitPowerLimit` | number, -127 to 127 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.CurrentOperatingClassProfile.{i}.TxPower` | number, -127 to 127 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.CurrentOperatingClassProfileNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.ID` | where the hardware is | yes | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.RCPISteeringThreshold` | number, 0 to 220 | yes | `70` |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.SteeringPolicy` | number, 0 to 2 | yes | `1` |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.UnassociatedSTA.{i}.Channel` | number, 0 to 255 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.UnassociatedSTA.{i}.MACAddress` | MAC address | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.UnassociatedSTA.{i}.MaxSupportedBandwidth` | number, 0 to 65535 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.UnassociatedSTA.{i}.OperatingClass` | number, 0 to 255 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.UnassociatedSTA.{i}.SignalStrength` | number, 0 to 255 | no | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.UnassociatedSTANumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.RadioNumberOfEntries` | unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.SerialNumber` | text, up to 64 | no | - |
 | `Device.WiFi.DataElements.Network.Device.{i}.SoftwareVersion` | text, up to 64 | no | - |
@@ -690,12 +744,14 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistFailures` | large unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.MultiAPSteeringSummaryStats.BlacklistSuccesses` | large unsigned number | no | - |
 | `Device.WiFi.DataElements.Network.X_ISPX-CO_AllowedAgents` | list of 32 at most: MAC address | yes | - |
+| `Device.WiFi.DataElements.Network.X_ISPX-CO_ClientSteered!` | event with `MACAddress`, `APOrigin`, `TriggerEvent`, `SteeringApproach`, `APDestination`, `SteeringDuration`, `X_ISPX-CO_Outcome`, `X_ISPX-CO_SignalBefore`, `X_ISPX-CO_SignalAfter` | no | - |
 | `Device.WiFi.DataElements.Network.X_ISPX-CO_EthDebounceSec` | number, 1 to 60 | yes | `5` |
 | `Device.WiFi.DataElements.Network.X_ISPX-CO_OnboardingFault!` | event with `ID`, `Reason` | no | - |
 | `Device.WiFi.DataElements.Network.X_ISPX-CO_PrimaryVLANID` | number, 0 to 4094 | yes | `0` |
 | `Device.WiFi.DataElements.Network.X_ISPX-CO_Role` | one of `Controller`, `Agent`, `Auto` | yes | `Controller` |
 | `Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!` | event with `MACAddress`, `Time`, `APOrigin`, `TriggerEvent`, `SteeringApproach`, `APDestination`, `SteeringDuration`, `X_ISPX-CO_UpTime`, `X_ISPX-CO_Outcome`, `X_ISPX-CO_SignalBefore`, `X_ISPX-CO_SignalAfter` | no | - |
 | `Device.WiFi.DataElements.Network.X_ISPX-CO_TrafficSeparation` | text, up to 256 | yes | - |
+| `Device.WiFi.DataElements.X_ISPX-CO_BeaconReport!` | event with `MACAddress`, `BSSID`, `SignalStrength` | no | - |
 | `Device.WiFi.EndPoint.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.WiFi.EndPoint.{i}.BSSID` | MAC address | no | - |
 | `Device.WiFi.EndPoint.{i}.Channel` | number, 0 to 255 | no | - |
@@ -771,6 +827,7 @@ of each row.
 | `Device.DHCPv4.Server.Pool.{i}.` | `Alias` |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.` | `Chaddr` |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4Address.{i}.` | `IPAddress` |
+| `Device.DHCPv4.Server.Pool.{i}.Client.{i}.Option.{i}.` | `Tag` |
 | `Device.DHCPv6.Client.{i}.` | `Alias`, `Interface` |
 | `Device.DHCPv6.Client.{i}.SentOption.{i}.` | `Alias`, `Tag` |
 | `Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.` | `Sequence` |
@@ -788,6 +845,7 @@ of each row.
 | `Device.Ethernet.VLANTermination.{i}.` | `Alias`, `Name` |
 | `Device.Firewall.Pinhole.{i}.` | `Alias` |
 | `Device.Firewall.Policy.{i}.` | `Alias` |
+| `Device.Hosts.Host.{i}.` | `PhysAddress` |
 | `Device.IP.Interface.{i}.` | `Alias`, `Name` |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.` | `Alias`, `IPAddress`, `SubnetMask` |
 | `Device.IP.Interface.{i}.IPv6Address.{i}.` | `IPAddress` |
@@ -823,6 +881,8 @@ of each row.
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.` | `BSSID` |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.` | `MACAddress` |
 | `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.` | - |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.CurrentOperatingClassProfile.{i}.` | `Class` |
+| `Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.UnassociatedSTA.{i}.` | `MACAddress` |
 | `Device.WiFi.EndPoint.{i}.` | `Alias`, `Name` |
 | `Device.WiFi.EndPoint.{i}.Profile.{i}.` | `Alias` |
 | `Device.WiFi.Radio.{i}.` | `Alias`, `Name` |

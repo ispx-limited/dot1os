@@ -157,8 +157,10 @@ pub fn network(network: &Network, air: &OnAir, first: bool, found: &Found) -> St
     if let Some(most) = network.most {
         set("max_num_sta", &most.to_string());
     }
-    // A device may be asked to go to another radio.
+    // A device may be asked to go to another radio, and queried for 802.11k reports.
     set("bss_transition", "1");
+    set("rrm_neighbor_report", "1");
+    set("rrm_beacon_report", "1");
     // WPA3 is a part of WPA2 by this name.
     set("wpa", "2");
     // The seventh generation asks for the larger cipher and the newer key.
@@ -239,6 +241,38 @@ pub fn step(act: &Act) -> (&str, String) {
         Act::KeepOff { port, who } => (port, format!("DENY_ACL ADD_MAC {who}")),
         Act::LetBack { port, who } => (port, format!("DENY_ACL DEL_MAC {who}")),
         Act::Forget { port, who } => (port, format!("DEAUTHENTICATE {who} tx=0")),
+    }
+}
+
+/// Formats a `hostapd` `BSS_TM_REQ` control command for Controller-directed steering.
+pub fn btm_req(
+    port: &str,
+    who: Mac,
+    target_bssid: Mac,
+    op_class: u8,
+    channel: u8,
+    disassoc_imminent: bool,
+    disassoc_timer: u16,
+) -> (&str, String) {
+    let end =
+        if disassoc_imminent { format!(" disassoc_imminent=1 disassoc_timer={disassoc_timer}") } else { String::new() };
+    let to = format!("neighbor={target_bssid},0x0000,{op_class},{channel},7,0301ff");
+    (port, format!("BSS_TM_REQ {who} pref=1 abridged=1 valid_int=255{end} {to}"))
+}
+
+/// Formats a `hostapd` `REQ_BEACON` command (IEEE 802.11k passive/active beacon report).
+pub fn req_beacon<'a>(port: &'a str, who: Mac, op_class: u8, channel: u8, ssid: &str) -> (&'a str, String) {
+    let hex_ssid: String = ssid.bytes().map(|b| format!("{b:02x}")).collect();
+    if hex_ssid.is_empty() {
+        (port, format!("REQ_BEACON {who} req_mode=00 {op_class:02x}{channel:02x}000000640100ffffffffffff"))
+    } else {
+        let len = ssid.len();
+        (
+            port,
+            format!(
+                "REQ_BEACON {who} req_mode=00 {op_class:02x}{channel:02x}000000640100ffffffffffff00{len:02x}{hex_ssid}"
+            ),
+        )
     }
 }
 
@@ -332,5 +366,24 @@ mod tests {
         assert_eq!((known.bands, known.wpa3, known.be_asked), (vec!["2.4GHz".into(), "5GHz".into()], true, true));
         assert_eq!(can("FAIL\n"), Can::default());
         assert_eq!(can("supp_op_classes=8zz\next_capab=04"), Can::default());
+    }
+
+    #[test]
+    fn formats_btm_req_and_req_beacon_commands() {
+        let sta = Mac([0x02, 0x00, 0x00, 0x00, 0x09, 0x01]);
+        let target = Mac([0x02, 0x00, 0x00, 0x00, 0x02, 0x02]);
+        let (port, cmd) = btm_req("wifi1", sta, target, 115, 36, false, 0);
+        assert_eq!(port, "wifi1");
+        assert_eq!(
+            cmd,
+            "BSS_TM_REQ 02:00:00:00:09:01 pref=1 abridged=1 valid_int=255 neighbor=02:00:00:00:02:02,0x0000,115,36,7,0301ff"
+        );
+        let (_, forced) = btm_req("wifi1", sta, target, 115, 36, true, 49);
+        assert!(forced.contains("disassoc_imminent=1 disassoc_timer=49"));
+
+        let (_, empty_ssid) = req_beacon("wifi1", sta, 115, 36, "");
+        assert_eq!(empty_ssid, "REQ_BEACON 02:00:00:00:09:01 req_mode=00 7324000000640100ffffffffffff");
+        let (_, with_ssid) = req_beacon("wifi1", sta, 115, 36, "Main");
+        assert_eq!(with_ssid, "REQ_BEACON 02:00:00:00:09:01 req_mode=00 7324000000640100ffffffffffff00044d61696e");
     }
 }
