@@ -31,7 +31,7 @@ Five capabilities complete the loop:
 2. **Preflight dry-run validation (#150, works now).** `Device.LocalAgent.X_ISPX-CO_Validate()` runs role, schema, reference, and manager `Check` hooks without applying changes, writing to flash, or disturbing traffic.
 3. **JSON schema export (#151, works now).** `make docs` generates a compact machine-readable TR-181 schema at [schema.json](schema.json) straight from `crates/sdk`, checked by `scripts/check.py`.
 4. **Central in-memory event replay (#208, works now).** `Device.LocalAgent.X_ISPX-CO_ReplayEvents()` returns recent typed events from a bounded, per-source fair RAM ring with sequence numbers, `BufferStart`, repeat collapsing, prefix filtering, and `Notify` role checks, without writing to flash.
-5. **USP-to-MCP bridge and digital twins (#153, proposed).** Test risky changes in an 8 MB `dot1os-router` container ([containers.md](containers.md)) before committing them to a subscriber's gateway.
+5. **USP-to-MCP bridge and digital twins (#153, proposed).** Test risky changes in a 10 MB `dot1os-router` container ([containers.md](containers.md)) before committing them to a subscriber's gateway.
 
 ### Safety boundaries enforced by the gateway
 
@@ -52,7 +52,7 @@ Every app uses explicit TR-181 roles that subscribers can see, keeps raw connect
 | Rust safety rules, `object!` SDK, `scripts/check.py`, fast tests | Works now |
 | Typed Wi-Fi steering history, join refusals, and `ChangeUndone!` events | Works now |
 | Scoped `ControllerTrust.Role` permissions and 90 s auto-rollback | Works now |
-| 8 MB `dot1os-router` container for labs and digital twins | Works now |
+| 10 MB `dot1os-router` container for labs and digital twins | Works now |
 | Remote diagnostics and bounded in-memory logs (#99) | Works now |
 | Sandboxed OCI app runtime, USP Broker sockets, and flash budgets | Works now |
 | Causal fault records (#152) | Works now |
