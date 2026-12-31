@@ -2842,7 +2842,7 @@ fn a_single_slot_ubi_upgrade_stages_verifies_and_swaps_atomically() {
 
     let broker = TcpListener::bind("127.0.0.1:0").unwrap();
     let settings = for_controller(&broker)
-        + "DOT1OS_VERSION=1.0.0\nDOT1OS_OLDEST=1700000000\nDOT1OS_SLOTS=\nDOT1OS_APPS=ubi:NAND simulator partition 6\nDOT1OS_SINGLE_SLOT=ubi:NAND simulator partition 6:kernel:rootfs\n";
+        + "DOT1OS_VERSION=1.0.0\nDOT1OS_OLDEST=1700000000\nDOT1OS_SLOTS=\nDOT1OS_STATE=ubi:NAND simulator partition 6:config\nDOT1OS_APPS=ubi:NAND simulator partition 6\nDOT1OS_SINGLE_SLOT=ubi:NAND simulator partition 6:kernel:rootfs\n";
     let router = Router::start("linksys-whw03v2", &settings, 22124, &internet(22124));
     let mut controller = Controller::accept(&broker, "os::02D105-E1");
     controller.message();
@@ -2918,6 +2918,7 @@ fn a_single_slot_ubi_upgrade_stages_verifies_and_swaps_atomically() {
     let staged_vols = ssh(&format!(
         "for v in /sys/class/ubi/{sys_ubi}_*; do if [ -e \"$v/name\" ]; then echo \"$(cat $v/name):$(cat $v/corrupted):$(cat $v/data_bytes)\"; fi; done"
     ));
+    assert!(staged_vols.contains("config:0:"), "missing persisted config volume: {staged_vols}");
     assert!(staged_vols.contains(&format!("~kernel:0:{}", fit.len())), "missing ~kernel: {staged_vols}");
     assert!(staged_vols.contains(&format!("~rootfs:0:{}", sys_payload.len())), "missing ~rootfs: {staged_vols}");
 
@@ -2938,6 +2939,7 @@ fn a_single_slot_ubi_upgrade_stages_verifies_and_swaps_atomically() {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+    assert!(swapped_vols.contains("config:0:"), "config volume missing after swap: {swapped_vols}");
     assert!(swapped_vols.contains(&format!("kernel:0:{}", fit.len())), "missing kernel: {swapped_vols}");
     assert!(swapped_vols.contains(&format!("rootfs:0:{}", sys_payload.len())), "missing rootfs: {swapped_vols}");
     router.wait_for("restarting: a controller asked for the other system", 30);

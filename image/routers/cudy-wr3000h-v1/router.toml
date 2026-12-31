@@ -75,3 +75,5 @@ load = 0x48000000
 # Single-slot UBI board: stock U-Boot loads `kernel` FIT and stage1 mounts `rootfs` from `ubi`.
 system = "ubi:ubi:rootfs"
 single_slot = "ubi:ubi:kernel:rootfs"
+# Persistent configuration kept as an atomic UBI volume alongside kernel and rootfs.
+settings = "ubi:ubi:config"
