@@ -173,8 +173,9 @@ def pictures():
 
 
 def numbers():
-    """What the README says about speed and size is what the goals page measured."""
+    """Keep the README and home page in step with the measurements."""
     readme, goals = (ROOT / "README.md").read_text(), (ROOT / "docs" / "goals.md").read_text()
+    figures = {}
     for about, there, here in [
         ("start time", r"this version, all under (\d+) seconds", r"\*\*Online in under (\d+) seconds"),
         ("memory", r"kernel included \| (\d+) MB", r"runs in (\d+) MB"),
@@ -182,8 +183,22 @@ def numbers():
         ("speed", r"Eight connections, down \|.*\| (\d+) Mbps", r"\[(\d+) Mbps\]"),
     ]:
         measured, said = re.search(there, goals), re.search(here, readme)
+        if measured:
+            figures[about] = measured[1]
         if not measured or not said or measured[1] != said[1]:
             errors.append(f"README.md: the {about} is not what docs/goals.md says")
+
+    container = re.search(r"router in a container of ([\d.]+) MB", (ROOT / "docs/containers.md").read_text())
+    if not container:
+        errors.append("docs/containers.md: missing the size of the router container")
+    elif "size" in figures and "memory" in figures:
+        generated(ROOT / "docs/index.md", "measurements", [
+            '<div class="dot1os-metrics" markdown="span">',
+            f'[**{figures["size"]} <span>MB</span>** OS image in the emulator](goals.md#measured)',
+            f'[**{figures["memory"]} <span>MB</span>** Emulated RAM use including Linux](goals.md#measured)',
+            f'[**{container[1]} <span>MB</span>** A complete router in a container](containers.md)',
+            '</div>',
+        ])
 
 
 def documents_move_with_code():

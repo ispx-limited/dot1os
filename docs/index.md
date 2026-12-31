@@ -23,11 +23,13 @@ hide:
 </div>
 </section>
 
+<!-- measurements start -->
 <div class="dot1os-metrics" markdown="span">
 [**4.6 <span>MB</span>** OS image in the emulator](goals.md#measured)
-[**15 <span>MB</span>** Memory in use, kernel included (emulated)](goals.md#measured)
+[**16 <span>MB</span>** Emulated RAM use including Linux](goals.md#measured)
 [**8 <span>MB</span>** A complete router in a container](containers.md)
 </div>
+<!-- measurements end -->
 
 <div class="ispx-overview" markdown>
 
