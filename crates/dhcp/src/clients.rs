@@ -28,6 +28,10 @@ pub trait Talker {
     /// The row is gone, and somebody else can have what we had.
     fn give_back(&mut self, now: Instant) -> Out;
     fn say(&self, row: &str, now: Instant, said: &mut Picture);
+    /// Drains newly recorded fault events to emit over the bus.
+    fn take_events(&mut self) -> Vec<dot1os_sdk::FaultRecord> {
+        Vec::new()
+    }
 }
 
 /// Numbers by chance, which nobody has to be unable to guess.
@@ -143,6 +147,11 @@ pub fn run() -> io::Result<()> {
             }
         }
         bus.show(said)?;
+        for (row, one) in &mut running {
+            for evt in one.client.take_events() {
+                bus.event(&format!("{row}X_ISPX-CO_Fault!"), &evt)?;
+            }
+        }
     }
 }
 

@@ -151,9 +151,9 @@ Managers never talk to each other. They share state through `core`, and packet f
 
 | Stage | Focus |
 |---|---|
-| Works now | Split read-only SquashFS + `dm-verity` slots, VLANs, NAT, firewall, port forwarding, IPv6 pinholes, DHCPv4/v6 (RFC 9818), DNS relay, PPPoE, NTPv4, WPA3 Wi-Fi with steering, multi-controller USP over TLS with roles, signed A/B upgrades, preflight dry-run validation, JSON schema export, 90 s rollback, remote diagnostics, OCI apps, hardware flow offload, LED management, 8 MB containerlab router |
+| Works now | Split read-only SquashFS + `dm-verity` slots, VLANs, NAT, firewall, port forwarding, IPv6 pinholes, DHCPv4/v6 (RFC 9818), DNS relay, PPPoE, NTPv4, WPA3 Wi-Fi with steering, multi-controller USP over TLS with roles, signed A/B upgrades, preflight dry-run validation, JSON schema export, causal WAN/IPv6/DNS fault records, 90 s rollback, remote diagnostics, OCI apps, hardware flow offload, LED management, 8 MB containerlab router |
 | 0.1.0 | Automated CI checks, public repository readiness |
-| 0.2.0 | Subscriber role layer, provider interop, causal fault records, USP-to-MCP bridge |
+| 0.2.0 | Subscriber role layer, provider interop, central event replay, USP-to-MCP bridge |
 | 0.3.0 | Backend traits for `firewall` and `flash`, multi-client 2.5G WAN validation, multi-AP Mesh |
 | 1.0.0 | 20 restarts with power cuts, second 2.5G FTTx model, 30-day multi-home soak |
 | After 1.0 | 10G FTTx, Wi-Fi 7 MLO, per-gateway certificates, isolated PON gateway managers |

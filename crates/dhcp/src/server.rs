@@ -148,6 +148,9 @@ pub fn run() -> io::Result<()> {
         home.say(&mut said);
         dns.say(&mut said);
         bus.show(said)?;
+        for evt in dns.take_events() {
+            bus.event("Device.DNS.Relay.X_ISPX-CO_Fault!", &evt)?;
+        }
     }
 }
 

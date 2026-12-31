@@ -17,14 +17,29 @@ const MAX_TCP_MSG: usize = 65535;
 const MAX_UDP_BUF: usize = 4096;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpstreamEvent {
+    Timeout(IpAddr),
+    Error(IpAddr, &'static str),
+    Recovered(IpAddr),
+    AllFailed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Upstream {
     pub addr: SocketAddr,
     pub port: Option<String>,
     pub kind: ServerType,
     pub failed_until: Option<Instant>,
+    pub timeout_count: u32,
+    pub failure_count: u32,
+    pub last_error: String,
 }
 
 impl Upstream {
+    pub fn new(addr: SocketAddr, port: Option<String>, kind: ServerType) -> Self {
+        Self { addr, port, kind, failed_until: None, timeout_count: 0, failure_count: 0, last_error: String::new() }
+    }
+
     pub fn is_healthy(&self, now: Instant) -> bool {
         self.failed_until.is_none_or(|until| now >= until)
     }
@@ -48,7 +63,7 @@ pub fn forward(
     upstreams: &Arc<Mutex<Vec<Upstream>>>,
     query: &[u8],
     via_tcp: bool,
-    on_health_change: &dyn Fn(),
+    on_event: &dyn Fn(UpstreamEvent),
 ) -> Option<Vec<u8>> {
     let now = Instant::now();
     let candidates = {
@@ -70,15 +85,28 @@ pub fn forward(
         let result = if via_tcp { forward_tcp(&upstream, query) } else { forward_udp(&upstream, query) };
         match result {
             Ok(resp) => {
-                mark_health(upstreams, &upstream.addr, upstream.port.as_deref(), None, on_health_change);
+                if mark_health(upstreams, &upstream.addr, upstream.port.as_deref(), None, None) {
+                    on_event(UpstreamEvent::Recovered(upstream.addr.ip()));
+                }
                 return Some(resp);
             }
-            Err(_) => {
+            Err(err) => {
+                let kind = match err.kind() {
+                    io::ErrorKind::TimedOut => "Timeout",
+                    io::ErrorKind::InvalidData => "BadResponse",
+                    _ => "IoError",
+                };
                 let until = Instant::now() + FAIL_COOLDOWN;
-                mark_health(upstreams, &upstream.addr, upstream.port.as_deref(), Some(until), on_health_change);
+                mark_health(upstreams, &upstream.addr, upstream.port.as_deref(), Some(until), Some(kind));
+                if kind == "Timeout" {
+                    on_event(UpstreamEvent::Timeout(upstream.addr.ip()));
+                } else {
+                    on_event(UpstreamEvent::Error(upstream.addr.ip(), kind));
+                }
             }
         }
     }
+    on_event(UpstreamEvent::AllFailed);
     None
 }
 
@@ -87,26 +115,34 @@ fn mark_health(
     addr: &SocketAddr,
     port: Option<&str>,
     failed_until: Option<Instant>,
-    on_health_change: &dyn Fn(),
-) {
+    error: Option<&'static str>,
+) -> bool {
     let mut changed = false;
-    {
-        let mut guard = upstreams.lock().unwrap_or_else(|e| e.into_inner());
-        let now = Instant::now();
-        for u in guard.iter_mut() {
-            if &u.addr == addr && u.port.as_deref() == port {
-                let was_healthy = u.is_healthy(now);
-                u.failed_until = failed_until;
-                let now_healthy = u.is_healthy(now);
-                if was_healthy != now_healthy {
-                    changed = true;
+    let mut guard = upstreams.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    for u in guard.iter_mut() {
+        if &u.addr == addr && u.port.as_deref() == port {
+            let was_healthy = u.is_healthy(now);
+            u.failed_until = failed_until;
+            match error {
+                Some(kind) => {
+                    u.failure_count = u.failure_count.saturating_add(1);
+                    if kind == "Timeout" {
+                        u.timeout_count = u.timeout_count.saturating_add(1);
+                    }
+                    u.last_error = kind.into();
                 }
+                None => {
+                    u.last_error.clear();
+                }
+            }
+            let now_healthy = u.is_healthy(now);
+            if was_healthy != now_healthy {
+                changed = true;
             }
         }
     }
-    if changed {
-        on_health_change();
-    }
+    changed
 }
 
 fn open_udp_socket(upstream: &Upstream) -> io::Result<UdpSocket> {

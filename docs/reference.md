@@ -85,8 +85,20 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DHCPv4.Client.{i}.SentOption.{i}.Value` | bytes in hexadecimal, up to 255 | yes | - |
 | `Device.DHCPv4.Client.{i}.SentOptionNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Client.{i}.SubnetMask` | IPv4 address | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault!` | event with `Sequence`, `FirstTime`, `LastTime`, `Count`, `Severity`, `Code`, `Detail` | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault.{i}.Code` | text, up to 64 | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault.{i}.Count` | unsigned number | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault.{i}.Detail` | text, up to 128 | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault.{i}.FirstTime` | date and time | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault.{i}.LastTime` | date and time | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault.{i}.Sequence` | unsigned number | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault.{i}.Severity` | one of `Info`, `Warning`, `Error` | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_FaultNumberOfEntries` | unsigned number | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_LastError` | text, up to 64 | no | - |
 | `Device.DHCPv4.Client.{i}.X_ISPX-CO_NTPServers` | list of 4 at most: IPv4 address | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_RefusalCount` | unsigned number | no | - |
 | `Device.DHCPv4.Client.{i}.X_ISPX-CO_Routes` | list of 16 at most: text, up to 34 | no | - |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_TimeoutCount` | unsigned number | no | - |
 | `Device.DHCPv4.ClientNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv4.Server.Pool.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.Chaddr` | MAC address | no | - |
@@ -117,9 +129,22 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DHCPv6.Client.{i}.SentOption.{i}.Value` | bytes in hexadecimal, up to 255 | yes | - |
 | `Device.DHCPv6.Client.{i}.SentOptionNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv6.Client.{i}.X_ISPX-CO_DNSServers` | list of 4 at most: IPv6 address | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault!` | event with `Sequence`, `FirstTime`, `LastTime`, `Count`, `Severity`, `Code`, `Detail` | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.Code` | text, up to 64 | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.Count` | unsigned number | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.Detail` | text, up to 128 | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.FirstTime` | date and time | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.LastTime` | date and time | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.Sequence` | unsigned number | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.Severity` | one of `Info`, `Warning`, `Error` | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_FaultNumberOfEntries` | unsigned number | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_LastError` | text, up to 64 | no | - |
 | `Device.DHCPv6.Client.{i}.X_ISPX-CO_Leases` | list of 8 at most: text, up to 160 | no | - |
 | `Device.DHCPv6.Client.{i}.X_ISPX-CO_NTPServers` | list of 4 at most: text, up to 255 | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_PrefixChangeCount` | unsigned number | no | - |
 | `Device.DHCPv6.Client.{i}.X_ISPX-CO_PrefixLength` | number, 0 to 64 | yes | `56` |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_RefusalCount` | unsigned number | no | - |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_TimeoutCount` | unsigned number | no | - |
 | `Device.DHCPv6.ClientNumberOfEntries` | unsigned number | no | - |
 | `Device.DHCPv6.Server.Pool.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.DHCPv6.Server.Pool.{i}.Client.{i}.Active` | boolean | no | - |
@@ -140,6 +165,9 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DNS.Client.Server.{i}.Enable` | boolean | no | - |
 | `Device.DNS.Client.Server.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.DNS.Client.Server.{i}.Type` | one of `Static`, `DHCPv4`, `DHCPv6`, `IPCP` | no | - |
+| `Device.DNS.Client.Server.{i}.X_ISPX-CO_FailureCount` | unsigned number | no | - |
+| `Device.DNS.Client.Server.{i}.X_ISPX-CO_LastError` | text, up to 64 | no | - |
+| `Device.DNS.Client.Server.{i}.X_ISPX-CO_TimeoutCount` | unsigned number | no | - |
 | `Device.DNS.Client.ServerNumberOfEntries` | unsigned number | no | - |
 | `Device.DNS.Client.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.DNS.Diagnostics.NSLookupDiagnostics()` | command that takes `Interface`, `HostName`, `DNSServer`, `Timeout`, `NumberOfRepetitions` and gives `Status`, `SuccessCount`, `Result.{i}.Status`, `Result.{i}.AnswerType`, `Result.{i}.HostNameReturned`, `Result.{i}.IPAddresses`, `Result.{i}.DNSServerIP`, `Result.{i}.ResponseTime` | no | - |
@@ -155,6 +183,20 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DNS.Relay.Forwarding.{i}.Type` | one of `Static`, `DHCPv4`, `DHCPv6`, `IPCP` | no | - |
 | `Device.DNS.Relay.ForwardingNumberOfEntries` | unsigned number | no | - |
 | `Device.DNS.Relay.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_DroppedCount` | unsigned number | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_Fault!` | event with `Sequence`, `FirstTime`, `LastTime`, `Count`, `Severity`, `Code`, `Detail` | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_Fault.{i}.Code` | text, up to 64 | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_Fault.{i}.Count` | unsigned number | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_Fault.{i}.Detail` | text, up to 128 | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_Fault.{i}.FirstTime` | date and time | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_Fault.{i}.LastTime` | date and time | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_Fault.{i}.Sequence` | unsigned number | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_Fault.{i}.Severity` | one of `Info`, `Warning`, `Error` | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_FaultNumberOfEntries` | unsigned number | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_QueryCount` | unsigned number | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_RebindBlockedCount` | unsigned number | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_TimeoutCount` | unsigned number | no | - |
+| `Device.DNS.Relay.X_ISPX-CO_UpstreamFailureCount` | unsigned number | no | - |
 | `Device.DeviceInfo.ActiveFirmwareImage` | text, up to 64 | no | - |
 | `Device.DeviceInfo.BootFirmwareImage` | text, up to 64 | yes | - |
 | `Device.DeviceInfo.FirmwareImage.{i}.Activate()` | command that takes `TimeWindow.{i}.Start`, `TimeWindow.{i}.End`, `TimeWindow.{i}.Mode`, `TimeWindow.{i}.UserMessage`, `TimeWindow.{i}.MaxRetries` and gives nothing | no | - |
@@ -402,7 +444,19 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.PPP.Interface.{i}.Stats.PacketsSent` | large unsigned number | no | - |
 | `Device.PPP.Interface.{i}.Status` | one of `Down`, `Up`, `Dormant`, `LowerLayerDown`, `Error` | no | - |
 | `Device.PPP.Interface.{i}.Username` | text, up to 255 | yes | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_AuthFailureCount` | unsigned number | no | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_DisconnectCount` | unsigned number | no | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_Fault!` | event with `Sequence`, `FirstTime`, `LastTime`, `Count`, `Severity`, `Code`, `Detail` | no | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_Fault.{i}.Code` | text, up to 64 | no | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_Fault.{i}.Count` | unsigned number | no | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_Fault.{i}.Detail` | text, up to 128 | no | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_Fault.{i}.FirstTime` | date and time | no | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_Fault.{i}.LastTime` | date and time | no | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_Fault.{i}.Sequence` | unsigned number | no | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_Fault.{i}.Severity` | one of `Info`, `Warning`, `Error` | no | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_FaultNumberOfEntries` | unsigned number | no | - |
 | `Device.PPP.Interface.{i}.X_ISPX-CO_LargestSent` | unsigned number | no | - |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_TimeoutCount` | unsigned number | no | - |
 | `Device.PPP.InterfaceNumberOfEntries` | unsigned number | no | - |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.Enable` | boolean | yes | `true` |
@@ -649,17 +703,20 @@ of each row.
 | `Device.Bridging.Bridge.{i}.VLANPort.{i}.` | `Alias`, `Port`, `VLAN` |
 | `Device.DHCPv4.Client.{i}.` | `Alias`, `Interface` |
 | `Device.DHCPv4.Client.{i}.SentOption.{i}.` | `Alias`, `Tag` |
+| `Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault.{i}.` | `Sequence` |
 | `Device.DHCPv4.Server.Pool.{i}.` | `Alias` |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.` | `Chaddr` |
 | `Device.DHCPv4.Server.Pool.{i}.Client.{i}.IPv4Address.{i}.` | `IPAddress` |
 | `Device.DHCPv6.Client.{i}.` | `Alias`, `Interface` |
 | `Device.DHCPv6.Client.{i}.SentOption.{i}.` | `Alias`, `Tag` |
+| `Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.` | `Sequence` |
 | `Device.DHCPv6.Server.Pool.{i}.` | `Alias` |
 | `Device.DHCPv6.Server.Pool.{i}.Client.{i}.` | `SourceAddress` |
 | `Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Address.{i}.` | `IPAddress` |
 | `Device.DHCPv6.Server.Pool.{i}.Client.{i}.IPv6Prefix.{i}.` | `Prefix` |
 | `Device.DNS.Client.Server.{i}.` | `DNSServer` |
 | `Device.DNS.Relay.Forwarding.{i}.` | `Alias` |
+| `Device.DNS.Relay.X_ISPX-CO_Fault.{i}.` | `Sequence` |
 | `Device.DeviceInfo.FirmwareImage.{i}.` | `Alias` |
 | `Device.DeviceInfo.VendorLogFile.{i}.` | `Alias` |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.` | `Key` |
@@ -683,6 +740,7 @@ of each row.
 | `Device.NAT.InterfaceSetting.{i}.` | `Alias`, `Interface` |
 | `Device.NAT.PortMapping.{i}.` | `Alias` |
 | `Device.PPP.Interface.{i}.` | `Alias`, `Name` |
+| `Device.PPP.Interface.{i}.X_ISPX-CO_Fault.{i}.` | `Sequence` |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.` | `Alias`, `Interface` |
 | `Device.SSH.Server.{i}.` | `Alias` |
 | `Device.SoftwareModules.DeploymentUnit.{i}.` | `UUID` |

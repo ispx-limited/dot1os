@@ -37,8 +37,9 @@ MIPS32 = mips-unknown-linux-gnu
 # 4920000 was needed for remote TR-181 diagnostics and bounded in-memory logs.
 # 4970000 was needed for the TR-181 LED manager (Device.LEDs.).
 # 4990000 was needed for preflight dry-run commit validation (X_ISPX-CO_Validate).
+# 5000000 was needed for causal WAN, IPv6, and DNS fault state and events.
 # The smallest room for an image is 6 MB.
-LIMIT = 4990000
+LIMIT = 5000000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)

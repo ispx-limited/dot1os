@@ -22,11 +22,11 @@ use socket2::{Domain, Protocol, Socket, Type};
 use std::collections::BTreeSet;
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4, SocketAddrV6, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
-use upstream::Upstream;
+use upstream::{Upstream, UpstreamEvent};
 #[cfg(fuzzing)]
 pub use wire::fuzz;
 
@@ -117,9 +117,42 @@ struct Shared {
     cache: Mutex<DnsCache>,
     rebind: Mutex<RebindPolicy>,
     upstreams: Arc<Mutex<Vec<Upstream>>>,
+    faults: Mutex<dot1os_sdk::FaultLog>,
+    query_count: AtomicU32,
+    timeout_count: AtomicU32,
+    upstream_failure_count: AtomicU32,
+    rebind_blocked_count: AtomicU32,
+    dropped_count: AtomicU32,
     inflight_udp: AtomicUsize,
     inflight_tcp: AtomicUsize,
     notify: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Shared {
+    fn record_fault(&self, severity: dot1os_sdk::Severity, code: &str, detail: &str) {
+        self.faults.lock().unwrap_or_else(|e| e.into_inner()).record(severity, code, detail);
+        (self.notify)();
+    }
+
+    fn record_upstream_event(&self, event: UpstreamEvent) {
+        match event {
+            UpstreamEvent::Timeout(ip) => {
+                self.timeout_count.fetch_add(1, Ordering::Relaxed);
+                self.upstream_failure_count.fetch_add(1, Ordering::Relaxed);
+                self.record_fault(dot1os_sdk::Severity::Warning, "UpstreamTimeout", &ip.to_string());
+            }
+            UpstreamEvent::Error(ip, kind) => {
+                self.upstream_failure_count.fetch_add(1, Ordering::Relaxed);
+                self.record_fault(dot1os_sdk::Severity::Warning, "UpstreamError", &format!("{ip} {kind}"));
+            }
+            UpstreamEvent::Recovered(ip) => {
+                self.record_fault(dot1os_sdk::Severity::Info, "UpstreamRecovered", &ip.to_string());
+            }
+            UpstreamEvent::AllFailed => {
+                self.record_fault(dot1os_sdk::Severity::Error, "AllUpstreamsFailed", "all upstream DNS servers failed");
+            }
+        }
+    }
 }
 
 struct InflightGuard<'a>(&'a AtomicUsize);
@@ -184,12 +217,16 @@ impl Shared {
         has_opt: bool,
         cache_info: Option<(CacheKey, &str)>,
     ) -> Vec<u8> {
-        let Some(raw) = upstream::forward(&self.upstreams, query, via_tcp, self.notify.as_ref()) else {
+        let Some(raw) = upstream::forward(&self.upstreams, query, via_tcp, &|ev| self.record_upstream_event(ev)) else {
             return wire::build_response(query, wire::RCODE_SERVFAIL, false, has_opt, &[]);
         };
         let filtered = if let Some((key, qname)) = cache_info {
             let policy = self.rebind.lock().unwrap_or_else(|e| e.into_inner()).clone();
             let filtered = rebind::filter_response(&raw, qname, &policy);
+            if filtered != raw {
+                self.rebind_blocked_count.fetch_add(1, Ordering::Relaxed);
+                self.record_fault(dot1os_sdk::Severity::Warning, "RebindBlocked", "private address stripped");
+            }
             if let Some(hdr) = wire::parse_header(&filtered) {
                 let ttl = wire::extract_ttl(&filtered, &hdr);
                 if ttl > 0 {
@@ -212,12 +249,17 @@ impl Shared {
     /// Fast inline path for local answers, cache hits, and drops. Returns `Err(())` on cache miss.
     fn try_answer_fast(&self, query: &[u8], via_tcp: bool) -> Result<Option<Vec<u8>>, ()> {
         let Some(header) = wire::parse_header(query) else {
+            self.dropped_count.fetch_add(1, Ordering::Relaxed);
+            self.record_fault(dot1os_sdk::Severity::Warning, "PacketDropped", "malformed DNS header");
             return Ok(None);
         };
         // Silently drop unsolicited responses so we never amplify or answer spoofed replies.
         if header.qr() {
+            self.dropped_count.fetch_add(1, Ordering::Relaxed);
+            self.record_fault(dot1os_sdk::Severity::Warning, "PacketDropped", "unsolicited DNS response");
             return Ok(None);
         }
+        self.query_count.fetch_add(1, Ordering::Relaxed);
         if header.opcode() == 0 && header.qdcount == 1 {
             let opt = wire::parse_opt(query, &header);
             let has_opt = opt.is_some();
@@ -301,6 +343,12 @@ fn spawn_listener_pair(
                             let cur = udp_shared.inflight_udp.fetch_add(1, Ordering::Relaxed);
                             if cur >= MAX_INFLIGHT_UDP {
                                 udp_shared.inflight_udp.fetch_sub(1, Ordering::Relaxed);
+                                udp_shared.dropped_count.fetch_add(1, Ordering::Relaxed);
+                                udp_shared.record_fault(
+                                    dot1os_sdk::Severity::Warning,
+                                    "PacketDropped",
+                                    "UDP inflight limit exceeded",
+                                );
                                 continue;
                             }
                             let worker_shared = udp_shared.clone();
@@ -334,6 +382,12 @@ fn spawn_listener_pair(
                     let cur = shared.inflight_tcp.fetch_add(1, Ordering::Relaxed);
                     if cur >= MAX_INFLIGHT_TCP {
                         shared.inflight_tcp.fetch_sub(1, Ordering::Relaxed);
+                        shared.dropped_count.fetch_add(1, Ordering::Relaxed);
+                        shared.record_fault(
+                            dot1os_sdk::Severity::Warning,
+                            "PacketDropped",
+                            "TCP inflight limit exceeded",
+                        );
                         continue;
                     }
                     let worker_shared = shared.clone();
@@ -443,6 +497,12 @@ impl DnsServer {
                 cache: Mutex::new(DnsCache::default()),
                 rebind: Mutex::new(RebindPolicy::default()),
                 upstreams: Arc::new(Mutex::new(Vec::new())),
+                faults: Mutex::new(dot1os_sdk::FaultLog::default()),
+                query_count: AtomicU32::new(0),
+                timeout_count: AtomicU32::new(0),
+                upstream_failure_count: AtomicU32::new(0),
+                rebind_blocked_count: AtomicU32::new(0),
+                dropped_count: AtomicU32::new(0),
                 inflight_udp: AtomicUsize::new(0),
                 inflight_tcp: AtomicUsize::new(0),
                 notify: Box::new(notify),
@@ -508,10 +568,13 @@ impl DnsServer {
             let old_keys = up.iter().map(|u| (u.addr, u.port.clone())).collect::<Vec<_>>();
             let new_keys = new_upstreams.iter().map(|u| (u.addr, u.port.clone())).collect::<Vec<_>>();
             if old_keys != new_keys {
-                // Preserve health cooldown for servers that stayed in the list.
+                // Preserve health cooldown and counters for servers that stayed in the list.
                 for u in &mut new_upstreams {
                     if let Some(prev) = up.iter().find(|p| p.addr == u.addr && p.port == u.port) {
                         u.failed_until = prev.failed_until;
+                        u.timeout_count = prev.timeout_count;
+                        u.failure_count = prev.failure_count;
+                        u.last_error = prev.last_error.clone();
                     }
                 }
                 *up = new_upstreams;
@@ -575,11 +638,26 @@ impl DnsServer {
         }
     }
 
+    /// Drains newly recorded fault events to emit over the bus.
+    pub fn take_events(&self) -> Vec<dot1os_sdk::FaultRecord> {
+        self.shared.faults.lock().unwrap_or_else(|e| e.into_inner()).drain_events()
+    }
+
     /// Publishes `Device.DNS.` status rows onto the bus picture.
     pub fn say(&self, picture: &mut dot1os_sdk::Picture) {
         use dot1os_sdk::common::Enabled;
         let has_listener = !self.v4_listeners.is_empty() || !self.v6_listeners.is_empty();
-        picture.say("Device.DNS.Relay.", &RelayState { Status: Enabled::of(self.relay_enabled, has_listener) });
+        picture.say(
+            "Device.DNS.Relay.",
+            &RelayState {
+                Status: Enabled::of(self.relay_enabled, has_listener),
+                QueryCount: self.shared.query_count.load(Ordering::Relaxed),
+                TimeoutCount: self.shared.timeout_count.load(Ordering::Relaxed),
+                UpstreamFailureCount: self.shared.upstream_failure_count.load(Ordering::Relaxed),
+                RebindBlockedCount: self.shared.rebind_blocked_count.load(Ordering::Relaxed),
+                DroppedCount: self.shared.dropped_count.load(Ordering::Relaxed),
+            },
+        );
         for (row, status, kind) in &self.forwarding_state {
             picture.say(row, &ForwardingState { Status: *status, Type: *kind });
         }
@@ -591,15 +669,24 @@ impl DnsServer {
             let status = if u.is_healthy(now) { Enabled::Enabled } else { Enabled::Error };
             picture.say(
                 &format!("Device.DNS.Client.Server.{}.", idx + 1),
-                &ClientServer { Enable: true, Status: status, DNSServer: u.addr.ip().to_string().into(), Type: u.kind },
+                &ClientServer {
+                    Enable: true,
+                    Status: status,
+                    DNSServer: u.addr.ip().to_string().into(),
+                    Type: u.kind,
+                    TimeoutCount: u.timeout_count,
+                    FailureCount: u.failure_count,
+                    LastError: u.last_error.as_str().into(),
+                },
             );
         }
+        self.shared.faults.lock().unwrap_or_else(|e| e.into_inner()).show("Device.DNS.Relay.X_ISPX-CO_Fault.", picture);
     }
 }
 
 fn push_unique(list: &mut Vec<Upstream>, addr: SocketAddr, port: Option<String>, kind: ServerType) {
     if !list.iter().any(|u| u.addr == addr && u.port == port) {
-        list.push(Upstream { addr, port, kind, failed_until: None });
+        list.push(Upstream::new(addr, port, kind));
     }
 }
 
@@ -633,11 +720,14 @@ mod tests {
                 cache: Mutex::new(DnsCache::default()),
                 rebind: Mutex::new(RebindPolicy::default()),
                 upstreams: Arc::new(Mutex::new(
-                    upstreams
-                        .into_iter()
-                        .map(|addr| Upstream { addr, port: None, kind: ServerType::Static, failed_until: None })
-                        .collect(),
+                    upstreams.into_iter().map(|addr| Upstream::new(addr, None, ServerType::Static)).collect(),
                 )),
+                faults: Mutex::new(dot1os_sdk::FaultLog::default()),
+                query_count: AtomicU32::new(0),
+                timeout_count: AtomicU32::new(0),
+                upstream_failure_count: AtomicU32::new(0),
+                rebind_blocked_count: AtomicU32::new(0),
+                dropped_count: AtomicU32::new(0),
                 inflight_udp: AtomicUsize::new(0),
                 inflight_tcp: AtomicUsize::new(0),
                 notify: Box::new(|| {}),
@@ -838,5 +928,43 @@ mod tests {
         let srv = TestServer::start("[::1]:0".parse().unwrap(), vec![up.addr]);
         let r = udp_ask(srv.pair.udp_addr, &make_query(7, "v6.test", TYPE_AAAA, true, None, false));
         assert_eq!(parse_header(&r).unwrap().ancount, 1);
+    }
+
+    #[test]
+    fn records_typed_upstream_and_rebind_faults_without_query_names() {
+        // Dead upstream triggers UpstreamTimeout and AllUpstreamsFailed, then recovery clears error.
+        let dead = MockUpstream::start("127.0.0.1:0".parse().unwrap(), |_, _| None);
+        let srv = TestServer::start("127.0.0.1:0".parse().unwrap(), vec![dead.addr]);
+        let r = udp_ask(srv.pair.udp_addr, &make_query(1, "private-name.example", TYPE_A, true, None, false));
+        assert_eq!(parse_header(&r).unwrap().rcode(), wire::RCODE_SERVFAIL);
+        assert_eq!(srv.shared.timeout_count.load(Ordering::Relaxed), 1);
+        assert_eq!(srv.shared.upstream_failure_count.load(Ordering::Relaxed), 1);
+        {
+            let guard = srv.shared.upstreams.lock().unwrap();
+            assert_eq!(guard[0].timeout_count, 1);
+            assert_eq!(guard[0].last_error, "Timeout");
+        }
+        srv.shared.record_upstream_event(UpstreamEvent::Timeout(dead.addr.ip()));
+        srv.shared.record_upstream_event(UpstreamEvent::Recovered(dead.addr.ip()));
+
+        // Rebind filter blocks private IP without recording subscriber domain name.
+        let rebind_up = MockUpstream::start("127.0.0.1:0".parse().unwrap(), |q, _| {
+            Some(build_response(q, RCODE_NOERROR, false, false, &[("", TYPE_A, &[192, 168, 1, 5])]))
+        });
+        let rsrv = TestServer::start("127.0.0.1:0".parse().unwrap(), vec![rebind_up.addr]);
+        let _ =
+            udp_ask(rsrv.pair.udp_addr, &make_query(2, "secret-subscriber-bank.example", TYPE_A, true, None, false));
+        assert_eq!(rsrv.shared.rebind_blocked_count.load(Ordering::Relaxed), 1);
+        for shared in [&srv.shared, &rsrv.shared] {
+            let log = shared.faults.lock().unwrap();
+            for entry in log.entries() {
+                assert!(!entry.Detail.0.contains("private-name"));
+                assert!(!entry.Detail.0.contains("secret-subscriber-bank"));
+                assert!(!entry.Code.0.contains("secret-subscriber-bank"));
+            }
+        }
+        assert!(srv.shared.faults.lock().unwrap().entries().any(|f| f.Code.0 == "AllUpstreamsFailed"));
+        assert!(srv.shared.faults.lock().unwrap().entries().any(|f| f.Code.0 == "UpstreamRecovered"));
+        assert!(rsrv.shared.faults.lock().unwrap().entries().any(|f| f.Code.0 == "RebindBlocked"));
     }
 }

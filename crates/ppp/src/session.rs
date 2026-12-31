@@ -6,6 +6,7 @@ use crate::discovery::{CONFIRMATION, Frame, Mac, OFFER, Offer, TERMINATION, Wish
 use crate::layer::{Happened, Layer, Options, State, message, read};
 use crate::md5::md5;
 use crate::options::{CHAP, Internet, Internet6, Link, Login, PAP};
+use dot1os_sdk::{FaultLog, Severity};
 use std::time::{Duration, Instant};
 
 /// What fits in an Ethernet frame of the usual size (RFC 2516, 7).
@@ -128,6 +129,11 @@ pub struct Session {
     failures: u32,
     refusals: u32,
     pub fault: Fault,
+    pub faults: FaultLog,
+    pub timeout_count: u32,
+    pub auth_failure_count: u32,
+    pub disconnect_count: u32,
+    had_fault: bool,
     /// What chance is made of.
     chance: u32,
 }
@@ -141,6 +147,11 @@ impl Session {
             failures: 0,
             refusals: 0,
             fault: Fault::None,
+            faults: FaultLog::default(),
+            timeout_count: 0,
+            auth_failure_count: 0,
+            disconnect_count: 0,
+            had_fault: false,
             chance: chance | 1,
         }
     }
@@ -198,6 +209,39 @@ impl Session {
             (self.failures, self.refusals) = (0, 0);
         }
         self.fault = fault;
+        match fault {
+            Fault::NoProvider => {
+                self.timeout_count = self.timeout_count.saturating_add(1);
+                self.faults.record(Severity::Error, "NoProvider", "PPPoE discovery timed out");
+                self.had_fault = true;
+            }
+            Fault::NoAnswer => {
+                self.timeout_count = self.timeout_count.saturating_add(1);
+                self.faults.record(Severity::Error, "Timeout", "PPP peer did not answer");
+                self.had_fault = true;
+            }
+            Fault::Refused => {
+                self.disconnect_count = self.disconnect_count.saturating_add(1);
+                self.faults.record(Severity::Error, "ProviderRefused", "PPPoE service refused");
+                self.had_fault = true;
+            }
+            Fault::LoginRefused => {
+                self.auth_failure_count = self.auth_failure_count.saturating_add(1);
+                self.faults.record(Severity::Error, "AuthFailed", "authentication refused");
+                self.had_fault = true;
+            }
+            Fault::Ended => {
+                self.disconnect_count = self.disconnect_count.saturating_add(1);
+                self.faults.record(Severity::Warning, "PeerDisconnect", "provider ended session");
+                self.had_fault = true;
+            }
+            Fault::NoAddress => {
+                self.disconnect_count = self.disconnect_count.saturating_add(1);
+                self.faults.record(Severity::Error, "IpConfigFailed", "no IPCP or IPv6CP agreement");
+                self.had_fault = true;
+            }
+            Fault::None => {}
+        }
         let doubled = |first: f64, times: u32, longest: f64| (first * f64::from(1u32 << times.min(16))).min(longest);
         let wait = if fault == Fault::LoginRefused {
             self.refusals += 1;
@@ -227,6 +271,9 @@ impl Session {
     fn look(&mut self, tries: u32, now: Instant, acts: &mut Vec<Act>) {
         if tries == TRIES {
             self.fault = Fault::NoProvider;
+            self.timeout_count = self.timeout_count.saturating_add(1);
+            self.faults.record(Severity::Error, "NoProvider", "PPPoE discovery timed out");
+            self.had_fault = true;
             acts.push(Act::Tell("no provider answers, and it is asked again and again".into()));
         }
         acts.push(Act::Discover(self.wish.initiation().write()));
@@ -480,6 +527,9 @@ impl Session {
         acts.extend(out.into_iter().map(Act::Say));
         if let Some((fault, why)) = end {
             self.fail(fault, &why, now, acts);
+        } else if self.had_fault && self.phase() == Phase::Connected {
+            self.had_fault = false;
+            self.faults.record(Severity::Info, "Connected", "session up");
         }
     }
 
@@ -1046,6 +1096,37 @@ mod tests {
         assert_eq!(line.packets(LCP)[0].0, 5);
         assert!(matches!(&line.said[1..], [Act::Leave, Act::Discover(frame)] if frame[15..18] == [TERMINATION, 0, 7]));
         assert_eq!(line.session.due(), None);
+    }
+
+    #[test]
+    fn repeated_login_refusal_collapses_and_hides_credentials() {
+        let mut line = Line::new(Settings {
+            name: "secret-user-name".into(),
+            password: "super-secret-password".into(),
+            ..Settings::default()
+        });
+        let mut acts = Vec::new();
+        line.session.fail(Fault::LoginRefused, "bad secret-user-name super-secret-password", line.now, &mut acts);
+        line.session.fail(Fault::LoginRefused, "bad secret-user-name super-secret-password", line.now, &mut acts);
+        assert_eq!(line.session.auth_failure_count, 2);
+        let faults: Vec<_> = line.session.faults.entries().collect();
+        assert_eq!(faults.len(), 1);
+        assert_eq!((faults[0].Code.0.as_str(), faults[0].Count), ("AuthFailed", 2));
+        for rec in faults {
+            assert!(!rec.Code.0.contains("secret"));
+            assert!(!rec.Detail.0.contains("secret"));
+        }
+    }
+
+    #[test]
+    fn discovery_timeout_records_no_provider_fault() {
+        let mut line = Line::new(Settings::default());
+        let mut acts = Vec::new();
+        line.session.look(TRIES, line.now, &mut acts);
+        assert_eq!(line.session.timeout_count, 1);
+        let faults: Vec<_> = line.session.faults.entries().collect();
+        assert_eq!(faults.len(), 1);
+        assert_eq!(faults[0].Code.0.as_str(), "NoProvider");
     }
 
     #[test]

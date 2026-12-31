@@ -97,6 +97,9 @@ object! {
         CurrentMRUSize: Option<u32>,
         /// The largest packet that the provider takes from us.
         LargestSent as "X_ISPX-CO_LargestSent": Option<u32>,
+        TimeoutCount as "X_ISPX-CO_TimeoutCount": u32,
+        AuthFailureCount as "X_ISPX-CO_AuthFailureCount": u32,
+        DisconnectCount as "X_ISPX-CO_DisconnectCount": u32,
     }
 }
 object! {
@@ -122,6 +125,10 @@ object! {
 pub fn defs() -> Vec<Def> {
     let mut defs = [Asked::defs(), Wanted::defs(), Said::defs(), Found::defs(), Got::defs(), Got6::defs()].concat();
     defs.extend(Stats::defs().into_iter().filter(|def| def.path.starts_with(PPP)));
+    defs.extend(dot1os_sdk::fault_defs(
+        "Device.PPP.Interface.{i}.X_ISPX-CO_Fault.{i}.",
+        "Device.PPP.Interface.{i}.X_ISPX-CO_Fault!",
+    ));
     defs
 }
 
@@ -214,6 +221,11 @@ pub fn run() -> io::Result<()> {
             }
         }
         bus.show(said)?;
+        for line in lines.values_mut() {
+            for evt in line.session.faults.drain_events() {
+                bus.event(&format!("{}X_ISPX-CO_Fault!", line.row), &evt)?;
+            }
+        }
     }
 }
 
@@ -508,8 +520,12 @@ impl Line {
                 AuthenticationProtocol: protocol,
                 CurrentMRUSize: link.map(|link| link.takes().into()),
                 LargestSent: link.map(|link| link.sends().into()),
+                TimeoutCount: self.session.timeout_count,
+                AuthFailureCount: self.session.auth_failure_count,
+                DisconnectCount: self.session.disconnect_count,
             },
         );
+        self.session.faults.show(&format!("{}X_ISPX-CO_Fault.", self.row), said);
         said.say(&format!("{}PPPoE.", self.row), &Found { SessionID: agreed.map(|(_, number, ..)| number.into()) });
         let internet = agreed.and_then(|(.., internet)| internet);
         said.say(
