@@ -147,7 +147,7 @@ printf '/bin/sh\n' > "$work/shells"
                 echo "file /lib/modules/$name /work/modules/$name 644 0 0"
             done
         fi
-        # Copy wireless firmware bundled in the kernel image (e.g. mt76 firmware for Filogic).
+        # Copy chip firmware staged in the kernel image.
         if docker run --rm "$images-kernel:$CHIP" test -d /build/firmware; then
             mkdir -p "$work/chip-firmware"
             docker run --rm "$images-kernel:$CHIP" tar -C /build/firmware -cf - . | tar -C "$work/chip-firmware" -xf -
@@ -394,7 +394,7 @@ fi
     [ ! -d "$work/firmware" ] || python3 -c 'import json, sys
 for one in json.load(open(sys.argv[1])): print("firmware", one["file"], one["from"], one["sha256"])' "$work/firmware.json"
     [ ! -d "$work/chip-firmware" ] || (cd "$work/chip-firmware" && find . -type f | sort | while read -r f; do
-        printf 'firmware-mt76 %s %s\n' "${f#./}" "$(sha256sum "$f" | awk '{print $1}')"
+        printf 'firmware-chip %s %s\n' "${f#./}" "$(sha256sum "$f" | awk '{print $1}')"
     done)
     [ ! -e "$work/dropbear" ] || sed -n 's/.*\(DROPBEAR\)=\([0-9.]*\) .*/dropbear \2/p; s/.*\(BUSYBOX\)=\([0-9.]*\) .*/busybox \2/p' "$here/image/tools/Dockerfile"
     awk -F'"' '/^name/ { name = $2 } /^version/ { print name, $2 }' "$here/Cargo.lock"

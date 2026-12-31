@@ -45,6 +45,7 @@ kernel_hash() {
             image/kernel/wifi-kernel.config \
             image/kernel/check.sh \
             image/kernel/order.py \
+            image/kernel/stage-firmware.py \
             "image/chips/$chip/chip.conf" \
             "image/chips/$chip/kernel.config"
         [ ! -e "image/chips/$chip/wifi.config" ] || sha256sum "image/chips/$chip/wifi.config"
@@ -80,7 +81,7 @@ build_all_kernels() {
         mkdir -p "$ctx"
         image/kernel/fetch.sh "$chip" "$ctx/linux.tar.zst"
         cp image/kernel/common.config image/kernel/small.config image/kernel/wifi-kernel.config \
-           image/kernel/check.sh image/kernel/order.py \
+           image/kernel/check.sh image/kernel/order.py image/kernel/stage-firmware.py \
            "image/chips/$chip/chip.conf" "image/chips/$chip/kernel.config" "$ctx/"
         [ ! -e "image/chips/$chip/wifi.config" ] || cp "image/chips/$chip/wifi.config" "$ctx/"
         docker build -q --build-arg CHIP="$chip" -t "$cache_tag" -f image/kernel/Dockerfile "$ctx"

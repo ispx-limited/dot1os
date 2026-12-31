@@ -3,7 +3,7 @@
 #
 # Built from a staged context created by `make image-parts` containing:
 #   linux.tar.zst, chip.conf, common.config, small.config, wifi-kernel.config,
-#   check.sh, order.py, kernel.config, and optional wifi.config.
+#   check.sh, order.py, stage-firmware.py, kernel.config, and optional wifi.config.
 #
 # Uses a BuildKit ccache mount keyed per chip so toggling kernel config options
 # reuses compiled object files across rebuilds and worktrees.
@@ -25,7 +25,7 @@ COPY linux.tar.zst /tmp/linux.tar.zst
 RUN mkdir -p /build/linux /build/modules \
     && tar --zstd -xf /tmp/linux.tar.zst -C /build/linux \
     && rm -f /tmp/linux.tar.zst
-COPY chip.conf common.config small.config wifi-kernel.config check.sh order.py kernel.config /build/
+COPY chip.conf common.config small.config wifi-kernel.config check.sh order.py stage-firmware.py kernel.config /build/
 COPY wifi.config* /build/
 
 ARG CHIP=virt
@@ -68,22 +68,12 @@ RUN --mount=type=cache,id=dot1os-ccache-${CHIP},target=/ccache \
                 $MT76 modules; \
             find "$mt" -name '*.ko' -exec cp {} /build/modules/ \; ; \
         fi; \
-        if [ -n "${MT76_FIRMWARE:-}" ]; then \
-            fwdir="/build/firmware/${MT76_FIRMWARE_DIR:-mediatek}"; \
-            mkdir -p "$fwdir"; \
-            for fw in $MT76_FIRMWARE; do \
-                cp "/build/linux/dot1os/wifi/mt76/firmware/$fw" "$fwdir/"; \
-            done; \
-        fi; \
         for ko in /build/modules/*.ko; do \
             "${CROSS}strip" --strip-debug "$ko"; \
             /build/linux/scripts/sign-file sha256 \
                 /build/linux/certs/signing_key.pem \
                 /build/linux/certs/signing_key.x509 "$ko"; \
         done; \
-        if [ -d /build/firmware ]; then \
-            python3 -c 'import os, pathlib, sys; fw_root = pathlib.Path("/build/firmware"); declared = set(); [declared.update(p[9:].decode("ascii", "ignore") for p in pathlib.Path("/build/modules", f).read_bytes().split(b"\0") if p.startswith(b"firmware=")) for f in os.listdir("/build/modules") if f.endswith(".ko")]; staged = set(); bad = []; [bad.append(f"non-regular or empty: {p}") if (p.is_symlink() or not p.is_file() or p.stat().st_size == 0) else staged.add(str(p.relative_to(fw_root))) for p in fw_root.rglob("*") if p.is_symlink() or not p.is_dir()]; bad += [f"staged firmware not declared in module .modinfo: {s}" for s in sorted(staged - declared) if declared]; sys.exit("\n".join(bad)) if bad else print(f"firmware check ok: {sorted(staged)}")'; \
-        fi; \
         python3 /build/order.py /build/modules; \
         if [ -e /build/linux/certs/signing_key.x509 ]; then \
             openssl x509 -inform DER -in /build/linux/certs/signing_key.x509 -out /build/linux/certs/dot1os_module_key.pem; \
@@ -92,4 +82,10 @@ RUN --mount=type=cache,id=dot1os-ccache-${CHIP},target=/ccache \
             make -s olddefconfig; \
         fi; \
     fi; \
+    CHIP_FIRMWARE="${CHIP_FIRMWARE:-}" \
+    CHIP_FIRMWARE_SRC="${CHIP_FIRMWARE_SRC:-}" \
+    CHIP_FIRMWARE_DIR="${CHIP_FIRMWARE_DIR:-}" \
+    MT76_FIRMWARE="${MT76_FIRMWARE:-}" \
+    MT76_FIRMWARE_DIR="${MT76_FIRMWARE_DIR:-}" \
+    python3 /build/stage-firmware.py /build/linux /build/modules /build/firmware; \
     rm -f /build/linux/certs/signing_key.pem /build/linux/certs/signing_key.x509
