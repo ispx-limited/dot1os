@@ -158,7 +158,7 @@ impl Model {
 
 /// Whether a reference covers a real path. `*` stands for one row number, and so does the
 /// `{i}` of the data model, which some controllers send as it is.
-fn covers(reference: &str, path: &str) -> bool {
+pub(crate) fn covers(reference: &str, path: &str) -> bool {
     if reference.is_empty() {
         return false;
     }

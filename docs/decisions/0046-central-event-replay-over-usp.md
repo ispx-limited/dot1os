@@ -1,6 +1,6 @@
 # 0046: Central in-memory event replay over USP
 
-Status: Proposed
+Status: Accepted
 Date: 2026-12-31
 
 ## Context

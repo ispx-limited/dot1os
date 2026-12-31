@@ -103,11 +103,12 @@ then JSON, up to 1 MB. When the socket closes, the core has gone, and so should 
 | `{"Watch": {"prefixes": ["Device.X."]}}` | What you want to see. The first answer has everything there is |
 | `{"Publish": {"values": {"path": "value"}}}` | Status that changed. All values are text. For configuration of yours it is what is in use, such as the channel that was chosen. Others see that until the configuration changes |
 | `{"Found": {"table": "Device.X.", "place": "left"}}` | A part of the hardware is there. If it has no row yet, the core makes one. The answer is a `Place` |
-| `{"Event": {"path": "Device.X.Rang!", "values": {"By": "me"}}}` | Something happened. Whoever watches hears it, and a controller that subscribed to it. Nobody keeps it |
+| `{"Event": {"path": "Device.X.Rang!", "values": {"By": "me"}}}` | Something happened. Whoever watches hears it, and a controller that subscribed to it. `core` also keeps recent events in a bounded RAM ring for replay |
 | `{"Ran": {"id": 7, "values": {"Lamp.4.Times": "3"}}}` | A command is done, and this is what it gave. If it could not be, `wrong` says why |
 | `{"Withdraw": {"prefixes": ["Device.X.2."]}}` | Status that is gone, such as the row of a client that left |
 | `{"Checked": {"id": 7, "wrong": null}}` | A change is right. If not, `wrong` is `[path, why]`, and the controller sees why |
 | `{"Validate": {"id": 7, "ops": [...]}}` | Checks a proposed commit without applying, saving, or announcing it (requires `commits: true`). The answer is a `Validated` |
+| `{"Replay": {"id": 7, "since": 100, "until": 200}}` | Queries `core`'s in-memory event ring for events in an optional UTC second window (requires `commits: true`). The answer is a `Replayed` |
 | `{"Register": {"prefix": "Device.X_APP.", "defs": [...], "creatable": [...]}}` | Registers a dynamic USP Service subtree (requires `services: true`). Never saved |
 | `{"Deregister": {"prefix": "Device.X_APP."}}` | Removes a dynamic USP Service subtree |
 | `{"ServiceRows": {"created": [...], "deleted": [...]}}` | Announces rows created (with unique keys) or deleted inside a dynamic service subtree |
@@ -150,6 +151,7 @@ change its settings but not add or delete it.
 | `{"Event": {"path": "Device.X.Rang!", "values": {...}}}` | Something happened under what you watch |
 | `{"Check": {"id": 7, "values": {...}}}` | A change that somebody wants, before it is accepted. Answer within two seconds |
 | `{"Validated": {"id": 7, "valid": true, "managers": [...], "reachability_trial": false, "refusals": []}}` | Result of a dry-run `Validate`, listing owning managers and whether a real commit starts a reachability trial, or every refusal with its operation index, path, and reason |
+| `{"Replayed": {"id": 7, "buffer_start": 90, "events": [...]}}` | Result of a `Replay` query with the oldest retained timestamp (`buffer_start`) and matching buffered events |
 | `{"Run": {"id": 7, "path": "Device.X.Blink()", "values": {"Times": "3"}}}` | Somebody wants this command done. Answer with `Ran`, now or later. It fails if you stop, or after five minutes, or after what the command says is its longest |
 | `{"Prove": {"id": 7}}` | For one that commits. A change that it asked for may have cut the gateway off. Say `{"Proved": {"id": 7}}` once the controller answers, or the change is undone |
 | `{"Undone": {"paths": ["Device.X.Colour"]}}` | That happened, and these are as they were |

@@ -25,12 +25,13 @@ flowchart LR
     twin -.->|verified change| bridge
 ```
 
-Four capabilities complete the loop:
+Five capabilities complete the loop:
 
 1. **Causal fault records (#152, works now).** DHCPv4, DHCPv6, PPPoE, IPv6 prefixes, and the DNS relay emit bounded, collapsed typed fault tables (`X_ISPX-CO_Fault.`) and events (`X_ISPX-CO_Fault!`) with counters and timestamps, keeping secrets and subscriber query names out of records.
 2. **Preflight dry-run validation (#150, works now).** `Device.LocalAgent.X_ISPX-CO_Validate()` runs role, schema, reference, and manager `Check` hooks without applying changes, writing to flash, or disturbing traffic.
 3. **JSON schema export (#151, works now).** `make docs` generates a compact machine-readable TR-181 schema at [schema.json](schema.json) straight from `crates/sdk`, checked by `scripts/check.py`.
-4. **USP-to-MCP bridge and digital twins (#153, proposed).** Test risky changes in an 8 MB `dot1os-router` container ([containers.md](containers.md)) before committing them to a subscriber's gateway.
+4. **Central in-memory event replay (#208, works now).** `Device.LocalAgent.X_ISPX-CO_ReplayEvents()` returns recent typed events from a bounded, per-source fair RAM ring with sequence numbers, `BufferStart`, repeat collapsing, prefix filtering, and `Notify` role checks, without writing to flash.
+5. **USP-to-MCP bridge and digital twins (#153, proposed).** Test risky changes in an 8 MB `dot1os-router` container ([containers.md](containers.md)) before committing them to a subscriber's gateway.
 
 ### Safety boundaries enforced by the gateway
 
@@ -57,5 +58,6 @@ Every app uses explicit TR-181 roles that subscribers can see, keeps raw connect
 | Causal fault records (#152) | Works now |
 | Preflight dry-run commit checks (`Device.LocalAgent.X_ISPX-CO_Validate()`, #150) | Works now |
 | JSON schema export from `crates/sdk` ([schema.json](schema.json), #151) | Works now |
+| Central in-memory event replay (`Device.LocalAgent.X_ISPX-CO_ReplayEvents()`, #208) | Works now |
 | External USP-to-MCP bridge and digital twin workflow (#153) | Proposed (0.2.0) |
 | Analytics OCI apps | Not built yet |

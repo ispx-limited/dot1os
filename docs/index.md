@@ -54,7 +54,7 @@ hide:
 
 Is it Wi-Fi interference, a failing broadband connection or a DNS issue?
 
-dot1os gives AI-powered support tools the diagnostic information they need to investigate the problem, narrow down the cause and recommend a fix.
+dot1os gives AI-powered support tools the live diagnostics and buffered event history they need to replay what happened, narrow down the cause and recommend a fix.
 
 Support teams can spend less time gathering information and more time resolving faults.
 
@@ -67,6 +67,11 @@ Support teams can spend less time gathering information and more time resolving 
 ## Running a fleet
 
 <div class="ispx-card-grid" markdown>
+
+<div class="ispx-card" markdown>
+### Replay faults before subscribers call
+Catch dropouts the moment they happen, even after the fact. Like NETCONF event replay, dot1os buffers typed WAN, DNS, Wi-Fi, and rollback events in memory so your NOC and AI tools can [replay what happened](ai.md#2-troubleshooting-over-usp) over USP, spot failing lines proactively, and start every support call with the root cause already in hand.
+</div>
 
 <div class="ispx-card" markdown>
 ### Wi-Fi support that knows why

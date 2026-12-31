@@ -1,11 +1,14 @@
 //! The USP agent: reads a controller's requests, answers from the model, and
 //! turns changes into commits.
 
-use super::model::{Model, SUBSCRIPTIONS};
+use super::model::{Model, SUBSCRIPTIONS, covers};
 use super::pb::{Value, Writer, all, fields, get, map};
 use super::roles::{Of, Permit, Right};
-use super::{CHANGE_UNDONE, REQUESTS, VALIDATE};
-use dot1os_bus::{Gather, Hear, Kind, Op, Reason, Refusal, hex_decode, hex_encode, is_instance, rows, template, under};
+use super::{CHANGE_UNDONE, REPLAY_EVENTS, REQUESTS, VALIDATE};
+use dot1os_bus::{
+    Gather, Hear, Kind, Op, Reason, Refusal, ReplayedEvent, hex_decode, hex_encode, is_instance, rows, template, under,
+};
+use dot1os_sdk::{Time, Value as SdkValue};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const VERSION: &str = "1.3";
@@ -27,6 +30,8 @@ pub struct Output {
     pub runs: Vec<(u64, Running)>,
     /// Dry-run validations to send to core, each with its request number.
     pub validations: Vec<(u64, Running, Vec<Op>)>,
+    /// Event replay queries to send to core, each with its request number.
+    pub replays: Vec<(u64, Running, Option<u64>, Option<u64>)>,
     /// The numbers of those that are done.
     pub done: Vec<u64>,
     /// The change with which the controller was reached.
@@ -63,6 +68,7 @@ pub struct Agent {
     proxy_wait: Vec<(u64, ProxyWait)>,
     running: Vec<(u64, Running)>,
     pending_validations: Vec<(u64, Running, Vec<usize>)>,
+    pending_replays: Vec<(u64, Running, Vec<String>)>,
     pub runs: u64,
     proof: Option<Proof>,
     /// Changes that were undone, and that the controller has not been told of.
@@ -166,6 +172,7 @@ impl Agent {
             proxy_wait: Vec::new(),
             running: Vec::new(),
             pending_validations: Vec::new(),
+            pending_replays: Vec::new(),
             runs: 0,
             proof: None,
             undone: Vec::new(),
@@ -426,7 +433,7 @@ impl Agent {
             // It does not ask for these.
             Hear::Check { .. } | Hear::Place { .. } | Hear::Run { .. } | Hear::AppCommit { .. } => {}
             // The group finds out whose it is.
-            Hear::Ran { .. } | Hear::Validated { .. } | Hear::Log { .. } => {}
+            Hear::Ran { .. } | Hear::Validated { .. } | Hear::Replayed { .. } | Hear::Log { .. } => {}
             Hear::Committed { id, result } => {
                 if let Some((change, objects)) = self.asked.remove(id) {
                     out.records.extend(self.committed(change, &objects, result.clone()));
@@ -1407,6 +1414,23 @@ impl Agent {
                 }
                 continue;
             }
+            if running.command == REPLAY_EVENTS {
+                if answer {
+                    out.records.push(self.response(id, 7, 7, |w| {
+                        w.msg(1, |w| {
+                            w.str(1, &running.command).str(2, &format!("{REQUESTS}{number}"));
+                        });
+                    }));
+                }
+                match prepare_replay(&running.values) {
+                    Err(err) => out.records.extend(self.ran(&running, &BTreeMap::new(), Some(&err)).records),
+                    Ok((since, until, refs)) => {
+                        self.pending_replays.push((number, running.clone(), refs));
+                        out.replays.push((number, running, since, until));
+                    }
+                }
+                continue;
+            }
             self.running.push((number, running.clone()));
             out.runs.push((number, running));
         }
@@ -1590,6 +1614,51 @@ impl Agent {
         self.ran(run, &values, None)
     }
 
+    /// Takes a pending event replay query matching `number`.
+    pub fn take_replay(&mut self, number: u64) -> Option<(Running, Vec<String>)> {
+        let at = self.pending_replays.iter().position(|(one, _, _)| *one == number)?;
+        let (_, run, refs) = self.pending_replays.remove(at);
+        Some((run, refs))
+    }
+
+    /// Filters replayed events by the caller's `Notify` role and `ReferenceList`, then formats the response.
+    pub fn replayed(&mut self, run: &Running, refs: &[String], buffer_start: u64, events: &[ReplayedEvent]) -> Output {
+        const MAX_EVENTS_JSON: usize = 60_000;
+        let mut items: Vec<serde_json::Value> = events
+            .iter()
+            .filter(|ev| {
+                self.permit.may(Of::Command, Right::Notify, &ev.path) && refs.iter().any(|r| covers(r, &ev.path))
+            })
+            .map(|ev| {
+                let mut val_map = serde_json::Map::new();
+                for (k, v) in &ev.values {
+                    val_map.insert(k.clone(), serde_json::Value::String(v.clone()));
+                }
+                let mut obj = serde_json::Map::new();
+                obj.insert("seq".into(), serde_json::Value::Number(ev.seq.into()));
+                obj.insert("first_time".into(), serde_json::Value::String(Time(Some(ev.first_time)).write()));
+                obj.insert("last_time".into(), serde_json::Value::String(Time(Some(ev.last_time)).write()));
+                obj.insert("count".into(), serde_json::Value::Number(ev.count.into()));
+                obj.insert("path".into(), serde_json::Value::String(ev.path.clone()));
+                obj.insert("values".into(), serde_json::Value::Object(val_map));
+                serde_json::Value::Object(obj)
+            })
+            .collect();
+        let mut truncated = false;
+        let mut encoded = serde_json::to_vec(&items).unwrap_or_else(|_| b"[]".to_vec());
+        while encoded.len() > MAX_EVENTS_JSON && !items.is_empty() {
+            items.remove(0);
+            truncated = true;
+            encoded = serde_json::to_vec(&items).unwrap_or_else(|_| b"[]".to_vec());
+        }
+        let mut values = BTreeMap::new();
+        values.insert("BufferStart".into(), Time((buffer_start > 0).then_some(buffer_start)).write());
+        values.insert("EventCount".into(), items.len().to_string());
+        values.insert("Truncated".into(), if truncated { "true" } else { "false" }.into());
+        values.insert("Events".into(), String::from_utf8(encoded).unwrap_or_else(|_| "[]".into()));
+        self.ran(run, &values, None)
+    }
+
     /// A command that this one asked for is done.
     pub fn take_run(&mut self, number: u64) -> Option<Running> {
         let at = self.running.iter().position(|(one, _)| *one == number)?;
@@ -1670,6 +1739,38 @@ impl Agent {
 
 type LocalRefusal = (usize, String, &'static str, String);
 type PreparedValidate = (Vec<Op>, Vec<usize>, Vec<LocalRefusal>);
+type PreparedReplay = (Option<u64>, Option<u64>, Vec<String>);
+
+fn prepare_replay(values: &BTreeMap<String, String>) -> Result<PreparedReplay, String> {
+    if let Some(name) = values.keys().find(|name| !matches!(name.as_str(), "Since" | "Until" | "ReferenceList")) {
+        return Err(format!("it does not take {name}"));
+    }
+    let parse_bound = |field: &str| -> Result<Option<u64>, String> {
+        let raw = values.get(field).map(String::as_str).unwrap_or("").trim();
+        if raw.is_empty() {
+            return Ok(None);
+        }
+        Time::parse(raw).map(|t| t.0).ok_or_else(|| format!("invalid {field} timestamp"))
+    };
+    let since = parse_bound("Since")?;
+    let until = parse_bound("Until")?;
+    if let (Some(start), Some(end)) = (since, until)
+        && start > end
+    {
+        return Err("Since must not be after Until".into());
+    }
+    let refs: Vec<String> = values
+        .get("ReferenceList")
+        .map(String::as_str)
+        .unwrap_or("")
+        .split([',', ' '])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(String::from)
+        .collect();
+    let refs = if refs.is_empty() { vec!["Device.".into()] } else { refs };
+    Ok((since, until, refs))
+}
 
 fn format_validation(
     valid: bool,
@@ -2385,6 +2486,111 @@ mod tests {
         assert!(bad_map.contains(&("Refusals.1.Op", "2")));
         assert!(bad_map.contains(&("Refusals.1.Reason", "bad_value")));
         assert!(bad_map.contains(&("Refusals.2.Why", "no")));
+    }
+
+    #[test]
+    fn replay_command_parses_inputs_and_filters_by_prefix_and_notify_role() {
+        let mut agent = agent();
+        agent.model.learn(crate::usp::defs());
+        let row = format!("{SUBSCRIPTIONS}22.");
+        for (name, value) in [
+            ("ID", "rep"),
+            ("Enable", "true"),
+            ("NotifType", "OperationComplete"),
+            ("ReferenceList", REPLAY_EVENTS),
+            ("Recipient", "Device.LocalAgent.Controller.1"),
+        ] {
+            agent.model.values.insert(format!("{row}{name}"), value.into());
+        }
+        agent.link_up();
+        let operate = |agent: &mut Agent, args: &[(&str, &str)]| {
+            agent.record(&ask("self::acs", 7, |w| {
+                w.str(1, REPLAY_EVENTS).str(2, "r1").bool(3, true);
+                for (k, v) in args {
+                    w.entry(4, k, v);
+                }
+            }))
+        };
+
+        // Execute permission is required.
+        agent.permit = crate::usp::roles::tests::permit("1 1 Device. r--- r--- r--- r---");
+        let denied_out = operate(&mut agent, &[]);
+        assert!(denied_out.replays.is_empty());
+        let failure = fields(dig(&denied_out.records[0], &[7, 2, 2, 2, 7, 1, 4])).unwrap();
+        assert_eq!(get(&failure, 1), Some(Value::Fixed32(7006)));
+
+        // Invalid timestamps, reversed window, and unknown arguments fail with OperationComplete error.
+        agent.permit = Permit::full();
+        for args in [
+            vec![("Extra", "1")],
+            vec![("Since", "not-a-time")],
+            vec![("Until", "2024-02-30T00:00:00Z")],
+            vec![("Since", "2026-01-02T00:00:00Z"), ("Until", "2026-01-01T00:00:00Z")],
+        ] {
+            let bad = operate(&mut agent, &args);
+            assert!(bad.replays.is_empty(), "{args:?}");
+            assert_eq!(bad.records.len(), 2, "{args:?}");
+            let err_msg = fields(dig(&bad.records[1], &[7, 2, 2, 1, 8, 7, 5])).unwrap();
+            assert_eq!(get(&err_msg, 1), Some(Value::Fixed32(7022)), "{args:?}");
+        }
+
+        // Valid replay queues a request and filters returned events by prefix and Notify permission.
+        let out = operate(
+            &mut agent,
+            &[
+                ("Since", "2026-01-01T00:00:00Z"),
+                ("Until", "2026-12-31T23:59:59Z"),
+                ("ReferenceList", "Device.PPP., Device.WiFi."),
+            ],
+        );
+        assert_eq!(out.replays.len(), 1);
+        let (rid, _, since, until) = &out.replays[0];
+        assert_eq!(*since, Some(1_767_225_600));
+        assert_eq!(*until, Some(1_798_761_599));
+        let (run, refs) = agent.take_replay(*rid).unwrap();
+
+        let events = vec![
+            ReplayedEvent {
+                seq: 1,
+                first_time: 1_767_225_610,
+                last_time: 1_767_225_620,
+                count: 2,
+                path: "Device.PPP.X_ISPX-CO_Fault!".into(),
+                values: [("Reason".into(), "timeout".into())].into(),
+            },
+            ReplayedEvent {
+                seq: 2,
+                first_time: 1_767_225_630,
+                last_time: 1_767_225_630,
+                count: 1,
+                path: "Device.WiFi.X_ISPX-CO_Fault!".into(),
+                values: BTreeMap::new(),
+            },
+            ReplayedEvent {
+                seq: 3,
+                first_time: 1_767_225_640,
+                last_time: 1_767_225_640,
+                count: 1,
+                path: "Device.DNS.X_ISPX-CO_Fault!".into(),
+                values: BTreeMap::new(),
+            },
+        ];
+
+        // Allow Notify only on Device.PPP. (not Device.WiFi.).
+        agent.permit = crate::usp::roles::tests::permit(
+            "1 1 Device. r--- r--- r--- r---
+             1 2 Device.LocalAgent.X_ISPX-CO_ReplayEvents() ---- ---- ---- r-xn
+             1 3 Device.PPP. ---- ---- ---- ---n",
+        );
+        let filtered = agent.replayed(&run, &refs, 1_767_225_600, &events);
+        let out_map = map(&fields(dig(&filtered.records[0], &[7, 2, 2, 1, 8, 7, 4])).unwrap(), 1);
+        assert!(out_map.contains(&("BufferStart", "2026-01-01T00:00:00Z")));
+        assert!(out_map.contains(&("EventCount", "1")));
+        assert!(out_map.contains(&("Truncated", "false")));
+        let json = out_map.iter().find(|(k, _)| *k == "Events").unwrap().1;
+        assert!(json.contains("Device.PPP.X_ISPX-CO_Fault!"), "{json}");
+        assert!(!json.contains("Device.WiFi."), "{json}");
+        assert!(!json.contains("Device.DNS."), "{json}");
     }
 
     #[test]
