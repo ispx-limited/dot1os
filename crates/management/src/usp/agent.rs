@@ -4,7 +4,7 @@
 use super::model::{Model, SUBSCRIPTIONS};
 use super::pb::{Value, Writer, all, fields, get, map};
 use super::roles::{Of, Permit, Right};
-use super::{CHANGE_UNDONE, REQUESTS};
+use super::{CHANGE_UNDONE, REQUESTS, VALIDATE};
 use dot1os_bus::{Gather, Hear, Kind, Op, Reason, Refusal, hex_decode, hex_encode, is_instance, rows, template, under};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -25,6 +25,8 @@ pub struct Output {
     pub proxies: Vec<(u64, String, u64, String)>,
     /// Commands to run, each with a number, which is that of its row in the table of requests.
     pub runs: Vec<(u64, Running)>,
+    /// Dry-run validations to send to core, each with its request number.
+    pub validations: Vec<(u64, Running, Vec<Op>)>,
     /// The numbers of those that are done.
     pub done: Vec<u64>,
     /// The change with which the controller was reached.
@@ -60,6 +62,7 @@ pub struct Agent {
     pending_insts: Vec<(u64, PendingInstances)>,
     proxy_wait: Vec<(u64, ProxyWait)>,
     running: Vec<(u64, Running)>,
+    pending_validations: Vec<(u64, Running, Vec<usize>)>,
     pub runs: u64,
     proof: Option<Proof>,
     /// Changes that were undone, and that the controller has not been told of.
@@ -162,6 +165,7 @@ impl Agent {
             pending_insts: Vec::new(),
             proxy_wait: Vec::new(),
             running: Vec::new(),
+            pending_validations: Vec::new(),
             runs: 0,
             proof: None,
             undone: Vec::new(),
@@ -422,7 +426,7 @@ impl Agent {
             // It does not ask for these.
             Hear::Check { .. } | Hear::Place { .. } | Hear::Run { .. } | Hear::AppCommit { .. } => {}
             // The group finds out whose it is.
-            Hear::Ran { .. } | Hear::Log { .. } => {}
+            Hear::Ran { .. } | Hear::Validated { .. } | Hear::Log { .. } => {}
             Hear::Committed { id, result } => {
                 if let Some((change, objects)) = self.asked.remove(id) {
                     out.records.extend(self.committed(change, &objects, result.clone()));
@@ -1380,11 +1384,33 @@ impl Agent {
         let is_denied = commands.len() < found || known && !could;
         for command in commands {
             self.runs += 1;
+            let number = self.runs;
             let running = Running { command, key: key.into(), values: values.clone() };
-            self.running.push((self.runs, running.clone()));
-            out.runs.push((self.runs, running));
+            if running.command == VALIDATE {
+                if answer {
+                    out.records.push(self.response(id, 7, 7, |w| {
+                        w.msg(1, |w| {
+                            w.str(1, &running.command).str(2, &format!("{REQUESTS}{number}"));
+                        });
+                    }));
+                }
+                match self.prepare_validate(&running.values) {
+                    Err(err) => out.records.extend(self.ran(&running, &BTreeMap::new(), Some(&err)).records),
+                    Ok((expanded_ops, op_map, local_refusals)) if local_refusals.is_empty() => {
+                        self.pending_validations.push((number, running.clone(), op_map));
+                        out.validations.push((number, running, expanded_ops));
+                    }
+                    Ok((_, _, local_refusals)) => {
+                        let values = format_validation(false, &[], false, &local_refusals);
+                        out.records.extend(self.ran(&running, &values, None).records);
+                    }
+                }
+                continue;
+            }
+            self.running.push((number, running.clone()));
+            out.runs.push((number, running));
         }
-        if answer {
+        if answer && (!out.runs.is_empty() || out.records.is_empty()) {
             out.records.push(self.response(id, 7, 7, |w| {
                 for (number, running) in &out.runs {
                     w.msg(1, |w| {
@@ -1406,6 +1432,162 @@ impl Agent {
             }));
         }
         out
+    }
+
+    fn prepare_validate(&self, values: &BTreeMap<String, String>) -> Result<PreparedValidate, String> {
+        if let Some(name) = values.keys().find(|name| name.as_str() != "Operations") {
+            return Err(format!("it does not take {name}"));
+        }
+        let raw = values.get("Operations").map(String::as_str).unwrap_or("");
+        if raw.is_empty() {
+            return Err("Operations is required".into());
+        }
+        let ops: Vec<Op> =
+            serde_json::from_slice(raw.as_bytes()).map_err(|e| format!("invalid Operations JSON: {e}"))?;
+        let mut expanded_ops = Vec::new();
+        let mut op_map = Vec::new();
+        let mut refusals = Vec::new();
+        for (index, op) in ops.into_iter().enumerate() {
+            match op {
+                Op::RevertOwner { .. } => {
+                    refusals.push((index, String::new(), "unsupported", "RevertOwner is not supported".into()));
+                }
+                Op::Set { path, value } => {
+                    if self.model.service_for(&path).is_some() {
+                        refusals.push((index, path, "unsupported", "dynamic service paths cannot be validated".into()));
+                    } else if path.contains('*') || path.contains('[') {
+                        let real = self.expand(&path);
+                        if real.is_empty() {
+                            let (code, why) = if self.permit.could(Of::Param, Right::Write, &Model::kind(&path)) {
+                                ("unknown_path", "no matching row")
+                            } else {
+                                ("permission_denied", "this controller may not do that")
+                            };
+                            refusals.push((index, path, code, why.into()));
+                        } else {
+                            for target in real {
+                                if self.permit.may(Of::Param, Right::Write, &target) {
+                                    expanded_ops.push(Op::Set { path: target, value: value.clone() });
+                                    op_map.push(index);
+                                } else {
+                                    refusals.push((
+                                        index,
+                                        target,
+                                        "permission_denied",
+                                        "this controller may not do that".into(),
+                                    ));
+                                }
+                            }
+                        }
+                    } else if self.permit.may(Of::Param, Right::Write, &path) {
+                        expanded_ops.push(Op::Set { path, value });
+                        op_map.push(index);
+                    } else {
+                        refusals.push((index, path, "permission_denied", "this controller may not do that".into()));
+                    }
+                }
+                Op::Add { table, number, mut values } => {
+                    if self.model.service_for(&table).is_some() {
+                        refusals.push((
+                            index,
+                            table,
+                            "unsupported",
+                            "dynamic service paths cannot be validated".into(),
+                        ));
+                        continue;
+                    }
+                    let kind = Model::kind(&table);
+                    if !self.permit.may(Of::Object, Right::Write, &kind) {
+                        refusals.push((index, table, "permission_denied", "this controller may not do that".into()));
+                        continue;
+                    }
+                    let mut denied_field = false;
+                    for name in values.keys() {
+                        if !self.permit.may(Of::Param, Right::Write, &format!("{kind}{{i}}.{name}")) {
+                            refusals.push((
+                                index,
+                                format!("{table}{name}"),
+                                "permission_denied",
+                                "this controller may not do that".into(),
+                            ));
+                            denied_field = true;
+                        }
+                    }
+                    if denied_field {
+                        continue;
+                    }
+                    if table == SUBSCRIPTIONS {
+                        values.entry("Recipient".into()).or_insert_with(|| self.row.trim_end_matches('.').into());
+                    }
+                    expanded_ops.push(Op::Add { table, number, values });
+                    op_map.push(index);
+                }
+                Op::Delete { path } => {
+                    if self.model.service_for(&path).is_some() {
+                        refusals.push((index, path, "unsupported", "dynamic service paths cannot be validated".into()));
+                    } else if path.contains('*') || path.contains('[') {
+                        let real = self.expand(&path);
+                        if real.is_empty() {
+                            let (code, why) = if self.permit.could(Of::Instance, Right::Write, &Model::kind(&path)) {
+                                ("unknown_path", "no matching row")
+                            } else {
+                                ("permission_denied", "this controller may not do that")
+                            };
+                            refusals.push((index, path, code, why.into()));
+                        } else {
+                            for target in real {
+                                if self.permit.may(Of::Instance, Right::Write, &target) {
+                                    expanded_ops.push(Op::Delete { path: target });
+                                    op_map.push(index);
+                                } else {
+                                    refusals.push((
+                                        index,
+                                        target,
+                                        "permission_denied",
+                                        "this controller may not do that".into(),
+                                    ));
+                                }
+                            }
+                        }
+                    } else if self.permit.may(Of::Instance, Right::Write, &path) {
+                        expanded_ops.push(Op::Delete { path });
+                        op_map.push(index);
+                    } else {
+                        refusals.push((index, path, "permission_denied", "this controller may not do that".into()));
+                    }
+                }
+            }
+        }
+        Ok((expanded_ops, op_map, refusals))
+    }
+
+    /// Takes a pending dry-run validation matching `number`.
+    pub fn take_validation(&mut self, number: u64) -> Option<(Running, Vec<usize>)> {
+        let at = self.pending_validations.iter().position(|(one, _, _)| *one == number)?;
+        let (_, run, op_map) = self.pending_validations.remove(at);
+        Some((run, op_map))
+    }
+
+    /// Formats the result of a dry-run validation for the requesting controller.
+    pub fn validated(
+        &mut self,
+        run: &Running,
+        op_map: &[usize],
+        valid: bool,
+        managers: &[String],
+        reachability_trial: bool,
+        refusals: &[Refusal],
+    ) -> Output {
+        let mapped: Vec<LocalRefusal> = refusals
+            .iter()
+            .map(|r| {
+                let op = op_map.get(r.op).copied().unwrap_or(r.op);
+                let why = if r.why.is_empty() { reason(r).to_string() } else { r.why.clone() };
+                (op, r.path.clone(), r.reason.as_str(), why)
+            })
+            .collect();
+        let values = format_validation(valid, managers, reachability_trial, &mapped);
+        self.ran(run, &values, None)
     }
 
     /// A command that this one asked for is done.
@@ -1484,6 +1666,29 @@ impl Agent {
         });
         record.buf
     }
+}
+
+type LocalRefusal = (usize, String, &'static str, String);
+type PreparedValidate = (Vec<Op>, Vec<usize>, Vec<LocalRefusal>);
+
+fn format_validation(
+    valid: bool,
+    managers: &[String],
+    reachability_trial: bool,
+    refusals: &[LocalRefusal],
+) -> BTreeMap<String, String> {
+    let mut values = BTreeMap::new();
+    values.insert("Valid".into(), if valid { "true" } else { "false" }.into());
+    values.insert("Managers".into(), managers.join(","));
+    values.insert("ReachabilityTrial".into(), if reachability_trial { "true" } else { "false" }.into());
+    for (idx, (op, path, code, why)) in refusals.iter().enumerate() {
+        let n = idx + 1;
+        values.insert(format!("Refusals.{n}.Op"), op.to_string());
+        values.insert(format!("Refusals.{n}.Path"), path.clone());
+        values.insert(format!("Refusals.{n}.Reason"), (*code).into());
+        values.insert(format!("Refusals.{n}.Why"), why.clone());
+    }
+    values
 }
 
 /// One value in a Set or an Add.
@@ -2100,6 +2305,86 @@ mod tests {
             deleted: vec!["Device.X_SVC.Item.1.".into()],
         });
         assert_eq!(out.records.len(), 2);
+    }
+
+    #[test]
+    fn validate_command_checks_permissions_parses_ops_and_formats_results() {
+        let mut agent = agent();
+        agent.model.learn(crate::usp::defs());
+        let row = format!("{SUBSCRIPTIONS}21.");
+        for (name, value) in [
+            ("ID", "val"),
+            ("Enable", "true"),
+            ("NotifType", "OperationComplete"),
+            ("ReferenceList", VALIDATE),
+            ("Recipient", "Device.LocalAgent.Controller.1"),
+        ] {
+            agent.model.values.insert(format!("{row}{name}"), value.into());
+        }
+        agent.link_up();
+        let operate = |agent: &mut Agent, args: &[(&str, &str)]| {
+            agent.record(&ask("self::acs", 7, |w| {
+                w.str(1, VALIDATE).str(2, "k1").bool(3, true);
+                for (k, v) in args {
+                    w.entry(4, k, v);
+                }
+            }))
+        };
+
+        // Execute permission is required.
+        agent.permit = crate::usp::roles::tests::permit("1 1 Device. r--- r--- r--- r---");
+        let denied_out = operate(&mut agent, &[("Operations", "[]")]);
+        assert!(denied_out.validations.is_empty());
+        let failure = fields(dig(&denied_out.records[0], &[7, 2, 2, 2, 7, 1, 4])).unwrap();
+        assert_eq!(get(&failure, 1), Some(Value::Fixed32(7006)));
+
+        // Malformed JSON and unexpected arguments return OperationComplete error.
+        agent.permit = Permit::full();
+        let bad_json = operate(&mut agent, &[("Operations", "{bad")]);
+        assert!(bad_json.validations.is_empty());
+        assert_eq!(bad_json.records.len(), 2);
+        let err_msg = fields(dig(&bad_json.records[1], &[7, 2, 2, 1, 8, 7, 5])).unwrap();
+        assert_eq!(get(&err_msg, 1), Some(Value::Fixed32(7022)));
+        let bad_arg = operate(&mut agent, &[("Operations", "[]"), ("Extra", "1")]);
+        assert!(bad_arg.validations.is_empty());
+        assert_eq!(bad_arg.records.len(), 2);
+
+        // Restricted role allowed to execute Validate() but denied write on target fails locally.
+        agent.permit = crate::usp::roles::tests::permit(
+            "1 1 Device. r--- r--- r--- r---
+             1 2 Device.LocalAgent.X_ISPX-CO_Validate() ---- ---- ---- r-xn",
+        );
+        let ops_json = r#"[{"Set":{"path":"Device.DeviceInfo.FriendlyName","value":"x"}}]"#;
+        let refused = operate(&mut agent, &[("Operations", ops_json)]);
+        assert!(refused.validations.is_empty(), "must not forward denied ops to core");
+        assert_eq!(refused.records.len(), 2);
+        let out_map = map(&fields(dig(&refused.records[1], &[7, 2, 2, 1, 8, 7, 4])).unwrap(), 1);
+        assert!(out_map.contains(&("Valid", "false")));
+        assert!(out_map.contains(&("Refusals.1.Reason", "permission_denied")));
+
+        // Full role emits validation to core and formats success + refusal responses.
+        agent.permit = Permit::full();
+        let out = operate(&mut agent, &[("Operations", ops_json)]);
+        assert_eq!(out.validations.len(), 1);
+        let (vid, _, sent_ops) = &out.validations[0];
+        assert_eq!(sent_ops.len(), 1);
+        let (run, op_map) = agent.take_validation(*vid).unwrap();
+        let ok = agent.validated(&run, &op_map, true, &["device".into()], true, &[]);
+        let ok_map = map(&fields(dig(&ok.records[0], &[7, 2, 2, 1, 8, 7, 4])).unwrap(), 1);
+        assert!(ok_map.contains(&("Valid", "true")));
+        assert!(ok_map.contains(&("Managers", "device")));
+        assert!(ok_map.contains(&("ReachabilityTrial", "true")));
+
+        let refs = vec![
+            Refusal { op: 0, path: "Device.A".into(), reason: Reason::BadValue, why: String::new() },
+            Refusal { op: 0, path: "Device.B".into(), reason: Reason::Refused, why: "no".into() },
+        ];
+        let bad = agent.validated(&run, &[2], false, &[], false, &refs);
+        let bad_map = map(&fields(dig(&bad.records[0], &[7, 2, 2, 1, 8, 7, 4])).unwrap(), 1);
+        assert!(bad_map.contains(&("Valid", "false")));
+        assert!(bad_map.contains(&("Refusals.1.Op", "2")));
+        assert!(bad_map.contains(&("Refusals.1.Reason", "bad_value")));
+        assert!(bad_map.contains(&("Refusals.2.Why", "no")));
     }
 
     #[test]

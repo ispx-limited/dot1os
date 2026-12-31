@@ -853,6 +853,52 @@ impl Store {
         Ok(())
     }
 
+    /// Validates a proposed commit without modifying the store, saving, or starting a trial.
+    pub fn validate(&self, ops: &[Op]) -> Result<Changes, Vec<Refusal>> {
+        if ops.len() > OPS_IN_A_COMMIT {
+            return Err(vec![Refusal {
+                op: OPS_IN_A_COMMIT,
+                path: String::new(),
+                reason: Reason::TooMany,
+                why: String::new(),
+            }]);
+        }
+        let mut next = self.config.clone();
+        let mut changes = Changes::new();
+        let mut deleted_rows = BTreeSet::new();
+        let mut op_by_path = BTreeMap::new();
+        let mut refusals = Vec::new();
+        for (index, op) in ops.iter().enumerate() {
+            if matches!(op, Op::RevertOwner { .. }) {
+                refusals.push(Refusal {
+                    op: index,
+                    path: String::new(),
+                    reason: Reason::NotWritable,
+                    why: "RevertOwner cannot be validated".into(),
+                });
+                continue;
+            }
+            if self.is_fixed(op) {
+                let (Op::Set { path, .. } | Op::Delete { path } | Op::Add { table: path, .. }) = op else {
+                    unreachable!()
+                };
+                refusals.push(Refusal {
+                    op: index,
+                    path: path.clone(),
+                    reason: Reason::NotWritable,
+                    why: String::new(),
+                });
+                continue;
+            }
+            match self.apply(&mut next, op, &mut changes, &mut deleted_rows) {
+                Ok(touched) => drop(op_by_path.insert(touched, index)),
+                Err((path, reason)) => refusals.push(Refusal { op: index, path, reason, why: String::new() }),
+            }
+        }
+        self.check_references(&next, ops, &changes, &deleted_rows, &op_by_path, &mut refusals);
+        if refusals.is_empty() { Ok(changes) } else { Err(refusals) }
+    }
+
     /// A commit may not leave a value that points at nothing: neither one that it sets, nor
     /// one that pointed at a row which it deletes. What was wrong before is not its fault,
     /// such as a port that has gone.
@@ -863,14 +909,27 @@ impl Store {
         changes: &Changes,
         deleted_rows: &BTreeSet<String>,
     ) -> Result<(), Refusal> {
-        let refusal = |path: &str, reason| {
-            let about = |op: &Op| match op {
-                Op::Set { path: at, .. } | Op::Delete { path: at } => under(path, at) || at == path,
-                Op::Add { table, .. } => under(path, table),
-                Op::RevertOwner { .. } => true,
-            };
-            let op = ops.iter().position(about).unwrap_or(0);
-            Refusal { op, path: path.into(), reason, why: String::new() }
+        let mut refusals = Vec::new();
+        self.check_references(next, ops, changes, deleted_rows, &BTreeMap::new(), &mut refusals);
+        refusals.into_iter().next().map_or(Ok(()), Err)
+    }
+
+    fn check_references(
+        &self,
+        next: &Config,
+        ops: &[Op],
+        changes: &Changes,
+        deleted_rows: &BTreeSet<String>,
+        op_by_path: &BTreeMap<String, usize>,
+        refusals: &mut Vec<Refusal>,
+    ) {
+        let push = |refusals: &mut Vec<Refusal>, path: &str, reason| {
+            let op = op_by_path
+                .iter()
+                .find(|(at, _)| under(path, at) || at.as_str() == path)
+                .map(|(_, idx)| *idx)
+                .unwrap_or_else(|| op_for_path(ops, path));
+            refusals.push(Refusal { op, path: path.into(), reason, why: String::new() });
         };
         let points = |path: &str, value: &str| -> Vec<String> {
             let kind = self.defs.get(&template(path)).map(|def| &def.kind);
@@ -881,7 +940,7 @@ impl Store {
         there.extend(next.values.clone());
         for (path, value) in changes.iter().filter_map(|(path, value)| Some((path, value.as_ref()?))) {
             if points(path, value).iter().any(|to| rows::follow(&there, to).is_none()) {
-                return Err(refusal(path, Reason::NoSuchRow));
+                push(refusals, path, Reason::NoSuchRow);
             }
         }
         // A name has to be the only one, or it names nothing.
@@ -889,7 +948,7 @@ impl Store {
             let Some(row) = path.strip_suffix("Alias").filter(|_| !name.is_empty()) else { continue };
             let others = rows::rows(&next.values, &table_of(row)).into_iter().filter(|other| other != row);
             if others.into_iter().any(|other| next.values.get(&format!("{other}Alias")) == Some(name)) {
-                return Err(refusal(path, Reason::Taken));
+                push(refusals, path, Reason::Taken);
             }
         }
         if !deleted_rows.is_empty() {
@@ -902,11 +961,14 @@ impl Store {
                     .filter_map(|to| rows::follow(&before, to))
                     .find(|row| deleted_rows.iter().any(|gone| under(row, gone)));
                 if let Some(row) = to {
-                    return Err(refusal(&row, Reason::InUse));
+                    let op = ops
+                        .iter()
+                        .position(|op| matches!(op, Op::Delete { path: at } if under(&row, at)))
+                        .unwrap_or_else(|| op_for_path(ops, &row));
+                    refusals.push(Refusal { op, path: row, reason: Reason::InUse, why: String::new() });
                 }
             }
         }
-        Ok(())
     }
 
     fn apply(
@@ -951,6 +1013,9 @@ impl Store {
                 let row = format!("{table}{number}.");
                 if number == 0 || config.rows.contains(&row) {
                     return Err((row, Reason::Taken));
+                }
+                for (name, value) in values {
+                    self.check_set(config, Some(&row), &format!("{row}{name}"), value)?;
                 }
                 let next = config.next.entry(table.clone()).or_insert(1);
                 *next = number.saturating_add(1).max(*next);
@@ -1015,12 +1080,20 @@ impl Store {
         }
     }
 
-    fn set(&self, config: &mut Config, path: &str, value: &str, changes: &mut Changes) -> Result<(), (String, Reason)> {
+    fn check_set(
+        &self,
+        config: &Config,
+        extra_row: Option<&str>,
+        path: &str,
+        value: &str,
+    ) -> Result<(), (String, Reason)> {
         let no = |reason| (path.to_string(), reason);
         // `{i}` belongs to the definitions. In a real path it is a mistake.
         let known = Some(path).filter(|path| !path.contains('{'));
         let def = known.and_then(|path| self.defs.get(&template(path))).ok_or(no(Reason::UnknownPath))?;
-        if parent_row(path).is_some_and(|row| def.writable && !config.rows.contains(&row)) {
+        if parent_row(path)
+            .is_some_and(|row| def.writable && !config.rows.contains(&row) && extra_row != Some(row.as_str()))
+        {
             return Err(no(Reason::UnknownPath));
         }
         if !def.writable {
@@ -1029,6 +1102,11 @@ impl Store {
         if !def.kind.accepts(value) {
             return Err(no(Reason::BadValue));
         }
+        Ok(())
+    }
+
+    fn set(&self, config: &mut Config, path: &str, value: &str, changes: &mut Changes) -> Result<(), (String, Reason)> {
+        self.check_set(config, None, path, value)?;
         config.values.insert(path.into(), value.into());
         changes.insert(path.into(), Some(value.into()));
         Ok(())
@@ -1065,6 +1143,16 @@ impl Store {
         let (row, name) = path.split_at(at + 4);
         self.config.rows.iter().filter(|r| template(r) == row).map(|r| format!("{r}{name}")).collect()
     }
+}
+
+/// Finds which operation in a commit relates to `path`.
+pub(crate) fn op_for_path(ops: &[Op], path: &str) -> usize {
+    let about = |op: &Op| match op {
+        Op::Set { path: at, .. } | Op::Delete { path: at } => under(path, at) || at == path,
+        Op::Add { table, .. } => under(path, table),
+        Op::RevertOwner { .. } => true,
+    };
+    ops.iter().position(about).unwrap_or(0)
 }
 
 /// The number of rows of each table that these are in. Nobody has to say them.
@@ -1649,5 +1737,79 @@ mod tests {
             .collect();
         let Err(refusal) = store.prepare("broker", big_rows, |_| false, Some("app:b")) else { panic!() };
         assert_eq!(refusal.reason, Reason::TooMany);
+    }
+
+    #[test]
+    fn validate_checks_multi_row_changes_and_collects_all_refusals_without_mutating() {
+        let path = directory("validate");
+        let mut store = open(&path);
+        store.own(vec![
+            Def::config("Device.Shelf.{i}.Alias", Kind::Text { max: 16 }, ""),
+            Def::config("Device.Shelf.{i}.Book.{i}.Name", Kind::Text { max: 16 }, ""),
+            Def::config("Device.Lamp.{i}.On", Kind::row(&["Device.Shelf."]), ""),
+        ]);
+        let shelf = |alias: &str| Op::Add {
+            table: "Device.Shelf.".into(),
+            number: None,
+            values: [("Alias".into(), alias.into())].into(),
+        };
+        let book = |shelf_alias: &str, name: &str| Op::Add {
+            table: format!("Device.Shelf.[Alias==\"{shelf_alias}\"].Book."),
+            number: None,
+            values: [("Name".into(), name.into())].into(),
+        };
+        let lamp = |shelf_ref: &str| Op::Add {
+            table: "Device.Lamp.".into(),
+            number: None,
+            values: [("On".into(), shelf_ref.into())].into(),
+        };
+
+        // Seed two shelves and one lamp pointing at shelf 1.
+        commit(&path, &mut store, vec![shelf("main"), shelf("other"), lamp("Device.Shelf.1.")]).unwrap();
+        let before = store.values(&["Device.".into()]);
+
+        // Valid multi-row validation: Add shelf + nested Add book by Alias + Set + Delete lamp and shelf.
+        let valid_ops = vec![
+            shelf("top"),
+            book("top", "atlas"),
+            set("Device.DeviceInfo.FriendlyName", "study"),
+            Op::Delete { path: "Device.Lamp.1.".into() },
+            Op::Delete { path: "Device.Shelf.1.".into() },
+        ];
+        let changes = store.validate(&valid_ops).expect("multi-row validation passes");
+        assert_eq!(changes.get("Device.DeviceInfo.FriendlyName").and_then(|v| v.as_deref()), Some("study"));
+        assert_eq!(changes.get("Device.Shelf.3.Book.1.Name").and_then(|v| v.as_deref()), Some("atlas"));
+        assert_eq!(store.values(&["Device.".into()]), before);
+        assert!(store.unsaved().is_none());
+
+        // Failing Add leaves no partial row behind in `next` for later checks.
+        let bad_add = Op::Add {
+            table: "Device.Shelf.".into(),
+            number: None,
+            values: [("Alias".into(), "good".into()), ("NoSuch".into(), "x".into())].into(),
+        };
+        // Collect multiple refusals across one validate() call.
+        let bad_ops = vec![
+            bad_add,
+            Op::Set { path: "Device.NoSuch.Field".into(), value: "x".into() },
+            Op::Set { path: "Device.DeviceInfo.UpTime".into(), value: "1".into() },
+            Op::Set { path: "Device.DeviceInfo.FriendlyName".into(), value: "x".repeat(100) },
+            Op::Add { table: "Device.Shelf.".into(), number: Some(9), values: BTreeMap::new() },
+            Op::Delete { path: "Device.Shelf.1.".into() },
+            shelf("other"),
+            lamp("Device.Shelf.99."),
+        ];
+        let refusals = store.validate(&bad_ops).unwrap_err();
+        let pairs: Vec<(usize, Reason)> = refusals.iter().map(|r| (r.op, r.reason)).collect();
+        assert!(pairs.contains(&(0, Reason::UnknownPath)), "{refusals:?}");
+        assert!(pairs.contains(&(1, Reason::UnknownPath)), "{refusals:?}");
+        assert!(pairs.contains(&(2, Reason::NotWritable)), "{refusals:?}");
+        assert!(pairs.contains(&(3, Reason::BadValue)), "{refusals:?}");
+        assert!(pairs.contains(&(4, Reason::NotWritable)), "{refusals:?}");
+        assert!(pairs.contains(&(7, Reason::NoSuchRow)), "{refusals:?}");
+        assert!(pairs.contains(&(6, Reason::Taken)), "{refusals:?}");
+        assert!(pairs.contains(&(5, Reason::InUse)), "{refusals:?}");
+        assert_eq!(store.values(&["Device.".into()]), before);
+        assert!(store.unsaved().is_none());
     }
 }

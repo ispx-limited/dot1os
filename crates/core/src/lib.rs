@@ -28,7 +28,7 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc::{Sender, SyncSender, channel, sync_channel};
 use std::thread;
 use std::time::{Duration, Instant};
-use store::{Changes, Prepared, Store, save};
+use store::{Changes, Prepared, Store, op_for_path, save};
 pub use store::{FirstRow, counts};
 
 const QUEUE: usize = 256;
@@ -247,12 +247,13 @@ enum Event {
     },
 }
 
-/// A commit that somebody asked for.
+/// A commit or validation that somebody asked for.
 struct Asked {
     by: usize,
     id: u64,
     ops: Vec<Op>,
     owner: Option<String>,
+    dry_run: bool,
 }
 
 /// What is on its way to the disk.
@@ -266,13 +267,18 @@ struct Saving {
     bytes: u64,
 }
 
-/// A commit that its owners are asked about.
+/// A commit or dry-run validation that its owners are asked about.
 struct Checking {
     number: u64,
     asker: (usize, u64),
-    made: Prepared,
+    /// `Some` for a real commit, `None` for a dry-run validation.
+    made: Option<Prepared>,
+    ops: Vec<Op>,
     waiting: BTreeSet<usize>,
     owner: Option<String>,
+    managers: Vec<String>,
+    reachability_trial: bool,
+    refusals: Vec<Refusal>,
 }
 
 /// A change that may have cut the gateway off, until the controller answers.
@@ -456,6 +462,12 @@ fn is_app_controller_path(path: &str, old: &Changes, changes: &Changes) -> bool 
     }
 }
 
+fn may_cut_off(managers: &[Manager], old_controllers: &Changes, changes: &Changes) -> bool {
+    changes.keys().any(|path| {
+        !is_app_controller_path(path, old_controllers, changes) && managers.iter().any(|manager| manager.is_link(path))
+    })
+}
+
 impl Core {
     fn handle(&mut self, event: Event) {
         match event {
@@ -469,7 +481,21 @@ impl Core {
                 self.finish_proxy(number, 0, ERR_BUSY, "service timed out".into());
             }
             Event::Late(number) => {
-                if self.checking.as_ref().is_some_and(|checking| checking.number == number) {
+                let late_dry_run = self.checking.as_ref().is_some_and(|c| c.number == number && c.made.is_none());
+                if late_dry_run {
+                    if let Some(checking) = self.checking.as_mut() {
+                        let waiting: Vec<usize> = std::mem::take(&mut checking.waiting).into_iter().collect();
+                        for idx in waiting {
+                            checking.refusals.push(Refusal {
+                                op: 0,
+                                path: String::new(),
+                                reason: Reason::NoAnswer,
+                                why: format!("{} did not answer in time", self.managers[idx].name),
+                            });
+                        }
+                    }
+                    self.checked();
+                } else if self.checking.as_ref().is_some_and(|checking| checking.number == number) {
                     self.refuse(Refusal { op: 0, path: String::new(), reason: Reason::NoAnswer, why: String::new() });
                 }
             }
@@ -523,6 +549,44 @@ impl Core {
     fn save_next(&mut self) {
         while self.saving.is_none() && self.checking.is_none() {
             if let Some(asked) = self.asked.pop_front() {
+                if asked.dry_run {
+                    match self.store.validate(&asked.ops) {
+                        Ok(changes) => {
+                            let old_controllers = self.store.values(&["Device.LocalAgent.Controller.".into()]);
+                            let reachability_trial = may_cut_off(&self.managers, &old_controllers, &changes);
+                            let mut owners: Vec<String> = self
+                                .managers
+                                .iter()
+                                .filter(|m| changes.keys().any(|p| m.may_publish(p)))
+                                .map(|m| m.name.clone())
+                                .collect();
+                            owners.sort();
+                            owners.dedup();
+                            self.check(
+                                (asked.by, asked.id),
+                                None,
+                                asked.ops,
+                                &changes,
+                                None,
+                                owners,
+                                reachability_trial,
+                            );
+                        }
+                        Err(refusals) => {
+                            self.tell(
+                                asked.by,
+                                Hear::Validated {
+                                    id: asked.id,
+                                    valid: false,
+                                    managers: Vec::new(),
+                                    reachability_trial: false,
+                                    refusals,
+                                },
+                            );
+                        }
+                    }
+                    continue;
+                }
                 // Only an external controller (or the sole commit manager in tests without `usp`) proves a rollback.
                 let has_usp = self.managers.iter().any(|m| m.name == "usp");
                 if self.store.is_back() && (!has_usp || self.managers[asked.by].name == "usp") {
@@ -530,12 +594,6 @@ impl Core {
                 }
                 let old_controllers = self.store.values(&["Device.LocalAgent.Controller.".into()]);
                 let managers = &self.managers;
-                let may_cut_off = |changes: &Changes| {
-                    changes.keys().any(|path| {
-                        !is_app_controller_path(path, &old_controllers, changes)
-                            && managers.iter().any(|manager| manager.is_link(path))
-                    })
-                };
                 if app_flash_budget_exceeded(&self.store, asked.owner.as_deref()) {
                     let refusal = Refusal {
                         op: 0,
@@ -546,8 +604,24 @@ impl Core {
                     self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) });
                     continue;
                 }
-                match self.store.prepare(&managers[asked.by].name, asked.ops, may_cut_off, asked.owner.as_deref()) {
-                    Ok(made) => self.check((asked.by, asked.id), made, asked.owner),
+                match self.store.prepare(
+                    &managers[asked.by].name,
+                    asked.ops,
+                    |changes| may_cut_off(managers, &old_controllers, changes),
+                    asked.owner.as_deref(),
+                ) {
+                    Ok(made) => {
+                        let changes = made.changes.clone();
+                        self.check(
+                            (asked.by, asked.id),
+                            Some(made),
+                            Vec::new(),
+                            &changes,
+                            asked.owner,
+                            Vec::new(),
+                            false,
+                        );
+                    }
                     Err(refusal) => self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) }),
                 }
             } else if let Some(bytes) = self.store.unsaved() {
@@ -559,9 +633,18 @@ impl Core {
         }
     }
 
-    /// Asks each owner that wants to be asked about its part of a commit. Nothing waits for
-    /// the answers but the commits behind it.
-    fn check(&mut self, asker: (usize, u64), made: Prepared, owner: Option<String>) {
+    /// Asks each owner that wants to be asked about its part of a commit or dry-run validation.
+    #[allow(clippy::too_many_arguments)]
+    fn check(
+        &mut self,
+        asker: (usize, u64),
+        made: Option<Prepared>,
+        ops: Vec<Op>,
+        changes: &Changes,
+        owner: Option<String>,
+        managers: Vec<String>,
+        reachability_trial: bool,
+    ) {
         self.checks += 1;
         let number = self.checks;
         let mut waiting = BTreeSet::new();
@@ -570,7 +653,7 @@ impl Core {
             if !manager.checks || index == asker.0 {
                 continue;
             }
-            let values = made.changes.iter().filter(|(path, _)| manager.may_publish(path));
+            let values = changes.iter().filter(|(path, _)| manager.may_publish(path));
             let values = values.map(|(path, value)| (path.clone(), value.clone())).gather::<Changes>();
             if !values.is_empty() {
                 waiting.insert(index);
@@ -578,7 +661,17 @@ impl Core {
             }
         }
         let asked = !waiting.is_empty();
-        self.checking = Some(Checking { number, asker, made, waiting, owner });
+        self.checking = Some(Checking {
+            number,
+            asker,
+            made,
+            ops,
+            waiting,
+            owner,
+            managers,
+            reachability_trial,
+            refusals: Vec::new(),
+        });
         if asked {
             let events = self.events.clone();
             thread::spawn(move || {
@@ -589,24 +682,37 @@ impl Core {
         self.checked();
     }
 
-    /// Saves the commit once every owner has agreed.
+    /// Saves the commit or returns dry-run validation once every owner has answered.
     fn checked(&mut self) {
-        if let Some(mut checking) = self.checking.take_if(|checking| checking.waiting.is_empty()) {
-            let bytes = std::mem::take(&mut checking.made.bytes);
+        if let Some(checking) = self.checking.take_if(|checking| checking.waiting.is_empty()) {
+            let Some(mut made) = checking.made else {
+                let valid = checking.refusals.is_empty();
+                let (by, id) = checking.asker;
+                self.tell(
+                    by,
+                    Hear::Validated {
+                        id,
+                        valid,
+                        managers: if valid { checking.managers } else { Vec::new() },
+                        reachability_trial: valid && checking.reachability_trial,
+                        refusals: checking.refusals,
+                    },
+                );
+                return;
+            };
+            let bytes = std::mem::take(&mut made.bytes);
             let byte_len = bytes.len() as u64;
-            self.saving = Some(Saving {
-                asker: Some(checking.asker),
-                made: Some(checking.made),
-                owner: checking.owner,
-                bytes: byte_len,
-            });
+            self.saving =
+                Some(Saving { asker: Some(checking.asker), made: Some(made), owner: checking.owner, bytes: byte_len });
             let _ = self.disk.send(bytes);
         }
     }
 
     fn refuse(&mut self, refusal: Refusal) {
         if let Some(checking) = self.checking.take() {
-            self.store.settle(false);
+            if checking.made.is_some() {
+                self.store.settle(false);
+            }
             let (by, id) = checking.asker;
             self.tell(by, Hear::Committed { id, result: Err(refusal) });
         }
@@ -780,10 +886,26 @@ impl Core {
         // be answered that this one asked. What is being saved still counts.
         self.asked.retain(|asked| asked.by != index);
         if self.checking.as_ref().is_some_and(|checking| checking.asker.0 == index) {
-            self.checking = None;
-            self.store.settle(false);
+            if let Some(checking) = self.checking.take()
+                && checking.made.is_some()
+            {
+                self.store.settle(false);
+            }
         } else if self.checking.as_ref().is_some_and(|checking| checking.waiting.contains(&index)) {
-            self.refuse(Refusal { op: 0, path: String::new(), reason: Reason::NoAnswer, why: String::new() });
+            if self.checking.as_ref().is_some_and(|checking| checking.made.is_none()) {
+                if let Some(checking) = self.checking.as_mut() {
+                    checking.waiting.remove(&index);
+                    checking.refusals.push(Refusal {
+                        op: 0,
+                        path: String::new(),
+                        reason: Reason::NoAnswer,
+                        why: format!("{} stopped during check", self.managers[index].name),
+                    });
+                }
+                self.checked();
+            } else {
+                self.refuse(Refusal { op: 0, path: String::new(), reason: Reason::NoAnswer, why: String::new() });
+            }
         }
         if let Some(saving) = &mut self.saving {
             saving.asker = saving.asker.filter(|(by, _)| *by != index);
@@ -939,7 +1061,14 @@ impl Core {
                     self.log_core(format!("core: {name} may not commit"));
                     return self.cut(index);
                 }
-                self.asked.push_back(Asked { by: index, id, ops, owner });
+                self.asked.push_back(Asked { by: index, id, ops, owner, dry_run: false });
+            }
+            Say::Validate { id, ops } => {
+                if !manager.commits {
+                    self.log_core(format!("core: {name} may not validate"));
+                    return self.cut(index);
+                }
+                self.asked.push_back(Asked { by: index, id, ops, owner: None, dry_run: true });
             }
             Say::Run { id, path, values } => {
                 if !manager.commits {
@@ -963,6 +1092,14 @@ impl Core {
             Say::Checked { id, wrong } => {
                 let Some(checking) = self.checking.as_mut().filter(|checking| checking.number == id) else { return };
                 if !checking.waiting.remove(&index) {
+                    return;
+                }
+                if checking.made.is_none() {
+                    if let Some((path, why)) = wrong {
+                        let op = op_for_path(&checking.ops, &path);
+                        checking.refusals.push(Refusal { op, path, reason: Reason::Refused, why });
+                    }
+                    self.checked();
                     return;
                 }
                 match wrong {
@@ -1874,5 +2011,130 @@ mod tests {
         assert_eq!(pause(0), Duration::ZERO);
         assert_eq!(pause(1), Duration::from_millis(100));
         assert_eq!(pause(40), LONGEST_PAUSE);
+    }
+
+    #[test]
+    fn dry_run_validation_checks_without_saving_announcing_or_proving_trials() {
+        let (mut core, [one, two], written) = core("dry-run");
+        core.managers[0].owns = paths(&["Device.Wan."]);
+        core.managers[0].link = Link::All(true);
+        core.managers[0].checks = true;
+        core.managers[1].owns = paths(&["Device.Speed"]);
+        core.managers[1].checks = true;
+        core.managers[1].commits = true;
+        core.managers.push(Manager {
+            name: "three".into(),
+            owns: paths(&["Device.Lamp"]),
+            reads: paths(&["Device."]),
+            checks: true,
+            ..Manager::default()
+        });
+        core.started.push(None);
+        core.failures.push(0);
+        let (q3, three) = sync_channel(QUEUE);
+        core.running
+            .insert(2, Running { stream: UnixStream::pair().unwrap().0, queue: q3, watches: paths(&["Device."]) });
+        core.handle(Event::Said(
+            0,
+            Say::Own { defs: vec![Def::config("Device.Wan.Vlan", Kind::Uint, "1")], first_rows: vec![] },
+        ));
+        core.handle(Event::Said(
+            1,
+            Say::Own { defs: vec![Def::config("Device.Speed", Kind::Uint, "10")], first_rows: vec![] },
+        ));
+        core.handle(Event::Said(
+            2,
+            Say::Own { defs: vec![Def::config("Device.Lamp", Kind::Uint, "0")], first_rows: vec![] },
+        ));
+        one.try_iter().for_each(drop);
+        two.try_iter().for_each(drop);
+        three.try_iter().for_each(drop);
+
+        let validated = |heard: &Receiver<Hear>| {
+            heard.try_iter().find_map(|h| {
+                if let Hear::Validated { id, valid, managers, reachability_trial, refusals } = h {
+                    Some((id, valid, managers, reachability_trial, refusals))
+                } else {
+                    None
+                }
+            })
+        };
+        let check_id = |heard: &Receiver<Hear>| {
+            heard.try_iter().find_map(|h| if let Hear::Check { id, .. } = h { Some(id) } else { None })
+        };
+
+        // 1. Valid non-link dry-run (no reachability trial, no disk write, no Changed).
+        core.handle(Event::Said(
+            1,
+            Say::Validate { id: 1, ops: vec![Op::Set { path: "Device.Speed".into(), value: "20".into() }] },
+        ));
+        assert_eq!(validated(&two), Some((1, true, vec!["two".into()], false, vec![])));
+        assert_eq!(written.try_iter().count(), 0);
+        assert_eq!(values(&one), Vec::<String>::new());
+
+        // 2. Valid link dry-run reports reachability_trial = true and waits for owner check.
+        core.handle(Event::Said(
+            1,
+            Say::Validate { id: 2, ops: vec![Op::Set { path: "Device.Wan.Vlan".into(), value: "7".into() }] },
+        ));
+        let cid = check_id(&one).expect("owner asked");
+        core.handle(Event::Said(0, Say::Checked { id: cid, wrong: None }));
+        assert_eq!(validated(&two), Some((2, true, vec!["one".into()], true, vec![])));
+        assert_eq!(written.try_iter().count(), 0);
+        assert_eq!(core.store.values(&["Device.Wan.Vlan".into()])["Device.Wan.Vlan"].as_deref(), Some("1"));
+
+        // 3. Multi-manager Check refusals are all collected with mapped op indices.
+        let ops = vec![
+            Op::Set { path: "Device.Wan.Vlan".into(), value: "8".into() },
+            Op::Set { path: "Device.Lamp".into(), value: "9".into() },
+        ];
+        core.handle(Event::Said(1, Say::Validate { id: 3, ops }));
+        let c1 = check_id(&one).expect("one asked");
+        let c3 = check_id(&three).expect("three asked");
+        assert_eq!(c1, c3);
+        core.handle(Event::Said(
+            0,
+            Say::Checked { id: c1, wrong: Some(("Device.Wan.Vlan".into(), "bad vlan".into())) },
+        ));
+        assert_eq!(validated(&two), None, "waits for all checking managers");
+        core.handle(Event::Said(2, Say::Checked { id: c3, wrong: Some(("Device.Lamp".into(), "bad lamp".into())) }));
+        let (id, valid, managers, trial, refusals) = validated(&two).expect("validation completed");
+        assert_eq!((id, valid, trial), (3, false, false));
+        assert!(managers.is_empty());
+        assert_eq!(refusals.len(), 2);
+        assert_eq!((refusals[0].op, refusals[0].reason, refusals[0].why.as_str()), (0, Reason::Refused, "bad vlan"));
+        assert_eq!((refusals[1].op, refusals[1].reason, refusals[1].why.as_str()), (1, Reason::Refused, "bad lamp"));
+
+        // 4. Timeout returns Reason::NoAnswer.
+        core.handle(Event::Said(
+            1,
+            Say::Validate { id: 4, ops: vec![Op::Set { path: "Device.Wan.Vlan".into(), value: "10".into() }] },
+        ));
+        let c_late = check_id(&one).unwrap();
+        core.handle(Event::Late(c_late));
+        let (id, valid, _, _, refusals) = validated(&two).unwrap();
+        assert_eq!((id, valid), (4, false));
+        assert_eq!(refusals[0].reason, Reason::NoAnswer);
+        assert!(refusals[0].why.contains("one"));
+
+        // 5. Dry-run during an active rollback trial does not prove or disturb it.
+        core.handle(Event::Said(
+            1,
+            Say::Commit {
+                id: 5,
+                ops: vec![Op::Set { path: "Device.Wan.Vlan".into(), value: "5".into() }],
+                owner: None,
+            },
+        ));
+        let c_real = check_id(&one).unwrap();
+        core.handle(Event::Said(0, Say::Checked { id: c_real, wrong: None }));
+        core.handle(Event::Saved(true));
+        assert!(core.store.on_trial());
+        core.handle(Event::Said(
+            1,
+            Say::Validate { id: 6, ops: vec![Op::Set { path: "Device.Speed".into(), value: "30".into() }] },
+        ));
+        assert!(core.store.on_trial(), "dry-run must not prove an active trial");
+        assert!(core.trial.is_some());
     }
 }

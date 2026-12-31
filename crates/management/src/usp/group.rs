@@ -27,6 +27,8 @@ pub struct Work {
     pub proxies: Vec<(u64, String, u64, String)>,
     /// With the endpoint of whoever asked.
     pub runs: Vec<(u64, Running, String)>,
+    /// Dry-run validations to send to core, with the endpoint of whoever asked.
+    pub validations: Vec<(u64, Running, Vec<Op>, String)>,
     pub done: Vec<u64>,
     pub proved: Option<u64>,
     /// Brokers whose connection is of no use, and has to be made again.
@@ -105,6 +107,8 @@ impl Group {
         work.commits.extend(out.commits);
         work.proxies.extend(out.proxies);
         work.runs.extend(out.runs.into_iter().map(|(number, run)| (number, run, controller.clone())));
+        work.validations
+            .extend(out.validations.into_iter().map(|(number, run, ops)| (number, run, ops, controller.clone())));
         work.done.extend(out.done);
         if out.proved.is_some() && !self.is_managed && self.was_managed {
             eprintln!("usp: with this change nobody may change the roles any more, so it is not kept");
@@ -174,6 +178,17 @@ impl Group {
                     work.done.push(*id);
                     self.with_all(&mut work, |agent| agent.ran(&run, values, wrong.as_deref()));
                 }
+            }
+            Hear::Validated { id, valid, managers, reachability_trial, refusals } => {
+                if let Some((index, (run, op_map))) =
+                    self.each.iter_mut().enumerate().find_map(|(i, each)| Some((i, each.agent.take_validation(*id)?)))
+                {
+                    work.done.push(*id);
+                    self.with(index, &mut work, |agent| {
+                        agent.validated(&run, &op_map, *valid, managers, *reachability_trial, refusals)
+                    });
+                }
+                return (work, false);
             }
             _ => {}
         }
@@ -592,5 +607,39 @@ mod tests {
         let told = group.hear(values("Device.MQTT.Client.1.Password=second")).0;
         assert!(told.letters.iter().all(|(_, _, record)| !String::from_utf8_lossy(record).contains("second")));
         assert_eq!(group.wanted()[ONE].password, "second");
+    }
+
+    #[test]
+    fn validation_result_goes_only_to_the_controller_that_asked() {
+        let mut group = group();
+        group.up(ONE);
+        group.up(TWO);
+        for (idx, recipient) in [(3, 1), (4, 2)] {
+            let id = format!("{SUBSCRIPTIONS}{idx}.");
+            group.hear(values(&format!(
+                "{id}ID=v{idx} {id}Enable=true {id}NotifType=OperationComplete {id}ReferenceList={} {id}Recipient=Device.LocalAgent.Controller.{recipient}",
+                crate::usp::VALIDATE
+            )));
+        }
+        let ops_json = r#"[{"Set":{"path":"Device.DeviceInfo.FriendlyName","value":"x"}}]"#;
+        let work = group.record(
+            ONE,
+            &ask("self::main", 7, |w| {
+                w.str(1, crate::usp::VALIDATE).str(2, "k").bool(3, true).entry(4, "Operations", ops_json);
+            }),
+        );
+        assert_eq!(work.validations.len(), 1);
+        let vid = work.validations[0].0;
+        let out = group
+            .hear(Hear::Validated {
+                id: vid,
+                valid: true,
+                managers: vec!["device".into()],
+                reachability_trial: false,
+                refusals: vec![],
+            })
+            .0;
+        assert_eq!(topics(&out), [(ONE, "usp/v1/controller/os::gateway")]);
+        assert_eq!(out.done, [vid]);
     }
 }

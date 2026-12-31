@@ -2379,3 +2379,211 @@ fn leds_discovery_control_and_role_enforcement() {
 
     let _ = std::fs::remove_dir_all(&leds_dir);
 }
+
+#[test]
+fn preflight_validation_checks_without_applying() {
+    use dot1os_management::usp::pb::map;
+
+    let maker = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/maker");
+    let mgr_dir = state("validate-mgr");
+    std::fs::create_dir_all(&mgr_dir).unwrap();
+    let file = std::fs::read_to_string(maker.join("lights.json")).unwrap();
+    std::fs::write(mgr_dir.join("lights.json"), file.replace('@', maker.to_str().unwrap())).unwrap();
+
+    let brokers = [(); 2].map(|()| TcpListener::bind("127.0.0.1:0").unwrap());
+    let [admin_broker, limited_broker] = &brokers;
+    let st = state("validate");
+    std::fs::create_dir_all(&st).unwrap();
+    let row = |table: &str, number: u32, values: &str| {
+        format!(r#"{{"table": "Device.{table}.", "number": {number}, "values": {{{values}}}}}"#)
+    };
+    let client = |number: u32, broker: &TcpListener, proto: &str| {
+        let port = broker.local_addr().unwrap().port();
+        row(
+            "MQTT.Client",
+            number,
+            &format!(r#""BrokerAddress": "127.0.0.1", "BrokerPort": "{port}", "TransportProtocol": "{proto}""#),
+        )
+    };
+    let perm = |role: u32, order: u32, targets: &str, param: &str, obj: &str, inst: &str, cmd: &str| {
+        let values = format!(
+            r#""Enable": "true", "Order": "{order}", "Targets": "{targets}", "Param": "{param}", "Obj": "{obj}", "InstantiatedObj": "{inst}", "CommandEvent": "{cmd}""#
+        );
+        row(&format!("LocalAgent.ControllerTrust.Role.{role}.Permission"), order, &values)
+    };
+    let rows = [
+        client(1, admin_broker, "TLS"),
+        client(2, limited_broker, "TCP/IP"),
+        row("LocalAgent.ControllerTrust.Role", 1, r#""Name": "Admin", "Enable": "true""#),
+        row("LocalAgent.ControllerTrust.Role", 2, r#""Name": "Limited", "Enable": "true""#),
+        perm(1, 1, "Device.", "rwxn", "rwxn", "rwxn", "rwxn"),
+        perm(2, 1, "Device.", "r---", "r---", "r---", "r---"),
+        perm(2, 2, "Device.LocalAgent.X_ISPX-CO_Validate()", "----", "----", "----", "r-xn"),
+        perm(2, 3, "Device.LocalAgent.Subscription.", "rwxn", "rwxn", "rwxn", "----"),
+        row(
+            "LocalAgent.Controller",
+            1,
+            r#""EndpointID": "self::test", "AssignedRole": "Device.LocalAgent.ControllerTrust.Role.1""#,
+        ),
+        row(
+            "LocalAgent.Controller",
+            2,
+            r#""EndpointID": "self::limited", "AssignedRole": "Device.LocalAgent.ControllerTrust.Role.2""#,
+        ),
+        row("LocalAgent.Controller.1.MTP", 1, r#""MQTT.Reference": "Device.MQTT.Client.1""#),
+        row("LocalAgent.Controller.2.MTP", 1, r#""MQTT.Reference": "Device.MQTT.Client.2""#),
+    ];
+    std::fs::write(st.join("first.json"), format!("[{}]", rows.join(","))).unwrap();
+
+    let unused = TcpListener::bind("127.0.0.1:0").unwrap();
+    let _gateway = start_with(&unused, &st, &mgr_dir);
+    let mut admin = Controller::accept(admin_broker, "os::02D105-T1");
+    let mut limited = Controller::accept_open(limited_broker, "os::02D105-T1", "self::limited");
+    admin.message();
+    admin.message();
+    limited.message();
+
+    let colour = "Device.DeviceInfo.X_02D105_Colour";
+    let soon = Instant::now();
+    while admin
+        .ask(1, |w| {
+            w.str(1, colour);
+        })
+        .windows(5)
+        .all(|part| part != b"white")
+    {
+        assert!(soon.elapsed() < Duration::from_secs(5), "lights manager did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    for (controller, sub_id) in [(&mut admin, "val-admin"), (&mut limited, "val-limited")] {
+        let sub = [
+            ("ID", sub_id),
+            ("NotifType", "OperationComplete"),
+            ("ReferenceList", "Device.LocalAgent.X_ISPX-CO_Validate()"),
+            ("Enable", "true"),
+        ]
+        .map(|(k, v)| (k, v.to_string()))
+        .to_vec();
+        let ans = controller.add(&[("LocalAgent.Subscription.".to_string(), sub)]);
+        assert!(dig(&ans, &[3]).is_empty(), "{sub_id}: {}", String::from_utf8_lossy(&ans));
+    }
+
+    let validate = |controller: &mut Controller, sub_id: &str, key: &str, ops_json: &str| -> Vec<(String, String)> {
+        let ans = controller.ask(7, |w| {
+            w.str(1, "Device.LocalAgent.X_ISPX-CO_Validate()").str(2, key).bool(3, true).entry(
+                4,
+                "Operations",
+                ops_json,
+            );
+        });
+        assert!(dig(&ans, &[3]).is_empty(), "{key}: {}", String::from_utf8_lossy(&ans));
+        for _ in 0..10 {
+            let msg = controller.message();
+            if text(&msg, &[1, 8, 1]) == sub_id {
+                assert!(text(&msg, &[1, 8, 7, 5, 2]).is_empty(), "{key} failed: {}", text(&msg, &[1, 8, 7, 5, 2]));
+                let out = dig(&msg, &[1, 8, 7, 4]);
+                return map(&fields(&out).unwrap(), 1)
+                    .into_iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect();
+            }
+        }
+        panic!("did not receive OperationComplete for {key}");
+    };
+    let get_val = |pairs: &[(String, String)], key: &str| -> String {
+        pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone()).unwrap_or_default()
+    };
+
+    // Snapshot persisted config bytes after initial subscriptions are saved.
+    let cfg_path = st.join("config.json");
+    let before_name = admin.read(NAME);
+    let before_colour = admin.read(colour);
+    let before_port = admin.read("Device.MQTT.Client.1.BrokerPort");
+    let before_subs = admin.read("Device.LocalAgent.SubscriptionNumberOfEntries");
+    let config_before = std::fs::read(&cfg_path).unwrap();
+
+    // 1. Valid multi-row change touching device, lights, and usp (no reachability trial).
+    let out = validate(
+        &mut admin,
+        "val-admin",
+        "v1",
+        r#"[
+            {"Set":{"path":"Device.DeviceInfo.FriendlyName","value":"Study"}},
+            {"Add":{"table":"Device.LocalAgent.Subscription.","values":{"ID":"dry-sub","NotifType":"ValueChange","ReferenceList":"Device.DeviceInfo.FriendlyName","Enable":"true"}}},
+            {"Set":{"path":"Device.DeviceInfo.X_02D105_Colour","value":"green"}}
+        ]"#,
+    );
+    assert_eq!(get_val(&out, "Valid"), "true", "{out:?}");
+    let mgrs = get_val(&out, "Managers");
+    assert!(mgrs.contains("device") && mgrs.contains("lights") && mgrs.contains("usp"), "managers={mgrs}");
+    assert_eq!(get_val(&out, "ReachabilityTrial"), "false", "{out:?}");
+
+    // 2. Reachability-trial detection on link-affecting path.
+    let out = validate(
+        &mut admin,
+        "val-admin",
+        "v2",
+        r#"[{"Set":{"path":"Device.MQTT.Client.1.BrokerPort","value":"8883"}}]"#,
+    );
+    assert_eq!(get_val(&out, "Valid"), "true", "{out:?}");
+    assert!(get_val(&out, "Managers").contains("usp"), "{out:?}");
+    assert_eq!(get_val(&out, "ReachabilityTrial"), "true", "{out:?}");
+
+    // 3. Multiple schema/path refusals returned in one call.
+    let out = validate(
+        &mut admin,
+        "val-admin",
+        "v3",
+        r#"[
+            {"Set":{"path":"Device.MQTT.Client.1.BrokerPort","value":"99999"}},
+            {"Set":{"path":"Device.NoSuch.Field","value":"x"}}
+        ]"#,
+    );
+    assert_eq!(get_val(&out, "Valid"), "false", "{out:?}");
+    assert_eq!(get_val(&out, "Refusals.1.Op"), "0", "{out:?}");
+    assert_eq!(get_val(&out, "Refusals.1.Path"), "Device.MQTT.Client.1.BrokerPort", "{out:?}");
+    assert_eq!(get_val(&out, "Refusals.1.Reason"), "bad_value", "{out:?}");
+    assert_eq!(get_val(&out, "Refusals.2.Op"), "1", "{out:?}");
+    assert_eq!(get_val(&out, "Refusals.2.Path"), "Device.NoSuch.Field", "{out:?}");
+    assert_eq!(get_val(&out, "Refusals.2.Reason"), "unknown_path", "{out:?}");
+
+    // 4. Manager Check refusal.
+    let out = validate(
+        &mut admin,
+        "val-admin",
+        "v4",
+        r#"[{"Set":{"path":"Device.DeviceInfo.X_02D105_Colour","value":"purple"}}]"#,
+    );
+    assert_eq!(get_val(&out, "Valid"), "false", "{out:?}");
+    assert_eq!(get_val(&out, "Refusals.1.Path"), colour, "{out:?}");
+    assert_eq!(get_val(&out, "Refusals.1.Reason"), "refused", "{out:?}");
+    assert_eq!(get_val(&out, "Refusals.1.Why"), "there is no purple light", "{out:?}");
+
+    // 5. Manager Check timeout (2 seconds).
+    let out = validate(
+        &mut admin,
+        "val-admin",
+        "v5",
+        r#"[{"Set":{"path":"Device.DeviceInfo.X_02D105_Colour","value":"slow"}}]"#,
+    );
+    assert_eq!(get_val(&out, "Valid"), "false", "{out:?}");
+    assert_eq!(get_val(&out, "Refusals.1.Reason"), "no_answer", "{out:?}");
+
+    // 6. Role-restricted validation fails locally with permission_denied.
+    let out = validate(
+        &mut limited,
+        "val-limited",
+        "v6",
+        r#"[{"Set":{"path":"Device.DeviceInfo.FriendlyName","value":"Nope"}}]"#,
+    );
+    assert_eq!(get_val(&out, "Valid"), "false", "{out:?}");
+    assert_eq!(get_val(&out, "Refusals.1.Reason"), "permission_denied", "{out:?}");
+
+    // Stored config on disk and running state remain untouched.
+    assert_eq!(std::fs::read(&cfg_path).unwrap(), config_before, "config.json changed during dry-run validation");
+    assert_eq!(admin.read(NAME), before_name);
+    assert_eq!(admin.read(colour), before_colour);
+    assert_eq!(admin.read("Device.MQTT.Client.1.BrokerPort"), before_port);
+    assert_eq!(admin.read("Device.LocalAgent.SubscriptionNumberOfEntries"), before_subs);
+}
