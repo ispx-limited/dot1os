@@ -5,6 +5,7 @@
 #
 # Shared tags (`dot1os-cache-kernel:<chip>-<hash>` and `dot1os-cache-tools:<arch>-<hash>`)
 # persist across worktrees when `make image-gone` removes worktree-specific tags.
+# A new one takes the old ones of its chip or architecture away: see `image/drop-old-cache.sh`.
 # Kernels build sequentially so each gets full `-j$(nproc)` without CPU/I/O thrashing,
 # in parallel with `emulator` and per-ARCH `tools` chains (WIFI_CLIENT= before yes).
 set -eu
@@ -84,6 +85,7 @@ build_all_kernels() {
         [ ! -e "image/chips/$chip/wifi.config" ] || cp "image/chips/$chip/wifi.config" "$ctx/"
         docker build -q --build-arg CHIP="$chip" -t "$cache_tag" -f image/kernel/Dockerfile "$ctx"
         docker tag "$cache_tag" "$images-kernel:$chip"
+        image/drop-old-cache.sh dot1os-cache-kernel "$chip"
         rm -rf "$ctx"
     done
 }
@@ -120,6 +122,7 @@ build_tools_arch() {
             -t "$cache_tag" \
             -f image/tools/Dockerfile image
         docker tag "$cache_tag" "$images-tools:$chip"
+        image/drop-old-cache.sh dot1os-cache-tools "$arch"
     done
 }
 
