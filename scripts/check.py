@@ -8,6 +8,7 @@ Standard library only.
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -217,6 +218,65 @@ def documents_move_with_code():
         errors.append("There is a new feature and the README is as it was. See decision 0014.")
 
 
+def schema():
+    """Validate docs/schema.json structure, secrets, reference parity, and freshness."""
+    path = ROOT / "docs" / "schema.json"
+    if not path.is_file():
+        errors.append("docs/schema.json: missing, run make docs")
+        return
+    try:
+        data = json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        errors.append(f"docs/schema.json: invalid JSON ({exc})")
+        return
+
+    objects = data.get("objects")
+    if data.get("schema_version") != 1 or not isinstance(data.get("data_model"), str) or not data.get("data_model"):
+        errors.append("docs/schema.json: missing schema_version=1 or data_model")
+        return
+    if not isinstance(objects, dict) or not objects:
+        errors.append("docs/schema.json: objects must be a non-empty object")
+        return
+
+    schema_paths = set()
+    for obj_path, obj in objects.items():
+        if not obj_path.startswith("Device.") or not obj_path.endswith("."):
+            errors.append(f"docs/schema.json: invalid object path {obj_path}")
+            continue
+        for name, param in obj.get("parameters", {}).items():
+            if param.get("type") == "secret" and "default" in param:
+                errors.append(f"docs/schema.json: secret {obj_path}{name} must not include default")
+            schema_paths.add(f"{obj_path}{name}")
+        for name in obj.get("commands", {}):
+            schema_paths.add(f"{obj_path}{name}")
+        for name in obj.get("events", {}):
+            full = f"{obj_path}{name}"
+            if full != "Device.Boot!":
+                schema_paths.add(full)
+
+    ref_text = (ROOT / "docs" / "reference.md").read_text()
+    dm_match = re.search(r"## Data model\n.*?\n\| Parameter \|[^\n]*\n\|---\|[^\n]*\n(.*?)(?:\n## |\Z)", ref_text, re.S)
+    if not dm_match:
+        errors.append("docs/reference.md: missing Data model table")
+    else:
+        ref_paths = set(re.findall(r"^\| `(Device\.[^`]+)` \|", dm_match[1], re.M))
+        if schema_paths != ref_paths:
+            only_schema = sorted(schema_paths - ref_paths)[:5]
+            only_ref = sorted(ref_paths - schema_paths)[:5]
+            errors.append(f"docs/schema.json: differs from docs/reference.md (extra={only_schema}, missing={only_ref})")
+
+    if "--write" not in sys.argv:
+        out = subprocess.run(
+            ["cargo", "test", "-q", "--locked", "-p", "dot1os", "--test", "docs", "--", "the_schema_is_up_to_date"],
+            cwd=ROOT,
+            env=os.environ,
+            capture_output=True,
+            text=True,
+        )
+        if out.returncode != 0:
+            errors.append("docs/schema.json: out of date, run make docs")
+
+
 decisions()
 crates()
 dependencies()
@@ -229,5 +289,6 @@ models()
 pictures()
 readme_is_for_everyone()
 documents_move_with_code()
+schema()
 print("\n".join(errors) or "ok: decisions, crates, dependencies, links and documents")
 sys.exit(bool(errors))

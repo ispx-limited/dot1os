@@ -1,6 +1,6 @@
 # Architecture
 
-How dot1os fits together. Detailed design rationale lives in [decisions](decisions/README.md). Protocol RFC details live in [standards](standards.md), and the full data model lives in [reference](reference.md).
+How dot1os fits together. Detailed design rationale lives in [decisions](decisions/README.md). Protocol RFC details live in [standards](standards.md), and the full data model lives in [reference](reference.md) and [schema.json](schema.json).
 
 ```mermaid
 flowchart TB

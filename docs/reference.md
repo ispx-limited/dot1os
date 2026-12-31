@@ -1,6 +1,6 @@
 # Reference
 
-Made from the code by `make docs`. Do not edit it.
+Made from the code by `make docs`. Do not edit it. A machine-readable JSON copy lives at [schema.json](schema.json).
 
 ## Settings
 

@@ -36,7 +36,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 - [Remote diagnostics](architecture.md#remote-diagnostics) and bounded in-memory logs (#99). **Done.**
 - Subscriber configuration layer as a USP role (#97).
 - Provider interoperability: BNG lab (#100), real-router PPPoE and IPv6 PD (#101), prefix persistence (#102), mobile soak (#103).
-- AI operator tooling ([ai.md](ai.md)): preflight dry-run validation (`Device.LocalAgent.X_ISPX-CO_Validate()`, #150, **Done**), causal fault records (#152), JSON schema export (#151), external USP-to-MCP bridge and digital twins (#153).
+- AI operator tooling ([ai.md](ai.md)): preflight dry-run validation (`Device.LocalAgent.X_ISPX-CO_Validate()`, #150, **Done**), JSON schema export ([schema.json](schema.json), #151, **Done**), causal fault records (#152), external USP-to-MCP bridge and digital twins (#153).
 
 ### 0.3.0: Modern FTTx hardware, core cleanup, and Mesh
 
