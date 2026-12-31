@@ -324,6 +324,8 @@ impl Hardware for Linux {
         News {
             radios: std::mem::take(&mut self.radios_changed),
             moved: self.joins.moved(),
+            joined: self.joins.joined(),
+            left: self.joins.left(),
             refused: self.joins.refused(Instant::now()),
             heard: std::mem::take(&mut self.heard),
         }

@@ -81,6 +81,10 @@ pub struct News {
     pub radios: bool,
     /// Who joined or left which network. More about each is asked with `device`.
     pub moved: BTreeSet<(String, Mac)>,
+    /// Stations that completed association `(network, mac)`.
+    pub joined: Vec<(String, Mac)>,
+    /// Stations that disassociated `(network, mac, reason_code)`.
+    pub left: Vec<(String, Mac, u32)>,
     pub refused: Vec<Refused>,
     /// What a radio heard that was asked to `listen`, by its place, or why it could not.
     pub heard: Vec<(String, Result<Heard, String>)>,

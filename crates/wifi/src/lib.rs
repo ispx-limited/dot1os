@@ -5,6 +5,7 @@
 //! model, and a back end does it, which is hostapd on Linux. An access point is a port. The network manager puts it in a
 //! bridge like any other, so nothing here knows of networks or VLANs.
 
+mod associations;
 mod hardware;
 mod history;
 mod linux;
@@ -14,6 +15,7 @@ mod plan;
 mod refusals;
 mod steer;
 
+use associations::{ASSOCIATED, DISASSOCIATED};
 use dot1os_net::{Changes, Stats};
 use dot1os_sdk::{Bus, Gather, List, Mac, Next, Number, Object, Picture, Values};
 use hardware::{Hardware, Nothing, Radio, State};
@@ -85,6 +87,16 @@ pub fn run() -> io::Result<()> {
             wifi.around.ids.drain(..).try_for_each(|id| bus.ran(id, result.answer()))?;
         }
         news.refused.iter().for_each(|refused| wifi.steering.could_not_join(refused.mac, Instant::now()));
+        for (port, mac) in &news.joined {
+            if let Some(network) = wifi.network(port) {
+                bus.event(ASSOCIATED, &associations::associated(Mac(network.mac), *mac))?;
+            }
+        }
+        for (port, mac, reason) in &news.left {
+            if let Some(network) = wifi.network(port) {
+                bus.event(DISASSOCIATED, &associations::disassociated(Mac(network.mac), *mac, *reason))?;
+            }
+        }
         let failures = news.refused.iter().filter_map(|refused| wifi.refused(refused)).collect::<Vec<_>>();
         failures.iter().try_for_each(|failure| bus.event(FAILED, failure))?;
         // Whoever is on the way may have arrived.

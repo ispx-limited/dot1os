@@ -617,6 +617,8 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.AccessPoint.{i}.Security.SAEPassphrase` | secret text, up to 63, reads as nothing | yes | - |
 | `Device.WiFi.AccessPoint.{i}.Status` | one of `Disabled`, `Enabled`, `Error_Misconfigured`, `Error` | no | - |
 | `Device.WiFi.AccessPointNumberOfEntries` | unsigned number | no | - |
+| `Device.WiFi.DataElements.AssociationEvent.Associated!` | event with `BSSID`, `MACAddress`, `StatusCode`, `TimeStamp` | no | - |
+| `Device.WiFi.DataElements.DisassociationEvent.Disassociated!` | event with `BSSID`, `MACAddress`, `ReasonCode`, `TimeStamp` | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnection!` | event with `BSSID`, `MACAddress`, `StatusCode`, `ReasonCode`, `TimeStamp` | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.BSSID` | MAC address | no | - |
 | `Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.MACAddress` | MAC address | no | - |

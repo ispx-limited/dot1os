@@ -40,8 +40,9 @@ MIPS32 = mips-unknown-linux-gnu
 # 4990000 was needed for preflight dry-run commit validation (X_ISPX-CO_Validate).
 # 5000000 was needed for causal WAN, IPv6, and DNS fault state and events.
 # 5030000 was needed for central in-memory event replay over USP (X_ISPX-CO_ReplayEvents).
+# 5040000 was needed for TR-181 Wi-Fi Associated! and Disassociated! events.
 # The smallest room for an image is 6 MB.
-LIMIT = 5030000
+LIMIT = 5040000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)
