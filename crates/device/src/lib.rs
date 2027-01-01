@@ -148,7 +148,7 @@ pub fn run() -> io::Result<()> {
             );
         }
         bus.show(said)?;
-        let wait = if usage.is_none() && prev_cpu.is_some() { Duration::from_millis(200) } else { EVERY };
+        let wait = if last_usage.is_none() && prev_cpu.is_some() { Duration::from_millis(200) } else { EVERY };
         bus.next(wait)?;
     }
 }
