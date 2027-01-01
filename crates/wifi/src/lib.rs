@@ -360,16 +360,21 @@ impl Wifi {
 
     /// Every name that is on the air, and where.
     fn places(&self, values: &Values) -> Vec<Place> {
+        let deferred = mesh_steering_active(values);
         let mut places = Vec::new();
         for radio in &self.radios {
             let Some(air) = self.plan.radios.get(&radio.row) else { continue };
             let Some(State::Up(Some((channel, _)))) = self.states.get(&radio.place) else { continue };
             let wanted = self.node_radios.get(&radio.place).map(|row| objects::NodeRadio::read(values, row));
             let wanted = wanted.unwrap_or_else(objects::NodeRadio::first);
-            let policy = match wanted.SteeringPolicy.0 {
-                0 => Policy::Never,
-                1 => Policy::Force,
-                _ => Policy::Ask,
+            let policy = if deferred {
+                Policy::Never
+            } else {
+                match wanted.SteeringPolicy.0 {
+                    0 => Policy::Never,
+                    1 => Policy::Force,
+                    _ => Policy::Ask,
+                }
             };
             places.extend(air.networks.iter().map(|network| Place {
                 network: network.clone(),
@@ -745,6 +750,28 @@ fn shown(width: u32) -> String {
     if width == 320 { "320MHz-1".into() } else { format!("{width}MHz") }
 }
 
+/// Returns `true` when Multi-AP mesh steering owns client placement (Agent role or
+/// Controller with at least one enrolled peer Agent), so local band steering yields.
+fn mesh_steering_active(values: &Values) -> bool {
+    if values.get("Device.WiFi.DataElements.Network.X_ISPX-CO_Role").is_some_and(|r| r == "Agent") {
+        return true;
+    }
+    let mut devices = std::collections::BTreeSet::new();
+    for (key, value) in values {
+        if let Some(rest) = key.strip_prefix(objects::NODES)
+            && let Some((num, field)) = rest.split_once('.')
+            && field == "ID"
+            && !value.is_empty()
+        {
+            devices.insert(num);
+            if devices.len() >= 2 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1037,5 +1064,26 @@ mod tests {
         assert_eq!(told[0].BSSID.0, wifi.network("wifi7").unwrap().mac);
         let table = "Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.";
         assert_eq!(wifi.picture(&values, true).get(&format!("{table}2.StatusCode")), Some("17"));
+    }
+
+    #[test]
+    fn mesh_steering_active_defers_local_band_steering_on_agent_or_enrolled_peer() {
+        let (mut wifi, _chip, mut values) = odd();
+        wifi.make(&values);
+        values.insert("Device.WiFi.DataElements.Network.X_ISPX-CO_Role".into(), "Controller".into());
+        values.insert("Device.WiFi.DataElements.Network.Device.1.ID".into(), "d4:0d:ab:e2:90:66".into());
+        assert!(!mesh_steering_active(&values));
+        assert!(wifi.places(&values).iter().any(|p| p.policy == Policy::Force));
+
+        // Enrolling an Agent defers local band steering to mesh.
+        values.insert("Device.WiFi.DataElements.Network.Device.2.ID".into(), "24:f5:a2:bf:01:09".into());
+        assert!(mesh_steering_active(&values));
+        assert!(wifi.places(&values).iter().all(|p| p.policy == Policy::Never));
+
+        // Agent role defers even when only Device.1 is present locally.
+        values.remove("Device.WiFi.DataElements.Network.Device.2.ID");
+        values.insert("Device.WiFi.DataElements.Network.X_ISPX-CO_Role".into(), "Agent".into());
+        assert!(mesh_steering_active(&values));
+        assert!(wifi.places(&values).iter().all(|p| p.policy == Policy::Never));
     }
 }
