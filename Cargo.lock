@@ -169,6 +169,8 @@ version = "0.0.0"
 dependencies = [
  "dot1os-bus",
  "dot1os-clock",
+ "dot1os-net",
+ "dot1os-pppox",
  "dot1os-sdk",
  "dot1os-tls",
  "socket2",

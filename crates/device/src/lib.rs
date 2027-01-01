@@ -108,6 +108,7 @@ pub fn run() -> io::Result<()> {
     let now = || dot1os_clock::running().as_secs();
     let started = std::env::var("DOT1OS_STARTED").ok().and_then(|text| text.parse::<u64>().ok()).unwrap_or_else(now);
     let mut prev_cpu = None;
+    let mut last_usage = None;
     let mut sensor_hist = BTreeMap::<String, SensorHistory>::new();
     loop {
         let mut said = Picture::default();
@@ -117,9 +118,8 @@ pub fn run() -> io::Result<()> {
         let memory = Memory { Total: kilobytes(&meminfo, "MemTotal:"), Free: kilobytes(&meminfo, "MemFree:") };
         said.say(MEMORY, &memory);
         let stat = fs::read_to_string("/proc/stat").unwrap_or_default();
-        let (next_cpu, usage) = cpu_usage(prev_cpu, &stat);
-        prev_cpu = next_cpu;
-        said.say(PROCESS, &ProcessStatus { CPUUsage: usage.map(|u| Number(i64::from(u))) });
+        (prev_cpu, last_usage) = sample_cpu(prev_cpu, last_usage, &stat);
+        said.say(PROCESS, &ProcessStatus { CPUUsage: last_usage.map(|u| Number(i64::from(u))) });
         let wall = Time::now();
         let sensors = read_sensors(Path::new("/sys/class"));
         for (name, reading) in sensors {
@@ -155,6 +155,18 @@ pub fn run() -> io::Result<()> {
 
 fn kilobytes(meminfo: &str, label: &str) -> Option<u32> {
     meminfo.lines().find_map(|line| line.strip_prefix(label))?.split_whitespace().next()?.parse().ok()
+}
+
+/// Updates CPU sample and keeps the previous usage on zero-delta ticks so `bus.show` never withdraws `CPUUsage`.
+fn sample_cpu(prev: Option<(u64, u64)>, last_usage: Option<u32>, stat: &str) -> (Option<(u64, u64)>, Option<u32>) {
+    let (next_cpu, usage) = cpu_usage(prev, stat);
+    if usage.is_some() {
+        (next_cpu, usage)
+    } else if prev.is_none() {
+        (next_cpu, last_usage)
+    } else {
+        (prev, last_usage)
+    }
 }
 
 /// Parses `/proc/stat` aggregate `cpu` line and returns `(next_sample, usage_percent)`.
@@ -285,6 +297,13 @@ mod tests {
         assert_eq!((s4, u4), (Some((400, 200)), Some(0)));
         assert_eq!(cpu_usage(s4, "bogus"), (s4, None));
         assert_eq!(cpu_usage(s4, "cpu  1 2 3\n"), (s4, None));
+
+        // Zero-jiffy consecutive reads (such as immediately after Bus::open's queued Changed) keep prior CPUUsage.
+        let line = "cpu  25 0 25 50 0 0 0 0\n";
+        let (p1, u1) = sample_cpu(None, None, line);
+        assert_eq!((p1, u1), (Some((100, 50)), Some(50)));
+        let (p2, u2) = sample_cpu(p1, u1, line);
+        assert_eq!((p2, u2), (Some((100, 50)), Some(50)));
     }
 
     #[test]

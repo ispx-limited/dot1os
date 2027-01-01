@@ -5,6 +5,7 @@ import os
 import socket
 import struct
 import sys
+import threading
 import time
 
 SECRET = "LabDiagSecretPw77"
@@ -189,17 +190,21 @@ class LabController:
                 out[path] = params
         return out
 
-    def add_sub(self, sub_id, notif_type, ref):
-        settings = (
-            f_str(1, "ID") + f_str(2, sub_id),
-            f_str(1, "NotifType") + f_str(2, notif_type),
-            f_str(1, "ReferenceList") + f_str(2, ref),
-            f_str(1, "Enable") + f_str(2, "true"),
-        )
-        obj = f_str(1, "Device.LocalAgent.Subscription.") + b"".join(f_bytes(2, s) for s in settings)
+    def add_row(self, table, fields):
+        obj = f_str(1, table) + b"".join(f_bytes(2, f_str(1, k) + f_str(2, v)) for k, v in fields.items())
         req = f_bool(1, True) + f_bytes(2, obj)
         rtype, body = self.send_req(5, req, 8)
-        assert rtype == 9, f"add_sub {sub_id} failed: {rtype} {body}"
+        assert rtype == 9, f"add_row {table} failed: {rtype} {body}"
+
+    def add_sub(self, sub_id, notif_type, ref):
+        self.add_row(
+            "Device.LocalAgent.Subscription.",
+            {"ID": sub_id, "NotifType": notif_type, "ReferenceList": ref, "Enable": "true"},
+        )
+
+    def operate_raw(self, cmd, key, args):
+        req = f_str(1, cmd) + f_str(2, key) + f_bool(3, True) + b"".join(f_entry(4, k, v) for k, v in args.items())
+        return self.send_req(7, req, 6)
 
     def operate(self, cmd, key, args, sub_id):
         req = f_str(1, cmd) + f_str(2, key) + f_bool(3, True) + b"".join(f_entry(4, k, v) for k, v in args.items())
@@ -231,6 +236,9 @@ def main():
     c.add_sub("ns", "OperationComplete", "Device.DNS.Diagnostics.NSLookupDiagnostics()")
     c.add_sub("dl", "OperationComplete", "Device.IP.Diagnostics.DownloadDiagnostics()")
     c.add_sub("ul", "OperationComplete", "Device.IP.Diagnostics.UploadDiagnostics()")
+    c.add_sub("cap471", "OperationComplete", "Device.IP.Diagnostics.IPLayerCapacity()")
+    c.add_sub("st", "OperationComplete", "Device.SelfTestDiagnostics()")
+    c.add_sub("pcap", "OperationComplete", "Device.PacketCaptureDiagnostics()")
     c.add_sub("logup", "OperationComplete", "Device.DeviceInfo.VendorLogFile.*.Upload()")
 
     # Wait until check.sh confirms the IPv4/IPv6 lab path is fully up.
@@ -263,6 +271,90 @@ def main():
         res = c.operate("Device.IP.Diagnostics.UploadDiagnostics()", f"ul-{proto}", {"UploadURL": f"{base}/ul", "TestFileLength": "131072", "ProtocolVersion": proto}, "ul")
         assert res.get("Status") == "Complete" and int(res.get("TestBytesSent", "0")) == 131072, (proto, res)
         print(f"ok: UploadDiagnostics {proto} -> {res.get('TestBytesSent')} bytes", flush=True)
+
+    for proto, host in [("IPv4", "198.51.100.80"), ("IPv6", "2001:db8:80::80")]:
+        for role in ("Receiver", "Sender"):
+            res = c.operate(
+                "Device.IP.Diagnostics.IPLayerCapacity()",
+                f"tr471-{proto}-{role}",
+                {
+                    "Host": host,
+                    "ProtocolVersion": proto,
+                    "Role": role,
+                    "NumberTestSubIntervals": "1",
+                    "TestSubInterval": "200",
+                    "UDPPayloadMax": "200",
+                },
+                "cap471",
+            )
+            assert res.get("Status") == "Complete", (proto, role, res)
+            assert float(res.get("MaxIPLayerCapacity", "0")) > 0.0, (proto, role, res)
+            print(f"ok: IPLayerCapacity {proto} {role} -> {res.get('MaxIPLayerCapacity')} Mbps", flush=True)
+
+    st = c.operate("Device.SelfTestDiagnostics()", "st1", {}, "st")
+    assert st.get("Status") == "Complete" and "memory" in st.get("Results", ""), st
+    print(f"ok: SelfTestDiagnostics -> {st.get('Results')}", flush=True)
+
+    # PacketCaptureDiagnostics() must be denied until explicitly permitted.
+    _, denied_body = c.operate_raw(
+        "Device.PacketCaptureDiagnostics()",
+        "pcap-deny",
+        {"Interface": "Device.IP.Interface.1", "FileTarget": "http://198.51.100.80/cap", "Duration": "2"},
+    )
+    assert any(
+        isinstance(v, (bytes, bytearray)) and b"Device.PacketCaptureDiagnostics()" in v for _, v in denied_body
+    ), f"expected explicit role denial, got {denied_body!r}"
+    print("ok: PacketCaptureDiagnostics denied under wildcard role", flush=True)
+
+    c.add_row(
+        "Device.LocalAgent.ControllerTrust.Role.1.Permission.",
+        {
+            "Enable": "true",
+            "Order": "100",
+            "Targets": "Device.PacketCaptureDiagnostics()",
+            "Param": "----",
+            "Obj": "----",
+            "InstantiatedObj": "----",
+            "CommandEvent": "r-xn",
+        },
+    )
+
+    cpe_ip = "203.0.113.9"
+    for row in ("Device.DHCPv4.Client.1.", "Device.IP.Interface.1.IPv4Address."):
+        addrs = c.get([row])
+        for params in addrs.values():
+            if params.get("IPAddress"):
+                cpe_ip = params["IPAddress"]
+                break
+        if cpe_ip != "203.0.113.9":
+            break
+
+    def send_secret_udp():
+        time.sleep(0.3)
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        for _ in range(5):
+            sock.sendto(b"LAB_SECRET_MARKER_999", (cpe_ip, 9999))
+            time.sleep(0.2)
+        sock.close()
+
+    threading.Thread(target=send_secret_udp, daemon=True).start()
+    cap = c.operate(
+        "Device.PacketCaptureDiagnostics()",
+        "pcap-ok",
+        {
+            "Interface": "Device.IP.Interface.1",
+            "Format": "libpcap",
+            "Duration": "2",
+            "PacketCount": "50",
+            "ByteCount": "32768",
+            "FilterExpression": "udp and port 9999",
+            "FileTarget": "http://198.51.100.80/cap",
+        },
+        "pcap",
+    )
+    assert cap.get("Status") == "Complete", cap
+    assert int(cap.get("PacketCaptureResult.1.Count", "0")) >= 1, cap
+    print(f"ok: PacketCaptureDiagnostics -> {cap.get('PacketCaptureResult.1.Count')} redacted packets", flush=True)
 
     deadline = time.time() + 5
     logs = {}

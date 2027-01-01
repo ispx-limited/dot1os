@@ -9,6 +9,8 @@ publish.workspace = true
 [dependencies]
 dot1os-bus.workspace = true
 dot1os-clock.workspace = true
+dot1os-net.workspace = true
+dot1os-pppox.workspace = true
 dot1os-sdk.workspace = true
 dot1os-tls.workspace = true
 socket2.workspace = true

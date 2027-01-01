@@ -2184,6 +2184,7 @@ fn diagnostics_and_redacted_in_memory_logs() {
         ("ns", "Device.DNS.Diagnostics.NSLookupDiagnostics()"),
         ("dl", "Device.IP.Diagnostics.DownloadDiagnostics()"),
         ("ul", "Device.IP.Diagnostics.UploadDiagnostics()"),
+        ("st", "Device.SelfTestDiagnostics()"),
         ("logup", "Device.DeviceInfo.VendorLogFile.*.Upload()"),
     ] {
         let row = [("ID", id), ("NotifType", "OperationComplete"), ("ReferenceList", about), ("Enable", "true")]
@@ -2236,6 +2237,26 @@ fn diagnostics_and_redacted_in_memory_logs() {
     );
     let ul_msg = wait_op(&mut controller, "ul");
     assert!(ul_msg.contains("Complete") && ul_msg.contains("2048"), "ul_msg={ul_msg}");
+
+    assert_eq!(controller.read("Device.IP.Diagnostics.IPLayerCapacitySupported"), "true");
+    assert!(controller.read("Device.IP.Diagnostics.IPLayerCapSupportedMetrics").contains("IPLR"));
+
+    operate(&mut controller, "Device.SelfTestDiagnostics()", "st1", &[]);
+    let st_msg = wait_op(&mut controller, "st");
+    assert!(st_msg.contains("Complete") && st_msg.contains("memory") && st_msg.contains("sockets"), "st_msg={st_msg}");
+
+    // PacketCaptureDiagnostics() is denied under wildcard Device. role unless explicitly granted.
+    let cap_denied = operate(
+        &mut controller,
+        "Device.PacketCaptureDiagnostics()",
+        "cap1",
+        &[("Interface", "lo"), ("FileTarget", "http://127.0.0.1:9/cap")],
+    );
+    let cap_denied_text = String::from_utf8_lossy(&cap_denied);
+    assert!(
+        cap_denied_text.contains("Device.PacketCaptureDiagnostics()"),
+        "expected explicit role denial message, got: {cap_denied_text}"
+    );
 
     let log_url = format!("http://127.0.0.1:{http_port}/log");
     // Trigger a real core log event by restarting the device manager.

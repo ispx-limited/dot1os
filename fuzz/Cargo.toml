@@ -11,6 +11,7 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 dot1os-dhcp = { path = "../crates/dhcp" }
+dot1os-diag = { path = "../crates/diag" }
 dot1os-dns = { path = "../crates/dns" }
 dot1os-management = { path = "../crates/management" }
 dot1os-ppp = { path = "../crates/ppp" }
@@ -76,6 +77,13 @@ bench = false
 [[bin]]
 name = "broker"
 path = "targets/broker.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "diag"
+path = "targets/diag.rs"
 test = false
 doc = false
 bench = false
