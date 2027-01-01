@@ -10,7 +10,6 @@ use dot1os_sdk::{Bus, Def, Gather, Link, List, Number, Object, Picture, Text, ch
 use rustix::process::{Pid, Signal, kill_process};
 use std::collections::BTreeSet;
 use std::io;
-use std::net::{Ipv4Addr, TcpStream};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -95,6 +94,55 @@ fn start(ports: &BTreeSet<i64>) -> io::Result<Child> {
     command.stdin(Stdio::null()).spawn()
 }
 
+/// Socket inode numbers held open by `pid`, read from `/proc/<pid>/fd`.
+fn socket_inodes(pid: u32) -> BTreeSet<u64> {
+    let Ok(entries) = std::fs::read_dir(format!("/proc/{pid}/fd")) else {
+        return BTreeSet::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+        .filter_map(|target| {
+            let text = target.to_str()?;
+            text.strip_prefix("socket:[")?.strip_suffix(']')?.parse().ok()
+        })
+        .collect()
+}
+
+/// Ports in `TCP_LISTEN` (`0A`) owned by one of `inodes`, parsed from a `/proc/net/tcp` or `tcp6` table.
+fn listening_ports_from(table: &str, inodes: &BTreeSet<u64>) -> BTreeSet<u16> {
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut cols = line.split_ascii_whitespace();
+            let local = cols.nth(1)?;
+            let state = cols.nth(1)?;
+            let inode: u64 = cols.nth(5)?.parse().ok()?;
+            if state != "0A" || !inodes.contains(&inode) {
+                return None;
+            }
+            let (_, port) = local.rsplit_once(':')?;
+            u16::from_str_radix(port, 16).ok()
+        })
+        .collect()
+}
+
+/// Ports `pid` is actively listening on, checked passively through procfs without connecting.
+fn listening_ports(pid: u32) -> BTreeSet<u16> {
+    let inodes = socket_inodes(pid);
+    if inodes.is_empty() {
+        return BTreeSet::new();
+    }
+    let mut ports = BTreeSet::new();
+    for path in ["/proc/net/tcp", "/proc/net/tcp6"] {
+        if let Ok(table) = std::fs::read_to_string(path) {
+            ports.extend(listening_ports_from(&table, &inodes));
+        }
+    }
+    ports
+}
+
 pub fn run() -> io::Result<()> {
     end_old();
     let mut bus = Bus::<()>::open(defs(), &["Device.SSH."], || {})?;
@@ -119,11 +167,8 @@ pub fn run() -> io::Result<()> {
             if let Some(status) = child.try_wait()? {
                 return Err(io::Error::other(format!("the server stopped: {status}")));
             }
-            let answers_on = |port: &i64| {
-                let to = (Ipv4Addr::LOCALHOST, *port as u16).into();
-                TcpStream::connect_timeout(&to, Duration::from_secs(1)).is_ok()
-            };
-            answers = ports.iter().all(answers_on);
+            let listening = listening_ports(child.id());
+            answers = ports.iter().all(|port| u16::try_from(*port).is_ok_and(|p| listening.contains(&p)));
         }
         let mut picture = Picture::default();
         picture.say("ssh.", &Listening { Listening: answers || ports.is_empty() });
@@ -169,5 +214,39 @@ mod tests {
             assert!(!row.makes_sense(), "{wrong}");
         }
         assert!(!row(|row| (row.AllowAllIPv4, row.AllowRootLogin) = (true, false)), "nobody else has a login");
+    }
+
+    #[test]
+    fn listening_ports_matches_listening_sockets_owned_by_process() {
+        let inodes = BTreeSet::from([101, 202, 303, 404]);
+        let tcp4 = "\
+  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 00000000:0016 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 101 1 0000000000000000 100 0 0 10 0
+   1: 0100007F:08AE 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 999 1 0000000000000000 100 0 0 10 0
+   2: 0100007F:08AF 0100007F:C000 01 00000000:00000000 00:00000000 00000000     0        0 303 1 0000000000000000 100 0 0 10 0
+   3: 0100007F:08B0 0100007F:C001 06 00000000:00000000 00:00000000 00000000     0        0 404 1 0000000000000000 100 0 0 10 0
+   4: malformed line
+";
+        let tcp6 = "\
+  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 00000000000000000000000000000000:08AE 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 202 1 0000000000000000 100 0 0 10 0
+   1: 00000000000000000000000000000000:08B1 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 888 1 0000000000000000 100 0 0 10 0
+";
+        assert_eq!(listening_ports_from(tcp4, &inodes), BTreeSet::from([22]));
+        assert_eq!(listening_ports_from(tcp6, &inodes), BTreeSet::from([2222]));
+    }
+
+    #[test]
+    fn listening_ports_detects_bound_listener_without_connecting() {
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let pid = std::process::id();
+
+        assert!(listening_ports(pid).contains(&port));
+        assert_eq!(listener.accept().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+
+        drop(listener);
+        assert!(!listening_ports(pid).contains(&port));
     }
 }
