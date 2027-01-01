@@ -1,9 +1,17 @@
 {
   "name": "usp",
   "user": 102,
-  "owns": ["Device.LocalAgent.", "Device.MQTT.", "usp."],
+  "owns": ["Device.LocalAgent.", "Device.MQTT.", "Device.BulkData.", "usp."],
   "reads": ["Device.", "usp."],
   "commits": true,
+  "checks": true,
   "link": ["Device.MQTT.Client.", "Device.LocalAgent.Controller.", "Device.LocalAgent.ControllerTrust."],
-  "settings": ["DOT1OS_USP_AUTHORITY", "DOT1OS_USP_CERTIFICATE", "DOT1OS_BUILT"]
+  "settings": [
+    "DOT1OS_USP_AUTHORITY",
+    "DOT1OS_USP_CERTIFICATE",
+    "DOT1OS_BUILT",
+    "DOT1OS_BULKDATA_MAX_PROFILES",
+    "DOT1OS_BULKDATA_MAX_PARAMS",
+    "DOT1OS_BULKDATA_MIN_INTERVAL"
+  ]
 }

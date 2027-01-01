@@ -431,4 +431,27 @@ for model_name in ("zyxel-dx3301-t0", "cudy-wr3000h-v1"):
     chk = subprocess.run([sys.executable, str(HERE / "model.py"), model_name, "--check"], capture_output=True, text=True)
     assert chk.returncode == 0, f"{model_name}: {chk.stderr}"
 
+# [bulkdata] section emits DOT1OS_BULKDATA_* settings into model.conf (including -1 and 0).
+with tempfile.TemporaryDirectory() as folder:
+    here = Path(folder)
+    model_dir = here / "m"
+    model_dir.mkdir()
+    (model_dir / "router.toml").write_text(GOOD + '\n[bulkdata]\nmax_profiles = 4\nmax_parameter_references = 64\nmin_reporting_interval = 15\n')
+    out_dir = here / "o"
+    out_dir.mkdir()
+    res = subprocess.run([sys.executable, str(HERE / "model.py"), str(model_dir), str(here), str(out_dir)], capture_output=True, text=True)
+    assert res.returncode == 0, res.stderr
+    conf = (out_dir / "model.conf").read_text()
+    assert "DOT1OS_BULKDATA_MAX_PROFILES=4" in conf, conf
+    assert "DOT1OS_BULKDATA_MAX_PARAMS=64" in conf, conf
+    assert "DOT1OS_BULKDATA_MIN_INTERVAL=15" in conf, conf
+
+    (model_dir / "router.toml").write_text(GOOD + '\n[bulkdata]\nmax_profiles = -1\nmax_parameter_references = -1\nmin_reporting_interval = 0\n')
+    res2 = subprocess.run([sys.executable, str(HERE / "model.py"), str(model_dir), str(here), str(out_dir)], capture_output=True, text=True)
+    assert res2.returncode == 0, res2.stderr
+    conf2 = (out_dir / "model.conf").read_text()
+    assert "DOT1OS_BULKDATA_MAX_PROFILES=-1" in conf2, conf2
+    assert "DOT1OS_BULKDATA_MAX_PARAMS=-1" in conf2, conf2
+    assert "DOT1OS_BULKDATA_MIN_INTERVAL=0" in conf2, conf2
+
 print("ok: models, users and firmware")

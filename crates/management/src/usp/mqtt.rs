@@ -43,6 +43,8 @@ pub enum Event {
     Down,
     /// Some time went by since the change with this number, which has to be proven.
     Time(u64),
+    /// Periodic tick for `Device.BulkData.` reporting.
+    BulkDataTick,
 }
 
 /// The connection to the broker. Its clones are the same one.

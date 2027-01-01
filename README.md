@@ -35,7 +35,7 @@ flowchart LR
     twin -.->|verified change| bridge
 ```
 
-- **Typed state over USP.** Wi-Fi association/disassociation events, steering history, join refusals, `X_ISPX-CO_ChangeUndone!`, remote TR-181 diagnostics, redacted `VendorLogFile` logs, and causal WAN, IPv6, and DNS fault records work today. Controllers can replay recent events in memory with `Device.LocalAgent.X_ISPX-CO_ReplayEvents()`.
+- **Typed state over USP.** Wi-Fi association/disassociation events, steering history, join refusals, `X_ISPX-CO_ChangeUndone!`, remote TR-181 diagnostics, `Device.BulkData.` periodic JSON telemetry push over `USPEventNotif`, redacted `VendorLogFile` logs, and causal WAN, IPv6, and DNS fault records work today. Controllers can replay recent events in memory with `Device.LocalAgent.X_ISPX-CO_ReplayEvents()`.
 - **Router-enforced permissions.** Every AI tool connects as a normal USP controller with a scoped `ControllerTrust.Role`. Sensitive paths (`Controller.`, `ControllerTrust.`, `X_ISPX-CO_ImageKey.`) stay hard-denied.
 - **10 MB digital twins.** `dot1os-router` runs the same control plane in a container today so changes can be tested before touching a subscriber's home.
 - **Preflight checks and 90-second self-undo.** Controllers can dry-run multi-row changes with `Device.LocalAgent.X_ISPX-CO_Validate()` before committing, and any link-affecting change that cuts off the controller reverts automatically and reports what was undone.

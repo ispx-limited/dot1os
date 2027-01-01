@@ -93,9 +93,11 @@ fn reference() -> String {
 /// A controller cannot tell the rows of a table without a key from each other.
 #[test]
 fn every_table_has_a_key() {
-    // In TR-181 these have none. They are lists of what happened.
-    let without =
-        ["Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}."];
+    // In TR-181 these have no unique keys (dmr:noUniqueKeys="true").
+    let without = [
+        "Device.BulkData.Profile.{i}.Parameter.{i}.",
+        "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.",
+    ];
     let defs = defs();
     let found = tables(&defs).into_iter().filter(|(_, keys)| keys.is_empty()).map(|(table, _)| table);
     assert_eq!(found.collect::<Vec<_>>(), without, "say what a row is known by, with `by`");

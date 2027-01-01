@@ -85,6 +85,12 @@ pub struct Group {
     /// Whether somebody may change who may do what, now and before this was last another answer.
     is_managed: bool,
     was_managed: bool,
+    /// Resource limits for `Device.BulkData.`.
+    pub bulkdata_limits: super::bulkdata::Limits,
+    /// Controller row owning each `Device.BulkData.Profile.{i}.` row.
+    pub profile_owners: BTreeMap<String, String>,
+    /// Whether `profile_owners` changed since it was last persisted.
+    pub owners_dirty: bool,
 }
 
 /// A broker that has to be connected to.
@@ -101,6 +107,7 @@ impl Group {
     fn with(&mut self, index: usize, work: &mut Work, act: impl FnOnce(&mut Agent) -> Output) {
         let each = &mut self.each[index];
         std::mem::swap(&mut self.model, &mut each.agent.model);
+        each.agent.bulkdata_limits = self.bulkdata_limits;
         (each.agent.commits, each.agent.proxies, each.agent.runs) = (self.commits, self.proxies, self.runs);
         let out = act(&mut each.agent);
         (self.commits, self.proxies, self.runs) = (each.agent.commits, each.agent.proxies, each.agent.runs);
@@ -161,6 +168,14 @@ impl Group {
                     }
                 }
                 self.model.update(values);
+                let before_owners = self.profile_owners.len();
+                self.profile_owners.retain(|row, _| {
+                    !values.keys().any(|p| p.starts_with(row.as_str()))
+                        || self.model.values.keys().any(|p| p.starts_with(row.as_str()))
+                });
+                if self.profile_owners.len() != before_owners {
+                    self.owners_dirty = true;
+                }
                 // How a broker is comes from here, and is heard again.
                 let set = |path: &String| !path.ends_with(".Status") && !path.ends_with("NumberOfEntries");
                 let about = |path: &String| {
@@ -172,7 +187,18 @@ impl Group {
             Hear::Committed { id, result } => {
                 if let Some(maker) = self.each.iter().find(|each| each.agent.asked_for(*id)).filter(|_| result.is_ok())
                 {
+                    let owner = maker.agent.row.trim_end_matches('.').to_string();
                     self.maker = Some(maker.agent.row.clone());
+                    if let Ok(touched) = result {
+                        for path in touched {
+                            if super::bulkdata::is_profile_row(path)
+                                && self.profile_owners.insert(path.clone(), owner.clone()).as_deref()
+                                    != Some(owner.as_str())
+                            {
+                                self.owners_dirty = true;
+                            }
+                        }
+                    }
                 }
             }
             // Whoever made the change has to be reached with it. If nobody knows who it was, because this process was
@@ -307,6 +333,7 @@ impl Group {
                     let boot = Boot::read(values, &boot_row(&row));
                     agent.boot_said = boot.BootSaid && boot.EndpointID == controller.EndpointID;
                     agent.is_updated = self.is_updated;
+                    agent.bulkdata_limits = self.bulkdata_limits;
                     Each { agent, topic, brokers, response_topics, at: 0, failures: 0, up: false }
                 }
             };
@@ -416,6 +443,25 @@ impl Group {
             (boot_row(&each.agent.row), Boot { EndpointID: each.agent.controller.as_str().into(), BootSaid: true })
         })
         .collect()
+    }
+
+    /// Returns the permissions of the controller matching `controller_row`, if configured.
+    pub fn permit_for(&self, controller_row: &str) -> Option<&Permit> {
+        self.each
+            .iter()
+            .find(|each| super::bulkdata::same_controller(&each.agent.row, controller_row))
+            .map(|each| &each.agent.permit)
+    }
+
+    /// Emits `Device.BulkData.Profile.{i}.Push!` solely to the owning controller.
+    pub fn push_bulkdata(&mut self, profile_row: &str, controller_row: &str, data: &str) -> Work {
+        let mut work = Work::default();
+        if let Some(index) =
+            self.each.iter().position(|each| super::bulkdata::same_controller(&each.agent.row, controller_row))
+        {
+            self.with(index, &mut work, |agent| agent.push_bulkdata(profile_row, data));
+        }
+        work
     }
 }
 
@@ -782,5 +828,21 @@ mod tests {
             at = crate::usp::pb::get(&crate::usp::pb::fields(at).unwrap(), tag).unwrap().bytes();
         }
         assert!(crate::usp::pb::get(&crate::usp::pb::fields(at).unwrap(), 3).is_some(), "expected req_output_args");
+    }
+
+    #[test]
+    fn bulkdata_push_reaches_only_the_owning_controller() {
+        let mut group = group();
+        group.up(ONE);
+        group.up(TWO);
+        group.hear(values(&format!(
+            "{SUBSCRIPTIONS}2.ID=bd1 {SUBSCRIPTIONS}2.Enable=true {SUBSCRIPTIONS}2.NotifType=Event \
+             {SUBSCRIPTIONS}2.ReferenceList=Device.BulkData.Profile.*.Push! {SUBSCRIPTIONS}2.Recipient={CONTROLLERS}1 \
+             {SUBSCRIPTIONS}3.ID=bd2 {SUBSCRIPTIONS}3.Enable=true {SUBSCRIPTIONS}3.NotifType=Event \
+             {SUBSCRIPTIONS}3.ReferenceList=Device.BulkData.Profile.*.Push! {SUBSCRIPTIONS}3.Recipient={CONTROLLERS}2"
+        )));
+        let work =
+            group.push_bulkdata("Device.BulkData.Profile.1.", "Device.LocalAgent.Controller.1", "{\"Report\":[]}");
+        assert_eq!(topics(&work), [(ONE, "usp/v1/controller/os::gateway")]);
     }
 }

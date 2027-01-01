@@ -3260,3 +3260,183 @@ fn apps_broker_operate_direct_notify_and_subscription_isolation() {
     assert!(map_obj.contains_key("Device.DeviceInfo."), "{map_obj:?}");
     assert!(!map_obj.contains_key("Device.LocalAgent.Controller."), "{map_obj:?}");
 }
+
+#[test]
+fn bulkdata_profiles_push_limits_and_retention() {
+    fn next_push(controller: &mut Controller) -> (String, serde_json::Value) {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_secs(12) {
+            let body = controller.message();
+            let ev = dig(&body, &[1, 8, 3]);
+            if ev.is_empty() {
+                continue;
+            }
+            let obj = text(&ev, &[1]);
+            let name = text(&ev, &[2]);
+            if name != "Push!" {
+                continue;
+            }
+            let ev_fields = fields(&ev).unwrap();
+            for entry in dot1os_management::usp::pb::all(&ev_fields, 3) {
+                let kv = fields(entry.bytes()).unwrap();
+                if get(&kv, 1).map(Value::str) == Some("Data") {
+                    let raw = get(&kv, 2).map(Value::str).unwrap_or("");
+                    let json: serde_json::Value = serde_json::from_str(raw).expect("valid BulkData JSON");
+                    return (obj, json);
+                }
+            }
+        }
+        panic!("timed out waiting for Device.BulkData.Profile.*.Push!");
+    }
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("bulkdata");
+    std::fs::create_dir_all(&state).unwrap();
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+
+    let _gateway = Gateway(
+        command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority)
+            .env("DOT1OS_BULKDATA_MAX_PROFILES", "2")
+            .env("DOT1OS_BULKDATA_MAX_PARAMS", "16")
+            .env("DOT1OS_BULKDATA_MIN_INTERVAL", "2")
+            .spawn()
+            .unwrap(),
+    );
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+
+    assert_eq!(controller.read("Device.BulkData.Status"), "Enabled");
+    assert_eq!(controller.read("Device.BulkData.MaxNumberOfProfiles"), "2");
+    assert_eq!(controller.read("Device.BulkData.MaxNumberOfParameterReferences"), "16");
+    assert_eq!(controller.read("Device.BulkData.MinReportingInterval"), "2");
+    assert_eq!(controller.read("Device.BulkData.ParameterWildCardSupported"), "true");
+    assert_eq!(controller.read("Device.BulkData.Protocols"), "USPEventNotif");
+    assert_eq!(controller.read("Device.BulkData.EncodingTypes"), "JSON");
+
+    // Subscribe to Push! on all profiles.
+    let sub = controller.add(&[(
+        "LocalAgent.Subscription.".into(),
+        vec![
+            ("ID", "bulk-push".into()),
+            ("Enable", "true".into()),
+            ("NotifType", "Event".into()),
+            ("ReferenceList", "Device.BulkData.Profile.*.Push!".into()),
+        ],
+    )]);
+    assert!(String::from_utf8_lossy(&sub).contains("LocalAgent.Subscription."), "{sub:?}");
+
+    // Profile 1: Herder-style atomic Add with [Alias=="..."].Parameter. (ObjectHierarchy, Unix-Epoch, retain=2).
+    let add1 = controller.add(&[
+        (
+            "BulkData.Profile.".into(),
+            vec![
+                ("Alias", "herder:dev:abcd1234".into()),
+                ("Name", "device-uptime".into()),
+                ("Enable", "true".into()),
+                ("ReportingInterval", "2".into()),
+                ("NumberOfRetainedFailedReports", "2".into()),
+            ],
+        ),
+        (
+            "BulkData.Profile.[Alias==\"herder:dev:abcd1234\"].Parameter.".into(),
+            vec![("Reference", "Device.DeviceInfo.UpTime".into())],
+        ),
+    ]);
+    assert!(String::from_utf8_lossy(&add1).contains("BulkData.Profile.1."), "{:?}", String::from_utf8_lossy(&add1));
+
+    // Profile 2: wildcard parameter reference (NameValuePair, ISO-8601).
+    let add2 = controller.add(&[
+        (
+            "BulkData.Profile.".into(),
+            vec![
+                ("Alias", "wild".into()),
+                ("Name", "device-info".into()),
+                ("Enable", "true".into()),
+                ("ReportingInterval", "2".into()),
+            ],
+        ),
+        (
+            "BulkData.Profile.[Alias==\"wild\"].Parameter.".into(),
+            vec![("Reference", "Device.DeviceInfo.ModelName".into())],
+        ),
+        (
+            "BulkData.Profile.[Alias==\"wild\"].Parameter.".into(),
+            vec![("Reference", "Device.DeviceInfo.SoftwareVersion".into())],
+        ),
+    ]);
+    assert!(String::from_utf8_lossy(&add2).contains("BulkData.Profile.2."), "{:?}", String::from_utf8_lossy(&add2));
+    controller.set_in("Device.BulkData.Profile.2.JSONEncoding.", "ReportFormat", "NameValuePair");
+    controller.set_in("Device.BulkData.Profile.2.JSONEncoding.", "ReportTimestamp", "ISO-8601");
+
+    // Controller ownership is populated automatically.
+    assert_eq!(controller.read("Device.BulkData.Profile.1.Controller"), "Device.LocalAgent.Controller.1");
+    assert_eq!(controller.read("Device.BulkData.Profile.2.Controller"), "Device.LocalAgent.Controller.1");
+
+    // Limit enforcement: 3rd profile exceeds MaxNumberOfProfiles=2.
+    let add3 = controller
+        .add(&[("BulkData.Profile.".into(), vec![("Alias", "too-many".into()), ("ReportingInterval", "10".into())])]);
+    assert!(
+        String::from_utf8_lossy(&add3).contains("MaxNumberOfProfiles"),
+        "expected MaxNumberOfProfiles refusal, got {:?}",
+        String::from_utf8_lossy(&add3)
+    );
+
+    // Limit enforcement: broad wildcard exceeds MaxNumberOfParameterReferences=16.
+    let wide = controller.add(&[("BulkData.Profile.2.Parameter.".into(), vec![("Reference", "Device.".into())])]);
+    assert!(
+        String::from_utf8_lossy(&wide).contains("MaxNumberOfParameterReferences"),
+        "expected MaxNumberOfParameterReferences refusal, got {:?}",
+        String::from_utf8_lossy(&wide)
+    );
+
+    // Limit enforcement: ReportingInterval below MinReportingInterval=2 fails.
+    let fast = controller.set_in("Device.BulkData.Profile.1.", "ReportingInterval", "1");
+    assert!(
+        String::from_utf8_lossy(&fast).contains("MinReportingInterval"),
+        "expected MinReportingInterval refusal, got {:?}",
+        String::from_utf8_lossy(&fast)
+    );
+
+    // Wait for initial Push! from both profiles.
+    let mut saw_p1 = false;
+    let mut saw_p2 = false;
+    while !(saw_p1 && saw_p2) {
+        let (obj, json) = next_push(&mut controller);
+        let report = json["Report"].as_array().expect("Report array");
+        assert!(!report.is_empty());
+        if obj == "Device.BulkData.Profile.1." {
+            assert!(report[0]["CollectionTime"].is_u64(), "{json}");
+            assert!(report[0]["Device"]["DeviceInfo"]["UpTime"].is_string(), "{json}");
+            saw_p1 = true;
+        } else if obj == "Device.BulkData.Profile.2." {
+            assert!(report[0]["CollectionTime"].as_str().is_some_and(|s| s.ends_with('Z')), "{json}");
+            assert!(report[0]["Device.DeviceInfo.ModelName"].is_string(), "{json}");
+            assert!(report[0]["Device.DeviceInfo.SoftwareVersion"].is_string(), "{json}");
+            saw_p2 = true;
+        }
+    }
+
+    // Disconnect broker for > 2.5 s so Profile 1 retains at least one failed report, then reconnect.
+    drop(controller);
+    std::thread::sleep(Duration::from_millis(2600));
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut retained_ok = false;
+    while Instant::now() < deadline {
+        let (obj, json) = next_push(&mut controller);
+        if obj == "Device.BulkData.Profile.1."
+            && let Some(arr) = json["Report"].as_array()
+            && arr.len() >= 2
+        {
+            let t0 = arr[0]["CollectionTime"].as_u64().unwrap_or(0);
+            let t1 = arr[1]["CollectionTime"].as_u64().unwrap_or(0);
+            assert!(t0 > 0 && t1 >= t0, "expected chronological retained reports: {json}");
+            retained_ok = true;
+            break;
+        }
+    }
+    assert!(retained_ok, "expected Profile 1 to deliver retained failed reports after reconnect");
+}

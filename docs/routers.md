@@ -125,6 +125,15 @@ python3 image/model.py <model> --check
 
 **What is the same for all your gateways**, whatever their model, is in a profile. [How a provider ships its own defaults](profile.md)
 
+**Limits for periodic telemetry** (`Device.BulkData.`) may be set per model or per profile:
+
+```toml
+[bulkdata]
+max_profiles = 8                # -1 for unbounded
+max_parameter_references = 128  # includes wildcard and partial-path expansion; -1 for unbounded
+min_reporting_interval = 10     # seconds; 0 for no minimum
+```
+
 **About the numbers**
 
 - They are the same on every unit and after every restart, and may have gaps.
