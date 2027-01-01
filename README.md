@@ -73,9 +73,9 @@ make test
 Run a real provider-to-home network with PPPoE, IPv4, and IPv6 using Docker and [containerlab](https://containerlab.dev):
 
 ```sh
-make image-parts
-make lab LAB=pppoe
-docker exec -it clab-dot1os-pppoe-home ping 198.51.100.80
+make image-parts CHIPS=virt
+make router
+scripts/lab.sh pppoe check
 ```
 
 More guides: [containers](docs/containers.md), [provider profiles](docs/profile.md), [hardening](docs/hardening.md), [routers](docs/routers.md), and [hardware](docs/hardware.md).

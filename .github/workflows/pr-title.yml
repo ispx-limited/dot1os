@@ -9,7 +9,8 @@ on:
 permissions: {}
 
 jobs:
-  check:
+  pr-title:
+    name: pr-title
     runs-on: ubuntu-latest
     steps:
       - name: "Title reads type(area): summary"
