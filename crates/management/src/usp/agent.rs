@@ -75,6 +75,8 @@ pub struct Agent {
     undone: Vec<Vec<String>>,
     /// Emit `OperationComplete` directly to this peer even without a matching subscription row.
     pub direct_notify: bool,
+    /// Restrict `Device.LocalAgent.Subscription.` visibility and mutations to rows owned by `self.row`.
+    pub scope_subscriptions: bool,
 }
 
 /// A change after which the controller has to be reached.
@@ -179,6 +181,7 @@ impl Agent {
             proof: None,
             undone: Vec::new(),
             direct_notify: false,
+            scope_subscriptions: false,
         }
     }
 
@@ -234,8 +237,34 @@ impl Agent {
         if may { self.model.subscribers_to_rows(&self.row, notif_type, row) } else { Vec::new() }
     }
 
+    fn is_foreign_subscription(&self, path: &str) -> bool {
+        if !self.scope_subscriptions || !path.starts_with(SUBSCRIPTIONS) {
+            return false;
+        }
+        let rest = &path[SUBSCRIPTIONS.len()..];
+        let num = rest.split('.').next().unwrap_or("");
+        if num.is_empty() || !num.bytes().all(|b| b.is_ascii_digit()) {
+            return false;
+        }
+        let own = self.row.trim_end_matches('.');
+        if own.is_empty() {
+            return true;
+        }
+        let recipient =
+            self.model.values.get(&format!("{SUBSCRIPTIONS}{num}.Recipient")).map(String::as_str).unwrap_or("");
+        rows::follow(&self.model.values, recipient).as_deref() != Some(self.row.as_str())
+            && recipient.trim_end_matches('.') != own
+    }
+
+    fn is_bad_subscription_recipient(&self, path: &str, value: &str) -> bool {
+        self.scope_subscriptions
+            && path.starts_with(SUBSCRIPTIONS)
+            && path.ends_with(".Recipient")
+            && value.trim_end_matches('.') != self.row.trim_end_matches('.')
+    }
+
     fn is_readable(&self, path: &str) -> bool {
-        self.permit.may(Of::Param, Right::Read, path)
+        !self.is_foreign_subscription(path) && self.permit.may(Of::Param, Right::Read, path)
     }
 
     /// What tells a row from its neighbours, as far as it may be read.
@@ -264,7 +293,11 @@ impl Agent {
                     && names.all(|name| self.is_readable(&format!("{row}{name}")))
             })
         };
-        self.model.expand(path).into_iter().filter(is_found).collect()
+        self.model
+            .expand(path)
+            .into_iter()
+            .filter(|real| !self.is_foreign_subscription(real) && is_found(real))
+            .collect()
     }
 
     /// Whether there is such a path, as far as this controller is to know (R-GET.1, R-GSP.0).
@@ -658,7 +691,7 @@ impl Agent {
                     }
                 }
             }
-            rows.retain(|row| self.permit.may(Of::Instance, Right::Read, row));
+            rows.retain(|row| !self.is_foreign_subscription(row) && self.permit.may(Of::Instance, Right::Read, row));
             let local: Vec<(String, Vec<(String, String)>)> = rows
                 .into_iter()
                 .map(|row| {
@@ -890,11 +923,19 @@ impl Agent {
                         outcome: Outcome::Local(Ok(Vec::new())),
                     };
                 }
+                if self.is_foreign_subscription(&path) {
+                    return denied(path);
+                }
                 let mut ops = Vec::new();
                 for row in self.expand(&path) {
+                    if self.is_foreign_subscription(&row) {
+                        return denied(row);
+                    }
                     for Setting { name, value, .. } in &values {
                         let path = format!("{row}{name}");
-                        if !self.permit.may(Of::Param, Right::Write, &path) {
+                        if self.is_bad_subscription_recipient(&path, value)
+                            || !self.permit.may(Of::Param, Right::Write, &path)
+                        {
                             return denied(path);
                         }
                         ops.push(Op::Set { path, value: value.clone() });
@@ -961,7 +1002,15 @@ impl Agent {
                 }
                 if table == SUBSCRIPTIONS {
                     // It is for whoever makes it.
-                    values.entry("Recipient".into()).or_insert_with(|| self.row.trim_end_matches('.').into());
+                    let own = self.row.trim_end_matches('.');
+                    if self.scope_subscriptions {
+                        if own.is_empty() || values.get("Recipient").is_some_and(|r| r.trim_end_matches('.') != own) {
+                            return denied(table);
+                        }
+                        values.insert("Recipient".into(), own.into());
+                    } else {
+                        values.entry("Recipient".into()).or_insert_with(|| own.into());
+                    }
                 }
                 let ops = vec![Op::Add { table: table.clone(), number: None, values }];
                 Object { ops, proxy_op: None, requested: table, outcome: Outcome::Local(Ok(Vec::new())) }
@@ -994,8 +1043,14 @@ impl Agent {
                     outcome: Outcome::Local(Ok(Vec::new())),
                 };
             }
+            if self.is_foreign_subscription(path) {
+                return denied(path.to_string());
+            }
             let rows = self.expand(path);
-            if !rows.iter().all(|row| self.permit.may(Of::Instance, Right::Write, row)) {
+            if !rows
+                .iter()
+                .all(|row| !self.is_foreign_subscription(row) && self.permit.may(Of::Instance, Right::Write, row))
+            {
                 return denied(path.to_string());
             }
             let ops = rows.into_iter().map(|path| Op::Delete { path }).collect();
@@ -1497,7 +1552,10 @@ impl Agent {
                             refusals.push((index, path, code, why.into()));
                         } else {
                             for target in real {
-                                if self.permit.may(Of::Param, Right::Write, &target) {
+                                if !self.is_foreign_subscription(&target)
+                                    && !self.is_bad_subscription_recipient(&target, &value)
+                                    && self.permit.may(Of::Param, Right::Write, &target)
+                                {
                                     expanded_ops.push(Op::Set { path: target, value: value.clone() });
                                     op_map.push(index);
                                 } else {
@@ -1510,6 +1568,8 @@ impl Agent {
                                 }
                             }
                         }
+                    } else if self.is_foreign_subscription(&path) || self.is_bad_subscription_recipient(&path, &value) {
+                        refusals.push((index, path, "permission_denied", "this controller may not do that".into()));
                     } else if self.permit.may(Of::Param, Right::Write, &path) {
                         expanded_ops.push(Op::Set { path, value });
                         op_map.push(index);
@@ -1548,7 +1608,22 @@ impl Agent {
                         continue;
                     }
                     if table == SUBSCRIPTIONS {
-                        values.entry("Recipient".into()).or_insert_with(|| self.row.trim_end_matches('.').into());
+                        let own = self.row.trim_end_matches('.');
+                        if self.scope_subscriptions {
+                            if own.is_empty() || values.get("Recipient").is_some_and(|r| r.trim_end_matches('.') != own)
+                            {
+                                refusals.push((
+                                    index,
+                                    table,
+                                    "permission_denied",
+                                    "this controller may not do that".into(),
+                                ));
+                                continue;
+                            }
+                            values.insert("Recipient".into(), own.into());
+                        } else {
+                            values.entry("Recipient".into()).or_insert_with(|| own.into());
+                        }
                     }
                     expanded_ops.push(Op::Add { table, number, values });
                     op_map.push(index);
@@ -1567,7 +1642,9 @@ impl Agent {
                             refusals.push((index, path, code, why.into()));
                         } else {
                             for target in real {
-                                if self.permit.may(Of::Instance, Right::Write, &target) {
+                                if !self.is_foreign_subscription(&target)
+                                    && self.permit.may(Of::Instance, Right::Write, &target)
+                                {
                                     expanded_ops.push(Op::Delete { path: target });
                                     op_map.push(index);
                                 } else {
@@ -1580,7 +1657,8 @@ impl Agent {
                                 }
                             }
                         }
-                    } else if self.permit.may(Of::Instance, Right::Write, &path) {
+                    } else if !self.is_foreign_subscription(&path) && self.permit.may(Of::Instance, Right::Write, &path)
+                    {
                         expanded_ops.push(Op::Delete { path });
                         op_map.push(index);
                     } else {
@@ -2601,6 +2679,73 @@ mod tests {
         assert!(json.contains("Device.PPP.X_ISPX-CO_Fault!"), "{json}");
         assert!(!json.contains("Device.WiFi."), "{json}");
         assert!(!json.contains("Device.DNS."), "{json}");
+    }
+
+    #[test]
+    fn scoped_subscriptions_hide_and_protect_other_controllers() {
+        let mut a = Agent::new("os::gateway".into(), "self::acs".into(), "Device.LocalAgent.Controller.2.".into());
+        a.model = crate::usp::model::tests::model();
+        a.scope_subscriptions = true;
+        a.permit = crate::usp::roles::tests::permit("1 1 Device.LocalAgent.Subscription. rwxn rwxn rwxn rwxn");
+        // Add ISP row (Subscription.1.) and own row (Subscription.2.).
+        a.model.update(&BTreeMap::from([
+            (format!("{SUBSCRIPTIONS}1.ID"), Some("isp-boot".into())),
+            (format!("{SUBSCRIPTIONS}1.Recipient"), Some("Device.LocalAgent.Controller.1".into())),
+            (format!("{SUBSCRIPTIONS}2.ID"), Some("app-sub".into())),
+            (format!("{SUBSCRIPTIONS}2.Recipient"), Some("Device.LocalAgent.Controller.2".into())),
+        ]));
+
+        // Get and GetInstances expose only Subscription.2.
+        let g = a.record(&ask("self::acs", 1, |w| {
+            w.str(1, SUBSCRIPTIONS);
+        }));
+        let g_txt = String::from_utf8_lossy(&g.records[0]);
+        assert!(g_txt.contains("app-sub"), "{g_txt}");
+        assert!(!g_txt.contains("isp-boot"), "{g_txt}");
+
+        let gi = a.record(&ask("self::acs", 3, |w| {
+            w.str(1, SUBSCRIPTIONS).bool(2, false);
+        }));
+        let gi_txt = String::from_utf8_lossy(&gi.records[0]);
+        assert!(gi_txt.contains(&format!("{SUBSCRIPTIONS}2.")), "{gi_txt}");
+        assert!(!gi_txt.contains(&format!("{SUBSCRIPTIONS}1.")), "{gi_txt}");
+
+        // Set and Delete on ISP row Subscription.1. are denied (7006).
+        let s_err = a.record(&set(&format!("{SUBSCRIPTIONS}1."), "ID", "hijack", false));
+        assert_eq!(get(&fields(dig(&s_err.records[0], &[7, 2, 2, 3])).unwrap(), 1), Some(Value::Fixed32(DENIED)));
+        let d_err = a.record(&ask("self::acs", 6, |w| {
+            w.bool(1, false).str(2, &format!("{SUBSCRIPTIONS}1."));
+        }));
+        assert_eq!(get(&fields(dig(&d_err.records[0], &[7, 2, 2, 3])).unwrap(), 1), Some(Value::Fixed32(DENIED)));
+
+        // Changing own row Recipient to another controller is denied (7006).
+        let sr_err =
+            a.record(&set(&format!("{SUBSCRIPTIONS}2."), "Recipient", "Device.LocalAgent.Controller.1", false));
+        assert_eq!(get(&fields(dig(&sr_err.records[0], &[7, 2, 2, 3])).unwrap(), 1), Some(Value::Fixed32(DENIED)));
+
+        // Add with another controller's Recipient is denied (7006).
+        let add_for = |recipient: Option<&str>| {
+            ask("self::acs", 5, |w| {
+                w.bool(1, false).msg(2, |w| {
+                    w.str(1, SUBSCRIPTIONS).msg(2, |w| {
+                        w.str(1, "ID").str(2, "mine").bool(3, true);
+                    });
+                    if let Some(r) = recipient {
+                        w.msg(2, |w| {
+                            w.str(1, "Recipient").str(2, r).bool(3, true);
+                        });
+                    }
+                });
+            })
+        };
+        let a_err = a.record(&add_for(Some("Device.LocalAgent.Controller.1")));
+        assert_eq!(get(&fields(dig(&a_err.records[0], &[7, 2, 2, 3])).unwrap(), 1), Some(Value::Fixed32(DENIED)));
+
+        // Add without Recipient succeeds and forces Recipient to Controller.2.
+        let a_ok = a.record(&add_for(None));
+        assert_eq!(a_ok.commits.len(), 1);
+        let [Op::Add { values, .. }] = a_ok.commits[0].1.as_slice() else { panic!("expected Add") };
+        assert_eq!(values.get("Recipient").map(String::as_str), Some("Device.LocalAgent.Controller.2"));
     }
 
     #[test]

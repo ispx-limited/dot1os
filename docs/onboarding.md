@@ -31,7 +31,7 @@ Use `pack.sh` in `diag` mode to build an image with SSH, serial console, `/bin/d
 image/pack.sh <model> <settings-folder> <output-file> diag
 ```
 
-`diag` mode requires `authorized_keys` in `<settings-folder>`, enables `DOT1OS_SSH=yes`, `DOT1OS_CONSOLE=yes`, and `DOT1OS_LOCAL_USP=yes` automatically, and adds `/bin/diag-capture` and `/bin/diag-leds` without adding anything to production images. Every image also includes `/bin/dot1oscli` (a symlink to `/init`) exposing `get`, `instances`, `set`, `add`, `del`, `operate`, `events`, `parts`, `slot`, `leds probe`, `capture`, and `netconsole` over `/run/dot1os/local.sock`.
+`diag` mode requires `authorized_keys` in `<settings-folder>`, enables `DOT1OS_SSH=yes`, `DOT1OS_CONSOLE=yes`, and `DOT1OS_LOCAL_USP=yes` automatically, and adds `/bin/diag-capture` and `/bin/diag-leds` without adding anything to production images. Every image also includes `/bin/dot1oscli` (a symlink to `/init`) exposing `get`, `supported`, `instances`, `set`, `add`, `del`, `operate`, `events`, `parts`, `slot`, `leds probe`, `capture`, and `netconsole` over `/run/dot1os/local.sock`.
 
 When diagnosing a kernel panic, hardware offload table, or driver fault without a UART cable, temporarily append `image/kernel/diag.config` (`CONFIG_NETCONSOLE=y`, `CONFIG_NETCONSOLE_DYNAMIC=y`, `CONFIG_CONFIGFS_FS=y`, `CONFIG_DEBUG_FS=y`) to `image/chips/<chip>/kernel.config`, rebuild with `make image-parts CHIPS=<chip>`, stream UDP `netconsole` logs to the bench host, and revert `kernel.config` before opening a PR.
 

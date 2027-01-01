@@ -23,12 +23,15 @@ const MSG_ADD: u64 = 8;
 const MSG_ADD_RESP: u64 = 9;
 const MSG_DELETE: u64 = 10;
 const MSG_DELETE_RESP: u64 = 11;
+const MSG_GET_SUPPORTED_DM: u64 = 12;
+const MSG_GET_SUPPORTED_DM_RESP: u64 = 13;
 const MSG_GET_INSTANCES: u64 = 14;
 const MSG_GET_INSTANCES_RESP: u64 = 15;
 const MSG_OPERATE: u64 = 6;
 const MSG_OPERATE_RESP: u64 = 7;
 
 const REQ_GET: u32 = 1;
+const REQ_GET_SUPPORTED_DM: u32 = 2;
 const REQ_GET_INSTANCES: u32 = 3;
 const REQ_SET: u32 = 4;
 const REQ_ADD: u32 = 5;
@@ -36,6 +39,7 @@ const REQ_DELETE: u32 = 6;
 const REQ_OPERATE: u32 = 7;
 
 const RESP_GET: u32 = 1;
+const RESP_GET_SUPPORTED_DM: u32 = 2;
 const RESP_GET_INSTANCES: u32 = 3;
 const RESP_SET: u32 = 4;
 const RESP_ADD: u32 = 5;
@@ -50,6 +54,7 @@ usage: dot1oscli [--socket PATH] <command> [args...]
 
 TR-369 commands (over local socket):
   get [--json] <path>...
+  supported [--json] [--first-level] <path>...
   instances [--json] <path>...
   set <path>=<value>...
   add <table> [<param>=<value>...]
@@ -100,6 +105,7 @@ pub fn run(args: impl Iterator<Item = String>) -> io::Result<()> {
     let tail = &rest[1..];
     match cmd {
         "get" => cmd_get(&socket, tail),
+        "supported" => cmd_supported(&socket, tail),
         "instances" => cmd_instances(&socket, tail),
         "set" => cmd_set(&socket, tail),
         "add" => cmd_add(&socket, tail),
@@ -434,6 +440,214 @@ fn cmd_get(socket: &Path, args: &[String]) -> io::Result<()> {
         for (k, v) in vals {
             println!("{k} = {v}");
         }
+    }
+    Ok(())
+}
+
+fn parse_supported_args(args: &[String]) -> io::Result<(bool, bool, Vec<String>)> {
+    let mut json = false;
+    let mut first_level = false;
+    let mut paths = Vec::new();
+    for a in args {
+        match a.as_str() {
+            "--json" => json = true,
+            "--first-level" => first_level = true,
+            _ => paths.push(a.clone()),
+        }
+    }
+    if paths.is_empty() {
+        return Err(err("usage: dot1oscli supported [--json] [--first-level] <path>..."));
+    }
+    Ok((json, first_level, paths))
+}
+
+fn value_type_name(kind: u64) -> &'static str {
+    match kind {
+        2 => "bool",
+        3 => "dateTime",
+        7 => "int",
+        9 => "uint",
+        10 => "ulong",
+        _ => "string",
+    }
+}
+
+fn push_json_str(buf: &mut String, s: &str) {
+    buf.push('"');
+    for ch in s.chars() {
+        match ch {
+            '"' => buf.push_str("\\\""),
+            '\\' => buf.push_str("\\\\"),
+            '\n' => buf.push_str("\\n"),
+            '\r' => buf.push_str("\\r"),
+            '\t' => buf.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let hex = b"0123456789abcdef";
+                let b = c as u8;
+                buf.push_str("\\u00");
+                buf.push(hex[(b >> 4) as usize] as char);
+                buf.push(hex[(b & 0xf) as usize] as char);
+            }
+            c => buf.push(c),
+        }
+    }
+    buf.push('"');
+}
+
+fn push_json_str_list(buf: &mut String, items: &[&str]) {
+    buf.push('[');
+    for (i, s) in items.iter().enumerate() {
+        if i > 0 {
+            buf.push(',');
+        }
+        push_json_str(buf, s);
+    }
+    buf.push(']');
+}
+
+fn cmd_supported(socket: &Path, args: &[String]) -> io::Result<()> {
+    let (json, first_level, paths) = parse_supported_args(args)?;
+    let mut client = UdsClient::connect(socket)?;
+    let (ty, body) = client.call(MSG_GET_SUPPORTED_DM, REQ_GET_SUPPORTED_DM, |w| {
+        for p in &paths {
+            w.str(1, p);
+        }
+        w.bool(2, first_level).bool(3, true).bool(4, true).bool(5, true);
+    })?;
+    check_top_error(ty, &body)?;
+    if ty != MSG_GET_SUPPORTED_DM_RESP {
+        return Err(err(format!("unexpected USP message type {ty}")));
+    }
+    let body_f = fields(&body).map_err(|_| err("malformed GetSupportedDMResp"))?;
+    let resp = fields(get(&body_f, 2).ok_or_else(|| err("missing response body"))?.bytes())
+        .map_err(|_| err("malformed response body"))?;
+    let gsdm = fields(get(&resp, RESP_GET_SUPPORTED_DM).ok_or_else(|| err("missing GetSupportedDMResp"))?.bytes())
+        .map_err(|_| err("malformed GetSupportedDMResp"))?;
+    let mut jbuf = String::from("{");
+    let mut first_obj = true;
+    for res_v in all(&gsdm, 1) {
+        let res = fields(res_v.bytes()).map_err(|_| err("malformed req_obj_results"))?;
+        if let Some(code) = get(&res, 2).map(Value::uint).filter(|&c| c != 0) {
+            return Err(err(format!("USP error {code}: {}", get(&res, 3).map_or("", Value::str))));
+        }
+        for obj_v in all(&res, 5) {
+            let obj = fields(obj_v.bytes()).map_err(|_| err("malformed supported_obj"))?;
+            let path = get(&obj, 1).map_or("", Value::str);
+            let creatable = get(&obj, 2).is_some_and(|v| v.uint() != 0);
+            let table = get(&obj, 3).is_some_and(|v| v.uint() != 0);
+            if json {
+                if !first_obj {
+                    jbuf.push(',');
+                }
+                first_obj = false;
+                push_json_str(&mut jbuf, path);
+                jbuf.push_str(":{\"table\":");
+                jbuf.push_str(if table { "true" } else { "false" });
+                jbuf.push_str(",\"creatable\":");
+                jbuf.push_str(if creatable { "true" } else { "false" });
+                jbuf.push_str(",\"keys\":[");
+                let mut first_k = true;
+                for k_v in all(&obj, 8) {
+                    if let Ok(k) = fields(k_v.bytes()) {
+                        for s in all(&k, 1).map(Value::str) {
+                            if !first_k {
+                                jbuf.push(',');
+                            }
+                            first_k = false;
+                            push_json_str(&mut jbuf, s);
+                        }
+                    }
+                }
+                jbuf.push_str("],\"params\":{");
+                let mut first = true;
+                for p_v in all(&obj, 6) {
+                    let Ok(p) = fields(p_v.bytes()) else { continue };
+                    let name = get(&p, 1).map_or("", Value::str);
+                    let writable = get(&p, 2).is_some_and(|v| v.uint() != 0);
+                    let vtype = value_type_name(get(&p, 3).map_or(8, Value::uint));
+                    if !first {
+                        jbuf.push(',');
+                    }
+                    first = false;
+                    push_json_str(&mut jbuf, name);
+                    jbuf.push_str(":{\"type\":");
+                    push_json_str(&mut jbuf, vtype);
+                    jbuf.push_str(",\"writable\":");
+                    jbuf.push_str(if writable { "true" } else { "false" });
+                    jbuf.push('}');
+                }
+                jbuf.push_str("},\"commands\":{");
+                let mut first = true;
+                for c_v in all(&obj, 4) {
+                    let Ok(c) = fields(c_v.bytes()) else { continue };
+                    let name = get(&c, 1).map_or("", Value::str);
+                    let input: Vec<&str> = all(&c, 2).map(Value::str).collect();
+                    let output: Vec<&str> = all(&c, 3).map(Value::str).collect();
+                    if !first {
+                        jbuf.push(',');
+                    }
+                    first = false;
+                    push_json_str(&mut jbuf, name);
+                    jbuf.push_str(":{\"input\":");
+                    push_json_str_list(&mut jbuf, &input);
+                    jbuf.push_str(",\"output\":");
+                    push_json_str_list(&mut jbuf, &output);
+                    jbuf.push('}');
+                }
+                jbuf.push_str("},\"events\":{");
+                let mut first = true;
+                for e_v in all(&obj, 5) {
+                    let Ok(e) = fields(e_v.bytes()) else { continue };
+                    let name = get(&e, 1).map_or("", Value::str);
+                    let flist: Vec<&str> = all(&e, 2).map(Value::str).collect();
+                    if !first {
+                        jbuf.push(',');
+                    }
+                    first = false;
+                    push_json_str(&mut jbuf, name);
+                    jbuf.push_str(":{\"fields\":");
+                    push_json_str_list(&mut jbuf, &flist);
+                    jbuf.push('}');
+                }
+                jbuf.push_str("}}");
+            } else {
+                let tag = match (table, creatable) {
+                    (true, true) => " [table, creatable]",
+                    (true, false) => " [table]",
+                    (false, true) => " [creatable]",
+                    (false, false) => "",
+                };
+                println!("{path}{tag}");
+                for p_v in all(&obj, 6) {
+                    let Ok(p) = fields(p_v.bytes()) else { continue };
+                    let name = get(&p, 1).map_or("", Value::str);
+                    let rw = if get(&p, 2).is_some_and(|v| v.uint() != 0) { "rw" } else { "ro" };
+                    let vtype = value_type_name(get(&p, 3).map_or(8, Value::uint));
+                    println!("  {name} ({vtype}, {rw})");
+                }
+                for c_v in all(&obj, 4) {
+                    let Ok(c) = fields(c_v.bytes()) else { continue };
+                    let name = get(&c, 1).map_or("", Value::str);
+                    let inp = all(&c, 2).map(Value::str).collect::<Vec<_>>().join(", ");
+                    let outp = all(&c, 3).map(Value::str).collect::<Vec<_>>().join(", ");
+                    if outp.is_empty() {
+                        println!("  command {name}({inp})");
+                    } else {
+                        println!("  command {name}({inp}) returns ({outp})");
+                    }
+                }
+                for e_v in all(&obj, 5) {
+                    let Ok(e) = fields(e_v.bytes()) else { continue };
+                    let name = get(&e, 1).map_or("", Value::str);
+                    let fs = all(&e, 2).map(Value::str).collect::<Vec<_>>().join(", ");
+                    println!("  event {name}({fs})");
+                }
+            }
+        }
+    }
+    if json {
+        jbuf.push('}');
+        println!("{jbuf}");
     }
     Ok(())
 }
@@ -1017,6 +1231,20 @@ mod tests {
         let minimal = parse_netconsole_enable(&["192.0.2.10".into()]).unwrap();
         assert_eq!((minimal.target_port, minimal.local_port, minimal.iface), (6666, 6665, None));
         assert!(parse_netconsole_enable(&[]).is_err());
+    }
+
+    #[test]
+    fn parses_supported_flags_and_paths() {
+        let args = |xs: &[&str]| xs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_supported_args(&args(&["--json", "--first-level", "Device."])).unwrap(),
+            (true, true, vec!["Device.".into()])
+        );
+        assert_eq!(
+            parse_supported_args(&args(&["Device.WiFi.", "--first-level", "Device.IP."])).unwrap(),
+            (false, true, vec!["Device.WiFi.".into(), "Device.IP.".into()])
+        );
+        assert!(parse_supported_args(&args(&["--json"])).is_err());
     }
 
     #[test]
