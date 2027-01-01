@@ -35,6 +35,7 @@ use std::time::Duration;
 
 const CLIENTS: &str = "Device.MQTT.Client.";
 const CONTROLLERS: &str = "Device.LocalAgent.Controller.";
+const AGENT_MTPS: &str = "Device.LocalAgent.MTP.";
 const ROLES: &str = "Device.LocalAgent.ControllerTrust.Role.";
 const BOOTS: &str = "usp.Controller.";
 const CHANGE_UNDONE: &str = "Device.LocalAgent.X_ISPX-CO_ChangeUndone!";
@@ -270,17 +271,22 @@ impl Usp {
     }
 
     fn settings(&self, wanted: Wanted) -> mqtt::Settings {
-        let Wanted { client, password, .. } = wanted;
+        let Wanted { client, password, response_topic, .. } = wanted;
         let or_our_name = |text: &str| if text.is_empty() { self.group.endpoint.clone() } else { text.into() };
         let name = client.BrokerAddress.trim_matches(['[', ']']);
         let name = if name.contains(':') { format!("[{name}]") } else { name.into() };
+        let inbox = if response_topic.is_empty() {
+            format!("usp/v1/agent/{}/#", self.group.endpoint)
+        } else {
+            format!("{}/#", response_topic.trim_end_matches('/'))
+        };
         mqtt::Settings {
             broker: format!("{name}:{}", client.BrokerPort.0),
             papers: (client.TransportProtocol == Transport::Tls).then(|| self.papers.clone()),
             client: or_our_name(&client.ClientID),
             username: or_our_name(&client.Username),
             password,
-            inbox: format!("usp/v1/agent/{}/#", self.group.endpoint),
+            inbox,
         }
     }
 
@@ -308,6 +314,24 @@ impl Usp {
             };
             let bus = &mut self.bus;
             publish_client_status(&mut self.group.model, &row, status, |now| bus.say(&row, now))?;
+        }
+        for (row, mtp) in AgentMtp::all(&self.group.model.values) {
+            let status = if !mtp.Enable {
+                AgentMtpStatus::Down
+            } else if mtp.Protocol == Protocol::UDS {
+                AgentMtpStatus::Up
+            } else {
+                let mqtt = AgentMtpMqtt::read(&self.group.model.values, &format!("{row}MQTT."));
+                match mqtt.Reference.0 {
+                    None => AgentMtpStatus::Error,
+                    Some(client_row) => match self.lines.get(&client_row) {
+                        Some(line) if line.queue.is_some() => AgentMtpStatus::Up,
+                        Some(line) if line.failed => AgentMtpStatus::Error,
+                        _ => AgentMtpStatus::Down,
+                    },
+                }
+            };
+            self.bus.say(&row, &AgentMtpState { Status: status })?;
         }
         Ok(())
     }
@@ -429,8 +453,34 @@ object! {
         Protocol: Protocol = "MQTT",
     }
 }
+tables!(
+    /// Agent MTP instances.
+    AgentMtps = "Device.LocalAgent.MTP."
+);
+choice!(AgentMtpStatus { Up, Down, Error });
+object! {
+    pub config struct AgentMtp in "Device.LocalAgent.MTP.{i}." by Alias, Protocol {
+        Enable: bool = "false",
+        Alias: Text<64> = "",
+        Protocol: Protocol = "MQTT",
+    }
+}
+object! {
+    pub status struct AgentMtpState in "Device.LocalAgent.MTP.{i}." {
+        Status: AgentMtpStatus,
+    }
+}
+object! {
+    pub config struct AgentMtpMqtt in "Device.LocalAgent.MTP.{i}.MQTT." {
+        Reference: Link<Clients> = "",
+        ResponseTopicConfigured: Text<256> = "",
+    }
+}
 object! {
     pub config struct MtpMqtt in "Device.LocalAgent.Controller.{i}.MTP.{i}.MQTT." {
+        /// Standard TR-181 reference to the `Device.LocalAgent.MTP.{i}.` row used by this controller.
+        AgentMTPReference: Link<AgentMtps> = "",
+        /// Deprecated TR-181 alias kept for compatibility when `AgentMTPReference` is empty.
         Reference: Link<Clients> = "",
         /// Where the controller listens. Without one it is `usp/v1/controller/` and the endpoint of the gateway.
         Topic: Text<256> = "",
@@ -528,6 +578,9 @@ pub fn defs() -> Vec<Def> {
         Controller::defs(),
         Role::defs(),
         Permission::defs(),
+        AgentMtp::defs(),
+        AgentMtpState::defs(),
+        AgentMtpMqtt::defs(),
         Mtp::defs(),
         MtpMqtt::defs(),
         Subscription::defs(),

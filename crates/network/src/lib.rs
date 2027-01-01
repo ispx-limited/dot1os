@@ -13,8 +13,8 @@ use dot1os_net::{Changes, Netlink, Stats, carrier};
 use dot1os_sdk::{Bus, Gather, Next, Object, Picture as Said, Values};
 use hardware::{GONE, Hardware, Linux, devices, ours, router6};
 use objects::{
-    Address, Address6, AddressState, Bridge, Named, Network, Origin6, PORTS, PPP, Port, Ppp, Prefix6, PrefixState,
-    Router6, SocketState, Source, State, Status, Termination,
+    Address, Address6, AddressState, AdminStatus, Bridge, InterfaceStatus, Named, Network, Origin6, PORTS, PPP, Port,
+    Ppp, Prefix6, PrefixState, Router6, SocketState, Source, State, Termination,
 };
 use picture::{Drawn, Picture, draw};
 use std::collections::{BTreeMap, BTreeSet};
@@ -151,7 +151,7 @@ pub fn run() -> io::Result<()> {
                 all_known = false;
                 continue;
             };
-            let status = if carrier(name) { Status::Up } else { Status::Down };
+            let status = if carrier(name) { InterfaceStatus::Up } else { InterfaceStatus::Down };
             let mac = dot1os_net::read(name, "address").into();
             let state = SocketState { Name: name.as_str().into(), Status: status, MACAddress: mac };
             // Others that stand on it are drawn at once, and not when the core has repeated it.
@@ -165,7 +165,7 @@ pub fn run() -> io::Result<()> {
         // The model may know of a socket that is not there.
         for (row, _) in objects::Socket::all(&bus.values).into_iter().filter(|_| all_known) {
             if said.get(&format!("{row}Status")).is_none() {
-                said.say(&row, &SocketState { Status: Status::NotPresent, ..SocketState::default() });
+                said.say(&row, &SocketState { Status: InterfaceStatus::NotPresent, ..SocketState::default() });
             }
         }
         let drawn = draw(&bus.values);
@@ -220,13 +220,22 @@ pub fn run() -> io::Result<()> {
 
 /// What each row has come to.
 fn states(values: &Values, drawn: &Drawn, faults: &BTreeMap<String, String>, said: &mut Said) {
-    let status = |row: &str, on: bool, device: Option<&String>| match device.or(drawn.names.get(row)) {
-        _ if !on => Status::Disabled,
-        _ if drawn.wrong.contains_key(row) => Status::Error,
-        None => Status::Down,
-        Some(device) if faults.contains_key(device) => Status::Error,
-        Some(device) if carrier(device) => Status::Up,
-        Some(_) => Status::Down,
+    let if_status = |row: &str, on: bool, device: Option<&String>| match device.or(drawn.names.get(row)) {
+        _ if !on => InterfaceStatus::Down,
+        _ if drawn.wrong.contains_key(row) => InterfaceStatus::Error,
+        None => InterfaceStatus::Down,
+        Some(device) if faults.contains_key(device) => InterfaceStatus::Error,
+        Some(device) if carrier(device) => InterfaceStatus::Up,
+        Some(_) => InterfaceStatus::Down,
+    };
+    let admin_status = |row: &str, on: bool, device: Option<&String>| {
+        if !on {
+            AdminStatus::Disabled
+        } else if drawn.wrong.contains_key(row) || device.is_some_and(|d| faults.contains_key(d)) {
+            AdminStatus::Error
+        } else {
+            AdminStatus::Enabled
+        }
     };
     // Linux calls a connection over PPP up also while nobody is at the other end.
     let waits = |row: &str| {
@@ -235,19 +244,19 @@ fn states(values: &Values, drawn: &Drawn, faults: &BTreeMap<String, String>, sai
     };
     let mut named = |row: &str, on| {
         let name = drawn.names.get(row).cloned().unwrap_or_default().into();
-        let status = status(row, on, None);
-        let status = if status == Status::Up && waits(row) { Status::Down } else { status };
+        let status = if_status(row, on, None);
+        let status = if status == InterfaceStatus::Up && waits(row) { InterfaceStatus::Down } else { status };
         said.say(row, &Named { Status: status, Name: name });
     };
     Termination::all(values).iter().for_each(|(row, one)| named(row, one.Enable));
     Port::all(values).iter().for_each(|(row, one)| named(row, one.Enable));
     Network::all(values).iter().for_each(|(row, one)| named(row, one.Enable));
     for (row, bridge) in Bridge::all(values) {
-        said.say(&row, &State { Status: status(&row, bridge.Enable, None) });
+        said.say(&row, &State { Status: admin_status(&row, bridge.Enable, drawn.names.get(&row)) });
     }
     for (network, _) in Network::all(values) {
         for (row, address) in Address::inside(values, &network) {
-            said.say(&row, &State { Status: status(&row, address.Enable, drawn.names.get(&network)) });
+            said.say(&row, &State { Status: admin_status(&row, address.Enable, drawn.names.get(&network)) });
         }
     }
 }

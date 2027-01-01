@@ -19,6 +19,7 @@ const PID: &str = "/run/ssh.pid";
 /// More ports than anybody needs.
 const MOST: usize = 8;
 
+choice!(ServiceStatus { Disabled, Enabled, Error });
 choice!(Status { Disabled, Enabled, Error, Misconfigured = "Error_Misconfigured" });
 object! {
     pub config struct Service in "Device.SSH." { Enable: bool = "true" }
@@ -41,7 +42,10 @@ object! {
     }
 }
 object! {
-    pub status struct ServiceNow in "Device.SSH." | "Device.SSH.Server.{i}." { Status: Status }
+    pub status struct ServiceState in "Device.SSH." { Status: ServiceStatus }
+}
+object! {
+    pub status struct ServerState in "Device.SSH.Server.{i}." { Status: Status }
 }
 object! {
     /// Whether it is as it should be: it answers, or nobody is meant to log in. A start waits for this, and a gateway
@@ -51,7 +55,7 @@ object! {
 
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
-    [Service::defs(), Server::defs(), ServiceNow::defs(), Listening::defs()].concat()
+    [Service::defs(), Server::defs(), ServiceState::defs(), ServerState::defs(), Listening::defs()].concat()
 }
 
 impl Server {
@@ -123,16 +127,21 @@ pub fn run() -> io::Result<()> {
         }
         let mut picture = Picture::default();
         picture.say("ssh.", &Listening { Listening: answers || ports.is_empty() });
+        let service_status = match (!ports.is_empty(), answers) {
+            (false, _) => ServiceStatus::Disabled,
+            (true, true) => ServiceStatus::Enabled,
+            (true, false) => ServiceStatus::Error,
+        };
         let works = |is_on| match (is_on, answers) {
             (false, _) => Status::Disabled,
             (true, true) => Status::Enabled,
             (true, false) => Status::Error,
         };
-        picture.say("Device.SSH.", &ServiceNow { Status: works(!ports.is_empty()) });
+        picture.say("Device.SSH.", &ServiceState { Status: service_status });
         for (row, one) in &rows {
             let is_wrong = is_on && one.Enable && !one.makes_sense();
             let status = if is_wrong { Status::Misconfigured } else { works(is_on && one.Enable) };
-            picture.say(row, &ServiceNow { Status: status });
+            picture.say(row, &ServerState { Status: status });
         }
         bus.show(picture)?;
         bus.next(if answers || ports.is_empty() { Duration::from_secs(30) } else { Duration::from_millis(100) })?;

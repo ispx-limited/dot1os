@@ -206,7 +206,7 @@ impl Agent {
                 out.records.push(self.notify(&id, |w| {
                     w.msg(3, |w| {
                         w.str(1, "Device.").str(2, "Boot!");
-                        w.entry(3, "Cause", "LocalReboot").entry(3, "CommandKey", "");
+                        w.entry(3, "Cause", "LocalReboot").entry(3, "CommandKey", "").entry(3, "Reason", "");
                         w.entry(3, "FirmwareUpdated", is_updated).entry(3, "ParameterMap", &shown);
                     });
                 }));
@@ -777,7 +777,7 @@ impl Agent {
                             {
                                 w.msg(5, |w| {
                                     w.str(1, "Boot!");
-                                    for name in ["Cause", "CommandKey", "FirmwareUpdated", "ParameterMap"] {
+                                    for name in ["Cause", "CommandKey", "FirmwareUpdated", "ParameterMap", "Reason"] {
                                         w.str(2, name);
                                     }
                                 });

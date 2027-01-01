@@ -23,9 +23,13 @@ pub fn above(path: &str) -> impl Iterator<Item = &str> {
 }
 
 /// Where the number of the rows of a table is, by the rule of TR-181: `Device.A.B.` has
-/// `Device.A.BNumberOfEntries`.
+/// `Device.A.BNumberOfEntries`, except for published BBF irregular names.
 pub fn count_of(table: &str) -> String {
-    format!("{}NumberOfEntries", table.trim_end_matches('.'))
+    let base = table.trim_end_matches('.');
+    if base == "Device.DNS.Relay.Forwarding" {
+        return "Device.DNS.Relay.ForwardNumberOfEntries".into();
+    }
+    format!("{base}NumberOfEntries")
 }
 
 /// The real paths meant by one that may hold `*` or `[Name=="value"]`.
@@ -112,5 +116,11 @@ mod tests {
         ] {
             assert_eq!(follow(&values, reference).as_deref(), row, "{reference}");
         }
+    }
+
+    #[test]
+    fn irregular_bbf_table_counter_names_match_tr181() {
+        assert_eq!(count_of("Device.DNS.Relay.Forwarding."), "Device.DNS.Relay.ForwardNumberOfEntries");
+        assert_eq!(count_of("Device.A.B."), "Device.A.BNumberOfEntries");
     }
 }

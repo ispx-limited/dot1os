@@ -52,8 +52,6 @@ object! {
         Status: Status,
         /// In UTC. It is said every ten seconds.
         CurrentLocalTime: Time,
-        /// The server that was believed last, whoever named it.
-        ServerInUse as "X_ISPX-CO_ServerInUse": Text<255>,
     }
 }
 object! {
@@ -351,8 +349,7 @@ impl Times {
             State::Unknown | State::Creeping => Status::Unsynchronized,
             State::Doubt => Status::Error,
         };
-        let in_use = if status == Status::Synchronized { self.in_use.as_str() } else { "" };
-        Now { Status: status, CurrentLocalTime: Time::now(), ServerInUse: in_use.into() }
+        Now { Status: status, CurrentLocalTime: Time::now() }
     }
 
     fn client(&self, row: &str, on: bool) -> ClientNow {

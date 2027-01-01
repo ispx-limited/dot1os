@@ -59,9 +59,9 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Bridging.Bridge.{i}.Port.{i}.ManagementPort` | boolean | yes | `false` |
 | `Device.Bridging.Bridge.{i}.Port.{i}.Name` | text, up to 16 | no | - |
 | `Device.Bridging.Bridge.{i}.Port.{i}.PVID` | number, 1 to 4094 | yes | `1` |
-| `Device.Bridging.Bridge.{i}.Port.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Status` | one of `Down`, `Up`, `Error`, `NotPresent` | no | - |
 | `Device.Bridging.Bridge.{i}.PortNumberOfEntries` | unsigned number | no | - |
-| `Device.Bridging.Bridge.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
+| `Device.Bridging.Bridge.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.Bridging.Bridge.{i}.VLAN.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Bridging.Bridge.{i}.VLAN.{i}.Enable` | boolean | yes | `true` |
 | `Device.Bridging.Bridge.{i}.VLAN.{i}.Name` | text, up to 64 | yes | - |
@@ -181,13 +181,13 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DNS.RebindProtection.Enable` | boolean | yes | `true` |
 | `Device.DNS.RebindProtection.IPExceptions` | list of 32 at most: text, up to 256 | yes | - |
 | `Device.DNS.Relay.Enable` | boolean | yes | `true` |
+| `Device.DNS.Relay.ForwardNumberOfEntries` | unsigned number | no | - |
 | `Device.DNS.Relay.Forwarding.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.DNS.Relay.Forwarding.{i}.DNSServer` | text, up to 64 | yes | - |
 | `Device.DNS.Relay.Forwarding.{i}.Enable` | boolean | yes | `true` |
 | `Device.DNS.Relay.Forwarding.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
 | `Device.DNS.Relay.Forwarding.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.DNS.Relay.Forwarding.{i}.Type` | one of `Static`, `DHCPv4`, `DHCPv6`, `IPCP` | no | - |
-| `Device.DNS.Relay.ForwardingNumberOfEntries` | unsigned number | no | - |
 | `Device.DNS.Relay.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.DNS.Relay.X_ISPX-CO_DroppedCount` | unsigned number | no | - |
 | `Device.DNS.Relay.X_ISPX-CO_Fault!` | event with `Sequence`, `FirstTime`, `LastTime`, `Count`, `Severity`, `Code`, `Detail` | no | - |
@@ -249,13 +249,13 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Ethernet.Interface.{i}.Stats.ErrorsSent` | large unsigned number | no | - |
 | `Device.Ethernet.Interface.{i}.Stats.PacketsReceived` | large unsigned number | no | - |
 | `Device.Ethernet.Interface.{i}.Stats.PacketsSent` | large unsigned number | no | - |
-| `Device.Ethernet.Interface.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
+| `Device.Ethernet.Interface.{i}.Status` | one of `Down`, `Up`, `Error`, `NotPresent` | no | - |
 | `Device.Ethernet.InterfaceNumberOfEntries` | unsigned number | no | - |
 | `Device.Ethernet.VLANTermination.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Ethernet.VLANTermination.{i}.Enable` | boolean | yes | `true` |
 | `Device.Ethernet.VLANTermination.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Bridging.Bridge.{i}.Port.` | yes | - |
 | `Device.Ethernet.VLANTermination.{i}.Name` | text, up to 16 | no | - |
-| `Device.Ethernet.VLANTermination.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
+| `Device.Ethernet.VLANTermination.{i}.Status` | one of `Down`, `Up`, `Error`, `NotPresent` | no | - |
 | `Device.Ethernet.VLANTermination.{i}.VLANID` | number, 1 to 4094 | yes | `1` |
 | `Device.Ethernet.VLANTerminationNumberOfEntries` | unsigned number | no | - |
 | `Device.Firewall.Enable` | boolean | no | - |
@@ -313,7 +313,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.IP.Interface.{i}.IPv4Address.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.Enable` | boolean | yes | `true` |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.IPAddress` | IPv4 address | yes | - |
-| `Device.IP.Interface.{i}.IPv4Address.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
+| `Device.IP.Interface.{i}.IPv4Address.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.IP.Interface.{i}.IPv4Address.{i}.SubnetMask` | IPv4 address | yes | - |
 | `Device.IP.Interface.{i}.IPv4AddressNumberOfEntries` | unsigned number | no | - |
 | `Device.IP.Interface.{i}.IPv6Address.{i}.IPAddress` | IPv6 address | no | - |
@@ -329,7 +329,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.IP.Interface.{i}.IPv6PrefixNumberOfEntries` | unsigned number | no | - |
 | `Device.IP.Interface.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Ethernet.VLANTermination.` or `Device.Bridging.Bridge.{i}.Port.` or `Device.PPP.Interface.` or `Device.SoftwareModules.ExecutionUnit.` | yes | - |
 | `Device.IP.Interface.{i}.Name` | text, up to 16 | no | - |
-| `Device.IP.Interface.{i}.Status` | one of `Down`, `Up`, `Error`, `Disabled`, `NotPresent` | no | - |
+| `Device.IP.Interface.{i}.Status` | one of `Down`, `Up`, `Error`, `NotPresent` | no | - |
 | `Device.IP.Interface.{i}.X_ISPX-CO_IPv6Router` | IPv6 address | no | - |
 | `Device.IP.InterfaceNumberOfEntries` | unsigned number | no | - |
 | `Device.LEDs.BrightnessLimiter` | number, 0 to 100 | yes | `100` |
@@ -364,6 +364,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.Controller.{i}.EndpointID` | text, up to 256 | yes | - |
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.Enable` | boolean | yes | `true` |
+| `Device.LocalAgent.Controller.{i}.MTP.{i}.MQTT.AgentMTPReference` | row of `Device.LocalAgent.MTP.` | yes | - |
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.MQTT.Reference` | row of `Device.MQTT.Client.` | yes | - |
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.MQTT.Topic` | text, up to 256 | yes | - |
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.Protocol` | one of `MQTT`, `UDS` | yes | `MQTT` |
@@ -384,6 +385,13 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.ControllerTrust.Role.{i}.X_ISPX-CO_InspectsHome` | boolean | yes | `false` |
 | `Device.LocalAgent.ControllerTrust.RoleNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.EndpointID` | text, up to 64 | no | - |
+| `Device.LocalAgent.MTP.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.LocalAgent.MTP.{i}.Enable` | boolean | yes | `false` |
+| `Device.LocalAgent.MTP.{i}.MQTT.Reference` | row of `Device.MQTT.Client.` | yes | - |
+| `Device.LocalAgent.MTP.{i}.MQTT.ResponseTopicConfigured` | text, up to 256 | yes | - |
+| `Device.LocalAgent.MTP.{i}.Protocol` | one of `MQTT`, `UDS` | yes | `MQTT` |
+| `Device.LocalAgent.MTP.{i}.Status` | one of `Up`, `Down`, `Error` | no | - |
+| `Device.LocalAgent.MTPNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.Request.{i}.Alias` | text, up to 64 | no | - |
 | `Device.LocalAgent.Request.{i}.Command` | text, up to 256 | no | - |
 | `Device.LocalAgent.Request.{i}.CommandKey` | text, up to 256 | no | - |
@@ -499,7 +507,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SSH.Server.{i}.Port` | number, 1 to 65535 | yes | `22` |
 | `Device.SSH.Server.{i}.Status` | one of `Disabled`, `Enabled`, `Error`, `Error_Misconfigured` | no | - |
 | `Device.SSH.ServerNumberOfEntries` | unsigned number | no | - |
-| `Device.SSH.Status` | one of `Disabled`, `Enabled`, `Error`, `Error_Misconfigured` | no | - |
+| `Device.SSH.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.SoftwareModules.DUStateChange!` | event with `UUID`, `DeploymentUnitRef`, `Version`, `CurrentState`, `Resolved`, `ExecutionUnitRefList`, `StartTime`, `CompleteTime`, `OperationPerformed`, `FaultCode`, `FaultString` | no | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.DUID` | text, up to 64 | no | - |
@@ -618,7 +626,6 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Time.CurrentLocalTime` | date and time | no | - |
 | `Device.Time.Enable` | boolean | yes | `true` |
 | `Device.Time.Status` | one of `Unsynchronized`, `Synchronized`, `Disabled`, `Error` | no | - |
-| `Device.Time.X_ISPX-CO_ServerInUse` | text, up to 255 | no | - |
 | `Device.WiFi.AccessPoint.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.Active` | boolean | no | - |
 | `Device.WiFi.AccessPoint.{i}.AssociatedDevice.{i}.LastDataDownlinkRate` | unsigned number | no | - |
@@ -858,6 +865,7 @@ of each row.
 | `Device.LocalAgent.Controller.{i}.MTP.{i}.` | `Alias`, `Protocol` |
 | `Device.LocalAgent.ControllerTrust.Role.{i}.` | `Alias`, `Name` |
 | `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.` | `Alias`, `Order` |
+| `Device.LocalAgent.MTP.{i}.` | `Alias`, `Protocol` |
 | `Device.LocalAgent.Request.{i}.` | `Alias` |
 | `Device.LocalAgent.Subscription.{i}.` | `Alias`, `ID`, `Recipient` |
 | `Device.MQTT.Client.{i}.` | `Alias` |

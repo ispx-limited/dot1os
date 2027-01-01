@@ -8,7 +8,8 @@
             "Cause",
             "CommandKey",
             "FirmwareUpdated",
-            "ParameterMap"
+            "ParameterMap",
+            "Reason"
           ]
         }
       }
@@ -53,11 +54,9 @@
         "Status": {
           "type": "choice",
           "values": [
-            "Down",
-            "Up",
-            "Error",
             "Disabled",
-            "NotPresent"
+            "Enabled",
+            "Error"
           ],
           "writable": false
         },
@@ -131,7 +130,6 @@
             "Down",
             "Up",
             "Error",
-            "Disabled",
             "NotPresent"
           ],
           "writable": false
@@ -1143,7 +1141,7 @@
           "type": "bool",
           "writable": true
         },
-        "ForwardingNumberOfEntries": {
+        "ForwardNumberOfEntries": {
           "type": "uint",
           "writable": false
         },
@@ -1587,7 +1585,6 @@
             "Down",
             "Up",
             "Error",
-            "Disabled",
             "NotPresent"
           ],
           "writable": false
@@ -1678,7 +1675,6 @@
             "Down",
             "Up",
             "Error",
-            "Disabled",
             "NotPresent"
           ],
           "writable": false
@@ -2185,7 +2181,6 @@
             "Down",
             "Up",
             "Error",
-            "Disabled",
             "NotPresent"
           ],
           "writable": false
@@ -2230,11 +2225,9 @@
         "Status": {
           "type": "choice",
           "values": [
-            "Down",
-            "Up",
-            "Error",
             "Disabled",
-            "NotPresent"
+            "Enabled",
+            "Error"
           ],
           "writable": false
         },
@@ -2569,6 +2562,10 @@
           "type": "text",
           "writable": false
         },
+        "MTPNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
         "RequestNumberOfEntries": {
           "type": "uint",
           "writable": false
@@ -2675,6 +2672,14 @@
         "usp"
       ],
       "parameters": {
+        "AgentMTPReference": {
+          "link": true,
+          "tables": [
+            "Device.LocalAgent.MTP."
+          ],
+          "type": "row",
+          "writable": true
+        },
         "Reference": {
           "link": true,
           "tables": [
@@ -2815,6 +2820,68 @@
         }
       },
       "table": true
+    },
+    "Device.LocalAgent.MTP.{i}.": {
+      "creatable": true,
+      "keys": [
+        "Alias",
+        "Protocol"
+      ],
+      "managers": [
+        "usp"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "Enable": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "Protocol": {
+          "default": "MQTT",
+          "key": true,
+          "type": "choice",
+          "values": [
+            "MQTT",
+            "UDS"
+          ],
+          "writable": true
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Up",
+            "Down",
+            "Error"
+          ],
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.LocalAgent.MTP.{i}.MQTT.": {
+      "managers": [
+        "usp"
+      ],
+      "parameters": {
+        "Reference": {
+          "tables": [
+            "Device.MQTT.Client."
+          ],
+          "type": "row",
+          "writable": true
+        },
+        "ResponseTopicConfigured": {
+          "max": 256,
+          "type": "text",
+          "writable": true
+        }
+      }
     },
     "Device.LocalAgent.Request.{i}.": {
       "creatable": false,
@@ -3595,8 +3662,7 @@
           "values": [
             "Disabled",
             "Enabled",
-            "Error",
-            "Error_Misconfigured"
+            "Error"
           ],
           "writable": false
         }
@@ -4517,11 +4583,6 @@
             "Disabled",
             "Error"
           ],
-          "writable": false
-        },
-        "X_ISPX-CO_ServerInUse": {
-          "max": 255,
-          "type": "text",
           "writable": false
         }
       }
