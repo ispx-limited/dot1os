@@ -51,7 +51,7 @@ fn defs() -> Vec<Def> {
 /// Each table, with the fields that a row of it is known by.
 fn tables(defs: &[Def]) -> BTreeMap<&str, Vec<&str>> {
     let mut tables = BTreeMap::<_, Vec<_>>::new();
-    for def in defs {
+    for def in defs.iter().filter(|def| def.path.starts_with("Device.")) {
         let Some((at, _)) = def.path.rmatch_indices("{i}.").next() else { continue };
         let (row, name) = def.path.split_at(at + 4);
         let keys = tables.entry(row).or_default();
@@ -94,10 +94,8 @@ fn reference() -> String {
 #[test]
 fn every_table_has_a_key() {
     // In TR-181 these have none. They are lists of what happened.
-    let without = [
-        "Device.WiFi.DataElements.FailedConnectionEvent.X_ISPX-CO_Recent.{i}.",
-        "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.",
-    ];
+    let without =
+        ["Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}."];
     let defs = defs();
     let found = tables(&defs).into_iter().filter(|(_, keys)| keys.is_empty()).map(|(table, _)| table);
     assert_eq!(found.collect::<Vec<_>>(), without, "say what a row is known by, with `by`");

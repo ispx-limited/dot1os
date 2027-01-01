@@ -1,18 +1,14 @@
-//! The last ones who could not join, for a controller that asks later, and what it is told at
-//! once. Anybody nearby can cause them, so there are limits.
+//! Rate-limited TR-181 `FailedConnection!` events for stations that could not join.
 
 use crate::hardware::Refused;
-use dot1os_sdk::{Def, Mac, Object, Picture, Time, event, object};
+use dot1os_sdk::{Def, Mac, Object, Time, event, object};
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-/// The event of TR-181, and the table that it had for the same before.
 pub const FAILED: &str = "Device.WiFi.DataElements.FailedConnectionEvent.FailedConnection!";
-const TABLE: &str = "Device.WiFi.DataElements.FailedConnectionEvent.X_ISPX-CO_Recent.";
 
 object! {
-    /// TR-181 2.22 removed `FailedConnectionEventData.{i}.`; keep a bounded replayable table under `X_ISPX-CO_`.
-    pub status struct Failure in "Device.WiFi.DataElements.FailedConnectionEvent.X_ISPX-CO_Recent.{i}." {
+    pub status struct Failure in "" {
         BSSID: Mac,
         MACAddress: Mac,
         StatusCode: u32,
@@ -22,18 +18,15 @@ object! {
 }
 
 pub fn defs() -> Vec<Def> {
-    [Failure::defs(), vec![event(FAILED, &[Failure::FIELDS])]].concat()
+    vec![event(FAILED, &[Failure::FIELDS])]
 }
 
-/// How many can be read.
-const KEPT: usize = 16;
 /// The same device with the same trouble counts once in this time, and so do more than a few.
 const WHILE: Duration = Duration::from_secs(60);
 const IN_A_WHILE: usize = 20;
+
 #[derive(Default)]
 pub struct Refusals {
-    last: u32,
-    kept: VecDeque<(u32, Failure)>,
     lately: VecDeque<(Instant, Mac, Refused)>,
 }
 
@@ -48,23 +41,13 @@ impl Refusals {
             return None;
         }
         self.lately.push_back((now, network, refused.clone()));
-        let failure = Failure {
+        Some(Failure {
             BSSID: network,
             MACAddress: refused.mac,
             StatusCode: refused.status,
             ReasonCode: refused.reason,
             TimeStamp: Time::now(),
-        };
-        self.last += 1;
-        self.kept.push_back((self.last, failure.clone()));
-        if self.kept.len() > KEPT {
-            self.kept.pop_front();
-        }
-        Some(failure)
-    }
-
-    pub fn show(&self, picture: &mut Picture) {
-        self.kept.iter().for_each(|(number, failure)| picture.say(&format!("{TABLE}{number}."), failure));
+        })
     }
 }
 
@@ -81,9 +64,6 @@ mod tests {
             (from..from + 100).filter(|number| add(*number)).count()
         };
         assert_eq!((told(0, Duration::ZERO), told(0, WHILE * 2)), (IN_A_WHILE, IN_A_WHILE));
-        let mut picture = Picture::default();
-        refusals.show(&mut picture);
-        assert_eq!(picture.len(), KEPT * 5);
-        assert!(picture.get(&format!("{TABLE}40.MACAddress")).is_some(), "numbers are not used twice");
+        assert_eq!(defs().len(), 1);
     }
 }

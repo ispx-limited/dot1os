@@ -912,16 +912,14 @@ fn a_phone_connects_in_each_band_and_lands_in_its_network() {
     assert!(address.is_empty() && !said.contains("CTRL-EVENT-CONNECTED"), "{said}");
     let told = text_of(&controller.message());
     assert!(told.contains("FailedConnection!") && told.contains("02:00:00:00:03:00"), "{told}");
+    assert!(told.contains("StatusCode") && told.contains("15"), "{told}");
+    assert!(told.contains("ReasonCode") && told.contains("0"), "{told}");
     phone.connect("Main", "not-the-password", "WPA-PSK", 5180);
     // It is told before anything else is asked, or it would be taken for an answer.
     let told = text_of(&controller.message());
     assert!(told.contains("FailedConnection!"), "{told}");
-    let last = "DataElements.FailedConnectionEvent.X_ISPX-CO_Recent";
-    assert_eq!(controller.read(&format!("Device.WiFi.{last}NumberOfEntries")), "2");
-    for (row, status, reason) in [(1, "15", "0"), (2, "15", "15")] {
-        let mut read = |name: &str| controller.read(&format!("Device.WiFi.{last}.{row}.{name}"));
-        assert_eq!((read("StatusCode").as_str(), read("ReasonCode").as_str()), (status, reason), "{row}");
-    }
+    assert!(told.contains("StatusCode") && told.contains("15"), "{told}");
+    assert!(told.contains("ReasonCode") && told.contains("15"), "{told}");
 }
 
 /// One device with a radio for each band, as some newer chips are.

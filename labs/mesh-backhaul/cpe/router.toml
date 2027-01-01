@@ -1,12 +1,19 @@
 # Gateway EasyMesh Controller with Main (VLAN 10), Guest (VLAN 20), and hidden dedicated
-# 5 GHz backhaul BSS (X_ISPX-CO_MultiAP = 1). Random backhaul credentials are generated
+# 5 GHz backhaul BSS (`HaulType = "Backhaul"`). Random backhaul credentials are generated
 # and persisted by the mesh manager.
 [start]
 "LocalAgent.X_ISPX-CO_LocalCLIEnable" = true
 "WiFi.DataElements.Network.X_ISPX-CO_Role" = "Controller"
-"WiFi.DataElements.Network.X_ISPX-CO_PrimaryVLANID" = 10
-"WiFi.DataElements.Network.X_ISPX-CO_TrafficSeparation" = "Main:10,Guest:20"
 "WiFi.DataElements.Network.X_ISPX-CO_EthDebounceSec" = 3
+
+"WiFi.DataElements.Network.Device.1.Default8021Q.1" = { Enable = true, PrimaryVID = 10, DefaultPCP = 0 }
+"WiFi.DataElements.Network.Device.1.SSIDtoVIDMapping.1" = { SSID = "Main", VID = 10 }
+"WiFi.DataElements.Network.Device.1.SSIDtoVIDMapping.2" = { SSID = "Guest", VID = 20 }
+
+"WiFi.DataElements.Network.SSID.1" = { Alias = "main-2g", SSID = "Main", Enable = true, HaulType = "Fronthaul" }
+"WiFi.DataElements.Network.SSID.2" = { Alias = "main-5g", SSID = "Main", Enable = true, HaulType = "Fronthaul" }
+"WiFi.DataElements.Network.SSID.3" = { Alias = "bh-5g", SSID = "placeholder-bh", Enable = true, AdvertisementEnabled = false, HaulType = "Backhaul" }
+"WiFi.DataElements.Network.SSID.4" = { Alias = "guest-5g", SSID = "Guest", Enable = true, HaulType = "Fronthaul" }
 
 "WiFi.SSID.1" = { Alias = "main-2g", LowerLayers = "WiFi.Radio.1", SSID = "Main" }
 "WiFi.SSID.2" = { Alias = "main-5g", LowerLayers = "WiFi.Radio.2", SSID = "Main" }
@@ -59,14 +66,12 @@ TargetChain = "Accept"
 [start."WiFi.AccessPoint.1"]
 Alias = "main-2g"
 SSIDReference = "WiFi.SSID.1"
-"X_ISPX-CO_MultiAP" = 2
 "Security.ModeEnabled" = "WPA3-Personal"
 "Security.SAEPassphrase" = "main-password"
 
 [start."WiFi.AccessPoint.2"]
 Alias = "main-5g"
 SSIDReference = "WiFi.SSID.2"
-"X_ISPX-CO_MultiAP" = 2
 "Security.ModeEnabled" = "WPA3-Personal"
 "Security.SAEPassphrase" = "main-password"
 
@@ -74,13 +79,11 @@ SSIDReference = "WiFi.SSID.2"
 Alias = "bh-5g"
 Enable = false
 SSIDReference = "WiFi.SSID.3"
-"X_ISPX-CO_MultiAP" = 1
 "Security.ModeEnabled" = "WPA3-Personal"
 "Security.SAEPassphrase" = "placeholder-bh-pass"
 
 [start."WiFi.AccessPoint.4"]
 Alias = "guest-5g"
 SSIDReference = "WiFi.SSID.4"
-"X_ISPX-CO_MultiAP" = 2
 "Security.ModeEnabled" = "WPA3-Personal"
 "Security.SAEPassphrase" = "guest-password"

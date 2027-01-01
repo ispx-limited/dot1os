@@ -5,8 +5,8 @@
 //! make no sense together. It touches nothing, so it can be tested with any gateway.
 
 use crate::objects::{
-    APPS, Address, Announced, AppNet, BRIDGES, Bridge as BridgeRow, Delegated, Device, EndPointDev, Holder, Lease,
-    Lease6, Network, PORTS, PPP, Pool6, Port, Ppp, PppAddress, PppAddress6, Source, Termination, Vlan, VlanPort,
+    APPS, Address, Announced, AppNet, BRIDGES, Bridge as BridgeRow, Delegated, Device, Holder, Lease, Lease6, Network,
+    PORTS, PPP, Pool6, Port, Ppp, PppAddress, PppAddress6, Source, Termination, Vlan, VlanPort,
 };
 use dot1os_sdk::{Gather, Object, Values};
 use std::collections::{BTreeMap, BTreeSet};
@@ -128,11 +128,7 @@ impl Drawing<'_> {
     }
 
     fn dev_name(&self, socket: &str) -> String {
-        if socket.starts_with("Device.WiFi.EndPoint.") {
-            EndPointDev::read(self.values, socket).Name.0
-        } else {
-            Device::read(self.values, socket).Name.0
-        }
+        Device::read(self.values, socket).Name.0
     }
 
     /// Takes a socket for one row, unless another one has it.

@@ -6,8 +6,8 @@ use dot1os_sdk::{Def, Mac, Number, Object, Text, Time, event, object};
 pub const ASSOCIATED: &str = "Device.WiFi.DataElements.AssociationEvent.Associated!";
 /// Emitted when a station disassociates from an access point.
 pub const DISASSOCIATED: &str = "Device.WiFi.DataElements.DisassociationEvent.Disassociated!";
-/// Emitted when `hostapd` receives an 802.11k beacon report from an associated station.
-pub const BEACON_REPORT: &str = "Device.WiFi.DataElements.X_ISPX-CO_BeaconReport!";
+/// Internal event emitted when `hostapd` receives an 802.11k beacon report from an associated station.
+pub const BEACON_REPORT: &str = "wifi.BeaconReport!";
 
 object! {
     pub status struct Association in "" {
@@ -57,6 +57,7 @@ object! {
         MACAddress: Mac,
         BSSID: Mac,
         SignalStrength: Number<0, 255>,
+        RawReport: Text<128>,
     }
 }
 
@@ -122,8 +123,8 @@ pub fn disassociated(
     }
 }
 
-pub fn beacon_report(mac: Mac, bssid: Mac, rcpi: u8) -> BeaconReport {
-    BeaconReport { MACAddress: mac, BSSID: bssid, SignalStrength: Number(i64::from(rcpi)) }
+pub fn beacon_report(mac: Mac, bssid: Mac, rcpi: u8, raw: &str) -> BeaconReport {
+    BeaconReport { MACAddress: mac, BSSID: bssid, SignalStrength: Number(i64::from(rcpi)), RawReport: raw.into() }
 }
 
 #[cfg(test)]

@@ -1,9 +1,10 @@
 //! TR-181 objects, commands, and events owned by the `mesh` manager.
 
-use dot1os_sdk::{Def, List, Mac, Number, Object, Place, Text, Time, choice, command, event, object};
+use dot1os_sdk::{Def, List, Mac, Number, Object, Place, Text, Time, args, choice, command, event, object};
 
 pub const NETWORK: &str = "Device.WiFi.DataElements.Network.";
 pub const NODES: &str = "Device.WiFi.DataElements.Network.Device.";
+pub const NETWORK_SSIDS: &str = "Device.WiFi.DataElements.Network.SSID.";
 pub const HOSTS: &str = "Device.Hosts.Host.";
 pub const AGENT_ONBOARD: &str = "Device.WiFi.DataElements.Network.AgentOnboard!";
 pub const BACKHAUL_CHANGE: &str = "Device.WiFi.DataElements.Network.Device.{i}.BackhaulChange!";
@@ -12,6 +13,8 @@ pub const ROLE_PATH: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_Role";
 pub const STEERED: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!";
 pub const CLIENT_STEERED: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_ClientSteered!";
 pub const CONTROLLER_BTM_STEER: &str = "Device.WiFi.DataElements.Network.ControllerBTMSteer!";
+pub const SET_TRAFFIC_SEP: &str = "Device.WiFi.DataElements.Network.SetTrafficSeparation()";
+pub const SET_SSID: &str = "Device.WiFi.DataElements.Network.SetSSID()";
 
 choice!(Role { Controller, Agent, Auto });
 choice!(ControllerOpMode { NotSupported, SupportedNotEnabled, Running });
@@ -23,10 +26,40 @@ object! {
     pub config struct NetConfig in "Device.WiFi.DataElements.Network." {
         Role as "X_ISPX-CO_Role": Role = "Controller",
         AllowedAgents as "X_ISPX-CO_AllowedAgents": List<Mac, 32> = "",
-        PrimaryVLANID as "X_ISPX-CO_PrimaryVLANID": Number<0, 4094> = "0",
-        /// Comma-separated `SSID:VLANID` mappings (for example `Main:10,Guest:20`).
-        TrafficSeparation as "X_ISPX-CO_TrafficSeparation": Text<256> = "",
         EthDebounceSec as "X_ISPX-CO_EthDebounceSec": Number<1, 60> = "5",
+    }
+}
+
+object! {
+    pub config struct NetworkSsid in "Device.WiFi.DataElements.Network.SSID.{i}." by Alias {
+        Alias: Text<64> = "",
+        SSID: Text<32> = "",
+        Band: List<Text<16>, 8> = "All",
+        Enable: bool = "true",
+        AdvertisementEnabled: bool = "true",
+        HaulType: List<Text<16>, 8> = "Fronthaul",
+    }
+}
+
+object! {
+    pub config struct StaBlock in "Device.WiFi.DataElements.Network.STABlock.{i}." by BlockedSTA {
+        BlockedSTA: Mac = "00:00:00:00:00:00",
+        BSSID: List<Mac, 32> = "",
+    }
+}
+
+object! {
+    pub config struct Default8021Q in "Device.WiFi.DataElements.Network.Device.{i}.Default8021Q.{i}." by PrimaryVID {
+        Enable: bool = "false",
+        PrimaryVID: Number<0, 4095> = "0",
+        DefaultPCP: Number<0, 7> = "0",
+    }
+}
+
+object! {
+    pub config struct SsidToVid in "Device.WiFi.DataElements.Network.Device.{i}.SSIDtoVIDMapping.{i}." by SSID {
+        SSID: Text<32> = "",
+        VID: Number<0, 4095> = "0",
     }
 }
 
@@ -161,6 +194,7 @@ object! {
         ErrorsSent: u32,
         ErrorsReceived: u32,
         RetransCount: u32,
+        MeasurementReport: List<Text<64>, 8>,
         IPV4Address: Text<15>,
         IPV6Address: Text<45>,
         Hostname: Text<64>,
@@ -220,9 +254,6 @@ object! {
         BackhaulSta: Text<17>,
         BackhaulMACAddress: Text<17>,
         BackhaulALID: Text<17>,
-        Role as "X_ISPX-CO_Role": Text<16>,
-        ViaAllowlist as "X_ISPX-CO_ViaAllowlist": bool,
-        AlreadyEnrolled as "X_ISPX-CO_AlreadyEnrolled": bool,
     }
 }
 
@@ -239,7 +270,6 @@ object! {
         TargetBSSID: Text<17>,
         ResultCode: Text<16>,
         ReasonCode: Text<32>,
-        BackhaulMediaType as "X_ISPX-CO_BackhaulMediaType": Text<32>,
     }
 }
 
@@ -271,17 +301,13 @@ object! {
     }
 }
 
-object! {
-    pub status struct SteerTarget in "" {
-        TargetBSS: Mac,
-        Channel: Option<Number<0, 255>>,
-        TimeOut: Option<u32>,
-    }
-}
-
 pub fn defs() -> Vec<Def> {
     let mut defs = Vec::new();
     defs.extend(NetConfig::defs());
+    defs.extend(NetworkSsid::defs());
+    defs.extend(StaBlock::defs());
+    defs.extend(Default8021Q::defs());
+    defs.extend(SsidToVid::defs());
     defs.extend(NetState::defs());
     defs.extend(Node::defs());
     defs.extend(NodeWpsConfig::defs());
@@ -297,11 +323,34 @@ pub fn defs() -> Vec<Def> {
     defs.extend(SteeringSummary::defs());
     defs.extend(Past::defs());
     defs.extend(Host::defs());
-    defs.push(command("Device.WiFi.DataElements.Network.Device.{i}.InitiateWPSPBC()", &[], &CommandStatus::defs()));
+    let cmd_out = CommandStatus::defs();
+    defs.push(command(
+        SET_TRAFFIC_SEP,
+        &args(&["Enable", "SSIDtoVIDMapping.{i}.SSID", "SSIDtoVIDMapping.{i}.VID"]),
+        &cmd_out,
+    ));
+    defs.push(command(
+        SET_SSID,
+        &args(&["SSID", "Enable", "AddRemoveChange", "PassPhrase", "Band", "AdvertisementEnabled", "HaulType"]),
+        &cmd_out,
+    ));
+    defs.push(command("Device.WiFi.DataElements.Network.Device.{i}.InitiateWPSPBC()", &[], &cmd_out));
     defs.push(command(
         "Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.SteerWiFiBackhaul()",
-        &SteerTarget::defs(),
-        &CommandStatus::defs(),
+        &args(&["TargetBSS", "Channel", "TimeOut"]),
+        &cmd_out,
+    ));
+    defs.push(command(
+        "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.ClientSteer()",
+        &args(&[
+            "TargetBSSID",
+            "RequestMode",
+            "BTMDisassociationImminent",
+            "BTMDisassociationTimer",
+            "TargetBSSOperatingClass",
+            "TargetBSSChannel",
+        ]),
+        &cmd_out,
     ));
     defs.push(event(AGENT_ONBOARD, &[Onboarded::FIELDS]));
     defs.push(event(BACKHAUL_CHANGE, &[BackhaulChanged::FIELDS]));

@@ -113,7 +113,6 @@ pub fn run() -> io::Result<()> {
         "Device.Bridging.",
         "Device.IP.",
         "Device.WiFi.SSID.",
-        "Device.WiFi.EndPoint.",
         "Device.WiFi.DataElements.Network.",
         "Device.DHCPv4.Client.",
         "Device.PPP.",

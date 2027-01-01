@@ -210,6 +210,11 @@ pub fn read_field<T: Value + Default>(values: &Values, row: &str, name: &str, fi
     text.and_then(|text| T::read(text, values)).or_else(|| T::read(first, values)).unwrap_or_default()
 }
 
+/// Names of command inputs or outputs when the handler parses arguments directly from `Values`.
+pub fn args(names: &[&str]) -> Vec<Def> {
+    names.iter().map(|name| Def::status(name, Kind::Bool)).collect()
+}
+
 /// Something that can be done, by what it takes and what it gives. Both are the definitions of
 /// objects. One that it gives a number of has a path of its own, such as `"Result.{i}."`.
 pub fn command(path: &str, input: &[Def], output: &[Def]) -> Def {

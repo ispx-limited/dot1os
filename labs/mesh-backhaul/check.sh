@@ -70,7 +70,7 @@ until_so ext1 '/dot1os cli get Device.WiFi.EndPoint.1.Enable | grep -q " = true$
 until_so ext1 '/dot1os cli get Device.WiFi.DataElements.Network.Device.1.BackhaulMediaType | grep -q "IEEE 802.11ax"' "ext1 backhaul switched to IEEE 802.11ax"
 until_so ext1 '/dot1os cli events | grep -q "BackhaulChange!"' "ext1 emitted BackhaulChange!"
 until_so ext1 'grep -qx up /sys/class/net/bsta1/operstate' "bsta1 interface is up and associated to cpe backhaul BSS"
-until_so ext1 '/dot1os cli get Device.WiFi.EndPoint.1.X_ISPX-CO_BSSID | grep -q " = [0-9a-f][0-9a-f]:"' "ext1 EndPoint.1 reports connected BSSID"
+until_so ext1 '/dot1os cli get Device.WiFi.SSID.4.BSSID | grep -q " = [0-9a-f][0-9a-f]:"' "ext1 backhaul SSID.4 reports connected BSSID"
 until_so ext1 '/dot1os cli get Device.WiFi.DataElements.Network.Device.1.MultiAPDevice.Backhaul.Stats.BytesReceived | grep -vq " = 0$"' "ext1 wireless Backhaul.Stats.BytesReceived is non-zero"
 
 p1=$(phone_iface phone1)
@@ -107,7 +107,7 @@ echo "ok: oscillating RSSI between cpe and ext2 caused zero backhaul flaps"
 # (g) cpe 5 GHz channel change 36 -> 44: ext1 recovers wireless backhaul and phone1 stays online.
 on cpe '/dot1os cli set Device.WiFi.Radio.2.Channel=44' >/dev/null
 until_so cpe '/dot1os cli get Device.WiFi.Radio.2.Channel | grep -q " = 44$"' "cpe 5 GHz moved to channel 44"
-until_so ext1 '/dot1os cli get Device.WiFi.EndPoint.1.X_ISPX-CO_Channel | grep -q " = 44$"' "ext1 bsta1 followed cpe to channel 44"
+until_so ext1 '/dot1os cli get Device.WiFi.Radio.2.Channel | grep -q " = 44$"' "ext1 bsta1 followed cpe to channel 44"
 until_so ext1 '/dot1os cli get Device.WiFi.Radio.2.ChannelsInUse | grep -q " = 44$"' "ext1 5 GHz radio moved to channel 44"
 until_so ext1 '/dot1os cli get Device.WiFi.Radio.2.Status | grep -q " = Up$"' "ext1 5 GHz radio is up on channel 44"
 until_so ext1 'ping -c 1 -W 1 192.168.1.1' "ext1 reaches cpe over wireless WDS on channel 44"

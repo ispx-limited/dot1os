@@ -9,9 +9,11 @@
   "owns": [
     "Device.WiFi.DataElements.Network.X_ISPX-CO_Role",
     "Device.WiFi.DataElements.Network.X_ISPX-CO_AllowedAgents",
-    "Device.WiFi.DataElements.Network.X_ISPX-CO_PrimaryVLANID",
-    "Device.WiFi.DataElements.Network.X_ISPX-CO_TrafficSeparation",
     "Device.WiFi.DataElements.Network.X_ISPX-CO_EthDebounceSec",
+    "Device.WiFi.DataElements.Network.SSID.",
+    "Device.WiFi.DataElements.Network.STABlock.",
+    "Device.WiFi.DataElements.Network.SetTrafficSeparation()",
+    "Device.WiFi.DataElements.Network.SetSSID()",
     "Device.WiFi.DataElements.Network.ControllerID",
     "Device.WiFi.DataElements.Network.ColocatedAgentID",
     "Device.WiFi.DataElements.Network.AgentOnboard!",
@@ -22,6 +24,7 @@
     "Device.Hosts."
   ],
   "reads": [
+    "wifi.",
     "Device.WiFi.",
     "Device.Ethernet.Interface.",
     "Device.IP.Interface.",

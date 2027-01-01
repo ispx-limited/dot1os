@@ -27,10 +27,9 @@ tables!(
     "Device.SoftwareModules.ExecutionUnit."
 );
 tables!(
-    /// What can be in a bridge. A name of a radio or backhaul STA is a port, for as long as it is up.
+    /// What can be in a bridge. A Wi-Fi SSID (AP or upstream backhaul STA) is a port while up.
     Members = "Device.Ethernet.Interface.",
-    "Device.WiFi.SSID.",
-    "Device.WiFi.EndPoint."
+    "Device.WiFi.SSID."
 );
 tables!(Vlans = "Device.Bridging.Bridge.{i}.VLAN.");
 tables!(BridgePorts = "Device.Bridging.Bridge.{i}.Port.");
@@ -192,10 +191,6 @@ object! {
 }
 choice!(Source { PrefixDelegation, Child });
 choice!(PrefixState { Preferred, Deprecated });
-object! {
-    /// A backhaul STA endpoint's Linux netdev name.
-    pub view struct EndPointDev in "Device.WiFi.EndPoint.{i}." { Name as "X_ISPX-CO_Name": Text<16> }
-}
 object! {
     /// What the provider gave, on its network, and the parts of it, on the networks at home.
     pub status struct Prefix6 in "Device.IP.Interface.{i}.IPv6Prefix.{i}." by Prefix {
