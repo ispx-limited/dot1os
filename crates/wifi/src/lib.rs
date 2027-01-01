@@ -1071,12 +1071,12 @@ mod tests {
         let (mut wifi, _chip, mut values) = odd();
         wifi.make(&values);
         values.insert("Device.WiFi.DataElements.Network.X_ISPX-CO_Role".into(), "Controller".into());
-        values.insert("Device.WiFi.DataElements.Network.Device.1.ID".into(), "d4:0d:ab:e2:90:66".into());
+        values.insert("Device.WiFi.DataElements.Network.Device.1.ID".into(), "02:00:00:00:00:01".into());
         assert!(!mesh_steering_active(&values));
         assert!(wifi.places(&values).iter().any(|p| p.policy == Policy::Force));
 
         // Enrolling an Agent defers local band steering to mesh.
-        values.insert("Device.WiFi.DataElements.Network.Device.2.ID".into(), "24:f5:a2:bf:01:09".into());
+        values.insert("Device.WiFi.DataElements.Network.Device.2.ID".into(), "02:00:00:00:00:02".into());
         assert!(mesh_steering_active(&values));
         assert!(wifi.places(&values).iter().all(|p| p.policy == Policy::Never));
 
