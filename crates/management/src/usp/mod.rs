@@ -296,7 +296,8 @@ impl Usp {
         for (row, boot) in self.group.boots() {
             self.bus.say(&row, &boot)?;
         }
-        for (row, client) in Client::all(&self.group.model.values) {
+        let clients = Client::all(&self.group.model.values);
+        for (row, client) in clients {
             let line = self.lines.get(&row);
             let status = match line {
                 _ if client.Enable && client.BrokerAddress.is_empty() => ClientStatus::Misconfigured,
@@ -305,10 +306,24 @@ impl Usp {
                 Some(line) if line.failed => ClientStatus::Unreachable,
                 Some(_) => ClientStatus::Connecting,
             };
-            self.bus.say(&row, &ClientNow { Status: status })?;
+            let bus = &mut self.bus;
+            publish_client_status(&mut self.group.model, &row, status, |now| bus.say(&row, now))?;
         }
         Ok(())
     }
+}
+
+fn publish_client_status(
+    model: &mut model::Model,
+    row: &str,
+    status: ClientStatus,
+    emit: impl FnOnce(&ClientNow) -> io::Result<()>,
+) -> io::Result<()> {
+    let now = ClientNow { Status: status };
+    emit(&now)?;
+    // Keep the local mirror current so a Get right after Boot! sees the new status immediately.
+    model.put(row, &now);
+    Ok(())
 }
 
 /// An address that came, or the time, without which a certificate may look as if it began later.
@@ -596,4 +611,27 @@ pub fn fuzz_message(bytes: &[u8]) {
         agent.heard(&Hear::Committed { id, result: if id % 2 == 0 { Err(refusal) } else { Ok(paths) } });
     }
     agent.record(bytes);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn publish_client_status_updates_local_mirror() {
+        let mut model = model::Model::default();
+        model.learn(defs());
+        let row = "Device.MQTT.Client.2.";
+        let mut seen = None;
+        publish_client_status(&mut model, row, ClientStatus::Connecting, |now| {
+            seen = Some(now.Status);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(seen, Some(ClientStatus::Connecting));
+        assert_eq!(model.values.get("Device.MQTT.Client.2.Status").map(String::as_str), Some("Connecting"));
+
+        publish_client_status(&mut model, row, ClientStatus::Connected, |_| Ok(())).unwrap();
+        assert_eq!(model.values.get("Device.MQTT.Client.2.Status").map(String::as_str), Some("Connected"));
+    }
 }
