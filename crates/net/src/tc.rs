@@ -146,10 +146,9 @@ fn qdisc_body(ifindex: u32, parent: u32, handle: u32, spec: &QdiscSpec) -> Vec<u
     match spec {
         QdiscSpec::Cake { rate_bps, diffserv, nat, fwmark_mask } => {
             attribute(&mut body, TCA_KIND, b"cake\0");
-            if let Some(bps) = rate_bps {
-                let bytes_per_sec = (*bps / 8).max(1);
-                attribute(&mut opts, TCA_CAKE_BASE_RATE64, &bytes_per_sec.to_ne_bytes());
-            }
+            // Always send TCA_CAKE_BASE_RATE64 (0 = unlimited) so replacing a shaped CAKE clears the old rate.
+            let bytes_per_sec = rate_bps.map_or(0u64, |bps| (bps / 8).max(1));
+            attribute(&mut opts, TCA_CAKE_BASE_RATE64, &bytes_per_sec.to_ne_bytes());
             attribute(&mut opts, TCA_CAKE_DIFFSERV_MODE, &(*diffserv as u32).to_ne_bytes());
             attribute(&mut opts, TCA_CAKE_NAT, &u32::from(*nat).to_ne_bytes());
             attribute(&mut opts, TCA_CAKE_SPLIT_GSO, &1u32.to_ne_bytes());
@@ -363,6 +362,19 @@ mod tests {
         assert_eq!(
             u32::from_ne_bytes(opts.iter().find(|(k, _)| *k == TCA_CAKE_FWMARK).unwrap().1.try_into().unwrap()),
             0x0f
+        );
+
+        let cake_unlimited = qdisc_body(
+            3,
+            TC_H_ROOT,
+            ROOT_HANDLE,
+            &QdiscSpec::Cake { rate_bps: None, diffserv: CakeDiffserv::Diffserv4, nat: true, fwmark_mask: 0x0f },
+        );
+        let top: Vec<_> = attributes(&cake_unlimited[20..]).collect();
+        let opts: Vec<_> = attributes(top.iter().find(|(k, _)| *k == TCA_OPTIONS).unwrap().1).collect();
+        assert_eq!(
+            u64::from_ne_bytes(opts.iter().find(|(k, _)| *k == TCA_CAKE_BASE_RATE64).unwrap().1.try_into().unwrap()),
+            0
         );
 
         let tbf = qdisc_body(

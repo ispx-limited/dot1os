@@ -171,8 +171,41 @@ def run_client(duration=3.0):
     assert res["bulk_dscp8"] == res["bulk_pkts"], f"bulk DSCP 8 mismatch: {res}"
 
 
+def run_unshaped_client(duration=2.0):
+    ctrl_cmd("reset")
+    bulk_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    bulk_payload = b"B" * 1200
+    bulk_sent = 0
+    end = time.monotonic() + duration
+    batch = 10
+    interval = batch * 1200 * 8 / 60_000_000.0
+    start = time.monotonic()
+    nxt = start
+    while nxt < end:
+        for _ in range(batch):
+            bulk_sock.sendto(bulk_payload, (DEST_IP, BULK_PORT))
+            bulk_sent += 1
+        nxt += interval
+        sl = nxt - time.monotonic()
+        if sl > 0:
+            time.sleep(sl)
+    elapsed = time.monotonic() - start
+    time.sleep(0.3)
+
+    res = json.loads(ctrl_cmd("stats"))
+    res["bulk_sent"] = bulk_sent
+    res["duration_s"] = round(elapsed, 3)
+    res["bulk_mbps"] = round(res["bulk_bytes"] * 8 / (elapsed * 1_000_000), 2)
+    print(json.dumps(res), flush=True)
+
+    assert res["bulk_mbps"] >= 35.0, f"bulk still capped after deleting Shaper.1.: {res}"
+    assert res["bulk_dscp8"] == res["bulk_pkts"], f"bulk DSCP 8 mismatch: {res}"
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "server":
         run_server()
+    elif len(sys.argv) > 1 and sys.argv[1] == "unshaped":
+        run_unshaped_client()
     else:
         run_client()
