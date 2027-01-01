@@ -11,11 +11,16 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::time::Duration;
 
-const COMMITS_KEPT: usize = 50;
+const COMMITS_KEPT: usize = 20;
+const MAX_COMMIT_PATHS: usize = 32;
+const MAX_COMMIT_HISTORY_BYTES: usize = 8 * 1024;
 const OPS_IN_A_COMMIT: usize = 256;
 const ROWS_IN_A_TABLE: usize = 64;
 const MAX_APP_ROWS: usize = 64;
 const MAX_APP_BYTES: usize = 64 * 1024;
+const MAX_SUBSCRIBER_ROWS: usize = 128;
+const MAX_SUBSCRIBER_OVERRIDES: usize = 256;
+const MAX_SUBSCRIBER_BYTES: usize = 64 * 1024;
 const MAX_RUNTIME_BYTES: usize = 4096;
 const MAX_RUNTIME_TOTAL: usize = 32 * 1024;
 
@@ -50,6 +55,11 @@ pub struct Commit {
     pub number: u64,
     pub unix_time: u64,
     pub author: String,
+    /// Deduplicated paths touched by this commit (no values or secrets).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    /// Legacy op list retained only for deserializing older saved configs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ops: Vec<Op>,
 }
 
@@ -306,7 +316,14 @@ impl Store {
         if std::mem::take(&mut self.back) {
             self.config.last_commit += 1;
             let (number, unix_time) = (self.config.last_commit, now());
-            self.config.commits.push_back(Commit { number, unix_time, author: "the undo".into(), ops: Vec::new() });
+            self.config.commits.push_back(Commit {
+                number,
+                unix_time,
+                author: "the undo".into(),
+                paths: Vec::new(),
+                ops: Vec::new(),
+            });
+            trim_commits(&mut self.config.commits);
         }
         self.unsaved = true;
     }
@@ -1028,15 +1045,37 @@ impl Store {
                 why,
             })?;
         }
+        if strict && layer == Layer::Subscriber {
+            Self::check_subscriber_budget(config, &next).map_err(|why| Refusal {
+                op: 0,
+                path: String::new(),
+                reason: Reason::TooMany,
+                why,
+            })?;
+        }
         // Rows that come with the gateway may point at a port that has not been found yet.
         if strict {
             self.point_at_rows(&next, &ops, &changes, &deleted_rows)?;
         }
         next.last_commit += 1;
-        next.commits.push_back(Commit { number: next.last_commit, unix_time: now(), author: author.into(), ops });
-        while next.commits.len() > COMMITS_KEPT {
-            next.commits.pop_front();
+        let mut paths = Vec::new();
+        for path in &touched {
+            if path.is_empty() || paths.contains(path) {
+                continue;
+            }
+            paths.push(path.clone());
+            if paths.len() >= MAX_COMMIT_PATHS {
+                break;
+            }
         }
+        next.commits.push_back(Commit {
+            number: next.last_commit,
+            unix_time: now(),
+            author: author.into(),
+            paths,
+            ops: Vec::new(),
+        });
+        trim_commits(&mut next.commits);
         Ok((next, touched, changes, deleted_rows.into_iter().collect()))
     }
 
@@ -1127,6 +1166,37 @@ impl Store {
         Ok(())
     }
 
+    fn subscriber_usage(config: &Config) -> (usize, usize, usize) {
+        let rows = config.subscriber.rows.len();
+        let overrides = config.subscriber.overrides.len();
+        let value_bytes: usize = config
+            .values
+            .iter()
+            .filter(|(p, _)| {
+                config.subscriber.overrides.contains_key(*p) || config.subscriber.rows.iter().any(|r| under(p, r))
+            })
+            .map(|(p, v)| p.len() + v.len())
+            .sum();
+        let override_bytes: usize =
+            config.subscriber.overrides.iter().map(|(p, prior)| p.len() + prior.as_deref().map_or(0, str::len)).sum();
+        (rows, overrides, value_bytes + override_bytes)
+    }
+
+    fn check_subscriber_budget(before: &Config, after: &Config) -> Result<(), String> {
+        let (before_rows, before_overrides, before_bytes) = Self::subscriber_usage(before);
+        let (rows, overrides, bytes) = Self::subscriber_usage(after);
+        if rows > MAX_SUBSCRIBER_ROWS && rows > before_rows {
+            return Err(format!("subscriber row limit ({MAX_SUBSCRIBER_ROWS}) exceeded"));
+        }
+        if overrides > MAX_SUBSCRIBER_OVERRIDES && overrides > before_overrides {
+            return Err(format!("subscriber override limit ({MAX_SUBSCRIBER_OVERRIDES}) exceeded"));
+        }
+        if bytes > MAX_SUBSCRIBER_BYTES && bytes > before_bytes {
+            return Err(format!("subscriber storage limit ({MAX_SUBSCRIBER_BYTES} bytes) exceeded"));
+        }
+        Ok(())
+    }
+
     /// Validates a proposed commit without modifying the store, saving, or starting a trial.
     pub fn validate(&self, ops: &[Op], layer: Layer) -> Result<Changes, Vec<Refusal>> {
         if ops.len() > OPS_IN_A_COMMIT {
@@ -1186,10 +1256,21 @@ impl Store {
                 });
                 continue;
             }
+            let old_val = if let Op::Set { path, .. } = op { next.values.get(path).cloned() } else { None };
             match self.apply(&mut next, op, &mut changes, &mut deleted_rows) {
-                Ok(touched) => drop(op_by_path.insert(touched, index)),
+                Ok(touched) => {
+                    if layer == Layer::Subscriber {
+                        self.track_owner(&mut next, op, &touched, old_val, None, layer);
+                    }
+                    op_by_path.insert(touched, index);
+                }
                 Err((path, reason)) => refusals.push(Refusal { op: index, path, reason, why: String::new() }),
             }
+        }
+        if layer == Layer::Subscriber
+            && let Err(why) = Self::check_subscriber_budget(&self.config, &next)
+        {
+            refusals.push(Refusal { op: 0, path: String::new(), reason: Reason::TooMany, why });
         }
         self.check_references(&next, ops, &changes, &deleted_rows, &op_by_path, &mut refusals);
         if refusals.is_empty() { Ok(changes) } else { Err(refusals) }
@@ -1493,6 +1574,22 @@ pub struct Prepared {
     pub changes: Changes,
     pub deleted: Vec<String>,
     pub bytes: Vec<u8>,
+}
+
+fn trim_commits(commits: &mut VecDeque<Commit>) {
+    while commits.len() > COMMITS_KEPT {
+        commits.pop_front();
+    }
+    while commits.len() > 1 && serde_json::to_vec(commits).is_ok_and(|bytes| bytes.len() > MAX_COMMIT_HISTORY_BYTES) {
+        commits.pop_front();
+    }
+    if commits.len() == 1
+        && serde_json::to_vec(commits).is_ok_and(|bytes| bytes.len() > MAX_COMMIT_HISTORY_BYTES)
+        && let Some(only) = commits.back_mut()
+    {
+        only.paths.clear();
+        only.ops.clear();
+    }
 }
 
 fn now() -> u64 {
@@ -2842,5 +2939,142 @@ mod tests {
         assert_eq!(diff.get("Device.DeviceInfo.FriendlyName").and_then(|v| v.as_deref()), Some("isp-default"));
         assert!(!store.has_row("Device.PortMap.1."));
         assert_eq!(store.config.values.get("Device.DeviceInfo.FriendlyName").map(String::as_str), Some("isp-default"));
+    }
+
+    #[test]
+    fn commit_history_omits_values_and_enforces_count_and_byte_bounds() {
+        let path = directory("commit-bounds");
+        let mut store = Store::open(&path).unwrap();
+        let mut defs = vec![Def::config("Device.Secret", Kind::Secret { max: 64 }, "")];
+        for i in 0..40 {
+            defs.push(Def::config(&format!("Device.Item{i}"), Kind::Text { max: 64 }, ""));
+        }
+        store.own(defs);
+
+        // Secret values must never appear in serialized commit history; paths are deduplicated and capped.
+        let mut ops = vec![set("Device.Secret", "super-secret-value")];
+        for i in 0..40 {
+            ops.push(set(&format!("Device.Item{i}"), "v"));
+        }
+        ops.push(set("Device.Item0", "v2"));
+        commit(&path, &mut store, ops).unwrap();
+        let commits_json = serde_json::to_string(&store.config.commits).unwrap();
+        assert!(!commits_json.contains("super-secret-value"), "secret leaked into commits: {commits_json}");
+        let last = store.config.commits.back().unwrap();
+        assert!(last.ops.is_empty());
+        assert_eq!(last.paths.len(), MAX_COMMIT_PATHS);
+        assert!(last.paths.contains(&"Device.Secret".to_string()));
+
+        // Pushing past COMMITS_KEPT trims old entries.
+        for i in 0..(COMMITS_KEPT + 10) {
+            commit(&path, &mut store, vec![set("Device.Item0", &format!("n{i}"))]).unwrap();
+        }
+        assert!(store.config.commits.len() <= COMMITS_KEPT);
+        let serialized_len = serde_json::to_vec(&store.config.commits).unwrap().len();
+        assert!(serialized_len <= MAX_COMMIT_HISTORY_BYTES, "commits too large: {serialized_len}");
+        let expected_ts = store.config.commits.iter().map(|c| c.unix_time).max().unwrap();
+        assert_eq!(store.last_commit().as_secs(), expected_ts);
+
+        // Legacy saved config with a large op payload deserializes cleanly and is bounded on next commit.
+        let big_op = Op::Set { path: "Device.Item0".into(), value: "x".repeat(MAX_COMMIT_HISTORY_BYTES + 2048) };
+        let legacy = Config {
+            commits: VecDeque::from([Commit {
+                number: 1,
+                unix_time: 12345,
+                author: "old".into(),
+                paths: Vec::new(),
+                ops: vec![big_op],
+            }]),
+            last_commit: 1,
+            ..Config::default()
+        };
+        let mut legacy_store = Store::read(Some(&serde_json::to_vec(&legacy).unwrap()));
+        legacy_store.own(vec![Def::config("Device.Item0", Kind::Text { max: 64 }, "")]);
+        assert_eq!(legacy_store.last_commit().as_secs(), 12345);
+        commit(&path, &mut legacy_store, vec![set("Device.Item0", "small")]).unwrap();
+        let bounded = serde_json::to_vec(&legacy_store.config.commits).unwrap().len();
+        assert!(bounded <= MAX_COMMIT_HISTORY_BYTES, "legacy ops not evicted: {bounded}");
+    }
+
+    #[test]
+    fn subscriber_budget_enforces_row_override_and_byte_limits_while_allowing_deletes() {
+        let path = directory("sub-budget");
+        let mut store = Store::open(&path).unwrap();
+        let mut defs = Vec::new();
+        for t in ["A", "B", "C"] {
+            defs.push(Def::config(&format!("Device.{t}.{{i}}.Name"), Kind::Text { max: 64 }, ""));
+            defs.push(Def::config(&format!("Device.{t}.{{i}}.Data"), Kind::Text { max: 4096 }, ""));
+        }
+        for i in 0..=MAX_SUBSCRIBER_OVERRIDES {
+            defs.push(Def::config(&format!("Device.Opt{i}"), Kind::Text { max: 64 }, "d"));
+        }
+        store.own(defs);
+
+        let add_in = |table: &str, name: &str, data: &str| Op::Add {
+            table: format!("Device.{table}."),
+            number: None,
+            values: [("Name".into(), name.into()), ("Data".into(), data.into())].into(),
+        };
+        let sub_commit = |store: &mut Store, ops: Vec<Op>| -> Result<(), Refusal> {
+            let made = store.prepare("broker", ops, |_| false, Some("app:ui"), Layer::Subscriber)?;
+            save(&path, &made.bytes).unwrap();
+            store.settle(true);
+            Ok(())
+        };
+
+        // 1. Aggregate row limit across multiple tables (50 + 50 + 28 = 128 ok, 129th fails).
+        sub_commit(&mut store, (0..50).map(|i| add_in("A", &format!("a{i}"), "")).collect()).unwrap();
+        sub_commit(&mut store, (0..50).map(|i| add_in("B", &format!("b{i}"), "")).collect()).unwrap();
+        sub_commit(&mut store, (0..28).map(|i| add_in("C", &format!("c{i}"), "")).collect()).unwrap();
+        let one_more = vec![add_in("C", "overflow", "")];
+        assert_eq!(store.validate(&one_more, Layer::Subscriber).unwrap_err()[0].reason, Reason::TooMany);
+        assert_eq!(sub_commit(&mut store, one_more).unwrap_err().reason, Reason::TooMany);
+
+        // Deleting a subscriber row succeeds even at the row limit.
+        sub_commit(&mut store, vec![Op::Delete { path: "Device.C.28.".into() }]).unwrap();
+        sub_commit(&mut store, vec![add_in("C", "ok-again", "")]).unwrap();
+
+        // 2. Subscriber byte limit (> 64 KiB).
+        let big_store_path = directory("sub-budget-bytes");
+        let mut big = Store::open(&big_store_path).unwrap();
+        big.own(vec![
+            Def::config("Device.D.{i}.Name", Kind::Text { max: 64 }, ""),
+            Def::config("Device.D.{i}.Data", Kind::Text { max: 4096 }, ""),
+        ]);
+        let payload = "x".repeat(4000);
+        let too_big: Vec<Op> = (0..20).map(|i| add_in("D", &format!("d{i}"), &payload)).collect();
+        assert_eq!(big.validate(&too_big, Layer::Subscriber).unwrap_err()[0].reason, Reason::TooMany);
+        let err = big.prepare("broker", too_big, |_| false, Some("app:ui"), Layer::Subscriber).err().unwrap();
+        assert_eq!(err.reason, Reason::TooMany);
+
+        // Shrinking an over-limit subscriber row is allowed.
+        let seeded =
+            big.prepare("broker", vec![add_in("D", "d0", &payload)], |_| false, None, Layer::Provider).unwrap();
+        big.settle(true);
+        let _ = seeded;
+        let _ = big
+            .prepare("broker", vec![set("Device.D.1.Data", &payload)], |_| false, Some("app:ui"), Layer::Subscriber)
+            .unwrap();
+        big.settle(true);
+        big.config.subscriber.rows.insert("Device.D.1.".into());
+        let shrink = vec![set("Device.D.1.Data", "small")];
+        big.prepare("broker", shrink, |_| false, Some("app:ui"), Layer::Subscriber).unwrap();
+        big.settle(true);
+
+        // 3. Subscriber override count limit (256 ok, 257th fails).
+        let ov_path = directory("sub-budget-overrides");
+        let mut ov = Store::open(&ov_path).unwrap();
+        let mut ov_defs = Vec::new();
+        for i in 0..=MAX_SUBSCRIBER_OVERRIDES {
+            ov_defs.push(Def::config(&format!("Device.Opt{i}"), Kind::Text { max: 16 }, "d"));
+        }
+        ov.own(ov_defs);
+        let ok_ops: Vec<Op> = (0..MAX_SUBSCRIBER_OVERRIDES).map(|i| set(&format!("Device.Opt{i}"), "s")).collect();
+        ov.prepare("broker", ok_ops, |_| false, Some("app:ui"), Layer::Subscriber).unwrap();
+        ov.settle(true);
+        let extra = vec![set(&format!("Device.Opt{MAX_SUBSCRIBER_OVERRIDES}"), "s")];
+        assert_eq!(ov.validate(&extra, Layer::Subscriber).unwrap_err()[0].reason, Reason::TooMany);
+        let err = ov.prepare("broker", extra, |_| false, Some("app:ui"), Layer::Subscriber).err().unwrap();
+        assert_eq!(err.reason, Reason::TooMany);
     }
 }
