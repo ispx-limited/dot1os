@@ -363,7 +363,9 @@ fn say_rule(picture: &mut Picture, row: &str, status: RuleStatus, reason: &str) 
 
 fn compile_port_mappings(values: &Values, runtime: &Runtime, known: &mut Known, picture: &mut Picture) {
     let mut used = Vec::<(Ipv4Addr, u8, Option<Ipv4Addr>, u16, u16)>::new();
-    for (row, map) in PortMapping::all(values) {
+    for (row, map) in
+        PortMapping::all(values).into_iter().filter(|(row, _)| qos::has_config_row::<PortMapping>(values, row))
+    {
         if !map.Enable {
             say_rule(picture, &row, RuleStatus::Disabled, "");
             continue;
@@ -495,7 +497,7 @@ fn parse_port_range(start: i64, max: i64) -> Result<Option<(u16, u16)>, &'static
 }
 
 fn compile_pinholes(values: &Values, runtime: &Runtime, known: &mut Known, picture: &mut Picture) {
-    for (row, pin) in Pinhole::all(values) {
+    for (row, pin) in Pinhole::all(values).into_iter().filter(|(row, _)| qos::has_config_row::<Pinhole>(values, row)) {
         if !pin.Enable {
             say_rule(picture, &row, RuleStatus::Disabled, "");
             continue;
@@ -641,14 +643,14 @@ fn read(values: &Values, runtime: &Runtime) -> (Known, Picture) {
     let mut picture = Picture::default();
     picture.say(FIREWALL, &Firewall { Enable: true });
     let mut say = |row: &str, asked, works| picture.say(row, &RowState { Status: Enabled::of(asked, works) });
-    for (row, policy) in Policy::all(values) {
+    for (row, policy) in Policy::all(values).into_iter().filter(|(row, _)| qos::has_config_row::<Policy>(values, row)) {
         let ends = policy.SourceInterface.port(values).zip(policy.DestinationInterface.port(values));
         say(&row, policy.Enable, ends.is_some());
         if let Some((from, to)) = ends.filter(|_| policy.Enable) {
             known.policies.push((from, to, policy.TargetChain == Target::Accept));
         }
     }
-    for (row, nat) in Nat::all(values) {
+    for (row, nat) in Nat::all(values).into_iter().filter(|(row, _)| qos::has_config_row::<Nat>(values, row)) {
         let port = nat.Interface.port(values);
         say(&row, nat.Enable, port.is_some());
         known.nat.extend(port.filter(|_| nat.Enable));
@@ -1674,5 +1676,30 @@ mod tests {
         let pic = reconcile(&v, &mut hw, &mut state).unwrap();
         assert_eq!(pic.get("Device.QoS.Shaper.1.Status"), Some("Error"));
         assert_eq!(pic.get("Device.QoS.Shaper.2.Status"), Some("Enabled"));
+    }
+
+    #[test]
+    fn ignores_deleted_firewall_and_nat_status_only_ghost_rows() {
+        let mut values = Values::new();
+        values.insert("Device.NAT.PortMapping.1.Status".into(), "Error_Misconfigured".into());
+        values.insert("Device.NAT.PortMapping.1.X_ISPX-CO_Reason".into(), "InternalClient is missing".into());
+        values.insert("Device.Firewall.Pinhole.1.Status".into(), "Error_Misconfigured".into());
+        values
+            .insert("Device.Firewall.Pinhole.1.X_ISPX-CO_Reason".into(), "DestMACAddress or DestIP is required".into());
+        values.insert("Device.Firewall.Policy.1.Status".into(), "Disabled".into());
+        values.insert("Device.NAT.InterfaceSetting.1.Status".into(), "Disabled".into());
+
+        let (known, pic) = read(&values, &Runtime::default());
+        assert!(known.policies.is_empty());
+        assert!(known.nat.is_empty());
+        assert!(known.prerouting.is_empty());
+        assert!(known.hairpin.is_empty());
+        assert!(known.forwards.is_empty());
+        assert_eq!(pic.get("Device.NAT.PortMapping.1.Status"), None);
+        assert_eq!(pic.get("Device.NAT.PortMapping.1.X_ISPX-CO_Reason"), None);
+        assert_eq!(pic.get("Device.Firewall.Pinhole.1.Status"), None);
+        assert_eq!(pic.get("Device.Firewall.Pinhole.1.X_ISPX-CO_Reason"), None);
+        assert_eq!(pic.get("Device.Firewall.Policy.1.Status"), None);
+        assert_eq!(pic.get("Device.NAT.InterfaceSetting.1.Status"), None);
     }
 }

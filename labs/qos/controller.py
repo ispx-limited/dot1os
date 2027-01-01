@@ -310,18 +310,37 @@ def main():
     assert int(bulk.get("OutputPackets", "0")) > 0 and int(bulk.get("DroppedPackets", "0")) > 0, bulk
     print("ok: live QueueStats show voice traffic and bulk drops", flush=True)
 
-    for p in ("Device.QoS.Shaper.1.", "Device.QoS.Shaper.2.", "Device.QoS.Queue.1.", "Device.QoS.Queue.2."):
+    # Delete only Shaper.1. while Queue.1. and Queue.2. stay enabled to verify unlimited CAKE clears the rate.
+    c.delete_row("Device.QoS.Shaper.1.")
+    deadline = time.time() + 15
+    while True:
+        snap = c.get(["Device.QoS.", "Device.QoS.Queue.1.", "Device.QoS.Queue.2."])
+        if (
+            snap.get("Device.QoS.", {}).get("ShaperNumberOfEntries") == "1"
+            and snap.get("Device.QoS.Queue.1.", {}).get("CurrentShapingRate") == "-1"
+            and snap.get("Device.QoS.Queue.2.", {}).get("CurrentShapingRate") == "-1"
+        ):
+            break
+        assert time.time() < deadline, f"Shaper.1. delete did not clear shaping rate: {snap}"
+        time.sleep(0.3)
+    print("ok: deleted Shaper.1., queues report CurrentShapingRate=-1", flush=True)
+
+    with open("/tmp/qos.unshaped_go", "w") as f:
+        f.write("1\n")
+    wait_for_file("/tmp/qos.unshaped_done", timeout=30)
+
+    for p in ("Device.QoS.Shaper.2.", "Device.QoS.Queue.1.", "Device.QoS.Queue.2."):
         c.set_params(p, {"Enable": "false"})
     deadline = time.time() + 15
     while True:
-        snap = c.get(["Device.QoS.Shaper.1.", "Device.QoS.Shaper.2.", "Device.QoS.Queue.1.", "Device.QoS.Queue.2."])
+        snap = c.get(["Device.QoS.Shaper.2.", "Device.QoS.Queue.1.", "Device.QoS.Queue.2."])
         if all(snap.get(r, {}).get("Status") == "Disabled" for r in snap):
             break
         assert time.time() < deadline, f"QoS rows did not disable: {snap}"
         time.sleep(0.3)
     print("ok: disabled shapers and queues", flush=True)
 
-    for p in reversed(rows):
+    for p in reversed(rows[1:]):
         c.delete_row(p)
     deadline = time.time() + 15
     while True:

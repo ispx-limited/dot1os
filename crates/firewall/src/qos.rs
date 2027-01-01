@@ -216,7 +216,7 @@ pub struct QosPlan {
     pub class_states: BTreeMap<String, QosStatus>,
 }
 
-fn has_config_row<T: Object>(values: &Values, row: &str) -> bool {
+pub(crate) fn has_config_row<T: Object>(values: &Values, row: &str) -> bool {
     T::FIELDS.iter().any(|field| values.contains_key(&format!("{row}{}", field.name)))
 }
 
