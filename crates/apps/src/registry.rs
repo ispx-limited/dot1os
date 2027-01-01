@@ -569,7 +569,7 @@ pub fn fetch_image(
         store.verify_local(image)?;
         return Ok(vec![image.digest.clone()]);
     };
-    let caller = Caller::new(&Papers { authorities: authorities.clone(), own: None })
+    let caller = Caller::new_public_registry(&Papers { authorities: authorities.clone(), own: None })
         .map_err(|err| format!("TLS setup failed: {err}"))?;
     let mut token = None;
 

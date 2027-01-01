@@ -61,7 +61,13 @@ pub struct Caller(SslContext);
 
 impl Caller {
     pub fn new(papers: &Papers) -> io::Result<Caller> {
-        context(papers).map(Caller)
+        context(papers, false).map(Caller)
+    }
+
+    /// Creates a TLS client for public OCI registries, allowing `X25519` as a lowest-priority
+    /// fallback for hosts (such as `ghcr.io`) that do not yet offer `ML-KEM` or `P-384`.
+    pub fn new_public_registry(papers: &Papers) -> io::Result<Caller> {
+        context(papers, true).map(Caller)
     }
 }
 
@@ -205,8 +211,8 @@ fn wait(socket: &TcpStream, wants: PollFlags, most: Duration) -> io::Result<()> 
     }
 }
 
-fn context(papers: &Papers) -> io::Result<SslContext> {
-    let mut context = rules(SslMethod::tls_client())?;
+fn context(papers: &Papers, allow_x25519: bool) -> io::Result<SslContext> {
+    let mut context = rules_with_groups(SslMethod::tls_client(), allow_x25519)?;
     let mut store = X509StoreBuilder::new()?;
     let authorities = match &papers.authorities {
         Authorities::Public => X509::stack_from_pem(PUBLIC)?,
@@ -240,14 +246,24 @@ fn context(papers: &Papers) -> io::Result<SslContext> {
 }
 
 /// What holds for both ends.
+#[cfg(feature = "testing")]
 fn rules(method: SslMethod) -> Result<SslContextBuilder, ErrorStack> {
+    rules_with_groups(method, false)
+}
+
+fn rules_with_groups(method: SslMethod, allow_x25519: bool) -> Result<SslContextBuilder, ErrorStack> {
     let mut context = SslContextBuilder::new(method)?;
     context.set_min_proto_version(Some(SslVersion::TLS1_2))?;
     context.set_cipher_list("ECDHE+AESGCM")?;
     // Prefer NIST hybrid post-quantum key exchange (OpenSSL 3.5+ on all router and container images),
     // falling back to P-384 when linked against older host OpenSSL (e.g. 3.0 in local unit tests).
-    if context.set_groups_list("SecP384r1MLKEM1024:X25519MLKEM768:P-384").is_err() {
-        context.set_groups_list("P-384")?;
+    let (pqc_groups, classic_groups) = if allow_x25519 {
+        ("SecP384r1MLKEM1024:X25519MLKEM768:P-384:X25519", "P-384:X25519")
+    } else {
+        ("SecP384r1MLKEM1024:X25519MLKEM768:P-384", "P-384")
+    };
+    if context.set_groups_list(pqc_groups).is_err() {
+        context.set_groups_list(classic_groups)?;
     }
     context.set_ciphersuites("TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384")?;
     context.set_options(SslOptions::NO_COMPRESSION | SslOptions::NO_RENEGOTIATION | SslOptions::NO_TICKET);
