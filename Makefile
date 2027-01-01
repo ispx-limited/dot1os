@@ -61,8 +61,9 @@ MIPS32EL = mipsel-unknown-linux-gnu
 # 6375000 was needed for TR-471 IPLayerCapacity(), bounded header-only PacketCaptureDiagnostics(), SelfTestDiagnostics(), and explicit role gating (#257: 6366852 bytes, +53960 B vs 6312892).
 # 6405000 was needed for synchronous USP OperateResp handling (6397844 bytes, +2844 B over 6395000).
 # 6455000 was needed for TR-181 2.22 Device.BulkData. periodic telemetry push over USPEventNotif with configurable limits (#258: 6446604 bytes, +48760 B vs 6397844).
+# 6540000 was needed for TR-181 2.22 Device.QoS. queue stats, classification, shaping, and Linux tc netlink support (#259: 6533180 bytes, +85296 B vs 6447884).
 # Uncompressed 32-bit ARM ELF size guard (router most_bytes = 6291456 bounds the compressed squashfs image).
-LIMIT = 6455000
+LIMIT = 6540000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)

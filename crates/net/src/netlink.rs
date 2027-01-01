@@ -281,8 +281,12 @@ impl Netlink {
         self.change(DELETE_ROUTE, 0, &way_body(port, way))
     }
 
-    fn change(&self, kind: u16, flags: u16, body: &[u8]) -> io::Result<()> {
+    pub(crate) fn change(&self, kind: u16, flags: u16, body: &[u8]) -> io::Result<()> {
         self.talk.ask(kind, ANSWERED | flags, body).map(drop)
+    }
+
+    pub(crate) fn dump(&self, kind: u16, flags: u16, body: &[u8]) -> io::Result<Vec<Vec<u8>>> {
+        self.talk.ask(kind, flags, body)
     }
 }
 

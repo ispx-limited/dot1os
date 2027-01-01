@@ -4,7 +4,8 @@
   "agent_off": true,
   "user": 108,
   "rights": ["network"],
-  "owns": ["Device.Firewall.", "Device.NAT."],
-  "reads": ["Device.Firewall.", "Device.NAT.", "Device.IP.", "Device.DHCPv4.Server.", "Device.DHCPv6.", "Device.RouterAdvertisement.", "Device.DNS.", "Device.SSH.", "ssh.", "Device.WiFi.DataElements."],
-  "link": true
+  "owns": ["Device.Firewall.", "Device.NAT.", "Device.QoS."],
+  "reads": ["Device.Firewall.", "Device.NAT.", "Device.QoS.", "Device.Ethernet.", "Device.PPP.", "Device.IP.", "Device.DHCPv4.Server.", "Device.DHCPv6.", "Device.RouterAdvertisement.", "Device.DNS.", "Device.SSH.", "ssh.", "Device.WiFi.DataElements."],
+  "link": true,
+  "checks": true
 }

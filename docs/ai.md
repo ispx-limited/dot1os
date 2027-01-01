@@ -12,7 +12,7 @@ dot1os does **not** put a language model on the router. The gateway stays small,
 
 ## 2. Troubleshooting over USP
 
-A USP controller or ACS can already run [remote diagnostics](architecture.md#remote-diagnostics) (DNS lookup, ping, traceroute, HTTP speed tests, TR-471 `IPLayerCapacity()`, bounded header-only `PacketCaptureDiagnostics()`, and `SelfTestDiagnostics()`), collect periodic JSON baselines with `Device.BulkData.` over `USPEventNotif` (with configurable profile, parameter, wildcard-expansion, and minimum interval limits), and read per-interface counters (`IP.Interface.{i}.Stats.`, `Bridging.Bridge.{i}.Port.{i}.Stats.`, `WiFi.Radio.{i}.Stats.`), CPU and temperature health (`DeviceInfo.ProcessStatus.`, `DeviceInfo.TemperatureStatus.`), routing tables (`Routing.Router.{i}.`), layer stacks (`InterfaceStack.{i}.`), structured Wi-Fi events, join refusals, and rollback records.
+A USP controller or ACS can already run [remote diagnostics](architecture.md#remote-diagnostics) (DNS lookup, ping, traceroute, HTTP speed tests, TR-471 `IPLayerCapacity()`, bounded header-only `PacketCaptureDiagnostics()`, and `SelfTestDiagnostics()`), collect periodic JSON baselines with `Device.BulkData.` over `USPEventNotif` (with configurable profile, parameter, wildcard-expansion, and minimum interval limits), configure `Device.QoS.` shaping, DSCP classification, and live queue statistics, and read per-interface counters (`IP.Interface.{i}.Stats.`, `Bridging.Bridge.{i}.Port.{i}.Stats.`, `WiFi.Radio.{i}.Stats.`), CPU and temperature health (`DeviceInfo.ProcessStatus.`, `DeviceInfo.TemperatureStatus.`), routing tables (`Routing.Router.{i}.`), layer stacks (`InterfaceStack.{i}.`), structured Wi-Fi events, join refusals, and rollback records.
 
 An external USP-to-MCP bridge is proposed to expose those same operations to AI support tools under a scoped role:
 
@@ -57,6 +57,7 @@ Every app uses explicit TR-181 roles that subscribers can see, keeps raw connect
 | TR-471 `IPLayerCapacity()`, bounded redacted `PacketCaptureDiagnostics()`, and `SelfTestDiagnostics()` (#257) | Works now |
 | Interface, radio, CPU, temperature, routing, and stack telemetry (#256) | Works now |
 | `Device.BulkData.` periodic JSON telemetry push over `USPEventNotif` with configurable limits (#258) | Works now |
+| `Device.QoS.` queue stats, classification, and shaping (#259) | Works now |
 | Sandboxed OCI app runtime, USP Broker sockets, and flash budgets | Works now |
 | Causal fault records (#152) | Works now |
 | Preflight dry-run commit checks (`Device.LocalAgent.X_ISPX-CO_Validate()`, #150) | Works now |

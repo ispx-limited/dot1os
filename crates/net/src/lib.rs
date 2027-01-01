@@ -3,6 +3,7 @@
 mod generic;
 mod netlink;
 mod talk;
+mod tc;
 
 use dot1os_sdk::{Mac, object};
 pub use generic::Generic;
@@ -12,6 +13,9 @@ pub use rustix::net::netlink::NETFILTER;
 use std::fs;
 use std::net::IpAddr;
 pub use talk::{ANSWERED, NESTED, Talk, attribute, attributes, message};
+pub use tc::{
+    CakeDiffserv, FQ_CODEL_HANDLE, QdiscSpec, QdiscStats, ROOT_HANDLE, TBF_CHILD_PARENT, TC_H_ROOT, TinStats,
+};
 
 /// The hardware address of a port.
 pub fn mac(name: &str) -> Option<[u8; 6]> {
