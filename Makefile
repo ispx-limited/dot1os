@@ -53,8 +53,9 @@ MIPS32EL = mipsel-unknown-linux-gnu
 # 5880000 was needed for EasyMesh R2 AP/STA/unassociated/beacon metrics, ClientSteerer, and unified Device.Hosts correlation (5853044 bytes, +127640 B / +125 KB vs 5725404).
 # 5900000 was needed for automatic single-bridge Agent mode networking and multi-VLAN bridge FDB Controller verification (5892140 bytes, +15048 B / +15 KB vs 5877092).
 # 6200000 was needed for EasyMesh upstream audit fixes: hostapd CONFIG_MBO=y and CONFIG_WPS=y, libwpasupplicant.a CONFIG_WPS=y and CONFIG_CTRL_IFACE=y, and mesh steering/resilience fixes (6170764 bytes, +278624 B / +272 KB vs 5892140).
+# 6230000 was needed for USP Broker Operate/direct_notify, app Subscription isolation, and dot1oscli supported (6219420 bytes, +27672 B / +27 KB vs 6191748).
 # The smallest room for an image is 6 MiB (6291456 bytes).
-LIMIT = 6200000
+LIMIT = 6230000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)

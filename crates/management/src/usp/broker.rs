@@ -35,6 +35,7 @@ pub const AGENT_SOCKET_NAME: &str = "broker_agent_path";
 pub const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 const MAX_CONNS_PER_APP: usize = 4;
 const MAX_SUBSCRIPTIONS_PER_APP: usize = 8;
+const MAX_INFLIGHT_RUNS_PER_APP: usize = 4;
 const APP_INBOX_CAP: usize = 8;
 const REQ_RATE_PER_SEC: f64 = 20.0;
 const REQ_BURST: f64 = 40.0;
@@ -136,15 +137,30 @@ struct AppSlot {
     pending_commits: BTreeMap<u64, u64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OpKind {
+    Commit,
+    Proxy,
+    Run,
+    Validate,
+    Replay,
+}
+
+struct PendingOp {
+    global_id: u64,
+    kind: OpKind,
+    euid: String,
+    conn_id: u64,
+    local_id: u64,
+}
+
 struct BrokerState {
     base: PathBuf,
     endpoint: String,
     model: Model,
     apps: BTreeMap<String, AppSlot>,
-    next_commit: u64,
-    commit_owner: BTreeMap<u64, (String, u64)>,
-    next_proxy: u64,
-    proxy_owner: BTreeMap<u64, (String, u64)>,
+    next_op: u64,
+    pending_ops: Vec<PendingOp>,
     next_svc_msg: u64,
     /// Active registered prefix -> (euid, service conn_id).
     service_owner: BTreeMap<String, (String, u64)>,
@@ -216,6 +232,8 @@ fn make_agent(endpoint: &str, peer_endpoint: &str, controller_row: &str, model: 
     agent.model = model.clone();
     agent.permit =
         if controller_row.is_empty() { Permit::default() } else { Permit::read(&model.values, controller_row) };
+    agent.direct_notify = true;
+    agent.scope_subscriptions = true;
     agent
 }
 
@@ -375,6 +393,68 @@ fn spawn_listener(
 }
 
 impl BrokerState {
+    fn alloc_op(&mut self, kind: OpKind, euid: &str, conn_id: u64, local_id: u64) -> u64 {
+        self.next_op += 1;
+        let global_id = self.next_op;
+        self.pending_ops.push(PendingOp { global_id, kind, euid: euid.to_string(), conn_id, local_id });
+        global_id
+    }
+
+    fn take_op(&mut self, kind: OpKind, global_id: u64) -> Option<(String, u64, u64)> {
+        let idx = self.pending_ops.iter().position(|op| op.kind == kind && op.global_id == global_id)?;
+        let op = self.pending_ops.swap_remove(idx);
+        Some((op.euid, op.conn_id, op.local_id))
+    }
+
+    fn inflight_ops(&self, euid: &str) -> usize {
+        self.pending_ops
+            .iter()
+            .filter(|op| op.euid == euid && matches!(op.kind, OpKind::Run | OpKind::Validate | OpKind::Replay))
+            .count()
+    }
+
+    fn drop_app_conn_ops(&mut self, euid: &str, conn_id: Option<u64>) {
+        let mut stale = Vec::new();
+        let mut i = 0;
+        while i < self.pending_ops.len() {
+            let op = &self.pending_ops[i];
+            if op.euid == euid && conn_id.is_none_or(|want| op.conn_id == want) {
+                let removed = self.pending_ops.swap_remove(i);
+                stale.push((removed.kind, removed.local_id));
+            } else {
+                i += 1;
+            }
+        }
+        if let Some(slot) = self.apps.get_mut(euid) {
+            for (kind, local_id) in stale {
+                match kind {
+                    OpKind::Run => drop(slot.agent.take_run(local_id)),
+                    OpKind::Validate => drop(slot.agent.take_validation(local_id)),
+                    OpKind::Replay => drop(slot.agent.take_replay(local_id)),
+                    OpKind::Commit | OpKind::Proxy => {}
+                }
+            }
+        }
+    }
+
+    fn send_to_conn(slot: &mut AppSlot, conn_id: u64, build: impl FnOnce(&mut Agent) -> super::agent::Output) {
+        let Some(conn) = slot.conns.get(&conn_id) else { return };
+        let peer = conn.peer_endpoint.clone();
+        let writer = Arc::clone(&conn.writer);
+        slot.agent.controller = peer;
+        let out = build(&mut slot.agent);
+        for rec in out.records {
+            send_record_bounded(&writer, &slot.agent, "", rec);
+        }
+    }
+
+    fn reject_inflight(agent: &mut Agent, writer: &Arc<Mutex<UnixStream>>, msg_id: &str, run: &super::agent::Running) {
+        let err = agent.ran(run, &BTreeMap::new(), Some("too many in-flight commands"));
+        for rec in err.records {
+            send_record_bounded(writer, agent, msg_id, rec);
+        }
+    }
+
     fn next_svc_id(&mut self, tag: &str) -> String {
         self.next_svc_msg += 1;
         format!("broker-{tag}-{}", self.next_svc_msg)
@@ -492,6 +572,7 @@ impl BrokerState {
             for cid in conn_ids {
                 self.drop_service_conn(&euid, cid, bus)?;
             }
+            self.drop_app_conn_ops(&euid, None);
             if let Some(slot) = self.apps.remove(&euid) {
                 slot.stop.store(true, Ordering::Relaxed);
                 let _ = fs::remove_file(slot.dir.join(AGENT_SOCKET_NAME));
@@ -626,22 +707,17 @@ impl BrokerState {
                 return Ok(());
             }
             Hear::Proxied { id, msg_type, code, body } => {
-                if let Some((euid, local_id)) = self.proxy_owner.remove(id)
+                if let Some((euid, conn_id, local_id)) = self.take_op(OpKind::Proxy, *id)
                     && let Some(slot) = self.apps.get_mut(&euid)
                 {
-                    let out = slot.agent.heard(&Hear::Proxied {
-                        id: local_id,
-                        msg_type: *msg_type,
-                        code: *code,
-                        body: body.clone(),
+                    Self::send_to_conn(slot, conn_id, |agent| {
+                        agent.heard(&Hear::Proxied {
+                            id: local_id,
+                            msg_type: *msg_type,
+                            code: *code,
+                            body: body.clone(),
+                        })
                     });
-                    if let Some(cid) = slot.active_conn
-                        && let Some(conn) = slot.conns.get(&cid)
-                    {
-                        for rec in out.records {
-                            send_record_bounded(&conn.writer, &slot.agent, "", rec);
-                        }
-                    }
                 }
                 return Ok(());
             }
@@ -667,18 +743,42 @@ impl BrokerState {
                 is_model_evt = true;
             }
             Hear::Committed { id, result } => {
-                if let Some((euid, local_id)) = self.commit_owner.remove(id)
+                if let Some((euid, conn_id, local_id)) = self.take_op(OpKind::Commit, *id)
                     && let Some(slot) = self.apps.get_mut(&euid)
                 {
                     slot.pending_commits.remove(&local_id);
-                    let out = slot.agent.heard(&Hear::Committed { id: local_id, result: result.clone() });
-                    if let Some(cid) = slot.active_conn
-                        && let Some(conn) = slot.conns.get(&cid)
-                    {
-                        for rec in out.records {
-                            send_record_bounded(&conn.writer, &slot.agent, "", rec);
-                        }
-                    }
+                    Self::send_to_conn(slot, conn_id, |agent| {
+                        agent.heard(&Hear::Committed { id: local_id, result: result.clone() })
+                    });
+                }
+                return Ok(());
+            }
+            Hear::Ran { id, values, wrong } => {
+                if let Some((euid, conn_id, local_id)) = self.take_op(OpKind::Run, *id)
+                    && let Some(slot) = self.apps.get_mut(&euid)
+                    && let Some(run) = slot.agent.take_run(local_id)
+                {
+                    Self::send_to_conn(slot, conn_id, |agent| agent.ran(&run, values, wrong.as_deref()));
+                }
+                return Ok(());
+            }
+            Hear::Validated { id, valid, managers, reachability_trial, refusals } => {
+                if let Some((euid, conn_id, local_id)) = self.take_op(OpKind::Validate, *id)
+                    && let Some(slot) = self.apps.get_mut(&euid)
+                    && let Some((run, op_map)) = slot.agent.take_validation(local_id)
+                {
+                    Self::send_to_conn(slot, conn_id, |agent| {
+                        agent.validated(&run, &op_map, *valid, managers, *reachability_trial, refusals)
+                    });
+                }
+                return Ok(());
+            }
+            Hear::Replayed { id, buffer_start, events } => {
+                if let Some((euid, conn_id, local_id)) = self.take_op(OpKind::Replay, *id)
+                    && let Some(slot) = self.apps.get_mut(&euid)
+                    && let Some((run, refs)) = slot.agent.take_replay(local_id)
+                {
+                    Self::send_to_conn(slot, conn_id, |agent| agent.replayed(&run, &refs, *buffer_start, events));
                 }
                 return Ok(());
             }
@@ -913,6 +1013,7 @@ impl BrokerState {
                 slot.conns.insert(conn_id, Conn { peer_endpoint, writer });
             }
             BrokerEvent::Disconnect { euid, conn_id } => {
+                self.drop_app_conn_ops(&euid, Some(conn_id));
                 let Some(slot) = self.apps.get_mut(&euid) else { return Ok(()) };
                 slot.conns.remove(&conn_id);
                 if slot.active_conn == Some(conn_id) {
@@ -958,6 +1059,7 @@ impl BrokerState {
                 }
                 let owner = format!("app:{euid}");
                 let budget_exceeded = app_flash_budget_exceeded(&self.model, &euid);
+                let mut pending_commits = Vec::new();
                 for (local_id, ops) in out.commits {
                     if budget_exceeded {
                         let refusal = dot1os_bus::Refusal {
@@ -972,17 +1074,65 @@ impl BrokerState {
                         }
                         continue;
                     }
-                    self.next_commit += 1;
-                    let global_id = self.next_commit;
-                    slot.pending_commits.insert(local_id, global_id);
-                    self.commit_owner.insert(global_id, (euid.clone(), local_id));
+                    pending_commits.push((local_id, ops));
+                }
+                let mut inflight = self.inflight_ops(&euid);
+                let mut new_runs = Vec::new();
+                let mut new_vals = Vec::new();
+                let mut new_replays = Vec::new();
+                let slot = self.apps.get_mut(&euid).unwrap();
+                for (local_id, run) in out.runs {
+                    if inflight >= MAX_INFLIGHT_RUNS_PER_APP {
+                        if let Some(r) = slot.agent.take_run(local_id) {
+                            Self::reject_inflight(&mut slot.agent, &writer, &msg_id, &r);
+                        }
+                        continue;
+                    }
+                    inflight += 1;
+                    new_runs.push((local_id, run));
+                }
+                for (local_id, _run, ops) in out.validations {
+                    if inflight >= MAX_INFLIGHT_RUNS_PER_APP {
+                        if let Some((r, _)) = slot.agent.take_validation(local_id) {
+                            Self::reject_inflight(&mut slot.agent, &writer, &msg_id, &r);
+                        }
+                        continue;
+                    }
+                    inflight += 1;
+                    new_vals.push((local_id, ops));
+                }
+                for (local_id, _run, since, until) in out.replays {
+                    if inflight >= MAX_INFLIGHT_RUNS_PER_APP {
+                        if let Some((r, _)) = slot.agent.take_replay(local_id) {
+                            Self::reject_inflight(&mut slot.agent, &writer, &msg_id, &r);
+                        }
+                        continue;
+                    }
+                    inflight += 1;
+                    new_replays.push((local_id, since, until));
+                }
+                for (local_id, ops) in pending_commits {
+                    let global_id = self.alloc_op(OpKind::Commit, &euid, conn_id, local_id);
+                    if let Some(slot) = self.apps.get_mut(&euid) {
+                        slot.pending_commits.insert(local_id, global_id);
+                    }
                     bus.commit_as(global_id, ops, owner.clone())?;
                 }
                 for (local_id, prefix, msg_type, body) in out.proxies {
-                    self.next_proxy += 1;
-                    let global_id = self.next_proxy;
-                    self.proxy_owner.insert(global_id, (euid.clone(), local_id));
+                    let global_id = self.alloc_op(OpKind::Proxy, &euid, conn_id, local_id);
                     bus.proxy(global_id, prefix, msg_type, body)?;
+                }
+                for (local_id, run) in new_runs {
+                    let global_id = self.alloc_op(OpKind::Run, &euid, conn_id, local_id);
+                    bus.run(global_id, run.command, run.values)?;
+                }
+                for (local_id, ops) in new_vals {
+                    let global_id = self.alloc_op(OpKind::Validate, &euid, conn_id, local_id);
+                    bus.validate(global_id, ops)?;
+                }
+                for (local_id, since, until) in new_replays {
+                    let global_id = self.alloc_op(OpKind::Replay, &euid, conn_id, local_id);
+                    bus.replay(global_id, since, until)?;
                 }
             }
         }
@@ -1003,10 +1153,8 @@ pub fn run() -> io::Result<()> {
         endpoint: "os::gateway".into(),
         model: Model::default(),
         apps: BTreeMap::new(),
-        next_commit: 0,
-        commit_owner: BTreeMap::new(),
-        next_proxy: 0,
-        proxy_owner: BTreeMap::new(),
+        next_op: 0,
+        pending_ops: Vec::new(),
         next_svc_msg: 0,
         service_owner: BTreeMap::new(),
     };

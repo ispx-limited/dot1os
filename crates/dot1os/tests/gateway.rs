@@ -2977,3 +2977,252 @@ fn local_usp_env_enables_cli_and_leds_probe_restores_state() {
     assert!(cap.status.success(), "{}", String::from_utf8_lossy(&cap.stderr));
     assert!(String::from_utf8_lossy(&cap.stdout).contains("=== CMDLINE ==="));
 }
+
+#[test]
+fn apps_broker_operate_direct_notify_and_subscription_isolation() {
+    use dot1os_management::usp::{pb::Writer, uds};
+    use std::os::unix::net::UnixStream;
+
+    fn uds_connect(sock: &Path, endpoint: &str) -> UnixStream {
+        let mut s = UnixStream::connect(sock).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        s.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        uds::send(&mut s, &[(uds::HANDSHAKE, endpoint.as_bytes())]).unwrap();
+        let tlvs = uds::recv(&mut s).unwrap();
+        assert!(tlvs.iter().any(|(t, _)| *t == uds::HANDSHAKE), "missing broker handshake");
+        s
+    }
+
+    fn uds_req(
+        s: &mut UnixStream,
+        from: &str,
+        to: &str,
+        id: &str,
+        kind: u64,
+        build: impl FnOnce(&mut Writer),
+    ) -> Vec<u8> {
+        let mut msg = Writer::default();
+        msg.msg(1, |w| {
+            w.str(1, id).uint(2, kind);
+        });
+        msg.msg(2, |w| {
+            w.msg(1, |w| {
+                w.msg(kind as u32, build);
+            });
+        });
+        let mut rec = Writer::default();
+        rec.str(1, "1.3").str(2, to).str(3, from).msg(7, |w| {
+            w.bytes(2, &msg.buf);
+        });
+        uds::send(s, &[(uds::RECORD, &rec.buf)]).unwrap();
+        loop {
+            let tlvs = uds::recv(s).unwrap();
+            for (t, v) in tlvs {
+                if t == uds::RECORD && String::from_utf8_lossy(&v).contains(id) {
+                    return v;
+                }
+            }
+        }
+    }
+
+    fn uds_wait_op_complete(s: &mut UnixStream, want_key: &str) -> Vec<u8> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < deadline {
+            let tlvs = uds::recv(s).unwrap();
+            for (t, v) in tlvs {
+                if t == uds::RECORD {
+                    let rec = fields(&v).unwrap();
+                    let payload = fields(get(&rec, 7).unwrap().bytes()).unwrap();
+                    let msg = fields(get(&payload, 2).unwrap().bytes()).unwrap();
+                    let hdr = fields(get(&msg, 1).unwrap().bytes()).unwrap();
+                    if get(&hdr, 2).map(Value::uint) == Some(3)
+                        && let Some(body) = get(&msg, 2).and_then(|x| fields(x.bytes()).ok())
+                        && let Some(req) = get(&body, 1).and_then(|x| fields(x.bytes()).ok())
+                        && let Some(n) = get(&req, 8).and_then(|x| fields(x.bytes()).ok())
+                        && let Some(oc) = get(&n, 7).and_then(|x| fields(x.bytes()).ok())
+                        && get(&oc, 3).map(Value::str) == Some(want_key)
+                    {
+                        return v;
+                    }
+                }
+            }
+        }
+        panic!("timed out waiting for OperationComplete {want_key}");
+    }
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("apps-broker-op");
+    let apps_dir = state.join("apps");
+    std::fs::create_dir_all(&apps_dir).unwrap();
+    let blob = b"fake-ui-app";
+    let digest = dot1os_apps::sha256_hex(blob);
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+    let symlink = state.join("dot1oscli");
+    let _ = std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_dot1os"), &symlink);
+
+    let _gateway = Gateway(
+        command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority)
+            .env("DOT1OS_APPS", &apps_dir)
+            .spawn()
+            .unwrap(),
+    );
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+    let soon = Instant::now();
+    while controller.read("Device.SoftwareModules.ExecEnv.1.Status") != "Up"
+        || controller.read("Device.IP.Diagnostics.IPv4PingSupported") != "true"
+    {
+        assert!(soon.elapsed() < Duration::from_secs(5), "apps/diag managers did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    // Create an app role with DeviceInfo, Subscription, Validate, ReplayEvents, and IPPing (no Controller.).
+    let ans = controller.add(&[(
+        "LocalAgent.ControllerTrust.Role.".into(),
+        vec![("Alias", "ui-role".into()), ("Name", "ui-role".into()), ("Enable", "true".into())],
+    )]);
+    assert!(dig(&ans, &[3]).is_empty(), "add role failed: {}", String::from_utf8_lossy(&ans));
+    let ans = controller.add(&[(
+        "LocalAgent.ControllerTrust.Role.[Alias==\"ui-role\"].Permission.".into(),
+        vec![
+            ("Alias", "p1".into()),
+            ("Enable", "true".into()),
+            ("Order", "1".into()),
+            (
+                "Targets",
+                "Device.DeviceInfo.,Device.LocalAgent.Subscription.,Device.LocalAgent.X_ISPX-CO_Validate(),Device.LocalAgent.X_ISPX-CO_ReplayEvents(),Device.IP.Diagnostics.IPPing()"
+                    .into(),
+            ),
+            ("Param", "rwxn".into()),
+            ("Obj", "rwxn".into()),
+            ("InstantiatedObj", "rwxn".into()),
+            ("CommandEvent", "rwxn".into()),
+        ],
+    )]);
+    assert!(dig(&ans, &[3]).is_empty(), "add perm failed: {}", String::from_utf8_lossy(&ans));
+
+    // Add ISP subscription (Subscription.1. is default-boot for Controller.1).
+    assert_eq!(controller.read("Device.LocalAgent.Subscription.1.Recipient"), "Device.LocalAgent.Controller.1");
+    let du_sub = [
+        ("ID", "du-done"),
+        ("NotifType", "OperationComplete"),
+        ("ReferenceList", "Device.SoftwareModules.InstallDU()"),
+        ("Enable", "true"),
+    ]
+    .map(|(k, v)| (k, v.to_string()))
+    .to_vec();
+    let _ = controller.add(&[("LocalAgent.Subscription.".to_string(), du_sub)]);
+
+    std::fs::write(apps_dir.join(&digest), blob).unwrap();
+    let url = format!("file://ui:1.0@sha256:{digest}");
+    controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.InstallDU()")
+            .str(2, "i-ui")
+            .bool(3, true)
+            .entry(4, "UUID", "u-ui")
+            .entry(4, "URL", &url)
+            .entry(4, "RequiredRoles", "ui-role");
+    });
+    for _ in 0..10 {
+        let msg = controller.message();
+        if text(&msg, &[1, 8, 1]) == "du-done" {
+            break;
+        }
+    }
+
+    let sock = apps_dir.join(".broker/u-ui/broker_agent_path");
+    let soon = Instant::now();
+    while !sock.exists() {
+        assert!(soon.elapsed() < Duration::from_secs(5), "broker socket did not appear");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let mut c1 = uds_connect(&sock, "os::ui-1");
+    let mut c2 = uds_connect(&sock, "os::ui-2");
+
+    // 1. Validate() and ReplayEvents() and IPPing() return direct OperationComplete with no app subscriptions.
+    let val_ops = r#"[{"Set":{"path":"Device.DeviceInfo.FriendlyName","value":"dry"}}]"#;
+    let _ = uds_req(&mut c1, "os::ui-1", "os::02D105-T1", "op-val", 7, |w| {
+        w.str(1, "Device.LocalAgent.X_ISPX-CO_Validate()").str(2, "key-val").bool(3, true).entry(
+            4,
+            "Operations",
+            val_ops,
+        );
+    });
+    let oc_val = uds_wait_op_complete(&mut c1, "key-val");
+    assert!(String::from_utf8_lossy(&oc_val).contains("Valid"), "{}", String::from_utf8_lossy(&oc_val));
+
+    // Concurrent ReplayEvents() on second connection returns directly to c2.
+    let _ = uds_req(&mut c2, "os::ui-2", "os::02D105-T1", "op-rep", 7, |w| {
+        w.str(1, "Device.LocalAgent.X_ISPX-CO_ReplayEvents()").str(2, "key-rep").bool(3, true);
+    });
+    let oc_rep = uds_wait_op_complete(&mut c2, "key-rep");
+    assert!(String::from_utf8_lossy(&oc_rep).contains("EventCount"), "{}", String::from_utf8_lossy(&oc_rep));
+
+    // Real bus command (bus.run -> Hear::Ran): IPPing() completes on c1 with OperationComplete.
+    let _ = uds_req(&mut c1, "os::ui-1", "os::02D105-T1", "op-ping", 7, |w| {
+        w.str(1, "Device.IP.Diagnostics.IPPing()")
+            .str(2, "key-ping")
+            .bool(3, true)
+            .entry(4, "Host", "127.0.0.1")
+            .entry(4, "NumberOfRepetitions", "1");
+    });
+    let oc_ping = uds_wait_op_complete(&mut c1, "key-ping");
+    let ping_txt = String::from_utf8_lossy(&oc_ping);
+    assert!(ping_txt.contains("IPPing()"), "{ping_txt}");
+
+    // 2. Subscription isolation: cannot see, modify, or delete ISP Subscription.1., nor hijack Recipient.
+    let sub_get = uds_req(&mut c1, "os::ui-1", "os::02D105-T1", "sub-g", 1, |w| {
+        w.str(1, "Device.LocalAgent.Subscription.");
+    });
+    let sub_txt = String::from_utf8_lossy(&sub_get);
+    assert!(!sub_txt.contains("default-boot"), "app saw ISP subscription: {sub_txt}");
+    assert!(!sub_txt.contains("du-done"), "app saw ISP subscription: {sub_txt}");
+
+    let sub_del = uds_req(&mut c1, "os::ui-1", "os::02D105-T1", "sub-d", 6, |w| {
+        w.bool(1, false).str(2, "Device.LocalAgent.Subscription.1.");
+    });
+    assert_eq!(get(&fields(&dig(&sub_del, &[7, 2, 2, 3])).unwrap(), 1), Some(Value::Fixed32(7006)));
+
+    let sub_hijack = uds_req(&mut c1, "os::ui-1", "os::02D105-T1", "sub-a-bad", 5, |w| {
+        w.bool(1, false).msg(2, |w| {
+            w.str(1, "Device.LocalAgent.Subscription.")
+                .msg(2, |w| {
+                    w.str(1, "ID").str(2, "bad").bool(3, true);
+                })
+                .msg(2, |w| {
+                    w.str(1, "Recipient").str(2, "Device.LocalAgent.Controller.1").bool(3, true);
+                });
+        });
+    });
+    assert_eq!(get(&fields(&dig(&sub_hijack, &[7, 2, 2, 3])).unwrap(), 1), Some(Value::Fixed32(7006)));
+
+    // Adding without Recipient succeeds and assigns the app's own Controller row; app can see and delete it.
+    let sub_add = uds_req(&mut c1, "os::ui-1", "os::02D105-T1", "sub-a-ok", 5, |w| {
+        w.bool(1, false).msg(2, |w| {
+            w.str(1, "Device.LocalAgent.Subscription.").msg(2, |w| {
+                w.str(1, "ID").str(2, "ui-own").bool(3, true);
+            });
+        });
+    });
+    let add_txt = String::from_utf8_lossy(&sub_add);
+    assert!(add_txt.contains("Device.LocalAgent.Subscription."), "{add_txt}");
+    let own_row = uds_req(&mut c1, "os::ui-1", "os::02D105-T1", "sub-g2", 1, |w| {
+        w.str(1, "Device.LocalAgent.Subscription.");
+    });
+    let own_txt = String::from_utf8_lossy(&own_row);
+    assert!(own_txt.contains("ui-own") && !own_txt.contains("default-boot"), "{own_txt}");
+
+    // 3. dot1oscli supported --json --first-level Device. shows permitted objects and hides Controller.
+    let cli_out = Command::new(&symlink)
+        .args(["--socket", sock.to_str().unwrap(), "supported", "--json", "--first-level", "Device."])
+        .output()
+        .unwrap();
+    assert!(cli_out.status.success(), "{}", String::from_utf8_lossy(&cli_out.stderr));
+    let parsed: serde_json::Value = serde_json::from_slice(&cli_out.stdout).unwrap();
+    let map_obj = parsed.as_object().unwrap();
+    assert!(map_obj.contains_key("Device.DeviceInfo."), "{map_obj:?}");
+    assert!(!map_obj.contains_key("Device.LocalAgent.Controller."), "{map_obj:?}");
+}
