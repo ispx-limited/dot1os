@@ -289,6 +289,14 @@ impl Kernel {
         })
     }
 
+    /// Noise floor in dBm from `GET_SURVEY`, preferring the in-use channel.
+    pub fn survey_noise(&self, port: u32) -> Option<i8> {
+        let mut own = Vec::new();
+        attribute(&mut own, PORT, &port.to_ne_bytes());
+        let answers = self.radios.list(GET_SURVEY, &own).ok()?;
+        parse_survey_noise(&answers)
+    }
+
     /// These numbers that the kernel keeps of a device, of those that have 64 bits.
     pub fn counts(&self, port: u32, who: Mac, wanted: &[u16]) -> io::Result<Vec<u64>> {
         let mut asked = Vec::new();
@@ -384,6 +392,29 @@ pub fn channel(frequency: u32) -> Option<u32> {
         56160..72000 => Some((frequency - 56160) / 2160),
         _ => None,
     }
+}
+
+/// Parses `NL80211_ATTR_SURVEY_INFO` entries, preferring `IN_USE` (attr 3) and reading `NOISE` (attr 2).
+fn parse_survey_noise(answers: &[Vec<u8>]) -> Option<i8> {
+    let mut fallback = None;
+    for answer in answers {
+        let Some((_, about)) = attributes(answer).find(|(kind, _)| *kind == SURVEY) else { continue };
+        let in_use = attributes(about).any(|(kind, _)| kind == 3);
+        let noise = attributes(about)
+            .find(|(kind, _)| *kind == 2)
+            .and_then(|(_, v)| v.first().copied())
+            .map(|b| b as i8)
+            .filter(|n| *n <= 0);
+        if let Some(n) = noise {
+            if in_use {
+                return Some(n);
+            }
+            if fallback.is_none() {
+                fallback = Some(n);
+            }
+        }
+    }
+    fallback
 }
 
 /// How much of the time a channel was in use, in percent.
@@ -606,5 +637,19 @@ mod tests {
         let connected = device_with(2).unwrap();
         assert_eq!(connected.MACAddress, Mac([2, 0, 0, 0, 1, 0xab]));
         assert_eq!((connected.SignalStrength, connected.LastDataDownlinkRate), (Some(Number(-51)), Some(866_700)));
+    }
+
+    #[test]
+    fn survey_noise_prefers_in_use_channel() {
+        let entry = |noise: i8, in_use: bool| {
+            let mut inner = vec![wrap(2, &[vec![noise as u8]])];
+            if in_use {
+                inner.push(wrap(3, &[]));
+            }
+            wrap(SURVEY, &inner)
+        };
+        assert_eq!(parse_survey_noise(&[entry(-91, false), entry(-84, true)]), Some(-84));
+        assert_eq!(parse_survey_noise(&[entry(-95, false)]), Some(-95));
+        assert_eq!(parse_survey_noise(&[entry(10, true)]), None);
     }
 }

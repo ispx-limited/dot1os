@@ -11,6 +11,8 @@
     "Device.DeviceInfo.SoftwareVersion",
     "Device.DeviceInfo.UpTime",
     "Device.DeviceInfo.MemoryStatus.",
+    "Device.DeviceInfo.ProcessStatus.",
+    "Device.DeviceInfo.TemperatureStatus.",
     "Device.DeviceInfo.FriendlyName",
     "Device.DeviceInfo.ProvisioningCode"
   ],

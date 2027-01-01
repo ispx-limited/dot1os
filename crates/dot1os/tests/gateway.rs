@@ -118,6 +118,11 @@ fn a_change_outlives_a_crash_and_a_restart() {
     controller.message();
     controller.set("FriendlyName", "Lounge");
     assert_eq!(controller.read(NAME), "Lounge");
+    let cpu = controller.read("Device.DeviceInfo.ProcessStatus.CPUUsage");
+    let cpu_val: u32 = cpu.parse().unwrap_or_else(|_| panic!("expected CPUUsage 0..=100, got {cpu:?}"));
+    assert!(cpu_val <= 100, "CPUUsage out of range: {cpu_val}");
+    let sensors = controller.read("Device.DeviceInfo.TemperatureStatus.TemperatureSensorNumberOfEntries");
+    sensors.parse::<u32>().unwrap_or_else(|_| panic!("expected sensor count, got {sensors:?}"));
     let refused = controller.set("UpTime", "1");
     let refused = dig(&refused, &[3]);
     assert_eq!(get(&fields(&refused).unwrap(), 1), Some(Value::Fixed32(7013)));

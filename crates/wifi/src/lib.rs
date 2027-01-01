@@ -367,6 +367,9 @@ struct Wifi {
     complained: BTreeMap<String, String>,
     refusals: Refusals,
     counts: BTreeMap<String, Stats>,
+    last_channel: BTreeMap<String, u32>,
+    channel_changes: BTreeMap<String, u32>,
+    radio_metrics: BTreeMap<String, hardware::RadioMetrics>,
     last_sta: Vec<(String, Mac, StaSnap)>,
     around: Around,
     steering: Steering,
@@ -390,6 +393,9 @@ impl Wifi {
             complained: BTreeMap::new(),
             refusals: Refusals::default(),
             counts: BTreeMap::new(),
+            last_channel: BTreeMap::new(),
+            channel_changes: BTreeMap::new(),
+            radio_metrics: BTreeMap::new(),
             last_sta: Vec::new(),
             around: Around::default(),
             steering: Steering::default(),
@@ -727,6 +733,58 @@ impl Wifi {
             let is_ep = ep_ssids.iter().any(|s| s == &row);
             self.name(&row, &asked, is_ep, live, &mut picture, count);
         }
+        let radio_rows: Vec<(String, objects::Radio)> = objects::Radio::all(values);
+        for (row, _) in &radio_rows {
+            let Some(radio) = self.radios.iter().find(|r| r.row == *row) else { continue };
+            let state = self.state(row);
+            let on = if let Some(State::Up(on)) = state { on } else { None };
+            let ep_ch = ep_live.iter().find(|l| l.radio_place == radio.place).and_then(|l| l.channel);
+            if let Some(ch) = on.map(|(c, _)| c).or(ep_ch)
+                && let Some(prev) = self.last_channel.insert(row.clone(), ch)
+                && prev != ch
+            {
+                *self.channel_changes.entry(row.clone()).or_insert(0) += 1;
+            }
+            if count || !self.radio_metrics.contains_key(row) {
+                let metrics = self.hardware.radio_stats(&radio.place);
+                self.radio_metrics.insert(row.clone(), metrics);
+            }
+            let mut sum = Stats::default();
+            let mut any = false;
+            let add_opt = |acc: &mut Option<u64>, val: Option<u64>| {
+                if let Some(v) = val {
+                    *acc = Some(acc.unwrap_or(0).saturating_add(v));
+                }
+            };
+            for (ssid_row, ssid) in Name::all(values) {
+                if ssid.LowerLayers.0.as_deref() == Some(row.as_str())
+                    && let Some(st) = self.counts.get(&ssid_row)
+                {
+                    any = true;
+                    add_opt(&mut sum.BytesSent, st.BytesSent);
+                    add_opt(&mut sum.BytesReceived, st.BytesReceived);
+                    add_opt(&mut sum.PacketsSent, st.PacketsSent);
+                    add_opt(&mut sum.PacketsReceived, st.PacketsReceived);
+                    add_opt(&mut sum.ErrorsSent, st.ErrorsSent);
+                    add_opt(&mut sum.ErrorsReceived, st.ErrorsReceived);
+                    add_opt(&mut sum.DiscardPacketsSent, st.DiscardPacketsSent);
+                    add_opt(&mut sum.DiscardPacketsReceived, st.DiscardPacketsReceived);
+                }
+            }
+            let m = self.radio_metrics.get(row).copied().unwrap_or_default();
+            if any {
+                picture.say(&format!("{row}Stats."), &sum);
+            }
+            picture.say(
+                &format!("{row}Stats."),
+                &objects::RadioStats {
+                    Noise: m.noise.map(|n| Number(i64::from(n))),
+                    FCSErrorCount: m.fcs_errors,
+                    PLCPErrorCount: m.plcp_errors,
+                    TotalChannelChangeCount: self.channel_changes.get(row).copied().unwrap_or(0),
+                },
+            );
+        }
         for (row, asked) in Point::all(values) {
             self.point(&row, &asked, values, &mut picture);
         }
@@ -1029,6 +1087,14 @@ mod tests {
         fn news(&mut self) -> News {
             News::default()
         }
+
+        fn radio_stats(&mut self, place: &str) -> hardware::RadioMetrics {
+            match place {
+                "b" => hardware::RadioMetrics { noise: Some(-89), fcs_errors: Some(12), plcp_errors: Some(3) },
+                "a" => hardware::RadioMetrics { noise: Some(-94), fcs_errors: Some(4), plcp_errors: None },
+                _ => hardware::RadioMetrics::default(),
+            }
+        }
     }
 
     const PHONE: Mac = Mac([2, 0, 0, 0, 0, 9]);
@@ -1277,5 +1343,23 @@ mod tests {
         values.insert("Device.WiFi.DataElements.Network.X_ISPX-CO_Role".into(), "Agent".into());
         assert!(mesh_steering_active(&values));
         assert!(wifi.places(&values).iter().all(|p| p.policy == Policy::Never));
+    }
+
+    #[test]
+    fn radio_stats_tracks_metrics_and_channel_changes_across_radios() {
+        let (mut wifi, _chip, mut values) = odd();
+        let pic = turn(&mut wifi, &values);
+        assert_eq!(pic.get("Device.WiFi.Radio.2.Stats.Noise"), Some("-89"));
+        assert_eq!(pic.get("Device.WiFi.Radio.2.Stats.FCSErrorCount"), Some("12"));
+        assert_eq!(pic.get("Device.WiFi.Radio.2.Stats.PLCPErrorCount"), Some("3"));
+        assert_eq!(pic.get("Device.WiFi.Radio.2.Stats.TotalChannelChangeCount"), Some("0"));
+        assert_eq!(pic.get("Device.WiFi.Radio.5.Stats.Noise"), Some("-94"));
+        assert_eq!(pic.get("Device.WiFi.Radio.5.Stats.FCSErrorCount"), Some("4"));
+        assert_eq!(pic.get("Device.WiFi.Radio.5.Stats.TotalChannelChangeCount"), Some("0"));
+
+        values.insert("Device.WiFi.Radio.2.Channel".into(), "44".into());
+        let pic2 = turn(&mut wifi, &values);
+        assert_eq!(pic2.get("Device.WiFi.Radio.2.Stats.TotalChannelChangeCount"), Some("1"));
+        assert_eq!(pic2.get("Device.WiFi.Radio.5.Stats.TotalChannelChangeCount"), Some("0"));
     }
 }

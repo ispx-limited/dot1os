@@ -10,11 +10,12 @@ mod objects;
 mod picture;
 
 use dot1os_net::{Changes, Netlink, Stats, carrier};
-use dot1os_sdk::{Bus, Gather, Next, Object, Picture as Said, Time, Values};
-use hardware::{GONE, Hardware, Linux, devices, ours, router6};
+use dot1os_sdk::{Bus, Gather, Next, Number, Object, Picture as Said, Time, Values};
+use hardware::{DELEGATED, GONE, Hardware, Linux, devices, ours, routes4, routes6_full};
 use objects::{
-    Address, Address6, AddressState, AdminStatus, Bridge, Forward4, Forward6, InterfaceStatus, Named, Network, Origin6,
-    PORTS, PPP, Port, Ppp, Prefix6, PrefixState, PrefixTiming, Router, SocketState, Source, State, Termination,
+    Address, Address6, AddressState, AdminStatus, Bridge, Forward4, Forward6, InterfaceStack, InterfaceStatus, Named,
+    Network, Origin6, PORTS, PPP, Port, Ppp, Prefix6, PrefixState, PrefixTiming, Router, SocketState, Source, State,
+    Termination,
 };
 use picture::{Drawn, Picture, draw};
 use std::collections::{BTreeMap, BTreeSet};
@@ -112,6 +113,7 @@ pub fn run() -> io::Result<()> {
         "Device.Ethernet.",
         "Device.Bridging.",
         "Device.IP.",
+        "Device.WiFi.Radio.",
         "Device.WiFi.SSID.",
         "Device.WiFi.DataElements.Network.",
         "Device.DHCPv4.Client.",
@@ -199,6 +201,14 @@ pub fn run() -> io::Result<()> {
             hardware.tidy();
         }
         states(&bus.values, &drawn, &faults, &mut said);
+        for (row, name) in &drawn.names {
+            if row.starts_with("Device.IP.Interface.") || row.starts_with("Device.Bridging.Bridge.") {
+                if count || !counts.contains_key(name) {
+                    counts.insert(name.clone(), Stats::of(name));
+                }
+                said.say(&format!("{row}Stats."), &counts[name]);
+            }
+        }
         six(&bus.values, &drawn, &history, &kernel, &mut said)?;
         let complaints = drawn.wrong.clone().into_iter().chain(faults.clone()).gather::<BTreeMap<_, _>>();
         for (at, why) in complaints.iter().filter(|(at, why)| complained.get(*at) != Some(*why)) {
@@ -261,54 +271,204 @@ fn states(values: &Values, drawn: &Drawn, faults: &BTreeMap<String, String>, sai
             said.say(&row, &State { Status: admin_status(&row, address.Enable, drawn.names.get(&network)) });
         }
     }
+    for entry in interface_stack(values) {
+        said.say_in("Device.InterfaceStack.", &entry);
+    }
+}
+
+fn norm_ref(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('.');
+    if trimmed.is_empty() {
+        String::new()
+    } else if trimmed.starts_with("Device.") {
+        trimmed.to_string()
+    } else {
+        format!("Device.{trimmed}")
+    }
+}
+
+/// Builds `Device.InterfaceStack.{i}.` relationships across IP, PPP, VLAN, bridge, and Wi-Fi layers.
+fn interface_stack(values: &Values) -> Vec<InterfaceStack> {
+    let mut pairs = BTreeSet::<(String, String)>::new();
+    let row_exists = |path: &str| {
+        let prefix = format!("{path}.");
+        values.keys().any(|k| k.starts_with(&prefix))
+    };
+    let mut add = |higher: &str, lower: &str| {
+        let h = norm_ref(higher);
+        let l = norm_ref(lower);
+        if !h.is_empty() && !l.is_empty() && h != l && row_exists(&l) {
+            pairs.insert((h, l));
+        }
+    };
+    for (row, net) in Network::all(values) {
+        if let Some(lower) = &net.LowerLayers.0 {
+            add(&row, lower);
+        }
+    }
+    for (row, ppp) in Ppp::all(values) {
+        if let Some(lower) = &ppp.LowerLayers.0 {
+            add(&row, lower);
+        }
+    }
+    for (row, vlan) in Termination::all(values) {
+        if let Some(lower) = &vlan.LowerLayers.0 {
+            add(&row, lower);
+        }
+    }
+    let ports = Port::all(values);
+    for (row, port) in &ports {
+        if port.ManagementPort {
+            let bridge = row.split_once("Port.").map(|(b, _)| b).unwrap_or("");
+            for (other_row, other) in &ports {
+                if other.Enable && !other.ManagementPort && other_row.starts_with(bridge) {
+                    add(row, other_row);
+                }
+            }
+        } else if let Some(lower) = &port.LowerLayers.0 {
+            add(row, lower);
+        }
+    }
+    for (key, value) in values {
+        if let Some(rest) = key.strip_prefix("Device.WiFi.SSID.")
+            && let Some((num, field)) = rest.split_once('.')
+            && field == "LowerLayers"
+        {
+            for part in value.split(',') {
+                let l = norm_ref(part);
+                if !l.is_empty() {
+                    add(&format!("Device.WiFi.SSID.{num}"), &l);
+                }
+            }
+        }
+    }
+    let alias = |path: &str| values.get(&format!("{path}.Alias")).cloned().unwrap_or_default();
+    pairs
+        .into_iter()
+        .map(|(h, l)| {
+            let ha = alias(&h);
+            let la = alias(&l);
+            InterfaceStack {
+                HigherLayer: h.into(),
+                LowerLayer: l.into(),
+                HigherAlias: ha.into(),
+                LowerAlias: la.into(),
+            }
+        })
+        .collect()
+}
+
+/// Builds `Device.Routing.Router.1.IPv4Forwarding.` and `IPv6Forwarding.` rows from kernel tables.
+fn forwarding(drawn: &Drawn, route4_text: &str, route6_text: &str) -> (Vec<Forward4>, Vec<Forward6>) {
+    let iface_for = |dev: &str| -> String {
+        drawn
+            .names
+            .iter()
+            .find(|(row, name)| row.starts_with("Device.IP.Interface.") && **name == dev)
+            .map(|(row, _)| row.trim_end_matches('.').to_string())
+            .unwrap_or_default()
+    };
+    let mut v4_seen = BTreeSet::new();
+    let mut v4 = Vec::new();
+    let way_origin = |dev: &str, dest: Ipv4Addr, prefix: u8, gw: Option<Ipv4Addr>| -> Option<&'static str> {
+        drawn
+            .picture
+            .ways
+            .iter()
+            .find(|w| w.port == dev && w.to == dest && w.prefix == prefix && w.router == gw)
+            .map(|w| if w.router.is_some() { "DHCPv4" } else { "IPCP" })
+    };
+    for (dev, dest, mask, gw, metric) in routes4(route4_text) {
+        let iface = iface_for(&dev);
+        if iface.is_empty() {
+            continue;
+        }
+        let prefix = u32::from(mask).leading_ones() as u8;
+        let origin = way_origin(&dev, dest, prefix, gw);
+        if v4_seen.insert((dest, mask, gw)) {
+            v4.push(Forward4 {
+                Enable: true,
+                Status: AdminStatus::Enabled,
+                StaticRoute: origin.is_none(),
+                DestIPAddress: Some(dest),
+                DestSubnetMask: Some(mask),
+                GatewayIPAddress: gw,
+                Interface: iface.into(),
+                Origin: origin.unwrap_or("Static").into(),
+                ForwardingMetric: Number(i64::from(metric.min(4_194_304))),
+            });
+        }
+    }
+    for way in &drawn.picture.ways {
+        let mask = if way.prefix == 0 {
+            Ipv4Addr::UNSPECIFIED
+        } else {
+            Ipv4Addr::from(u32::MAX << (32 - u32::from(way.prefix)))
+        };
+        if v4_seen.insert((way.to, mask, way.router)) {
+            let origin = if way.router.is_some() { "DHCPv4" } else { "IPCP" };
+            v4.push(Forward4 {
+                Enable: true,
+                Status: AdminStatus::Enabled,
+                StaticRoute: false,
+                DestIPAddress: Some(way.to),
+                DestSubnetMask: Some(mask),
+                GatewayIPAddress: way.router,
+                Interface: iface_for(&way.port).into(),
+                Origin: origin.into(),
+                ForwardingMetric: Number(-1),
+            });
+        }
+    }
+    let mut v6_seen = BTreeSet::new();
+    let mut v6 = Vec::new();
+    for (dev, dest, len, hop, metric) in routes6_full(route6_text) {
+        if dev == "lo" || dest.is_multicast() || dest.is_unicast_link_local() {
+            continue;
+        }
+        let iface = iface_for(&dev);
+        if iface.is_empty() {
+            continue;
+        }
+        let prefix = format!("{dest}/{len}");
+        if !v6_seen.insert((prefix.clone(), hop)) {
+            continue;
+        }
+        let origin = if metric == DELEGATED {
+            "DHCPv6"
+        } else if dest.is_unspecified() && len == 0 && hop.is_some() {
+            "RA"
+        } else {
+            "Static"
+        };
+        v6.push(Forward6 {
+            Enable: true,
+            Status: AdminStatus::Enabled,
+            DestIPPrefix: prefix.into(),
+            NextHop: hop,
+            Interface: iface.into(),
+            Origin: origin.into(),
+            ForwardingMetric: Number(i64::from(metric.min(4_194_304))),
+        });
+    }
+    (v4, v6)
 }
 
 /// What there is of IPv6 on each network. Some of it comes from routers, and Linux takes it by itself.
 fn six(values: &Values, drawn: &Drawn, history: &PrefixHistory, kernel: &Netlink, said: &mut Said) -> io::Result<()> {
     let there = kernel.addresses6()?;
-    let routes = fs::read_to_string("/proc/net/ipv6_route").unwrap_or_default();
+    let routes4_text = fs::read_to_string("/proc/net/route").unwrap_or_default();
+    let routes6_text = fs::read_to_string("/proc/net/ipv6_route").unwrap_or_default();
     said.say("Device.Routing.Router.1.", &Router { Enable: true, Status: AdminStatus::Enabled, Alias: "main".into() });
-    for way in &drawn.picture.ways {
-        let iface = drawn
-            .names
-            .iter()
-            .find(|(row, name)| row.starts_with("Device.IP.Interface.") && **name == way.port)
-            .map(|(row, _)| row.trim_end_matches('.'))
-            .unwrap_or("");
-        let mask_addr = if way.prefix == 0 {
-            Ipv4Addr::UNSPECIFIED
-        } else {
-            Ipv4Addr::from(u32::MAX << (32 - u32::from(way.prefix)))
-        };
-        let origin = if way.router.is_some() { "DHCPv4" } else { "IPCP" };
-        said.say_in(
-            "Device.Routing.Router.1.IPv4Forwarding.",
-            &Forward4 {
-                Enable: true,
-                Status: AdminStatus::Enabled,
-                DestIPAddress: Some(way.to),
-                DestSubnetMask: Some(mask_addr),
-                GatewayIPAddress: way.router,
-                Interface: iface.into(),
-                Origin: origin.into(),
-            },
-        );
+    let (v4, v6) = forwarding(drawn, &routes4_text, &routes6_text);
+    for row in &v4 {
+        said.say_in("Device.Routing.Router.1.IPv4Forwarding.", row);
+    }
+    for row in &v6 {
+        said.say_in("Device.Routing.Router.1.IPv6Forwarding.", row);
     }
     for (network, _) in Network::all(values) {
         let device = drawn.names.get(&network);
-        if let Some(hop) = device.and_then(|device| router6(&routes, device)) {
-            said.say_in(
-                "Device.Routing.Router.1.IPv6Forwarding.",
-                &Forward6 {
-                    Enable: true,
-                    Status: AdminStatus::Enabled,
-                    DestIPPrefix: "::/0".into(),
-                    NextHop: Some(hop),
-                    Interface: network.trim_end_matches('.').into(),
-                    Origin: "RA".into(),
-                },
-            );
-        }
         let Some(number) = device.and_then(|device| dot1os_net::number(device).ok()) else { continue };
         for one in there.iter().filter(|one| one.port == number) {
             let state = match one {
@@ -510,5 +670,115 @@ mod tests {
         h.update(&one_net, &drawn_with(&[(nets[0], "2001:db8:5:2::")]), t0 + Duration::from_secs(6 * 86_400));
         assert!(h.take_dirty());
         assert!(!h.encode().contains(nets[1]));
+    }
+
+    #[test]
+    fn forwarding_parses_ipv4_and_ipv6_routes_and_filters_noise() {
+        let mut drawn = Drawn::default();
+        drawn.names.insert("Device.IP.Interface.1.".into(), "wan.911".into());
+        drawn.names.insert("Device.IP.Interface.2.".into(), "br1".into());
+        drawn.picture.ways.insert(picture::Way {
+            order: 0,
+            port: "wan.911".into(),
+            to: "0.0.0.0".parse().unwrap(),
+            prefix: 0,
+            router: Some("192.0.2.1".parse().unwrap()),
+        });
+        let r4 = "\
+Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT
+wan.911\t00000000\t010200C0\t0003\t0\t0\t100\t00000000\t0\t0\t0
+br1\t0001A8C0\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0
+lo\t0000007F\t00000000\t0001\t0\t0\t0\t000000FF\t0\t0\t0
+wan.911\t0000000A\t00000000\t0000\t0\t0\t5\t000000FF\t0\t0\t0
+";
+        let r6 = "\
+00000000000000000000000000000000 00 00000000000000000000000000000000 00 fe800000000000000000000000000001 00000064 00000001 00000000 00000003 wan.911
+20010db8000100020000000000000000 40 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001 br1
+20010db8000100ff0000000000000000 40 00000000000000000000000000000000 00 fe800000000000000000000000000009 00001093 00000001 00000000 00000003 br1
+fe800000000000000000000000000000 40 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001 br1
+ff000000000000000000000000000000 08 00000000000000000000000000000000 00 00000000000000000000000000000000 00000100 00000001 00000000 00000001 br1
+20010db8dead00000000000000000000 38 00000000000000000000000000000000 00 00000000000000000000000000000000 00001092 00000001 00000000 00000201 lo
+";
+        let (v4, v6) = forwarding(&drawn, r4, r6);
+        assert_eq!(v4.len(), 2);
+        assert_eq!(v4[0].Origin.0, "DHCPv4");
+        assert!(!v4[0].StaticRoute);
+        assert_eq!(v4[0].ForwardingMetric.0, 100);
+        assert_eq!(v4[1].Origin.0, "Static");
+        assert!(v4[1].StaticRoute);
+        assert_eq!(v4[1].Interface.0, "Device.IP.Interface.2");
+
+        assert_eq!(v6.len(), 3);
+        assert_eq!((v6[0].DestIPPrefix.0.as_str(), v6[0].Origin.0.as_str()), ("::/0", "RA"));
+        assert_eq!((v6[1].DestIPPrefix.0.as_str(), v6[1].Origin.0.as_str()), ("2001:db8:1:2::/64", "Static"));
+        assert_eq!((v6[2].DestIPPrefix.0.as_str(), v6[2].Origin.0.as_str()), ("2001:db8:1:ff::/64", "DHCPv6"));
+    }
+
+    #[test]
+    fn interface_stack_links_multi_layer_interfaces_and_aliases() {
+        let mut values = picture::tests::gateway(
+            "
+            Ethernet.Interface.1 Alias=lan1
+            Ethernet.Interface.2 Alias=wan
+            WiFi.Radio.1 Alias=radio0
+            WiFi.SSID.1 Alias=main-ssid LowerLayers=WiFi.Radio.1
+            Bridging.Bridge.1 Alias=lan-br
+            Bridging.Bridge.1.Port.1 Alias=br-mgmt ManagementPort=true
+            Bridging.Bridge.1.Port.2 Alias=br-lan1 LowerLayers=Ethernet.Interface.1
+            Bridging.Bridge.1.Port.3 Alias=br-wifi LowerLayers=WiFi.SSID.1
+            Ethernet.VLANTermination.1 Alias=wan-vlan LowerLayers=Ethernet.Interface.2 VLANID=911
+            PPP.Interface.1 Alias=wan-ppp LowerLayers=Ethernet.VLANTermination.1
+            IP.Interface.1 Alias=wan-ip LowerLayers=PPP.Interface.1
+            IP.Interface.2 Alias=lan-ip LowerLayers=Bridging.Bridge.1.Port.1
+        ",
+        );
+        values.insert("Device.WiFi.SSID.1.LowerLayers".into(), "Device.WiFi.Radio.1".into());
+        let stack = interface_stack(&values);
+        let pairs: Vec<_> = stack
+            .iter()
+            .map(|s| {
+                (s.HigherLayer.0.as_str(), s.LowerLayer.0.as_str(), s.HigherAlias.0.as_str(), s.LowerAlias.0.as_str())
+            })
+            .collect();
+        assert!(pairs.contains(&("Device.IP.Interface.1", "Device.PPP.Interface.1", "wan-ip", "wan-ppp")), "{pairs:?}");
+        assert!(
+            pairs.contains(&("Device.PPP.Interface.1", "Device.Ethernet.VLANTermination.1", "wan-ppp", "wan-vlan")),
+            "{pairs:?}"
+        );
+        assert!(
+            pairs.contains(&("Device.Ethernet.VLANTermination.1", "Device.Ethernet.Interface.2", "wan-vlan", "wan")),
+            "{pairs:?}"
+        );
+        assert!(
+            pairs.contains(&("Device.IP.Interface.2", "Device.Bridging.Bridge.1.Port.1", "lan-ip", "br-mgmt")),
+            "{pairs:?}"
+        );
+        assert!(
+            pairs.contains(&(
+                "Device.Bridging.Bridge.1.Port.1",
+                "Device.Bridging.Bridge.1.Port.2",
+                "br-mgmt",
+                "br-lan1"
+            )),
+            "{pairs:?}"
+        );
+        assert!(
+            pairs.contains(&(
+                "Device.Bridging.Bridge.1.Port.1",
+                "Device.Bridging.Bridge.1.Port.3",
+                "br-mgmt",
+                "br-wifi"
+            )),
+            "{pairs:?}"
+        );
+        assert!(
+            pairs.contains(&("Device.Bridging.Bridge.1.Port.2", "Device.Ethernet.Interface.1", "br-lan1", "lan1")),
+            "{pairs:?}"
+        );
+        assert!(
+            pairs.contains(&("Device.Bridging.Bridge.1.Port.3", "Device.WiFi.SSID.1", "br-wifi", "main-ssid")),
+            "{pairs:?}"
+        );
+        assert!(pairs.contains(&("Device.WiFi.SSID.1", "Device.WiFi.Radio.1", "main-ssid", "radio0")), "{pairs:?}");
     }
 }

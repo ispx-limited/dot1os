@@ -8,7 +8,7 @@ mod kernel;
 mod scan;
 mod server;
 
-use crate::hardware::{Band, EndPointLive, Hardware, News, Radio, State};
+use crate::hardware::{Band, EndPointLive, Hardware, News, Radio, RadioMetrics, State};
 use crate::neighbours::{Heard, choose};
 use crate::objects::{Device, EndPointConnStatus, EndPointState, EndPointStats, EndPointStatus};
 use crate::plan::{EndPointPlan, OnAir, block};
@@ -423,6 +423,21 @@ impl Hardware for Linux {
             });
         }
         out
+    }
+
+    fn radio_stats(&mut self, place: &str) -> RadioMetrics {
+        let netdev = self
+            .servers
+            .get(place)
+            .map(|s| s.first_port.as_str())
+            .or_else(|| self.clients.values().find(|c| c.radio_place == place).map(|c| c.device.as_str()));
+        let noise = netdev.and_then(|dev| dot1os_net::number(dev).ok()).and_then(|idx| self.kernel.survey_noise(idx));
+        let phy_stat = |file: &str| -> Option<u32> {
+            let found = self.found.iter().find(|f| f.place == place)?;
+            let path = format!("/sys/kernel/debug/ieee80211/phy{}/statistics/{file}", found.device);
+            std::fs::read_to_string(path).ok()?.trim().parse().ok()
+        };
+        RadioMetrics { noise, fcs_errors: phy_stat("dot11FCSErrorCount"), plcp_errors: phy_stat("dot11PLCPErrorCount") }
     }
 
     fn states(&mut self) -> BTreeMap<String, State> {

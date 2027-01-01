@@ -42,9 +42,11 @@ pub fn place(name: &str) -> String {
 }
 
 object! {
-    /// What the kernel has counted for a port. The same for a socket, a name of a radio and a connection over PPP.
-    pub status struct Stats in "Device.Ethernet.Interface.{i}.Stats." | "Device.WiFi.SSID.{i}.Stats."
-        | "Device.PPP.Interface.{i}.Stats." {
+    /// What the kernel has counted for a port. The same for a socket, a radio, a name of a radio, a connection over
+    /// PPP, an IP interface, and a bridge port.
+    pub status struct Stats in "Device.Ethernet.Interface.{i}.Stats." | "Device.WiFi.Radio.{i}.Stats."
+        | "Device.WiFi.SSID.{i}.Stats." | "Device.PPP.Interface.{i}.Stats." | "Device.IP.Interface.{i}.Stats."
+        | "Device.Bridging.Bridge.{i}.Port.{i}.Stats." {
         BytesSent: Option<u64>,
         BytesReceived: Option<u64>,
         PacketsSent: Option<u64>,

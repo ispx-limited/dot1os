@@ -74,6 +74,14 @@ pub struct Refused {
     pub reason: u32,
 }
 
+/// Runtime PHY error and noise metrics for one radio.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RadioMetrics {
+    pub noise: Option<i8>,
+    pub fcs_errors: Option<u32>,
+    pub plcp_errors: Option<u32>,
+}
+
 /// Runtime state of one active 4-address WDS backhaul STA endpoint.
 #[derive(Debug, Clone, Default)]
 pub struct EndPointLive {
@@ -126,6 +134,11 @@ pub trait Hardware {
     /// Live status and stats for each active endpoint.
     fn endpoint_states(&mut self) -> Vec<EndPointLive> {
         Vec::new()
+    }
+
+    /// Noise floor and PHY error counters for one radio, when the driver exposes them.
+    fn radio_stats(&mut self, _place: &str) -> RadioMetrics {
+        RadioMetrics::default()
     }
 
     fn states(&mut self) -> BTreeMap<String, State>;

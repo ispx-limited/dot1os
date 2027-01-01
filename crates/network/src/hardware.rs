@@ -16,7 +16,7 @@ const ORDER: u32 = 100;
 /// And this one is of what the providers gave and nobody has.
 const REFUSED: u32 = 4242;
 /// And this one is of the networks of routers at home.
-const DELEGATED: u32 = 4243;
+pub(crate) const DELEGATED: u32 = 4243;
 /// As long as a computer at home can think that an address is good (RFC 9096, 4).
 pub(crate) const GONE: Duration = Duration::from_secs(5400);
 const RESOLVER: &str = "/etc/resolv.conf";
@@ -478,6 +478,48 @@ fn routes6(text: &str) -> impl Iterator<Item = (Ipv6Addr, u8, Ipv6Addr, u32, &st
     })
 }
 
+/// Active, non-reject IPv6 routes from `/proc/net/ipv6_route`.
+pub(crate) fn routes6_full(text: &str) -> Vec<(String, Ipv6Addr, u8, Option<Ipv6Addr>, u32)> {
+    text.lines()
+        .filter_map(|line| {
+            let fields = line.split_whitespace().collect::<Vec<_>>();
+            let addr = |at: usize| Some(Ipv6Addr::from(u128::from_str_radix(fields.get(at)?, 16).ok()?));
+            let hex = |at: usize| u32::from_str_radix(fields.get(at)?, 16).ok();
+            let flags = hex(8)?;
+            // RTF_UP (0x1) set and RTF_REJECT (0x200) clear.
+            if flags & 0x1 == 0 || flags & 0x200 != 0 {
+                return None;
+            }
+            let dest = addr(0)?;
+            let len = hex(1)? as u8;
+            let hop = addr(4)?;
+            let metric = hex(5)?;
+            let dev = (*fields.last()?).to_string();
+            Some((dev, dest, len, (!hop.is_unspecified()).then_some(hop), metric))
+        })
+        .collect()
+}
+
+/// Active IPv4 routes from `/proc/net/route`.
+pub(crate) fn routes4(text: &str) -> Vec<(String, Ipv4Addr, Ipv4Addr, Option<Ipv4Addr>, u32)> {
+    text.lines()
+        .skip(1)
+        .filter_map(|line| {
+            let fields = line.split_whitespace().collect::<Vec<_>>();
+            let flags = u32::from_str_radix(fields.get(3)?, 16).ok()?;
+            if flags & 0x1 == 0 {
+                return None;
+            }
+            let addr = |at: usize| Some(Ipv4Addr::from(u32::from_str_radix(fields.get(at)?, 16).ok()?.to_ne_bytes()));
+            let dest = addr(1)?;
+            let gw = addr(2)?;
+            let metric = fields.get(6)?.parse::<u32>().ok()?;
+            let mask = addr(7)?;
+            Some((fields[0].to_string(), dest, mask, (!gw.is_unspecified()).then_some(gw), metric))
+        })
+        .collect()
+}
+
 fn refused(text: &str) -> BTreeSet<(Ipv6Addr, u8)> {
     routes6(text)
         .filter(|(.., order, port)| *order == REFUSED && *port == "lo")
@@ -486,6 +528,7 @@ fn refused(text: &str) -> BTreeSet<(Ipv6Addr, u8)> {
 }
 
 /// The router that a provider named on this port.
+#[cfg(test)]
 pub fn router6(text: &str, port: &str) -> Option<Ipv6Addr> {
     let out = |(to, length, router, _, on): &(Ipv6Addr, u8, Ipv6Addr, u32, &str)| {
         to.is_unspecified() && *length == 0 && *on == port && !router.is_unspecified()

@@ -12,6 +12,15 @@
             "Reason"
           ]
         }
+      },
+      "managers": [
+        "network"
+      ],
+      "parameters": {
+        "InterfaceStackNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        }
       }
     },
     "Device.Bridging.": {
@@ -135,6 +144,45 @@
         }
       },
       "table": true
+    },
+    "Device.Bridging.Bridge.{i}.Port.{i}.Stats.": {
+      "managers": [
+        "network"
+      ],
+      "parameters": {
+        "BytesReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "BytesSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "DiscardPacketsReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "DiscardPacketsSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "ErrorsReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "ErrorsSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "PacketsReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "PacketsSent": {
+          "type": "ulong",
+          "writable": false
+        }
+      }
     },
     "Device.Bridging.Bridge.{i}.VLAN.{i}.": {
       "creatable": true,
@@ -1560,6 +1608,91 @@
         }
       }
     },
+    "Device.DeviceInfo.ProcessStatus.": {
+      "managers": [
+        "device"
+      ],
+      "parameters": {
+        "CPUUsage": {
+          "max": 100,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        }
+      }
+    },
+    "Device.DeviceInfo.TemperatureStatus.": {
+      "managers": [
+        "device"
+      ],
+      "parameters": {
+        "TemperatureSensorNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        }
+      }
+    },
+    "Device.DeviceInfo.TemperatureStatus.TemperatureSensor.{i}.": {
+      "creatable": false,
+      "keys": [
+        "Name"
+      ],
+      "managers": [
+        "device"
+      ],
+      "parameters": {
+        "Enable": {
+          "type": "bool",
+          "writable": false
+        },
+        "LastUpdate": {
+          "type": "datetime",
+          "writable": false
+        },
+        "MaxTime": {
+          "type": "datetime",
+          "writable": false
+        },
+        "MaxValue": {
+          "max": 1000,
+          "min": -274,
+          "type": "int",
+          "writable": false
+        },
+        "MinTime": {
+          "type": "datetime",
+          "writable": false
+        },
+        "MinValue": {
+          "max": 1000,
+          "min": -274,
+          "type": "int",
+          "writable": false
+        },
+        "Name": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Disabled",
+            "Enabled",
+            "Error"
+          ],
+          "writable": false
+        },
+        "Value": {
+          "max": 1000,
+          "min": -274,
+          "type": "int",
+          "writable": false
+        }
+      },
+      "table": true
+    },
     "Device.DeviceInfo.VendorLogFile.{i}.": {
       "commands": {
         "Upload()": {
@@ -2411,6 +2544,80 @@
         },
         "ValidLifetime": {
           "type": "datetime",
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.IP.Interface.{i}.Stats.": {
+      "managers": [
+        "network"
+      ],
+      "parameters": {
+        "BytesReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "BytesSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "DiscardPacketsReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "DiscardPacketsSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "ErrorsReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "ErrorsSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "PacketsReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "PacketsSent": {
+          "type": "ulong",
+          "writable": false
+        }
+      }
+    },
+    "Device.InterfaceStack.{i}.": {
+      "creatable": false,
+      "keys": [
+        "HigherLayer",
+        "LowerLayer"
+      ],
+      "managers": [
+        "network"
+      ],
+      "parameters": {
+        "HigherAlias": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "HigherLayer": {
+          "key": true,
+          "max": 256,
+          "type": "text",
+          "writable": false
+        },
+        "LowerAlias": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "LowerLayer": {
+          "key": true,
+          "max": 256,
+          "type": "text",
           "writable": false
         }
       },
@@ -3806,6 +4013,12 @@
           "type": "bool",
           "writable": false
         },
+        "ForwardingMetric": {
+          "max": 4194304,
+          "min": -1,
+          "type": "int",
+          "writable": false
+        },
         "GatewayIPAddress": {
           "key": true,
           "type": "ipv4",
@@ -3819,6 +4032,10 @@
         "Origin": {
           "max": 16,
           "type": "text",
+          "writable": false
+        },
+        "StaticRoute": {
+          "type": "bool",
           "writable": false
         },
         "Status": {
@@ -3851,6 +4068,12 @@
         },
         "Enable": {
           "type": "bool",
+          "writable": false
+        },
+        "ForwardingMetric": {
+          "max": 4194304,
+          "min": -1,
+          "type": "int",
           "writable": false
         },
         "Interface": {
@@ -6349,6 +6572,64 @@
         }
       },
       "table": true
+    },
+    "Device.WiFi.Radio.{i}.Stats.": {
+      "checks": true,
+      "managers": [
+        "wifi"
+      ],
+      "parameters": {
+        "BytesReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "BytesSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "DiscardPacketsReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "DiscardPacketsSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "ErrorsReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "ErrorsSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "FCSErrorCount": {
+          "type": "uint",
+          "writable": false
+        },
+        "Noise": {
+          "max": 0,
+          "min": -200,
+          "type": "int",
+          "writable": false
+        },
+        "PLCPErrorCount": {
+          "type": "uint",
+          "writable": false
+        },
+        "PacketsReceived": {
+          "type": "ulong",
+          "writable": false
+        },
+        "PacketsSent": {
+          "type": "ulong",
+          "writable": false
+        },
+        "TotalChannelChangeCount": {
+          "type": "uint",
+          "writable": false
+        }
+      }
     },
     "Device.WiFi.SSID.{i}.": {
       "checks": true,
