@@ -1,7 +1,7 @@
 //! The DHCP client for IPv4 (RFC 2131).
 
 use crate::clients::{Chance, Out, Talker};
-use crate::packet::{self, ACK, DISCOVER, Message, NAK, OFFER, RELEASE, REQUEST, Reply, Route};
+use crate::packet::{self, ACK, DISCOVER, Message, NAK, OFFER, RELEASE, REQUEST, Reply};
 use dot1os_sdk::common::Networks;
 use dot1os_sdk::{
     Def, FaultLog, FaultRecord, Hex, Link, List, Number, Object, Picture, Severity, Text, Values, choice, object,
@@ -52,17 +52,34 @@ object! {
         IPRouters: List<Ipv4Addr, 4>,
         DNSServers: List<Ipv4Addr, 4>,
         DHCPServer: Option<Ipv4Addr>,
-        NTPServers as "X_ISPX-CO_NTPServers": List<Ipv4Addr, 4>,
-        /// What else is reached this way (RFC 3442): `10.0.0.0/8 192.0.2.1`, or without a router.
-        Routes as "X_ISPX-CO_Routes": List<Text<34>, 16>,
         LastError as "X_ISPX-CO_LastError": Text<64>,
         TimeoutCount as "X_ISPX-CO_TimeoutCount": u32,
-        RefusalCount as "X_ISPX-CO_RefusalCount": u32,
+    }
+}
+object! {
+    /// Standard received DHCPv4 option values (`Tag` 42 NTP, 121 classless routes).
+    pub status struct ReqOption in "Device.DHCPv4.Client.{i}.ReqOption.{i}." by Tag {
+        Enable: bool,
+        Tag: Number<1, 254>,
+        Value: Hex<255>,
+    }
+}
+object! {
+    /// Standard DHCPv4 client packet counters.
+    pub status struct ClientStats in "Device.DHCPv4.Client.{i}.Stats." {
+        Discover: u64,
+        Offer: u64,
+        Request: u64,
+        ACK: u64,
+        NACK: u64,
+        Release: u64,
+        DiscardedPackets: u64,
+        TransmitFailure: u64,
     }
 }
 /// The parameters of this client.
 pub fn defs() -> Vec<Def> {
-    let mut defs = [Asked::defs(), Sent::defs(), Got::defs()].concat();
+    let mut defs = [Asked::defs(), Sent::defs(), Got::defs(), ReqOption::defs(), ClientStats::defs()].concat();
     defs.extend(dot1os_sdk::fault_defs(
         "Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault.{i}.",
         "Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault!",
@@ -110,7 +127,7 @@ pub struct Client {
     faults: FaultLog,
     last_error: String,
     timeout_count: u32,
-    refusal_count: u32,
+    stats: ClientStats,
     last_ip: Option<Ipv4Addr>,
 }
 
@@ -151,7 +168,7 @@ impl Client {
             faults: FaultLog::default(),
             last_error: String::new(),
             timeout_count: 0,
-            refusal_count: 0,
+            stats: ClientStats::default(),
             last_ip: None,
         }
     }
@@ -159,6 +176,12 @@ impl Client {
     fn reply(&mut self, reply: Reply, now: Instant) -> Out {
         // Without a cable nobody was asked.
         self.due?;
+        match reply.kind {
+            OFFER => self.stats.Offer = self.stats.Offer.saturating_add(1),
+            ACK => self.stats.ACK = self.stats.ACK.saturating_add(1),
+            NAK => self.stats.NACK = self.stats.NACK.saturating_add(1),
+            _ => self.stats.DiscardedPackets = self.stats.DiscardedPackets.saturating_add(1),
+        }
         match (&self.state, reply.kind) {
             (State::Asking, OFFER) if self.tries > 0 => {
                 self.tries = 0;
@@ -173,7 +196,6 @@ impl Client {
             (State::Bound(lease), NAK) if !lease.wants_more(self.sent) => None,
             (State::Taking(_) | State::Again(_) | State::Bound(_), NAK) => {
                 self.refused += 1;
-                self.refusal_count = self.refusal_count.saturating_add(1);
                 self.last_error = "ServerNak".into();
                 let server = reply.server.map(|s| s.to_string()).unwrap_or_default();
                 self.faults.record(Severity::Error, "ServerNak", &server);
@@ -273,6 +295,11 @@ impl Client {
             }
         };
         self.tries += 1;
+        match kind {
+            DISCOVER => self.stats.Discover = self.stats.Discover.saturating_add(1),
+            REQUEST => self.stats.Request = self.stats.Request.saturating_add(1),
+            _ => {}
+        }
         self.due = Some(now + wait);
         let seconds = now.saturating_duration_since(self.began).as_secs().min(u16::MAX.into()) as u16;
         Some((
@@ -298,13 +325,8 @@ impl Client {
                 DHCPStatus: progress,
                 LastError: self.last_error.as_str().into(),
                 TimeoutCount: self.timeout_count,
-                RefusalCount: self.refusal_count,
                 ..Got::default()
             };
-        };
-        let route = |route: &Route| {
-            let router = route.router.map(|router| format!(" {router}")).unwrap_or_default();
-            format!("{}/{}{router}", route.to, route.prefix)
         };
         Got {
             DHCPStatus: progress,
@@ -313,11 +335,8 @@ impl Client {
             IPRouters: List(reply.routers.clone()),
             DNSServers: List(reply.dns.clone()),
             DHCPServer: reply.server,
-            NTPServers: List(reply.ntp.clone()),
-            Routes: reply.routes.iter().map(route).collect(),
             LastError: self.last_error.as_str().into(),
             TimeoutCount: self.timeout_count,
-            RefusalCount: self.refusal_count,
         }
     }
 }
@@ -353,7 +372,10 @@ impl Talker for Client {
 
     fn heard(&mut self, bytes: &[u8], now: Instant) -> Out {
         let client = self.more.get(&61).map(Vec::as_slice);
-        let reply = packet::read(bytes, self.id, self.mac, client)?;
+        let Some(reply) = packet::read(bytes, self.id, self.mac, client) else {
+            self.stats.DiscardedPackets = self.stats.DiscardedPackets.saturating_add(1);
+            return None;
+        };
         self.reply(reply, now)
     }
 
@@ -418,6 +440,7 @@ impl Talker for Client {
         self.due = None;
         let (holding, server) = (Some(lease.reply.address), lease.reply.server);
         let id = self.id.wrapping_add(1);
+        self.stats.Release = self.stats.Release.saturating_add(1);
         let message =
             Message { kind: RELEASE, id, seconds: 0, mac: self.mac, holding, wanted: None, server, more: &self.more };
         Some((message.write(), (server?, 67).into()))
@@ -425,6 +448,29 @@ impl Talker for Client {
 
     fn say(&self, row: &str, now: Instant, said: &mut Picture) {
         said.say(row, &self.got(now));
+        said.say(&format!("{row}Stats."), &self.stats);
+        if let State::Bound(Lease { reply, .. }) = &self.state {
+            if !reply.ntp.is_empty() {
+                let bytes: Vec<u8> = reply.ntp.iter().flat_map(|ip| ip.octets()).collect();
+                said.say_in(
+                    &format!("{row}ReqOption."),
+                    &ReqOption { Enable: true, Tag: Number(42), Value: Hex(bytes) },
+                );
+            }
+            if !reply.routes.is_empty() {
+                let mut bytes = Vec::new();
+                for r in &reply.routes {
+                    let sig = usize::from(r.prefix).div_ceil(8);
+                    bytes.push(r.prefix);
+                    bytes.extend_from_slice(&r.to.octets()[..sig]);
+                    bytes.extend_from_slice(&r.router.unwrap_or(Ipv4Addr::UNSPECIFIED).octets());
+                }
+                said.say_in(
+                    &format!("{row}ReqOption."),
+                    &ReqOption { Enable: true, Tag: Number(121), Value: Hex(bytes) },
+                );
+            }
+        }
         self.faults.show(&format!("{row}X_ISPX-CO_Fault."), said);
     }
 
@@ -673,11 +719,11 @@ mod tests {
         client.port(Some(MAC), start);
         client.hears(OFFER, 100, start);
         client.hears(NAK, 0, start);
-        assert_eq!(client.refusal_count, 1);
+        assert_eq!(client.stats.NACK, 1);
         assert_eq!(client.got(start).LastError.0.as_str(), "ServerNak");
         client.hears(OFFER, 100, start);
         client.hears(NAK, 0, start);
-        assert_eq!(client.refusal_count, 2);
+        assert_eq!(client.stats.NACK, 2);
         let faults: Vec<_> = client.faults.entries().collect();
         assert_eq!(faults.len(), 1);
         assert_eq!((faults[0].Code.0.as_str(), faults[0].Count), ("ServerNak", 2));

@@ -4,7 +4,7 @@
   "agent_off": true,
   "user": 109,
   "rights": ["network", "packets"],
-  "owns": ["Device.PPP."],
+  "owns": ["Device.PPP.", "ppp."],
   "reads": ["Device.PPP.", "Device.Ethernet."],
   "link": true
 }

@@ -16,12 +16,13 @@ mod unpack;
 
 pub use objects::defs;
 use objects::{
-    ALLOWED_NAMES, ApplicationDataInput, DEPLOYMENT_UNITS, DU_STATE_CHANGE, DeploymentUnitConfig, DeploymentUnitState,
-    DuStatus, EXEC_ENVS, EXECUTION_UNITS, EnvVarInput, EuStatus, ExecEnvApplicationData, ExecEnvApplicationDataState,
-    ExecEnvConfig, ExecEnvRunStatus, ExecEnvState, ExecutionUnitAutoRestart, ExecutionUnitConfig, ExecutionUnitEnvVar,
-    ExecutionUnitHostObject, ExecutionUnitNetworkConfig, ExecutionUnitNetworkState, ExecutionUnitState, FaultCode,
-    HostObjectInput, InstallOnly, InstallOutput, NetworkInput, ROOT, RequestedState, RequestedStateInput,
-    ResourcesInput, RetainPolicy, StateChange, TextList, TrustRole, UninstallInput, UnitInput, UpdateOnly,
+    ALLOWED_NAMES, AppNetState, ApplicationDataInput, DEPLOYMENT_UNITS, DU_STATE_CHANGE, DeploymentUnitConfig,
+    DeploymentUnitState, DuStatus, EXEC_ENVS, EXECUTION_UNITS, EnvVarInput, EuStatus, ExecEnvApplicationData,
+    ExecEnvApplicationDataState, ExecEnvConfig, ExecEnvRunStatus, ExecEnvState, ExecutionUnitAutoRestart,
+    ExecutionUnitConfig, ExecutionUnitEnvVar, ExecutionUnitHostObject, ExecutionUnitNetworkConfig,
+    ExecutionUnitNetworkState, ExecutionUnitState, FaultCode, HostObjectInput, InstallOnly, InstallOutput,
+    NetworkInput, ROOT, RequestedState, RequestedStateInput, ResourcesInput, RetainPolicy, StateChange, TextList,
+    TrustRole, UninstallInput, UnitInput, UpdateOnly,
 };
 use registry::{DEFAULT_TIMEOUT, Platform};
 pub use runner::run_container;
@@ -624,8 +625,9 @@ fn build_spec(
     let net = ExecutionUnitNetworkConfig::read(values, &format!("{eu_row}NetworkConfig."));
     let env_row = env_row_for(eu);
     let range = ExecEnvConfig::read(values, &env_row).NetworkRange.0;
-    let app_network = if !net.ShareParentNetwork && net.Slot > 0 {
-        network::slot_addrs(&range, net.Slot).ok().map(|s| s.to_spec())
+    let slot = network::slot_for_eu(values, eu_row, &range).unwrap_or(0);
+    let app_network = if !net.ShareParentNetwork && slot > 0 {
+        network::slot_addrs(&range, slot).ok().map(|s| s.to_spec())
     } else {
         None
     };
@@ -1040,20 +1042,21 @@ fn publish_steady(bus: &mut Bus<Event>, state: &State, store: &AppStore) -> io::
             written_kib,
         )?;
         let net = ExecutionUnitNetworkConfig::read(&bus.values, &format!("{eu_row}NetworkConfig."));
-        let iface_name =
-            if !net.ShareParentNetwork && net.Slot > 0 { format!("app{}", net.Slot) } else { String::new() };
         let env_row = env_row_for(&eu);
         let range = ExecEnvConfig::read(&bus.values, &env_row).NetworkRange.0;
-        let app_v4 = if net.Slot > 0 { network::slot_addrs(&range, net.Slot).ok().map(|s| s.app_v4) } else { None };
+        let slot = network::slot_for_eu(&bus.values, &eu_row, &range).unwrap_or(0);
+        let iface_name = if !net.ShareParentNetwork && slot > 0 { format!("app{slot}") } else { String::new() };
+        let app_v4 = if slot > 0 { network::slot_addrs(&range, slot).ok().map(|s| s.app_v4) } else { None };
         let (policies, pms) = network::find_app_refs(&bus.values, &eu_row, &eu.Alias.0, app_v4);
         bus.say(
             &format!("{eu_row}NetworkConfig."),
             &ExecutionUnitNetworkState {
-                Interface: iface_name.into(),
                 AccessInterfaceRefList: policies.into_iter().map(|r| r.trim_end_matches('.').to_string()).collect(),
                 PortMappingRefList: pms.into_iter().map(|r| r.trim_end_matches('.').to_string()).collect(),
             },
         )?;
+        let eu_num = eu_row.trim_end_matches('.').rsplit('.').next().unwrap_or("0");
+        bus.say(&format!("apps.ExecutionUnit.{eu_num}."), &AppNetState { Interface: iface_name.into() })?;
     }
     Ok(())
 }
@@ -1314,14 +1317,11 @@ fn commit_install(
     } else {
         None
     };
-    if (cfg.share_parent_net || !cfg.access_ifaces.0.is_empty() || net_addrs.is_some())
+    if (cfg.share_parent_net || !cfg.access_ifaces.0.is_empty())
         && let Op::Add { values, .. } = &mut eu_op
     {
         values.insert("NetworkConfig.ShareParentNetwork".into(), cfg.share_parent_net.to_string());
         values.insert("NetworkConfig.AccessInterfaces".into(), join_list(&cfg.access_ifaces));
-        if let Some(addrs) = &net_addrs {
-            values.insert("NetworkConfig.X_ISPX-CO_Slot".into(), addrs.slot.to_string());
-        }
     }
     let mut ops = vec![du_op, eu_op];
     if bus.values.keys().any(|k| k.starts_with("Device.LocalAgent.")) {
@@ -1429,15 +1429,14 @@ fn commit_update(
             ],
         ));
         let eu_cfg = ExecutionUnitConfig::read(&bus.values, &eu_row);
-        let net_cfg = ExecutionUnitNetworkConfig::read(&bus.values, &format!("{eu_row}NetworkConfig."));
         let env_row = if eu_cfg.ExecutionEnvRef.0.is_empty() {
             format!("{EXEC_ENVS}1.")
         } else {
             format!("{}.", eu_cfg.ExecutionEnvRef.0.trim_end_matches('.'))
         };
         let range = ExecEnvConfig::read(&bus.values, &env_row).NetworkRange.0;
-        let app_v4 =
-            if net_cfg.Slot > 0 { network::slot_addrs(&range, net_cfg.Slot).ok().map(|s| s.app_v4) } else { None };
+        let slot = network::slot_for_eu(&bus.values, &eu_row, &range).unwrap_or(0);
+        let app_v4 = if slot > 0 { network::slot_addrs(&range, slot).ok().map(|s| s.app_v4) } else { None };
         let role_refs = resolve_role_refs(&bus.values, &cfg.req_roles, &cfg.opt_roles);
         if let Some(ctrl_row) = find_app_controller(&bus.values, &uuid) {
             ops.push(Op::Set { path: format!("{ctrl_row}AssignedRole"), value: role_refs.join(",") });
@@ -1736,15 +1735,14 @@ fn handle_uninstall(
     }
     if !eu_row.is_empty() {
         let eu_cfg = ExecutionUnitConfig::read(&bus.values, &eu_row);
-        let net_cfg = ExecutionUnitNetworkConfig::read(&bus.values, &format!("{eu_row}NetworkConfig."));
         let env_row = if eu_cfg.ExecutionEnvRef.0.is_empty() {
             format!("{EXEC_ENVS}1.")
         } else {
             format!("{}.", eu_cfg.ExecutionEnvRef.0.trim_end_matches('.'))
         };
         let range = ExecEnvConfig::read(&bus.values, &env_row).NetworkRange.0;
-        let app_v4 =
-            if net_cfg.Slot > 0 { network::slot_addrs(&range, net_cfg.Slot).ok().map(|s| s.app_v4) } else { None };
+        let slot = network::slot_for_eu(&bus.values, &eu_row, &range).unwrap_or(0);
+        let app_v4 = if slot > 0 { network::slot_addrs(&range, slot).ok().map(|s| s.app_v4) } else { None };
         ops.extend(network::build_cleanup_ops(&bus.values, &eu_row, &eu_cfg.Alias.0, app_v4, true));
         ops.push(Op::Delete { path: eu_row.clone() });
     }

@@ -18,11 +18,18 @@ object! {
 object! {
     pub status struct RelayState in "Device.DNS.Relay." {
         Status: Enabled,
-        QueryCount as "X_ISPX-CO_QueryCount": u32,
         TimeoutCount as "X_ISPX-CO_TimeoutCount": u32,
-        UpstreamFailureCount as "X_ISPX-CO_UpstreamFailureCount": u32,
         RebindBlockedCount as "X_ISPX-CO_RebindBlockedCount": u32,
-        DroppedCount as "X_ISPX-CO_DroppedCount": u32,
+    }
+}
+
+object! {
+    pub status struct RelayStats in "Device.DNS.Relay.Stats." {
+        TotalQueries: u64,
+        CacheHits: u64,
+        CacheMisses: u64,
+        AnswerRCodeSERVFAIL: u64,
+        UnwantedQueries: u64,
     }
 }
 
@@ -83,6 +90,7 @@ pub fn defs() -> Vec<Def> {
     let mut defs = [
         Relay::defs(),
         RelayState::defs(),
+        RelayStats::defs(),
         Forwarding::defs(),
         ForwardingState::defs(),
         Client::defs(),

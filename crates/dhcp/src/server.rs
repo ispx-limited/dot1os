@@ -113,6 +113,8 @@ pub fn run() -> io::Result<()> {
         "Device.RouterAdvertisement.",
         "Device.DNS.",
         "Device.IP.",
+        "Device.Routing.",
+        "network.",
         "Device.Ethernet.",
         "Device.PPP.",
         "Device.Firewall.Enable",

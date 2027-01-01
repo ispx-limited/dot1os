@@ -55,8 +55,9 @@ MIPS32EL = mipsel-unknown-linux-gnu
 # 6200000 was needed for EasyMesh upstream audit fixes: hostapd CONFIG_MBO=y and CONFIG_WPS=y, libwpasupplicant.a CONFIG_WPS=y and CONFIG_CTRL_IFACE=y, and mesh steering/resilience fixes (6170764 bytes, +278624 B / +272 KB vs 5892140).
 # 6230000 was needed for USP Broker Operate/direct_notify, app Subscription isolation, and dot1oscli supported (6219420 bytes, +27672 B / +27 KB vs 6191748).
 # 6260000 was needed for native TR-181 2.22 Wi-Fi, EndPoint/SSID, and EasyMesh DataElements objects (Default8021Q, SSIDtoVIDMapping, Network.SSID, STABlock, SetTrafficSeparation, SetSSID, ClientSteer, MeasurementReport) and wifi. internal bus hooks (6252476 bytes, +33056 B vs 6219420).
+# 6275000 was needed for native TR-181 2.22 DNS, DHCPv4/v6, Routing, PPP, and SoftwareModules compliance (DNS.Relay.Stats, DHCPv4/v6 Stats and ReqOption/ReceivedOption, Routing.Router IPv4/IPv6Forwarding) and internal bus prefixes (6267500 bytes, +15024 B vs 6252476).
 # The smallest room for an image is 6 MiB (6291456 bytes).
-LIMIT = 6260000
+LIMIT = 6275000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)

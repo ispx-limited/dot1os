@@ -119,6 +119,8 @@ struct Shared {
     upstreams: Arc<Mutex<Vec<Upstream>>>,
     faults: Mutex<dot1os_sdk::FaultLog>,
     query_count: AtomicU32,
+    cache_hits: AtomicU32,
+    cache_misses: AtomicU32,
     timeout_count: AtomicU32,
     upstream_failure_count: AtomicU32,
     rebind_blocked_count: AtomicU32,
@@ -291,8 +293,10 @@ impl Shared {
             if let Some((cached, elapsed)) =
                 self.cache.lock().unwrap_or_else(|e| e.into_inner()).get(&key, Instant::now())
             {
+                self.cache_hits.fetch_add(1, Ordering::Relaxed);
                 return Ok(Some(finish(wire::rewrite_for_client(&cached, header.id, header.rd(), elapsed))));
             }
+            self.cache_misses.fetch_add(1, Ordering::Relaxed);
         }
         Err(())
     }
@@ -499,6 +503,8 @@ impl DnsServer {
                 upstreams: Arc::new(Mutex::new(Vec::new())),
                 faults: Mutex::new(dot1os_sdk::FaultLog::default()),
                 query_count: AtomicU32::new(0),
+                cache_hits: AtomicU32::new(0),
+                cache_misses: AtomicU32::new(0),
                 timeout_count: AtomicU32::new(0),
                 upstream_failure_count: AtomicU32::new(0),
                 rebind_blocked_count: AtomicU32::new(0),
@@ -651,11 +657,18 @@ impl DnsServer {
             "Device.DNS.Relay.",
             &RelayState {
                 Status: Enabled::of(self.relay_enabled, has_listener),
-                QueryCount: self.shared.query_count.load(Ordering::Relaxed),
                 TimeoutCount: self.shared.timeout_count.load(Ordering::Relaxed),
-                UpstreamFailureCount: self.shared.upstream_failure_count.load(Ordering::Relaxed),
                 RebindBlockedCount: self.shared.rebind_blocked_count.load(Ordering::Relaxed),
-                DroppedCount: self.shared.dropped_count.load(Ordering::Relaxed),
+            },
+        );
+        picture.say(
+            "Device.DNS.Relay.Stats.",
+            &objects::RelayStats {
+                TotalQueries: u64::from(self.shared.query_count.load(Ordering::Relaxed)),
+                CacheHits: u64::from(self.shared.cache_hits.load(Ordering::Relaxed)),
+                CacheMisses: u64::from(self.shared.cache_misses.load(Ordering::Relaxed)),
+                AnswerRCodeSERVFAIL: u64::from(self.shared.upstream_failure_count.load(Ordering::Relaxed)),
+                UnwantedQueries: u64::from(self.shared.dropped_count.load(Ordering::Relaxed)),
             },
         );
         for (row, status, kind) in &self.forwarding_state {
@@ -724,6 +737,8 @@ mod tests {
                 )),
                 faults: Mutex::new(dot1os_sdk::FaultLog::default()),
                 query_count: AtomicU32::new(0),
+                cache_hits: AtomicU32::new(0),
+                cache_misses: AtomicU32::new(0),
                 timeout_count: AtomicU32::new(0),
                 upstream_failure_count: AtomicU32::new(0),
                 rebind_blocked_count: AtomicU32::new(0),

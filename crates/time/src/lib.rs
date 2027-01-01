@@ -12,7 +12,7 @@ mod packet;
 
 use ask::{Outcome, Source};
 use dot1os_sdk::common::{Network, Networks};
-use dot1os_sdk::{Bus, Def, Link, List, Next, Number, Object, Text, Time, Values, choice, object, random};
+use dot1os_sdk::{Bus, Def, Hex, Link, List, Next, Number, Object, Text, Time, Values, choice, object, random};
 use keeper::{Act, Keeper, State};
 use packet::Sample;
 use std::io;
@@ -74,10 +74,27 @@ object! {
     pub status struct ClientNow in "Device.Time.Client.{i}." { Status: ClientStatus, ServerInUse: Text<255> }
 }
 object! {
-    /// What the providers name.
-    pub view struct Lease in "Device.DHCPv4.Client.{i}." | "Device.DHCPv6.Client.{i}." {
+    /// DHCPv4/DHCPv6 client interface links; NTP servers come from standard option tables.
+    pub view struct Dhcp4Client in "Device.DHCPv4.Client.{i}." {
         Interface: Link<Networks>,
-        NTPServers as "X_ISPX-CO_NTPServers": List<Text<255>, 4>,
+    }
+}
+object! {
+    pub view struct Dhcp4ReqOpt in "Device.DHCPv4.Client.{i}.ReqOption.{i}." {
+        Enable: bool,
+        Tag: Number<1, 254>,
+        Value: Hex<255>,
+    }
+}
+object! {
+    pub view struct Dhcp6Client in "Device.DHCPv6.Client.{i}." {
+        Interface: Link<Networks>,
+    }
+}
+object! {
+    pub view struct Dhcp6RecOpt in "Device.DHCPv6.Client.{i}.ReceivedOption.{i}." {
+        Tag: Number<0, 65535>,
+        Value: Hex<255>,
     }
 }
 
@@ -112,9 +129,31 @@ fn sources(values: &Values) -> Vec<Source> {
             }
         }
         if count == 0 {
-            for (_, lease) in Lease::all(values) {
+            for (row, lease) in Dhcp4Client::all(values) {
                 if let port @ Some(_) = lease.Interface.port(values) {
-                    count = add(List(lease.NTPServers.0), 123, &port, None);
+                    let mut names = Vec::new();
+                    for (_, opt) in Dhcp4ReqOpt::inside(values, &row) {
+                        if opt.Enable && opt.Tag.0 == 42 {
+                            for &chunk in opt.Value.0.as_chunks::<4>().0 {
+                                let ip = std::net::Ipv4Addr::from(chunk);
+                                names.push(ip.to_string().into());
+                            }
+                        }
+                    }
+                    count = add(List(names), 123, &port, None);
+                }
+            }
+            for (row, lease) in Dhcp6Client::all(values) {
+                if let port @ Some(_) = lease.Interface.port(values) {
+                    let mut names = Vec::new();
+                    for (_, opt) in Dhcp6RecOpt::inside(values, &row) {
+                        if opt.Tag.0 == 56 {
+                            for server in decode_ntp6_option(&opt.Value.0) {
+                                names.push(server.into());
+                            }
+                        }
+                    }
+                    count = add(List(names), 123, &port, None);
                 }
             }
         }
@@ -123,6 +162,42 @@ fn sources(values: &Values) -> Vec<Source> {
         }
     }
     all
+}
+
+fn decode_ntp6_option(mut bytes: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    while bytes.len() >= 4 {
+        let subopt = u16::from_be_bytes([bytes[0], bytes[1]]);
+        let len = usize::from(u16::from_be_bytes([bytes[2], bytes[3]]));
+        bytes = &bytes[4..];
+        let Some((body, rest)) = bytes.split_at_checked(len) else { break };
+        bytes = rest;
+        if subopt == 1 && body.len() == 16 {
+            let octets: [u8; 16] = body.try_into().unwrap_or([0; 16]);
+            out.push(std::net::Ipv6Addr::from(octets).to_string());
+        } else if subopt == 3 {
+            let mut labels = Vec::new();
+            let mut cur = body;
+            while let Some(&n) = cur.first() {
+                if n == 0 {
+                    break;
+                }
+                cur = &cur[1..];
+                let Some((lbl, next)) = cur.split_at_checked(usize::from(n)) else {
+                    labels.clear();
+                    break;
+                };
+                if let Ok(s) = std::str::from_utf8(lbl) {
+                    labels.push(s);
+                }
+                cur = next;
+            }
+            if !labels.is_empty() {
+                out.push(labels.join("."));
+            }
+        }
+    }
+    out
 }
 
 /// A server, and what came of asking it.
@@ -404,9 +479,9 @@ mod tests {
     }
 
     const PROVIDERS: &str = "
-        DHCPv4.Client.1.Interface=Device.IP.Interface.1 DHCPv4.Client.1.X_ISPX-CO_NTPServers=192.0.2.1,192.0.2.2
-        DHCPv4.Client.2.Interface=Device.IP.Interface.3 DHCPv4.Client.2.X_ISPX-CO_NTPServers=192.0.2.1
-        DHCPv6.Client.1.Interface=Device.IP.Interface.1 DHCPv6.Client.1.X_ISPX-CO_NTPServers=2001:db8::1,time.example ";
+        DHCPv4.Client.1.Interface=Device.IP.Interface.1 DHCPv4.Client.1.ReqOption.1.Enable=true DHCPv4.Client.1.ReqOption.1.Tag=42 DHCPv4.Client.1.ReqOption.1.Value=c0000201c0000202
+        DHCPv4.Client.2.Interface=Device.IP.Interface.3 DHCPv4.Client.2.ReqOption.1.Enable=true DHCPv4.Client.2.ReqOption.1.Tag=42 DHCPv4.Client.2.ReqOption.1.Value=c0000201
+        DHCPv6.Client.1.Interface=Device.IP.Interface.1 DHCPv6.Client.1.ReceivedOption.1.Tag=56 DHCPv6.Client.1.ReceivedOption.1.Value=0001001020010db80000000000000000000000010003000e0474696d65076578616d706c6500 ";
 
     #[test]
     fn a_controller_comes_first_then_the_providers_and_then_the_model() {

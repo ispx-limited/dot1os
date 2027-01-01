@@ -13,14 +13,14 @@ use dot1os_net::{Changes, Netlink, Stats, carrier};
 use dot1os_sdk::{Bus, Gather, Next, Object, Picture as Said, Time, Values};
 use hardware::{GONE, Hardware, Linux, devices, ours, router6};
 use objects::{
-    Address, Address6, AddressState, AdminStatus, Bridge, InterfaceStatus, Named, Network, Origin6, PORTS, PPP, Port,
-    Ppp, Prefix6, PrefixState, Router6, SocketState, Source, State, Termination,
+    Address, Address6, AddressState, AdminStatus, Bridge, Forward4, Forward6, InterfaceStatus, Named, Network, Origin6,
+    PORTS, PPP, Port, Ppp, Prefix6, PrefixState, PrefixTiming, Router, SocketState, Source, State, Termination,
 };
 use picture::{Drawn, Picture, draw};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
-use std::net::Ipv6Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -119,6 +119,9 @@ pub fn run() -> io::Result<()> {
         "Device.DHCPv6.",
         "Device.RouterAdvertisement.",
         "Device.SoftwareModules.",
+        "dhcp.",
+        "ppp.",
+        "apps.",
     ];
     // If the core goes, so do we. The network stays as it is.
     let mut bus = Bus::<PortChanged>::open(defs(), &watched, || {})?;
@@ -264,9 +267,48 @@ fn states(values: &Values, drawn: &Drawn, faults: &BTreeMap<String, String>, sai
 fn six(values: &Values, drawn: &Drawn, history: &PrefixHistory, kernel: &Netlink, said: &mut Said) -> io::Result<()> {
     let there = kernel.addresses6()?;
     let routes = fs::read_to_string("/proc/net/ipv6_route").unwrap_or_default();
+    said.say("Device.Routing.Router.1.", &Router { Enable: true, Status: AdminStatus::Enabled, Alias: "main".into() });
+    for way in &drawn.picture.ways {
+        let iface = drawn
+            .names
+            .iter()
+            .find(|(row, name)| row.starts_with("Device.IP.Interface.") && **name == way.port)
+            .map(|(row, _)| row.trim_end_matches('.'))
+            .unwrap_or("");
+        let mask_addr = if way.prefix == 0 {
+            Ipv4Addr::UNSPECIFIED
+        } else {
+            Ipv4Addr::from(u32::MAX << (32 - u32::from(way.prefix)))
+        };
+        let origin = if way.router.is_some() { "DHCPv4" } else { "IPCP" };
+        said.say_in(
+            "Device.Routing.Router.1.IPv4Forwarding.",
+            &Forward4 {
+                Enable: true,
+                Status: AdminStatus::Enabled,
+                DestIPAddress: Some(way.to),
+                DestSubnetMask: Some(mask_addr),
+                GatewayIPAddress: way.router,
+                Interface: iface.into(),
+                Origin: origin.into(),
+            },
+        );
+    }
     for (network, _) in Network::all(values) {
         let device = drawn.names.get(&network);
-        said.say(&network, &Router6 { Router: device.and_then(|device| router6(&routes, device)) });
+        if let Some(hop) = device.and_then(|device| router6(&routes, device)) {
+            said.say_in(
+                "Device.Routing.Router.1.IPv6Forwarding.",
+                &Forward6 {
+                    Enable: true,
+                    Status: AdminStatus::Enabled,
+                    DestIPPrefix: "::/0".into(),
+                    NextHop: Some(hop),
+                    Interface: network.trim_end_matches('.').into(),
+                    Origin: "RA".into(),
+                },
+            );
+        }
         let Some(number) = device.and_then(|device| dot1os_net::number(device).ok()) else { continue };
         for one in there.iter().filter(|one| one.port == number) {
             let state = match one {
@@ -294,33 +336,51 @@ fn six(values: &Values, drawn: &Drawn, history: &PrefixHistory, kernel: &Netlink
         if prefix.from == Source::Child {
             active_children.insert((prefix.network.clone(), prefix.address));
         }
+        let prefix_str = format!("{}/{}", prefix.address, prefix.length);
         let shown = Prefix6 {
-            Prefix: format!("{}/{}", prefix.address, prefix.length).into(),
+            Prefix: prefix_str.as_str().into(),
             PrefixStatus: PrefixState::Preferred,
             Origin: prefix.from,
-            Excluded: prefix.kept.map(|(address, length)| format!("{address}/{length}")).unwrap_or_default().into(),
-            PreferredUntil: Some(prefix.preferred),
-            ValidUntil: Some(prefix.valid),
             PreferredLifetime: lifetime(prefix.preferred),
             ValidLifetime: lifetime(prefix.valid),
         };
         said.say_in(&format!("{}IPv6Prefix.", prefix.network), &shown);
+        if let Some(num) = prefix.network.strip_prefix("Device.IP.Interface.").and_then(|s| s.split('.').next()) {
+            said.say_in(
+                &format!("network.Interface.{num}.IPv6Prefix."),
+                &PrefixTiming {
+                    Prefix: prefix_str.as_str().into(),
+                    Excluded: prefix.kept.map(|(a, l)| format!("{a}/{l}")).unwrap_or_default().into(),
+                    PreferredUntil: Some(prefix.preferred),
+                    ValidUntil: Some(prefix.valid),
+                },
+            );
+        }
     }
     for (network_row, old_prefix) in history.deprecated().keys() {
         if active_children.contains(&(network_row.clone(), *old_prefix)) {
             continue;
         }
+        let prefix_str = format!("{old_prefix}/64");
         let shown = Prefix6 {
-            Prefix: format!("{old_prefix}/64").into(),
+            Prefix: prefix_str.as_str().into(),
             PrefixStatus: PrefixState::Deprecated,
             Origin: Source::Child,
-            Excluded: "".into(),
-            PreferredUntil: Some(0),
-            ValidUntil: Some(0),
             PreferredLifetime: Time(Some(now_wall)),
             ValidLifetime: Time(Some(now_wall)),
         };
         said.say_in(&format!("{network_row}IPv6Prefix."), &shown);
+        if let Some(num) = network_row.strip_prefix("Device.IP.Interface.").and_then(|s| s.split('.').next()) {
+            said.say_in(
+                &format!("network.Interface.{num}.IPv6Prefix."),
+                &PrefixTiming {
+                    Prefix: prefix_str.as_str().into(),
+                    Excluded: "".into(),
+                    PreferredUntil: Some(0),
+                    ValidUntil: Some(0),
+                },
+            );
+        }
     }
     Ok(())
 }

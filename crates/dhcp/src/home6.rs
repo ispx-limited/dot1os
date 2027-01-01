@@ -10,7 +10,7 @@ use crate::leases6::{Leases, Offer};
 use crate::packet6::{self, network};
 use crate::{Ear, router_socket, socket6};
 use dot1os_sdk::common::{Enabled, Network, Networks};
-use dot1os_sdk::{Def, Gather, Link, Number, Object, Picture, Text, Values, object, random};
+use dot1os_sdk::{Def, Gather, Hex, Link, Number, Object, Picture, Text, Values, object, random};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::net::{Ipv6Addr, SocketAddr};
@@ -81,20 +81,27 @@ object! {
         Prefix: Text<43>,
         PrefixStatus: Text<16>,
         Origin: Text<16>,
-        Excluded as "X_ISPX-CO_Excluded": Text<43>,
-        PreferredUntil as "X_ISPX-CO_PreferredUntil": Option<u64>,
-        ValidUntil as "X_ISPX-CO_ValidUntil": Option<u64>,
     }
 }
 object! {
-    /// Whether there is a way to the rest of the world.
-    pub view struct Router in "Device.IP.Interface.{i}." {
-        Address as "X_ISPX-CO_IPv6Router": Option<Ipv6Addr>,
+    pub view struct PrefixTiming in "network.Interface.{i}.IPv6Prefix.{i}." {
+        Prefix: Text<43>,
+        Excluded: Text<43>,
+        PreferredUntil: Option<u64>,
+        ValidUntil: Option<u64>,
     }
 }
 object! {
-    pub view struct Dns in "Device.DHCPv6.Client.{i}." {
-        Servers as "X_ISPX-CO_DNSServers": dot1os_sdk::List<Ipv6Addr, 4>,
+    /// Standard default IPv6 route published by `network`.
+    pub view struct Route6 in "Device.Routing.Router.1.IPv6Forwarding.{i}." {
+        DestIPPrefix: Text<43>,
+        NextHop: Option<Ipv6Addr>,
+    }
+}
+object! {
+    pub view struct Dhcp6Opt in "Device.DHCPv6.Client.{i}.ReceivedOption.{i}." {
+        Tag: Number<0, 65535>,
+        Value: Hex<255>,
     }
 }
 
@@ -368,9 +375,13 @@ impl Home {
         dns_relay: bool,
         tell: &(impl Fn(Heard) -> bool + Send + Clone + 'static),
     ) {
-        self.learned_dns = Dns::all(values).into_iter().flat_map(|(_, dns)| dns.Servers.0).collect();
-        let upstream_dns =
-            Dns::all(values).into_iter().map(|(_, dns)| dns.Servers.0).find(|dns| !dns.is_empty()).unwrap_or_default();
+        let dns_lists: Vec<Vec<Ipv6Addr>> = Dhcp6Opt::all(values)
+            .into_iter()
+            .filter(|(_, opt)| opt.Tag.0 == 23)
+            .map(|(_, opt)| opt.Value.0.as_chunks::<16>().0.iter().map(|&octets| Ipv6Addr::from(octets)).collect())
+            .collect();
+        self.learned_dns = dns_lists.iter().flatten().copied().collect();
+        let upstream_dns = dns_lists.into_iter().find(|dns| !dns.is_empty()).unwrap_or_default();
         let home_dns = |own: Option<&Until>| {
             if dns_relay && let Some(prefix) = own {
                 vec![Ipv6Addr::from(u128::from(prefix.address) | 1)]
@@ -388,11 +399,18 @@ impl Home {
             (&*network.Status == "Up" && !network.Name.is_empty()).then_some(network.Name.0)
         };
 
+        let timings = PrefixTiming::all(values);
         let prefixes = Prefix::all(values).into_iter().filter_map(|(row, prefix)| {
             let (address, length) = prefix.Prefix.split_once('/')?;
             let (address, length) = (address.parse().ok()?, length.parse().ok()?);
-            let until = Until { address, length, preferred: prefix.PreferredUntil?, valid: prefix.ValidUntil? };
-            Some((row, prefix.Origin.0, prefix.PrefixStatus.0, until, prefix.Excluded.0))
+            let iface_num = row.strip_prefix("Device.IP.Interface.")?.split('.').next()?;
+            let net_prefix = format!("network.Interface.{iface_num}.IPv6Prefix.");
+            let timing = timings
+                .iter()
+                .find(|(trow, t)| trow.starts_with(&net_prefix) && t.Prefix == prefix.Prefix)
+                .map(|(_, t)| t)?;
+            let until = Until { address, length, preferred: timing.PreferredUntil?, valid: timing.ValidUntil? };
+            Some((row, prefix.Origin.0, prefix.PrefixStatus.0, until, timing.Excluded.0.clone()))
         });
         let prefixes = prefixes.collect::<Vec<_>>();
         let of = |origin: &str, above: &str| {
@@ -446,7 +464,7 @@ impl Home {
         }
         self.serving = serving;
 
-        let router = Router::all(values).iter().any(|(_, network)| network.Address.is_some());
+        let router = Route6::all(values).iter().any(|(_, r)| &*r.DestIPPrefix == "::/0" && r.NextHop.is_some());
         let now = Instant::now();
         let mut announcing = BTreeMap::new();
         for (row, asked) in Announced::all(values) {
@@ -703,13 +721,16 @@ mod tests {
     #[test]
     fn advertises_gateway_dns_when_relay_is_on() {
         let mut values = Values::new();
-        values.insert("Device.DHCPv6.Client.1.X_ISPX-CO_DNSServers".into(), "2001:db8:80::80".into());
+        values.insert("Device.DHCPv6.Client.1.ReceivedOption.1.Tag".into(), "23".into());
+        values
+            .insert("Device.DHCPv6.Client.1.ReceivedOption.1.Value".into(), "20010db8008000000000000000000080".into());
         values.insert("Device.IP.Interface.3.Status".into(), "Up".into());
         values.insert("Device.IP.Interface.3.Name".into(), "lo".into());
         values.insert("Device.IP.Interface.3.IPv6Prefix.1.Prefix".into(), "2001:db8:1:3::/64".into());
         values.insert("Device.IP.Interface.3.IPv6Prefix.1.Origin".into(), "Child".into());
-        values.insert("Device.IP.Interface.3.IPv6Prefix.1.X_ISPX-CO_PreferredUntil".into(), "1000".into());
-        values.insert("Device.IP.Interface.3.IPv6Prefix.1.X_ISPX-CO_ValidUntil".into(), "2000".into());
+        values.insert("network.Interface.3.IPv6Prefix.1.Prefix".into(), "2001:db8:1:3::/64".into());
+        values.insert("network.Interface.3.IPv6Prefix.1.PreferredUntil".into(), "1000".into());
+        values.insert("network.Interface.3.IPv6Prefix.1.ValidUntil".into(), "2000".into());
         values.insert("Device.DHCPv6.Server.Pool.1.Enable".into(), "false".into());
         values.insert("Device.DHCPv6.Server.Pool.1.Interface".into(), "Device.IP.Interface.3".into());
         let mut home = Home::new();
