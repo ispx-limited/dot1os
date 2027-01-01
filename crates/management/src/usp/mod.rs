@@ -191,7 +191,7 @@ impl Usp {
         for (id, prefix, msg_type, body) in work.proxies {
             self.bus.proxy(id, prefix, msg_type, body)?;
         }
-        for (id, Running { command, key, values }, originator) in work.runs {
+        for (id, Running { command, key, values, .. }, originator) in work.runs {
             let request = Request {
                 Alias: format!("cpe-{id}").as_str().into(),
                 Originator: originator.as_str().into(),

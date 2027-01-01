@@ -184,9 +184,14 @@ impl Group {
                 }
             }
             Hear::Ran { id, values, wrong } => {
-                let run = self.each.iter_mut().find_map(|each| each.agent.take_run(*id));
-                if let Some(run) = run {
+                if let Some((index, run)) =
+                    self.each.iter_mut().enumerate().find_map(|(i, each)| Some((i, each.agent.take_run(*id)?)))
+                {
                     work.done.push(*id);
+                    if run.is_sync() {
+                        self.with(index, &mut work, |agent| agent.ran(&run, values, wrong.as_deref()));
+                        return (work, false);
+                    }
                     self.with_all(&mut work, |agent| agent.ran(&run, values, wrong.as_deref()));
                 }
             }
@@ -751,5 +756,31 @@ mod tests {
         });
         group.configure();
         assert_eq!(group.each[0].broker().map(String::as_str), Some(ONE));
+    }
+
+    #[test]
+    fn sync_operate_response_goes_only_to_the_controller_that_asked() {
+        let mut group = group();
+        group.up(ONE);
+        group.up(TWO);
+        let kind = dot1os_bus::Kind::Command { input: vec!["State".into()], output: vec![], longest: 0, sync: true };
+        group.hear(Hear::Known { defs: vec![dot1os_sdk::Def::status("Device.Lamp.Switch()", kind)] });
+        let work = group.record(
+            ONE,
+            &ask("self::main", 7, |w| {
+                w.str(1, "Device.Lamp.Switch()").str(2, "sk").bool(3, true).entry(4, "State", "Active");
+            }),
+        );
+        assert!(work.letters.is_empty(), "sync command waits for core completion");
+        assert_eq!(work.runs.len(), 1);
+        let rid = work.runs[0].0;
+        let out = group.hear(Hear::Ran { id: rid, values: BTreeMap::new(), wrong: None }).0;
+        assert_eq!(topics(&out), [(ONE, "usp/v1/controller/os::gateway")]);
+        assert_eq!(out.done, [rid]);
+        let mut at = out.letters[0].2.as_slice();
+        for tag in [7, 2, 2, 2, 7, 1] {
+            at = crate::usp::pb::get(&crate::usp::pb::fields(at).unwrap(), tag).unwrap().bytes();
+        }
+        assert!(crate::usp::pb::get(&crate::usp::pb::fields(at).unwrap(), 3).is_some(), "expected req_output_args");
     }
 }

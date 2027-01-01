@@ -59,8 +59,9 @@ MIPS32EL = mipsel-unknown-linux-gnu
 # 6320000 was needed for AIOps interface, radio, CPU, temperature, routing, and stack telemetry (#256: 6312892 bytes, +45392 B vs 6267500).
 # 6340000 was needed for app registry allowlist and ML-DSA-65/P-384 image signature verification (X_ISPX-CO_AllowedRegistries, X_ISPX-CO_RequireSignature, X_ISPX-CO_Signature; 6329860 bytes, +16968 B vs 6312892).
 # 6375000 was needed for TR-471 IPLayerCapacity(), bounded header-only PacketCaptureDiagnostics(), SelfTestDiagnostics(), and explicit role gating (#257: 6366852 bytes, +53960 B vs 6312892).
+# 6405000 was needed for synchronous USP OperateResp handling (6397844 bytes, +2844 B over 6395000).
 # Uncompressed 32-bit ARM ELF size guard (router most_bytes = 6291456 bounds the compressed squashfs image).
-LIMIT = 6395000
+LIMIT = 6405000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)

@@ -208,7 +208,7 @@ fn schema() -> String {
                 Kind::Event(fields) => {
                     entry.events.insert(name.to_string(), json!({ "fields": fields }));
                 }
-                Kind::Command { input, output, longest } => {
+                Kind::Command { input, output, longest, .. } => {
                     let mut cmd = Map::new();
                     cmd.insert("input".into(), json!(input));
                     cmd.insert("output".into(), json!(output));

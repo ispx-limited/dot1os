@@ -221,11 +221,18 @@ pub fn command(path: &str, input: &[Def], output: &[Def]) -> Def {
     slow_command(path, input, output, 0)
 }
 
+/// A command that finishes quickly and answers directly with `OperateResp` instead of
+/// `OperationComplete`, matching TR-181 `async="false"`.
+pub fn sync_command(path: &str, input: &[Def], output: &[Def]) -> Def {
+    let names = |defs: &[Def]| defs.iter().map(|def| def.path.clone()).collect();
+    Def::status(path, Kind::Command { input: names(input), output: names(output), longest: 0, sync: true })
+}
+
 /// A command that may take longer than the five minutes that the core gives one: this many
 /// seconds, and an hour at most. For one that fetches something over a line that may be slow.
 pub fn slow_command(path: &str, input: &[Def], output: &[Def], longest: u32) -> Def {
     let names = |defs: &[Def]| defs.iter().map(|def| def.path.clone()).collect();
-    Def::status(path, Kind::Command { input: names(input), output: names(output), longest })
+    Def::status(path, Kind::Command { input: names(input), output: names(output), longest, sync: false })
 }
 
 /// Something that can happen, with the fields of these objects. Its path ends with `!`.
