@@ -6,7 +6,7 @@ use super::model::Model;
 use super::pb::{Value, fields, get};
 use super::roles::{Of, Permit, Right};
 use super::{AGENT_MTPS, AgentMtp, AgentMtpMqtt, BOOTS, Boot, CONTROLLERS, Client, Controller, Mtp, MtpMqtt};
-use dot1os_bus::{Hear, Op};
+use dot1os_bus::{Hear, Layer, Op};
 use dot1os_sdk::{Gather, Object};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -24,13 +24,13 @@ type ReplayJob = (u64, Running, Option<u64>, Option<u64>, String);
 pub struct Work {
     /// The row of a broker, and what to publish there under which topic.
     pub letters: Vec<(String, String, Vec<u8>)>,
-    pub commits: Vec<(u64, Vec<Op>)>,
+    pub commits: Vec<(u64, Vec<Op>, Layer)>,
     /// Live operations proxied to dynamic USP Services: (id, prefix, msg_type, hex_body).
     pub proxies: Vec<(u64, String, u64, String)>,
     /// With the endpoint of whoever asked.
     pub runs: Vec<(u64, Running, String)>,
-    /// Dry-run validations to send to core, with the endpoint of whoever asked.
-    pub validations: Vec<(u64, Running, Vec<Op>, String)>,
+    /// Dry-run validations to send to core, with the layer and endpoint of whoever asked.
+    pub validations: Vec<(u64, Running, Vec<Op>, Layer, String)>,
     /// Event replay queries to send to core, with the endpoint of whoever asked.
     pub replays: Vec<ReplayJob>,
     pub done: Vec<u64>,
@@ -113,16 +113,18 @@ impl Group {
         (self.commits, self.proxies, self.runs) = (each.agent.commits, each.agent.proxies, each.agent.runs);
         std::mem::swap(&mut self.model, &mut each.agent.model);
         let controller = &each.agent.controller;
+        let layer = super::roles::layer_of(&self.model.values, &each.agent.row);
         if let Some(broker) = each.broker() {
             let letter = |record| (broker.clone(), each.topic.clone(), record);
             work.letters.extend(out.records.into_iter().map(letter));
             work.hang_up.extend(out.hang_up.then(|| broker.clone()));
         }
-        work.commits.extend(out.commits);
+        work.commits.extend(out.commits.into_iter().map(|(id, ops)| (id, ops, layer)));
         work.proxies.extend(out.proxies);
         work.runs.extend(out.runs.into_iter().map(|(number, run)| (number, run, controller.clone())));
-        work.validations
-            .extend(out.validations.into_iter().map(|(number, run, ops)| (number, run, ops, controller.clone())));
+        work.validations.extend(
+            out.validations.into_iter().map(|(number, run, ops)| (number, run, ops, layer, controller.clone())),
+        );
         work.replays.extend(
             out.replays.into_iter().map(|(number, run, since, until)| (number, run, since, until, controller.clone())),
         );
@@ -640,8 +642,8 @@ mod tests {
         let mut group = group();
         group.up(ONE);
         group.up(TWO);
-        let (id, _) = group.record(TWO, &set_name("self::partner")).commits.remove(0);
-        let (other, _) = group.record(ONE, &set_name("self::main")).commits.remove(0);
+        let (id, _, _) = group.record(TWO, &set_name("self::partner")).commits.remove(0);
+        let (other, _, _) = group.record(ONE, &set_name("self::main")).commits.remove(0);
         assert_ne!(id, other, "the core has to tell them apart");
         group.hear(Hear::Committed { id: other, result: Ok(vec![NAME.into()]) });
         let answer = group.hear(Hear::Committed { id, result: Ok(vec![NAME.into()]) }).0;

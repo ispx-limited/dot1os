@@ -2,7 +2,12 @@
   "data_model": "urn:broadband-forum-org:tr-181-2-18-1-usp",
   "objects": {
     "Device.": {
+      "checks": true,
       "commands": {
+        "FactoryReset()": {
+          "input": [],
+          "output": []
+        },
         "PacketCaptureDiagnostics()": {
           "input": [
             "Interface",
@@ -30,6 +35,10 @@
             "Status",
             "Results"
           ]
+        },
+        "X_ISPX-CO_ResetSubscriberSettings()": {
+          "input": [],
+          "output": []
         }
       },
       "events": {
@@ -45,7 +54,8 @@
       },
       "managers": [
         "diag",
-        "network"
+        "network",
+        "usp"
       ],
       "parameters": {
         "InterfaceStackNumberOfEntries": {
@@ -3351,6 +3361,17 @@
           "default": "false",
           "link": true,
           "type": "bool",
+          "writable": true
+        },
+        "X_ISPX-CO_Layer": {
+          "default": "Auto",
+          "link": true,
+          "type": "choice",
+          "values": [
+            "Auto",
+            "Provider",
+            "Subscriber"
+          ],
           "writable": true
         }
       },

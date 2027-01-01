@@ -417,7 +417,7 @@ fn the_files_of_our_managers_ask_for_the_settings_they_read() {
         let manager = dot1os_core::Manager::read(ours.file).unwrap();
         given.extend(manager.settings.iter().map(|setting| (setting.clone(), manager.name.clone())));
     }
-    let outside = ["core", "init", "slot"];
+    let outside = ["core", "init", "slot", "pack.sh"];
     // Two of them may read the same one.
     let readers = |setting: &'static settings::Setting| setting.reader.split(", ").map(|reader| (setting.name, reader));
     let listed = settings::SETTINGS.iter().flat_map(readers).filter(|(_, reader)| !outside.contains(reader));

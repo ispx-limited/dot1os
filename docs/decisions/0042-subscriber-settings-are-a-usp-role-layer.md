@@ -15,21 +15,29 @@ rules out adding a separate management protocol alongside USP.
 
 ## Decision
 
-- **Layer selection follows controller role.** A controller acting under a provider role writes to
-  the provider layer. A controller acting under a subscriber role writes to the subscriber layer.
+- **Layer selection follows controller role.** Each role carries `X_ISPX-CO_Layer` (`Auto`,
+  `Provider`, or `Subscriber`). `Auto` resolves to `Subscriber` for `app::` controllers and
+  `Provider` for external controllers. When a controller holds mixed enabled roles, `Subscriber`
+  wins. A controller acting under a provider role writes to the provider layer; a controller acting
+  under a subscriber role writes to the subscriber layer.
   `ControllerTrust.Role` ([0035](0035-what-a-controller-may-do-is-in-its-roles.md)) enforces which
   objects and parameters each role may read or change.
 - **Local subscriber UI runs as an app, not inside `core`.** Any local web interface for the
   subscriber runs as an OCI app speaking USP over the Broker socket
   ([0039](0039-an-app-is-a-row-and-its-container-is-ours.md)), keeping USP as the single management
   interface.
-- **Row ownership rules:**
+- **Row ownership and reset rules:**
   - A subscriber may add their own rows (such as port mappings or a guest Wi-Fi name) in tables
     their role allows.
   - A subscriber may edit role-allowed fields on provider-created rows (such as Wi-Fi name and
-    password).
+    password). These overrides persist across reboots, image upgrades, and UI app
+    uninstall/reinstall. Image upgrades update the underlying default for future resets without
+    overwriting live subscriber edits, while an explicit provider `Set` takes effect immediately.
   - A subscriber may not delete a provider-created row. Where their role allows, they may turn it
     off with `Enable = false`.
+  - `Device.X_ISPX-CO_ResetSubscriberSettings()` clears subscriber overrides and subscriber-added
+    rows while keeping provider provisioning intact; `Device.FactoryReset()` wipes saved config
+    back to `first.json` defaults and reboots.
 - **Migration:** existing saved configurations migrate intact into the provider layer on first boot
   after upgrade.
 

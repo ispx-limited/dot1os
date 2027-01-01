@@ -3,7 +3,7 @@
 //! Configuration changes only through `commit`, which applies as a whole or
 //! not at all, and is on disk before anyone hears of it.
 
-use dot1os_bus::{Def, Gather, Kind, Op, Reason, Refusal, is_instance, rows, template, under};
+use dot1os_bus::{Def, Gather, Kind, Layer, Op, Reason, Refusal, is_instance, rows, template, under};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
@@ -28,6 +28,21 @@ struct AppWrites {
     rows: BTreeSet<String>,
     #[serde(default)]
     prior: BTreeMap<String, Option<String>>,
+}
+
+/// Tracks subscriber-created rows and subscriber overrides over provider/image defaults.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct SubscriberLayer {
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    rows: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    overrides: BTreeMap<String, Option<String>>,
+}
+
+impl SubscriberLayer {
+    fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.overrides.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -61,6 +76,9 @@ struct Config {
     /// Per-app provenance for rows created and prior parameter values modified by apps.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     app_writes: BTreeMap<String, AppWrites>,
+    /// Subscriber-owned rows and overrides preserved across reboots, upgrades, and UI uninstalls.
+    #[serde(default, skip_serializing_if = "SubscriberLayer::is_empty")]
+    subscriber: SubscriberLayer,
     /// Small per-manager runtime state kept across restarts and never reverted by trials.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     runtime: BTreeMap<String, String>,
@@ -81,12 +99,15 @@ struct Defaults {
 
 impl Config {
     /// Somebody decided about these, and the next image does not.
-    fn touch(&mut self, op: &Op) {
+    fn touch(&mut self, op: &Op, layer: Layer) {
+        if layer != Layer::Provider {
+            return;
+        }
         let Some(defaults) = &mut self.defaults else { return };
         match op {
             Op::Set { path, .. } => drop(defaults.untouched.remove(path)),
             Op::Delete { path } => defaults.untouched.retain(|field| !under(field, path)),
-            Op::Add { .. } | Op::RevertOwner { .. } => {}
+            Op::Add { .. } | Op::RevertOwner { .. } | Op::ResetSubscriber => {}
         }
     }
 
@@ -365,18 +386,26 @@ impl Store {
 
     /// Adds rows that nobody asked for. They count at once and are saved when there is time.
     fn add_quietly(&mut self, author: &str, rows: Vec<Op>) -> Changes {
-        match self.next(&self.config, author, rows.clone(), false, None) {
-            Ok((mut config, _, changes)) => {
+        match self.next(&self.config, author, rows.clone(), false, None, Layer::Provider) {
+            Ok((mut config, _, mut changes, deleted)) => {
                 // Whichever of the two it will be, the hardware is the same.
                 if let Some(before) = config.before.take() {
-                    let same = self.next(&before, author, rows.clone(), false, None).map(|(before, _, _)| before);
+                    let same = self
+                        .next(&before, author, rows.clone(), false, None, Layer::Provider)
+                        .map(|(before, _, _, _)| before);
                     config.before = Some(same.map_or(before, Box::new));
                 }
                 self.config = config;
                 self.unsaved = true;
                 // A commit that is being saved was made without them.
                 if let Some(waiting) = &self.waiting {
-                    self.waiting = self.next(waiting, author, rows, false, None).ok().map(|(config, _, _)| config);
+                    self.waiting = self
+                        .next(waiting, author, rows, false, None, Layer::Provider)
+                        .ok()
+                        .map(|(config, _, _, _)| config);
+                }
+                if !deleted.is_empty() {
+                    changes.extend(self.withdraw(&deleted));
                 }
                 changes
             }
@@ -450,7 +479,7 @@ impl Store {
             Op::Add { table, number, .. } => number.is_some() || self.is_hardware(table),
             Op::Delete { path } => self.is_hardware(&table_of(path)),
             Op::Set { path, .. } => self.defs.get(&template(path)).is_some_and(|def| def.kind == Kind::Place),
-            Op::RevertOwner { .. } => false,
+            Op::RevertOwner { .. } | Op::ResetSubscriber => false,
         }
     }
 
@@ -504,6 +533,7 @@ impl Store {
             now.rows = rows.iter().filter(had).filter_map(FirstRow::path).collect();
         }
         let mut ops = Vec::new();
+        let mut sub_updates: BTreeMap<String, Option<String>> = BTreeMap::new();
         for row in &rows {
             let Some(path) = row.path() else {
                 // One without a number is for a gateway that is new.
@@ -513,7 +543,7 @@ impl Store {
                 continue;
             };
             if self.config.rows.contains(&path) {
-                ops.extend(self.follow(&path, &row.values, &now));
+                ops.extend(self.follow(&path, &row.values, &now, &mut sub_updates));
             } else if !now.rows.contains(&path)
                 && (now.dropped.remove(&path)
                     || self.config.next.get(&row.table).is_none_or(|next| row.number >= Some(*next)))
@@ -524,10 +554,19 @@ impl Store {
             }
         }
         for (path, values) in &parts {
-            ops.extend(self.follow(path, values, &now));
+            ops.extend(self.follow(path, values, &now, &mut sub_updates));
         }
         for (path, value) in &single {
             let current = self.config.values.get(path);
+            if let Some(existing_prior) = self.config.subscriber.overrides.get(path) {
+                if now.untouched.contains(path) || existing_prior.is_none() {
+                    now.untouched.insert(path.clone());
+                    if existing_prior.as_deref() != Some(value.as_str()) {
+                        sub_updates.insert(path.clone(), Some(value.clone()));
+                    }
+                }
+                continue;
+            }
             if current.is_none() || now.untouched.contains(path) {
                 now.untouched.insert(path.clone());
                 if current != Some(value) {
@@ -538,8 +577,14 @@ impl Store {
         // What is no longer in the image. A single value goes back to what it is without one.
         for path in now.untouched.iter().filter(|path| parent_row(path).is_none() && !single.contains_key(*path)) {
             let first = self.defs.get(path).map(|def| &def.default);
-            if let Some(value) = first.filter(|first| self.config.values.get(path) != Some(first)) {
-                ops.push(Op::Set { path: path.clone(), value: value.clone() });
+            if let Some(value) = first {
+                if let Some(existing_prior) = self.config.subscriber.overrides.get(path) {
+                    if existing_prior.as_deref() != Some(value.as_str()) {
+                        sub_updates.insert(path.clone(), Some(value.clone()));
+                    }
+                } else if self.config.values.get(path) != Some(value) {
+                    ops.push(Op::Set { path: path.clone(), value: value.clone() });
+                }
             }
         }
         let stay = rows.iter().filter_map(FirstRow::path).collect::<BTreeSet<_>>();
@@ -570,6 +615,16 @@ impl Store {
                 trial_started = true;
             }
         }
+        if !sub_updates.is_empty() {
+            for config in [Some(&mut self.config), self.waiting.as_mut()].into_iter().flatten() {
+                for (path, val) in &sub_updates {
+                    if config.subscriber.overrides.contains_key(path) {
+                        config.subscriber.overrides.insert(path.clone(), val.clone());
+                    }
+                }
+            }
+            self.unsaved = true;
+        }
         if was.as_ref() != Some(&now) {
             for config in [Some(&mut self.config), self.waiting.as_mut()].into_iter().flatten() {
                 config.defaults = Some(now.clone());
@@ -591,12 +646,26 @@ impl Store {
     }
 
     /// What there is to set so that a row is as the image has it, where nobody has set it.
-    fn follow(&self, row: &str, values: &BTreeMap<String, String>, now: &Defaults) -> Vec<Op> {
+    fn follow(
+        &self,
+        row: &str,
+        values: &BTreeMap<String, String>,
+        now: &Defaults,
+        sub_updates: &mut BTreeMap<String, Option<String>>,
+    ) -> Vec<Op> {
         let wanted = |path: String| {
+            if !now.untouched.contains(&path) {
+                return None;
+            }
             let first = || self.defs.get(&template(&path)).map(|def| &def.default);
             let value = values.get(&path[row.len()..]).or_else(first)?.clone();
-            (now.untouched.contains(&path) && self.config.values.get(&path) != Some(&value))
-                .then_some(Op::Set { path, value })
+            if let Some(existing_prior) = self.config.subscriber.overrides.get(&path) {
+                if existing_prior.as_deref() != Some(value.as_str()) {
+                    sub_updates.insert(path, Some(value));
+                }
+                return None;
+            }
+            (self.config.values.get(&path) != Some(&value)).then_some(Op::Set { path, value })
         };
         self.fields(row).into_iter().filter_map(wanted).collect()
     }
@@ -605,6 +674,11 @@ impl Store {
     fn no_longer(&self, now: &Defaults, stay: &BTreeSet<String>, ops: &[Op]) -> BTreeSet<String> {
         let untouched = |row: &String| {
             let inside = |path: &&String| under(path, row);
+            if self.config.subscriber.rows.iter().any(|r| under(r, row))
+                || self.config.subscriber.overrides.keys().any(|p| under(p, row))
+            {
+                return false;
+            }
             // Whatever is in it goes with it, so that has to be from an image as well.
             self.config.rows.iter().filter(inside).all(|one| now.rows.contains(one) && !stay.contains(one))
                 && self.config.values.keys().filter(inside).all(|path| {
@@ -819,6 +893,40 @@ impl Store {
         gone.into_iter().map(|path| (path, None)).gather()
     }
 
+    /// Empty serialized configuration written for `Device.FactoryReset()`.
+    pub fn factory_reset_bytes() -> Vec<u8> {
+        encode(&Config::default())
+    }
+
+    /// Resets in-memory configuration back to `first.json` defaults for non-reboot environments.
+    pub fn apply_factory_reset(&mut self) -> Changes {
+        let old_values = self.config.values.clone();
+        let old_rows = self.config.rows.clone();
+        self.config = Config { defaults: Some(Defaults::default()), ..Config::default() };
+        self.waiting = None;
+        self.in_use.clear();
+        self.back = false;
+        self.undone.clear();
+        self.unsaved = false;
+        let _ = self.first_checked(|_| false);
+        let mut diff = Changes::new();
+        for path in old_values.keys() {
+            if !self.config.values.contains_key(path) {
+                diff.insert(path.clone(), None);
+            }
+        }
+        for (path, value) in &self.config.values {
+            if old_values.get(path) != Some(value) {
+                diff.insert(path.clone(), Some(value.clone()));
+            }
+        }
+        let gone_rows: Vec<String> = old_rows.into_iter().filter(|r| !self.config.rows.contains(r)).collect();
+        if !gone_rows.is_empty() {
+            diff.extend(self.withdraw(&gone_rows));
+        }
+        diff
+    }
+
     /// Makes a commit, but does not take it into use. The bytes must be on disk
     /// first, and `settle` says how that went. One at a time.
     ///
@@ -830,15 +938,16 @@ impl Store {
         ops: Vec<Op>,
         may_cut_off: impl Fn(&Changes) -> bool,
         owner: Option<&str>,
+        layer: Layer,
     ) -> Result<Prepared, Refusal> {
-        let (mut config, touched, changes) = self.next(&self.config, author, ops, true, owner)?;
+        let (mut config, touched, changes, deleted) = self.next(&self.config, author, ops, true, owner, layer)?;
         if config.before.is_none() && may_cut_off(&changes) {
             config.before =
                 Some(Box::new(Config { commits: VecDeque::new(), runtime: BTreeMap::new(), ..self.config.clone() }));
         }
         let bytes = encode(&config);
         self.waiting = Some(config);
-        Ok(Prepared { touched, changes, bytes })
+        Ok(Prepared { touched, changes, deleted, bytes })
     }
 
     pub fn settle(&mut self, saved: bool) {
@@ -852,6 +961,12 @@ impl Store {
         std::mem::take(&mut self.unsaved).then(|| self.encoded(&self.config))
     }
 
+    /// Whether a subscriber-layer commit may delete `path` (decision 0042).
+    fn subscriber_may_delete(config: &Config, path: &str, owner: Option<&str>) -> bool {
+        config.subscriber.rows.contains(path)
+            || owner.is_some_and(|app| config.app_writes.get(app).is_some_and(|w| w.rows.contains(path)))
+    }
+
     /// The configuration that `ops` make of `config`.
     fn next(
         &self,
@@ -860,7 +975,8 @@ impl Store {
         ops: Vec<Op>,
         strict: bool,
         owner: Option<&str>,
-    ) -> Result<(Config, Vec<String>, Changes), Refusal> {
+        layer: Layer,
+    ) -> Result<(Config, Vec<String>, Changes, Vec<String>), Refusal> {
         if ops.len() > OPS_IN_A_COMMIT {
             return Err(Refusal {
                 op: OPS_IN_A_COMMIT,
@@ -881,13 +997,26 @@ impl Store {
                 let (path, why) = (path.clone(), String::new());
                 return Err(Refusal { op: index, path, reason: Reason::NotWritable, why });
             }
+            if strict
+                && layer == Layer::Subscriber
+                && let Op::Delete { path } = op
+                && next.rows.contains(path)
+                && !Self::subscriber_may_delete(&next, path, owner)
+            {
+                return Err(Refusal {
+                    op: index,
+                    path: path.clone(),
+                    reason: Reason::PermissionDenied,
+                    why: "subscribers may not delete provider-owned rows".into(),
+                });
+            }
             let old_val = if let Op::Set { path, .. } = op { next.values.get(path).cloned() } else { None };
             let path = self
                 .apply(&mut next, op, &mut changes, &mut deleted_rows)
                 .map_err(|(path, reason)| Refusal { op: index, path, reason, why: String::new() })?;
             if strict {
-                next.touch(op);
-                self.track_owner(&mut next, op, &path, old_val, owner);
+                next.touch(op, layer);
+                self.track_owner(&mut next, op, &path, old_val, owner, layer);
             }
             touched.push(path);
         }
@@ -908,13 +1037,24 @@ impl Store {
         while next.commits.len() > COMMITS_KEPT {
             next.commits.pop_front();
         }
-        Ok((next, touched, changes))
+        Ok((next, touched, changes, deleted_rows.into_iter().collect()))
     }
 
-    fn track_owner(&self, next: &mut Config, op: &Op, touched: &str, old_val: Option<String>, owner: Option<&str>) {
+    fn track_owner(
+        &self,
+        next: &mut Config,
+        op: &Op,
+        touched: &str,
+        old_val: Option<String>,
+        owner: Option<&str>,
+        layer: Layer,
+    ) {
+        let is_app_subscription = |p: &str| owner.is_some() && p.starts_with("Device.LocalAgent.Subscription.");
         match op {
             Op::Add { .. } => {
-                if let Some(app_owner) = owner {
+                if layer == Layer::Subscriber && !is_app_subscription(touched) {
+                    next.subscriber.rows.insert(touched.to_string());
+                } else if let Some(app_owner) = owner {
                     next.app_writes.entry(app_owner.to_string()).or_default().rows.insert(touched.to_string());
                 }
             }
@@ -924,17 +1064,45 @@ impl Store {
                         w.prior.remove(path);
                     }
                 }
-                if let Some(app_owner) = owner {
-                    let w = next.app_writes.entry(app_owner.to_string()).or_default();
-                    if !w.rows.iter().any(|r| under(path, r)) {
-                        w.prior.entry(path.clone()).or_insert(old_val);
+                match layer {
+                    Layer::Provider => {
+                        next.subscriber.overrides.remove(path);
+                        if let Some(app_owner) = owner {
+                            let w = next.app_writes.entry(app_owner.to_string()).or_default();
+                            if !w.rows.iter().any(|r| under(path, r)) {
+                                w.prior.entry(path.clone()).or_insert(old_val);
+                            }
+                        }
+                    }
+                    Layer::Subscriber => {
+                        if next.subscriber.rows.iter().any(|r| under(path, r)) {
+                            // Owned by the subscriber row itself.
+                        } else if is_app_subscription(path) {
+                            if let Some(app_owner) = owner {
+                                let w = next.app_writes.entry(app_owner.to_string()).or_default();
+                                if !w.rows.iter().any(|r| under(path, r)) {
+                                    w.prior.entry(path.clone()).or_insert(old_val);
+                                }
+                            }
+                        } else {
+                            next.subscriber.overrides.entry(path.clone()).or_insert(old_val);
+                        }
                     }
                 }
             }
             Op::Delete { path } => {
+                next.subscriber.rows.retain(|r| !under(r, path));
+                next.subscriber.overrides.retain(|p, _| !under(p, path));
                 for w in next.app_writes.values_mut() {
                     w.rows.retain(|r| !under(r, path));
                     w.prior.retain(|p, _| !under(p, path));
+                }
+                next.app_writes.retain(|_, w| !w.rows.is_empty() || !w.prior.is_empty());
+            }
+            Op::ResetSubscriber => {
+                for w in next.app_writes.values_mut() {
+                    w.rows.retain(|r| next.rows.contains(r));
+                    w.prior.retain(|p, _| parent_row(p).is_none_or(|r| next.rows.contains(&r)));
                 }
                 next.app_writes.retain(|_, w| !w.rows.is_empty() || !w.prior.is_empty());
             }
@@ -960,7 +1128,7 @@ impl Store {
     }
 
     /// Validates a proposed commit without modifying the store, saving, or starting a trial.
-    pub fn validate(&self, ops: &[Op]) -> Result<Changes, Vec<Refusal>> {
+    pub fn validate(&self, ops: &[Op], layer: Layer) -> Result<Changes, Vec<Refusal>> {
         if ops.len() > OPS_IN_A_COMMIT {
             return Err(vec![Refusal {
                 op: OPS_IN_A_COMMIT,
@@ -984,6 +1152,15 @@ impl Store {
                 });
                 continue;
             }
+            if matches!(op, Op::ResetSubscriber) {
+                refusals.push(Refusal {
+                    op: index,
+                    path: String::new(),
+                    reason: Reason::NotWritable,
+                    why: "ResetSubscriber cannot be validated".into(),
+                });
+                continue;
+            }
             if self.is_fixed(op) {
                 let (Op::Set { path, .. } | Op::Delete { path } | Op::Add { table: path, .. }) = op else {
                     unreachable!()
@@ -993,6 +1170,19 @@ impl Store {
                     path: path.clone(),
                     reason: Reason::NotWritable,
                     why: String::new(),
+                });
+                continue;
+            }
+            if layer == Layer::Subscriber
+                && let Op::Delete { path } = op
+                && next.rows.contains(path)
+                && !Self::subscriber_may_delete(&next, path, None)
+            {
+                refusals.push(Refusal {
+                    op: index,
+                    path: path.clone(),
+                    reason: Reason::PermissionDenied,
+                    why: "subscribers may not delete provider-owned rows".into(),
                 });
                 continue;
             }
@@ -1183,6 +1373,35 @@ impl Store {
                 }
                 Ok(owner.clone())
             }
+            Op::ResetSubscriber => {
+                let sub = std::mem::take(&mut config.subscriber);
+                let mut rows: Vec<String> = sub.rows.into_iter().collect();
+                rows.sort_by(|a, b| b.matches('.').count().cmp(&a.matches('.').count()).then_with(|| b.cmp(a)));
+                for row in rows {
+                    if !config.rows.contains(&row) {
+                        continue;
+                    }
+                    deleted_rows.insert(row.clone());
+                    config.rows.retain(|r| !under(r, &row));
+                    let gone = config.values.keys().filter(|p| under(p, &row)).cloned().collect::<Vec<_>>();
+                    for value in gone {
+                        config.values.remove(&value);
+                        changes.insert(value, None);
+                    }
+                }
+                for (path, prior) in sub.overrides {
+                    if parent_row(&path).is_some_and(|r| !config.rows.contains(&r)) {
+                        continue;
+                    }
+                    let Some(def) = self.defs.get(&template(&path)).filter(|d| d.writable) else { continue };
+                    let target = prior.unwrap_or_else(|| def.default.clone());
+                    if def.kind.accepts(&target) && config.values.get(&path) != Some(&target) {
+                        config.values.insert(path.clone(), target.clone());
+                        changes.insert(path, Some(target));
+                    }
+                }
+                Ok(String::new())
+            }
         }
     }
 
@@ -1256,7 +1475,7 @@ pub(crate) fn op_for_path(ops: &[Op], path: &str) -> usize {
     let about = |op: &Op| match op {
         Op::Set { path: at, .. } | Op::Delete { path: at } => under(path, at) || at == path,
         Op::Add { table, .. } => under(path, table),
-        Op::RevertOwner { .. } => true,
+        Op::RevertOwner { .. } | Op::ResetSubscriber => true,
     };
     ops.iter().position(about).unwrap_or(0)
 }
@@ -1272,6 +1491,7 @@ pub fn counts(defs: &[Def]) -> Vec<Def> {
 pub struct Prepared {
     pub touched: Vec<String>,
     pub changes: Changes,
+    pub deleted: Vec<String>,
     pub bytes: Vec<u8>,
 }
 
@@ -1420,7 +1640,7 @@ mod tests {
 
     /// A commit with nothing else going on.
     fn commit(path: &Path, store: &mut Store, ops: Vec<Op>) -> Result<(Vec<String>, Changes), Refusal> {
-        let made = store.prepare("test", ops, |_| false, None)?;
+        let made = store.prepare("test", ops, |_| false, None, Layer::Provider)?;
         let saved = save(path, &made.bytes).is_ok();
         store.settle(saved);
         assert!(saved);
@@ -1484,7 +1704,7 @@ mod tests {
         let name = |store: &Store| store.values(&["Device.DeviceInfo.FriendlyName".into()]).into_values().next();
         for (saved, after) in [(false, "home"), (true, "x")] {
             store
-                .prepare("test", vec![set("Device.DeviceInfo.FriendlyName", "x")], |_| false, None)
+                .prepare("test", vec![set("Device.DeviceInfo.FriendlyName", "x")], |_| false, None, Layer::Provider)
                 .unwrap_or_else(|_| panic!());
             assert_eq!(name(&store), Some(Some("home".into())));
             store.settle(saved);
@@ -1498,7 +1718,7 @@ mod tests {
     fn first_rows_are_not_lost_under_a_commit() {
         let mut store = open(&directory("under"));
         store
-            .prepare("test", vec![set("Device.DeviceInfo.FriendlyName", "x")], |_| false, None)
+            .prepare("test", vec![set("Device.DeviceInfo.FriendlyName", "x")], |_| false, None, Layer::Provider)
             .unwrap_or_else(|_| panic!());
         store.first_rows("usp", vec![add("boot")]);
         store.settle(true);
@@ -2088,7 +2308,7 @@ mod tests {
         // Set initial values as a controller.
         commit(&path, &mut store, vec![set("Device.DeviceInfo.FriendlyName", "orig")]).unwrap();
         let app_commit = |store: &mut Store, ops: Vec<Op>, owner: Option<&str>| -> Result<(), Refusal> {
-            let made = store.prepare("app", ops, |_| false, owner)?;
+            let made = store.prepare("app", ops, |_| false, owner, Layer::Provider)?;
             save(&path, &made.bytes).unwrap();
             store.settle(true);
             Ok(())
@@ -2135,7 +2355,9 @@ mod tests {
             values: [("Name".into(), format!("r{n}"))].into(),
         };
         let too_many: Vec<Op> = (0..=MAX_APP_ROWS).map(add_row).collect();
-        let Err(refusal) = store.prepare("broker", too_many, |_| false, Some("app:a")) else { panic!() };
+        let Err(refusal) = store.prepare("broker", too_many, |_| false, Some("app:a"), Layer::Provider) else {
+            panic!()
+        };
         assert_eq!(refusal.reason, Reason::TooMany);
 
         let big_rows: Vec<Op> = (0..20)
@@ -2145,7 +2367,9 @@ mod tests {
                 values: [("Name".into(), format!("n{n}")), ("Data".into(), "x".repeat(4000))].into(),
             })
             .collect();
-        let Err(refusal) = store.prepare("broker", big_rows, |_| false, Some("app:b")) else { panic!() };
+        let Err(refusal) = store.prepare("broker", big_rows, |_| false, Some("app:b"), Layer::Provider) else {
+            panic!()
+        };
         assert_eq!(refusal.reason, Reason::TooMany);
     }
 
@@ -2186,7 +2410,7 @@ mod tests {
             Op::Delete { path: "Device.Lamp.1.".into() },
             Op::Delete { path: "Device.Shelf.1.".into() },
         ];
-        let changes = store.validate(&valid_ops).expect("multi-row validation passes");
+        let changes = store.validate(&valid_ops, Layer::Provider).expect("multi-row validation passes");
         assert_eq!(changes.get("Device.DeviceInfo.FriendlyName").and_then(|v| v.as_deref()), Some("study"));
         assert_eq!(changes.get("Device.Shelf.3.Book.1.Name").and_then(|v| v.as_deref()), Some("atlas"));
         assert_eq!(store.values(&["Device.".into()]), before);
@@ -2209,7 +2433,7 @@ mod tests {
             shelf("other"),
             lamp("Device.Shelf.99."),
         ];
-        let refusals = store.validate(&bad_ops).unwrap_err();
+        let refusals = store.validate(&bad_ops, Layer::Provider).unwrap_err();
         let pairs: Vec<(usize, Reason)> = refusals.iter().map(|r| (r.op, r.reason)).collect();
         assert!(pairs.contains(&(0, Reason::UnknownPath)), "{refusals:?}");
         assert!(pairs.contains(&(1, Reason::UnknownPath)), "{refusals:?}");
@@ -2302,8 +2526,9 @@ mod tests {
         let mut disk_store = open(&path);
         assert_eq!(disk_store.remembered("network"), Some(latest));
         disk_store.own(vec![Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 32 }, "")]);
-        let prepared =
-            disk_store.prepare("usp", vec![set("Device.DeviceInfo.FriendlyName", "trial")], |_| true, None).unwrap();
+        let prepared = disk_store
+            .prepare("usp", vec![set("Device.DeviceInfo.FriendlyName", "trial")], |_| true, None, Layer::Provider)
+            .unwrap();
         disk_store.settle(true);
         assert!(disk_store.on_trial());
         assert_eq!(Store::read(Some(&prepared.bytes)).remembered("network"), Some(latest));
@@ -2349,5 +2574,273 @@ mod tests {
         );
         assert!(!store.unsaved);
         assert!(!migrate_legacy_endpoints(&mut store.config.clone()));
+    }
+
+    #[test]
+    fn subscriber_overrides_survive_image_upgrades_and_update_reset_baseline() {
+        let path = directory("sub-upgrade");
+        let mut store = Store::open(&path).unwrap();
+        store.own(vec![
+            Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 32 }, "default"),
+            Def::config("Device.DeviceInfo.ProvisioningCode", Kind::Text { max: 32 }, ""),
+            Def::config("Device.PortMap.{i}.Alias", Kind::Text { max: 32 }, ""),
+            Def::config("Device.PortMap.{i}.Desc", Kind::Text { max: 32 }, ""),
+            Def::status("Device.PortMap.{i}.Status", Kind::Text { max: 16 }),
+        ]);
+        let row_v1 = |desc: &str| FirstRow {
+            table: "Device.PortMap.".into(),
+            number: Some(1),
+            place: None,
+            values: [("Alias".into(), "prov-1".into()), ("Desc".into(), desc.into())].into(),
+        };
+        let single = |name: &str, val: &str| FirstRow {
+            table: "Device.DeviceInfo.".into(),
+            number: None,
+            place: None,
+            values: [(name.into(), val.into())].into(),
+        };
+        store.model(vec![single("FriendlyName", "isp-v1"), row_v1("v1")]);
+        store.first().unwrap();
+        assert_eq!(store.config.values.get("Device.DeviceInfo.FriendlyName").map(String::as_str), Some("isp-v1"));
+        assert_eq!(store.config.values.get("Device.PortMap.1.Desc").map(String::as_str), Some("v1"));
+
+        // Subscriber edits single value twice and edits provider row field; adds own row.
+        let sub_commit = |store: &mut Store, ops: Vec<Op>, owner: Option<&str>| -> Result<(), Refusal> {
+            let made = store.prepare("sub", ops, |_| false, owner, Layer::Subscriber)?;
+            save(&path, &made.bytes).unwrap();
+            store.settle(true);
+            Ok(())
+        };
+        sub_commit(
+            &mut store,
+            vec![
+                set("Device.DeviceInfo.FriendlyName", "mine-1"),
+                set("Device.PortMap.1.Desc", "my-desc"),
+                Op::Add {
+                    table: "Device.PortMap.".into(),
+                    number: None,
+                    values: [("Alias".into(), "sub-1".into()), ("Desc".into(), "mine".into())].into(),
+                },
+            ],
+            Some("app:ui"),
+        )
+        .unwrap();
+        // Second subscriber edit must preserve original provider baseline, not "mine-1".
+        sub_commit(&mut store, vec![set("Device.DeviceInfo.FriendlyName", "mine-2")], Some("app:ui")).unwrap();
+        assert_eq!(
+            store.config.subscriber.overrides.get("Device.DeviceInfo.FriendlyName").and_then(|v| v.as_deref()),
+            Some("isp-v1")
+        );
+
+        // New image updates FriendlyName and PortMap.1.Desc and drops PortMap.1. from image defaults.
+        store.model(vec![single("FriendlyName", "isp-v2"), single("ProvisioningCode", "p2")]);
+        store.first().unwrap();
+        // Subscriber edits stay live, and the row with active subscriber override is preserved.
+        assert_eq!(store.config.values.get("Device.DeviceInfo.FriendlyName").map(String::as_str), Some("mine-2"));
+        assert_eq!(store.config.values.get("Device.PortMap.1.Desc").map(String::as_str), Some("my-desc"));
+        assert!(store.has_row("Device.PortMap.1."));
+        assert_eq!(store.config.values.get("Device.DeviceInfo.ProvisioningCode").map(String::as_str), Some("p2"));
+        // Underlying baseline updated to the new image default.
+        assert_eq!(
+            store.config.subscriber.overrides.get("Device.DeviceInfo.FriendlyName").and_then(|v| v.as_deref()),
+            Some("isp-v2")
+        );
+
+        // ResetSubscriber restores the NEW image default and removes subscriber-added row.
+        store.publish([("Device.PortMap.2.Status".into(), "Up".into())].into());
+        assert!(store.has_row("Device.PortMap.2."));
+        let made = store.prepare("test", vec![Op::ResetSubscriber], |_| false, None, Layer::Provider).unwrap();
+        save(&path, &made.bytes).unwrap();
+        store.settle(true);
+        assert!(made.deleted.contains(&"Device.PortMap.2.".to_string()));
+        store.withdraw(&made.deleted);
+        assert_eq!(store.config.values.get("Device.DeviceInfo.FriendlyName").map(String::as_str), Some("isp-v2"));
+        assert_eq!(store.config.values.get("Device.PortMap.1.Desc").map(String::as_str), Some("v1"));
+        assert!(store.has_row("Device.PortMap.1."));
+        assert!(!store.has_row("Device.PortMap.2."));
+        assert!(store.config.subscriber.is_empty());
+    }
+
+    #[test]
+    fn provider_set_overrides_subscriber_and_subscriber_cannot_delete_provider_rows() {
+        let path = directory("sub-rules");
+        let mut store = Store::open(&path).unwrap();
+        store.own(vec![
+            Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 32 }, "default"),
+            Def::config("Device.PortMap.{i}.Alias", Kind::Text { max: 32 }, ""),
+        ]);
+        // Provider adds row 1 and sets FriendlyName.
+        commit(
+            &path,
+            &mut store,
+            vec![
+                set("Device.DeviceInfo.FriendlyName", "isp"),
+                Op::Add {
+                    table: "Device.PortMap.".into(),
+                    number: None,
+                    values: [("Alias".into(), "prov".into())].into(),
+                },
+            ],
+        )
+        .unwrap();
+
+        // Subscriber edits FriendlyName and adds row 2.
+        let made = store
+            .prepare(
+                "broker",
+                vec![
+                    set("Device.DeviceInfo.FriendlyName", "sub"),
+                    Op::Add {
+                        table: "Device.PortMap.".into(),
+                        number: None,
+                        values: [("Alias".into(), "mine".into())].into(),
+                    },
+                ],
+                |_| false,
+                Some("app:ui"),
+                Layer::Subscriber,
+            )
+            .unwrap();
+        save(&path, &made.bytes).unwrap();
+        store.settle(true);
+
+        // Subscriber cannot delete provider row 1 (both validate and prepare refuse with PermissionDenied).
+        let del_prov = vec![Op::Delete { path: "Device.PortMap.1.".into() }];
+        let val_err = store.validate(&del_prov, Layer::Subscriber).unwrap_err();
+        assert_eq!(val_err[0].reason, Reason::PermissionDenied);
+        let prep_err = store.prepare("broker", del_prov, |_| false, Some("app:ui"), Layer::Subscriber).err().unwrap();
+        assert_eq!(prep_err.reason, Reason::PermissionDenied);
+
+        // Subscriber CAN delete its own row 2.
+        let made = store
+            .prepare(
+                "broker",
+                vec![Op::Delete { path: "Device.PortMap.2.".into() }],
+                |_| false,
+                Some("app:ui"),
+                Layer::Subscriber,
+            )
+            .unwrap();
+        save(&path, &made.bytes).unwrap();
+        store.settle(true);
+        assert!(!store.has_row("Device.PortMap.2."));
+
+        // Provider Set overrides subscriber immediately and clears subscriber override.
+        commit(&path, &mut store, vec![set("Device.DeviceInfo.FriendlyName", "sec-fix")]).unwrap();
+        assert_eq!(store.config.values.get("Device.DeviceInfo.FriendlyName").map(String::as_str), Some("sec-fix"));
+        assert!(!store.config.subscriber.overrides.contains_key("Device.DeviceInfo.FriendlyName"));
+
+        // ResetSubscriber leaves provider's sec-fix and provider row 1 untouched.
+        commit(&path, &mut store, vec![Op::ResetSubscriber]).unwrap();
+        assert_eq!(store.config.values.get("Device.DeviceInfo.FriendlyName").map(String::as_str), Some("sec-fix"));
+        assert!(store.has_row("Device.PortMap.1."));
+    }
+
+    #[test]
+    fn subscriber_app_writes_survive_uninstall_while_provider_app_writes_revert() {
+        let path = directory("sub-uninstall");
+        let mut store = Store::open(&path).unwrap();
+        store.own(vec![
+            Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 32 }, "default"),
+            Def::config("Device.PortMap.{i}.Alias", Kind::Text { max: 32 }, ""),
+            Def::config("Device.LocalAgent.Subscription.{i}.ID", Kind::Text { max: 32 }, ""),
+        ]);
+        commit(&path, &mut store, vec![set("Device.DeviceInfo.FriendlyName", "orig")]).unwrap();
+
+        // Subscriber UI app modifies FriendlyName, adds PortMap row, and adds a Subscription row.
+        let made = store
+            .prepare(
+                "broker",
+                vec![
+                    set("Device.DeviceInfo.FriendlyName", "home-ui"),
+                    Op::Add {
+                        table: "Device.PortMap.".into(),
+                        number: None,
+                        values: [("Alias".into(), "plex".into())].into(),
+                    },
+                    add("ui-sub"),
+                ],
+                |_| false,
+                Some("app:ui"),
+                Layer::Subscriber,
+            )
+            .unwrap();
+        save(&path, &made.bytes).unwrap();
+        store.settle(true);
+
+        // Provider service app adds a separate PortMap row.
+        let made = store
+            .prepare(
+                "broker",
+                vec![Op::Add {
+                    table: "Device.PortMap.".into(),
+                    number: None,
+                    values: [("Alias".into(), "svc".into())].into(),
+                }],
+                |_| false,
+                Some("app:svc"),
+                Layer::Provider,
+            )
+            .unwrap();
+        save(&path, &made.bytes).unwrap();
+        store.settle(true);
+
+        // Uninstalling UI app removes its Subscription row, preserves FriendlyName and subscriber PortMap.1.
+        commit(&path, &mut store, vec![Op::RevertOwner { owner: "app:ui".into() }]).unwrap();
+        assert_eq!(store.config.values.get("Device.DeviceInfo.FriendlyName").map(String::as_str), Some("home-ui"));
+        assert!(store.has_row("Device.PortMap.1."));
+        assert!(!store.has_row("Device.LocalAgent.Subscription.1."));
+
+        // Uninstalling provider service app reverts its PortMap.2.
+        commit(&path, &mut store, vec![Op::RevertOwner { owner: "app:svc".into() }]).unwrap();
+        assert!(!store.has_row("Device.PortMap.2."));
+    }
+
+    #[test]
+    fn legacy_config_without_subscriber_migrates_to_provider_layer() {
+        let legacy = br#"{"values":{"Device.DeviceInfo.FriendlyName":"old"},"rows":[],"places":{},"next":{},"commits":[],"last_commit":1}"#;
+        let mut store = Store::read(Some(legacy));
+        store.own(vec![Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 32 }, "default")]);
+        assert!(store.config.subscriber.is_empty());
+        assert_eq!(store.config.values.get("Device.DeviceInfo.FriendlyName").map(String::as_str), Some("old"));
+        // ResetSubscriber keeps legacy provider value intact.
+        let made = store.prepare("usp", vec![Op::ResetSubscriber], |_| false, None, Layer::Provider).unwrap();
+        store.settle(true);
+        assert!(made.changes.is_empty());
+        assert_eq!(store.config.values.get("Device.DeviceInfo.FriendlyName").map(String::as_str), Some("old"));
+    }
+
+    #[test]
+    fn apply_factory_reset_restores_first_json_defaults() {
+        let path = directory("factory-reset");
+        let mut store = Store::open(&path).unwrap();
+        store.own(vec![
+            Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 32 }, "default"),
+            Def::config("Device.PortMap.{i}.Alias", Kind::Text { max: 32 }, ""),
+        ]);
+        store.model(vec![FirstRow {
+            table: "Device.DeviceInfo.".into(),
+            number: None,
+            place: None,
+            values: [("FriendlyName".into(), "isp-default".into())].into(),
+        }]);
+        store.first().unwrap();
+        commit(
+            &path,
+            &mut store,
+            vec![
+                set("Device.DeviceInfo.FriendlyName", "provider-edit"),
+                Op::Add {
+                    table: "Device.PortMap.".into(),
+                    number: None,
+                    values: [("Alias".into(), "extra".into())].into(),
+                },
+            ],
+        )
+        .unwrap();
+        let diff = store.apply_factory_reset();
+        assert_eq!(diff.get("Device.DeviceInfo.FriendlyName").and_then(|v| v.as_deref()), Some("isp-default"));
+        assert!(!store.has_row("Device.PortMap.1."));
+        assert_eq!(store.config.values.get("Device.DeviceInfo.FriendlyName").map(String::as_str), Some("isp-default"));
     }
 }

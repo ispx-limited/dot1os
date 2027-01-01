@@ -2,7 +2,7 @@
 
 use crate::object::{key, written};
 use crate::{Object, Values};
-use dot1os_bus::{Def, Gather, Hear, Op, Say, connection, receive, send, template};
+use dot1os_bus::{Def, Gather, Hear, Layer, Op, Say, connection, receive, send, template};
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
@@ -330,22 +330,37 @@ impl Line {
     /// Asks for a change of the configuration, which only a manager may whose file says so. It is
     /// answered by a `Committed` with this number.
     pub fn commit(&mut self, id: u64, ops: Vec<Op>) -> io::Result<()> {
-        self.send(&Say::Commit { id, ops, owner: None, no_trial: false })
+        self.send(&Say::Commit { id, ops, owner: None, layer: Layer::Provider, no_trial: false })
+    }
+
+    /// Asks for a change of the configuration inside an explicit ownership layer.
+    pub fn commit_in_layer(&mut self, id: u64, ops: Vec<Op>, layer: Layer) -> io::Result<()> {
+        self.send(&Say::Commit { id, ops, owner: None, layer, no_trial: false })
     }
 
     /// Asks for a local break-glass change that skips the remote-controller reachability rollback.
     pub fn commit_local(&mut self, id: u64, ops: Vec<Op>) -> io::Result<()> {
-        self.send(&Say::Commit { id, ops, owner: None, no_trial: true })
+        self.send(&Say::Commit { id, ops, owner: None, layer: Layer::Provider, no_trial: true })
     }
 
     /// Asks for a change attributed to a specific app owner so its writes can be budgeted and reverted.
     pub fn commit_as(&mut self, id: u64, ops: Vec<Op>, owner: String) -> io::Result<()> {
-        self.send(&Say::Commit { id, ops, owner: Some(owner), no_trial: false })
+        self.send(&Say::Commit { id, ops, owner: Some(owner), layer: Layer::Provider, no_trial: false })
+    }
+
+    /// Asks for a change attributed to an app owner inside an explicit ownership layer.
+    pub fn commit_as_in_layer(&mut self, id: u64, ops: Vec<Op>, owner: String, layer: Layer) -> io::Result<()> {
+        self.send(&Say::Commit { id, ops, owner: Some(owner), layer, no_trial: false })
     }
 
     /// Asks the core to validate a proposed change without applying, saving, or announcing it.
     pub fn validate(&mut self, id: u64, ops: Vec<Op>) -> io::Result<()> {
-        self.send(&Say::Validate { id, ops })
+        self.send(&Say::Validate { id, ops, layer: Layer::Provider })
+    }
+
+    /// Asks the core to validate a proposed change inside an explicit ownership layer.
+    pub fn validate_in_layer(&mut self, id: u64, ops: Vec<Op>, layer: Layer) -> io::Result<()> {
+        self.send(&Say::Validate { id, ops, layer })
     }
 
     /// Asks the core for buffered events within an optional UTC second window.

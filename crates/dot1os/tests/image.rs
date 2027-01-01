@@ -3138,3 +3138,50 @@ fn local_usp_cli_works_in_a_running_image() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+#[test]
+fn pack_sh_rejects_provider_without_profile_or_first_json() {
+    let dir = std::env::temp_dir().join(format!("dot1os-pack-guard-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("dot1os.conf"), "DOT1OS_OUI=02D105\nDOT1OS_SERIAL=G1\nDOT1OS_PROVIDER=acme\n").unwrap();
+    let pack_sh = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image/pack.sh");
+    let out = dir.join("out");
+
+    // Fails fast without --profile or first.json.
+    let res = Command::new(&pack_sh)
+        .args(["cudy-wr3000h-v1", dir.to_str().unwrap(), out.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!res.status.success(), "expected pack.sh to fail without profile or first.json");
+    assert!(
+        String::from_utf8_lossy(&res.stderr).contains("DOT1OS_PROVIDER is set without --profile"),
+        "unexpected stderr: {}",
+        String::from_utf8_lossy(&res.stderr)
+    );
+
+    // Passes the profile guard when DOT1OS_ALLOW_NO_PROFILE=1 is set (may fail later in docker if tools missing).
+    let res_override = Command::new(&pack_sh)
+        .env("DOT1OS_ALLOW_NO_PROFILE", "1")
+        .args(["cudy-wr3000h-v1", dir.to_str().unwrap(), out.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&res_override.stderr).contains("DOT1OS_PROVIDER is set without --profile"),
+        "override should bypass profile guard: {}",
+        String::from_utf8_lossy(&res_override.stderr)
+    );
+
+    // Passes the profile guard when first.json is provided.
+    std::fs::write(dir.join("first.json"), "[]\n").unwrap();
+    let res_first = Command::new(&pack_sh)
+        .args(["cudy-wr3000h-v1", dir.to_str().unwrap(), out.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        !String::from_utf8_lossy(&res_first.stderr).contains("DOT1OS_PROVIDER is set without --profile"),
+        "first.json should bypass profile guard: {}",
+        String::from_utf8_lossy(&res_first.stderr)
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

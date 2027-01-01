@@ -1610,6 +1610,9 @@ impl Agent {
                 Op::RevertOwner { .. } => {
                     refusals.push((index, String::new(), "unsupported", "RevertOwner is not supported".into()));
                 }
+                Op::ResetSubscriber => {
+                    refusals.push((index, String::new(), "unsupported", "ResetSubscriber is not supported".into()));
+                }
                 Op::Set { path, value } => {
                     if self.model.service_for(&path).is_some() {
                         refusals.push((index, path, "unsupported", "dynamic service paths cannot be validated".into()));
@@ -2052,6 +2055,7 @@ fn code(refusal: &Refusal, verb: Verb, supported: bool) -> u32 {
         Reason::Refused | Reason::NoSuchRow => 7012,
         Reason::InUse => 7024,
         Reason::Taken => 7025,
+        Reason::PermissionDenied => DENIED,
     }
 }
 
@@ -2073,6 +2077,13 @@ fn reason(refusal: &Refusal) -> &str {
         Reason::NoSuchRow => "it points at a row that does not exist",
         Reason::InUse => "something else points at it",
         Reason::Taken => "another row has this name",
+        Reason::PermissionDenied => {
+            if refusal.why.is_empty() {
+                "this controller may not do that"
+            } else {
+                &refusal.why
+            }
+        }
     }
 }
 

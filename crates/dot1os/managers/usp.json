@@ -1,7 +1,7 @@
 {
   "name": "usp",
   "user": 102,
-  "owns": ["Device.LocalAgent.", "Device.MQTT.", "Device.BulkData.", "usp."],
+  "owns": ["Device.LocalAgent.", "Device.MQTT.", "Device.BulkData.", "usp.", "Device.FactoryReset()", "Device.X_ISPX-CO_ResetSubscriberSettings()"],
   "reads": ["Device.", "usp."],
   "commits": true,
   "checks": true,

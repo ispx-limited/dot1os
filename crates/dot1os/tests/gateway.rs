@@ -1049,6 +1049,7 @@ fn apps_broker_enforces_roles_budgets_revert_and_rollback() {
                 ("Name", "app-rw".into()),
                 ("Enable", "true".into()),
                 ("X_ISPX-CO_InspectsHome", "true".into()),
+                ("X_ISPX-CO_Layer", "Provider".into()),
             ],
         ),
     ]);
@@ -3439,4 +3440,219 @@ fn bulkdata_profiles_push_limits_and_retention() {
         }
     }
     assert!(retained_ok, "expected Profile 1 to deliver retained failed reports after reconnect");
+}
+
+#[test]
+fn subscriber_layer_persists_across_app_uninstall_blocks_provider_delete_and_resets() {
+    use dot1os_management::usp::{pb::Writer, uds};
+    use std::os::unix::net::UnixStream;
+
+    fn uds_connect(sock: &Path, endpoint: &str) -> UnixStream {
+        let mut s = UnixStream::connect(sock).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        s.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+        uds::send(&mut s, &[(uds::HANDSHAKE, endpoint.as_bytes())]).unwrap();
+        let tlvs = uds::recv(&mut s).unwrap();
+        assert!(tlvs.iter().any(|(t, _)| *t == uds::HANDSHAKE), "missing broker handshake");
+        s
+    }
+
+    fn uds_req(
+        s: &mut UnixStream,
+        from: &str,
+        to: &str,
+        id: &str,
+        kind: u64,
+        build: impl FnOnce(&mut Writer),
+    ) -> Vec<u8> {
+        let mut msg = Writer::default();
+        msg.msg(1, |w| {
+            w.str(1, id).uint(2, kind);
+        });
+        msg.msg(2, |w| {
+            w.msg(1, |w| {
+                w.msg(kind as u32, build);
+            });
+        });
+        let mut rec = Writer::default();
+        rec.str(1, "1.3").str(2, to).str(3, from).msg(7, |w| {
+            w.bytes(2, &msg.buf);
+        });
+        uds::send(s, &[(uds::RECORD, &rec.buf)]).unwrap();
+        loop {
+            let tlvs = uds::recv(s).unwrap();
+            for (t, v) in tlvs {
+                if t == uds::RECORD && String::from_utf8_lossy(&v).contains(id) {
+                    return v;
+                }
+            }
+        }
+    }
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let state = state("sub-layer");
+    let apps_dir = state.join("apps");
+    std::fs::create_dir_all(&apps_dir).unwrap();
+    let blob = b"fake-sub-ui";
+    let digest = dot1os_apps::sha256_hex(blob);
+
+    let authority = state.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+    let _gateway = Gateway(
+        command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority)
+            .env("DOT1OS_APPS", &apps_dir)
+            .spawn()
+            .unwrap(),
+    );
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+    let soon = Instant::now();
+    while controller.read("Device.SoftwareModules.ExecEnv.1.Status") != "Up" {
+        assert!(soon.elapsed() < Duration::from_secs(5), "apps manager did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(apps_dir.join(&digest), blob).unwrap();
+
+    // Seed provider FriendlyName and a provider-owned LocalAgent.MTP row.
+    controller.set("FriendlyName", "isp-default");
+    let mtp_ans = controller.add(&[(
+        "LocalAgent.MTP.".into(),
+        vec![("Alias", "prov-mtp".into()), ("Protocol", "MQTT".into()), ("Enable", "false".into())],
+    )]);
+    assert!(dig(&mtp_ans, &[3]).is_empty(), "add provider MTP row failed: {}", String::from_utf8_lossy(&mtp_ans));
+
+    // Add a subscriber role (Auto on app:: resolves to Subscriber).
+    let ans = controller.add(&[(
+        "LocalAgent.ControllerTrust.Role.".into(),
+        vec![("Alias", "sub-ui".into()), ("Name", "sub-ui".into()), ("Enable", "true".into())],
+    )]);
+    assert!(dig(&ans, &[3]).is_empty(), "add role failed");
+    let ans = controller.add(&[(
+        "LocalAgent.ControllerTrust.Role.[Alias==\"sub-ui\"].Permission.".into(),
+        vec![
+            ("Alias", "p1".into()),
+            ("Enable", "true".into()),
+            ("Order", "1".into()),
+            ("Targets", "Device.DeviceInfo.FriendlyName,Device.LocalAgent.MTP.".into()),
+            ("Param", "rwxn".into()),
+            ("Obj", "rwxn".into()),
+            ("InstantiatedObj", "rwxn".into()),
+        ],
+    )]);
+    assert!(dig(&ans, &[3]).is_empty(), "add perms failed");
+
+    for (id, kind, about) in [
+        ("du-done", "OperationComplete", "Device.SoftwareModules.InstallDU()"),
+        ("du-del", "OperationComplete", "Device.SoftwareModules.DeploymentUnit.*.Uninstall()"),
+    ] {
+        let row = [("ID", id), ("NotifType", kind), ("ReferenceList", about), ("Enable", "true")]
+            .map(|(k, v)| (k, v.to_string()))
+            .to_vec();
+        let _ = controller.add(&[("LocalAgent.Subscription.".to_string(), row)]);
+    }
+    let expect_op = |controller: &mut Controller, want: &str| {
+        for _ in 0..10 {
+            let msg = controller.message();
+            if text(&msg, &[1, 8, 1]) == want {
+                assert!(text(&msg, &[1, 8, 7, 5, 2]).is_empty(), "{want}: {}", text(&msg, &[1, 8, 7, 5, 2]));
+                return;
+            }
+        }
+        panic!("missing {want}");
+    };
+
+    let url = format!("file://subui:1.0@sha256:{digest}");
+    controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.InstallDU()")
+            .str(2, "i1")
+            .bool(3, true)
+            .entry(4, "UUID", "u-sub")
+            .entry(4, "URL", &url)
+            .entry(4, "RequiredRoles", "sub-ui");
+    });
+    expect_op(&mut controller, "du-done");
+
+    let sock = apps_dir.join(".broker/u-sub/broker_agent_path");
+    let soon = Instant::now();
+    while !sock.exists() {
+        assert!(soon.elapsed() < Duration::from_secs(5), "broker socket did not appear");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    let mut ui = uds_connect(&sock, "app::u-sub");
+    // Subscriber edits FriendlyName and adds its own MTP row.
+    let r = uds_req(&mut ui, "app::u-sub", "os::02D105-T1", "s1", 4, |w| {
+        w.msg(2, |w| {
+            w.str(1, "Device.DeviceInfo.").msg(2, |w| {
+                w.str(1, "FriendlyName").str(2, "my-wifi-home");
+            });
+        });
+    });
+    assert!(!String::from_utf8_lossy(&r).contains("not"), "{}", String::from_utf8_lossy(&r));
+    let r = uds_req(&mut ui, "app::u-sub", "os::02D105-T1", "a1", 5, |w| {
+        w.msg(2, |w| {
+            w.str(1, "Device.LocalAgent.MTP.")
+                .msg(2, |w| {
+                    w.str(1, "Alias").str(2, "sub-mtp");
+                })
+                .msg(2, |w| {
+                    w.str(1, "Protocol").str(2, "UDS");
+                })
+                .msg(2, |w| {
+                    w.str(1, "Enable").str(2, "false");
+                });
+        });
+    });
+    assert!(!String::from_utf8_lossy(&r).contains("error"), "{}", String::from_utf8_lossy(&r));
+    assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "my-wifi-home");
+    assert_eq!(controller.read("Device.LocalAgent.MTPNumberOfEntries"), "2");
+
+    // Subscriber cannot delete provider-owned MTP.1 (error 7006).
+    let del = uds_req(&mut ui, "app::u-sub", "os::02D105-T1", "d1", 6, |w| {
+        w.str(2, "Device.LocalAgent.MTP.1.");
+    });
+    let rec = dot1os_management::usp::pb::fields(&del).unwrap();
+    let payload =
+        dot1os_management::usp::pb::fields(dot1os_management::usp::pb::get(&rec, 7).unwrap().bytes()).unwrap();
+    let msg =
+        dot1os_management::usp::pb::fields(dot1os_management::usp::pb::get(&payload, 2).unwrap().bytes()).unwrap();
+    let body = dot1os_management::usp::pb::fields(dot1os_management::usp::pb::get(&msg, 2).unwrap().bytes()).unwrap();
+    let err = dot1os_management::usp::pb::fields(dot1os_management::usp::pb::get(&body, 3).unwrap().bytes()).unwrap();
+    assert_eq!(
+        dot1os_management::usp::pb::get(&err, 1).unwrap().uint(),
+        7006,
+        "expected USP 7006: {}",
+        String::from_utf8_lossy(&del)
+    );
+    assert!(
+        dot1os_management::usp::pb::get(&err, 2).unwrap().str().contains("provider-owned"),
+        "expected provider-owned message: {}",
+        String::from_utf8_lossy(&del)
+    );
+    assert_eq!(controller.read("Device.LocalAgent.MTPNumberOfEntries"), "2");
+
+    // Uninstalling the UI app preserves subscriber edits and subscriber-added rows.
+    controller.ask(7, |w| {
+        w.str(1, "Device.SoftwareModules.DeploymentUnit.1.Uninstall()").str(2, "u1").bool(3, true);
+    });
+    expect_op(&mut controller, "du-del");
+    assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "my-wifi-home");
+    assert_eq!(controller.read("Device.LocalAgent.MTPNumberOfEntries"), "2");
+
+    // ResetSubscriberSettings() reverts FriendlyName and deletes subscriber row while keeping provider row.
+    let resp = controller.ask(7, |w| {
+        w.str(1, "Device.X_ISPX-CO_ResetSubscriberSettings()").str(2, "rs1").bool(3, true);
+    });
+    assert!(dig(&resp, &[2, 7, 1, 4]).is_empty(), "ResetSubscriberSettings failed: {}", String::from_utf8_lossy(&resp));
+    assert_eq!(controller.read("Device.DeviceInfo.FriendlyName"), "isp-default");
+    assert_eq!(controller.read("Device.LocalAgent.MTPNumberOfEntries"), "1");
+    assert_eq!(controller.read("Device.LocalAgent.MTP.1.Alias"), "prov-mtp");
+
+    // FactoryReset() succeeds synchronously and clears provider rows back to defaults.
+    let resp = controller.ask(7, |w| {
+        w.str(1, "Device.FactoryReset()").str(2, "fr1").bool(3, true);
+    });
+    assert!(dig(&resp, &[2, 7, 1, 4]).is_empty(), "FactoryReset failed: {}", String::from_utf8_lossy(&resp));
+    assert_eq!(controller.read("Device.LocalAgent.MTPNumberOfEntries"), "0");
 }
