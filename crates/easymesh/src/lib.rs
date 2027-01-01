@@ -55,7 +55,7 @@ pub use state::{
 pub use steer::{
     BLOCK_VALIDITY, BTM_WAIT, BUSY_BPS, CandidateAp, ClientReading, ClientSteerAction, ClientSteerOutcome,
     ClientSteerRecord, ClientSteerer, DEFAULT_WEAK_RCPI, DWELL_DURATION, FAILED_COOLDOWN, GIVEN_UP_COOLDOWN,
-    MAX_FAILURES, MOVED_COOLDOWN, SEVERE_RCPI, STEER_MARGIN_RCPI,
+    MAX_FAILURES, MOVED_COOLDOWN, OPPORTUNISTIC_QUERY_RCPI, SEVERE_RCPI, STEER_MARGIN_RCPI,
 };
 pub use tlv::{
     Band, DeviceInterface, LinkMetricEntry, MEDIA_ETH_GBE, MEDIA_WIFI_5G_AC, MEDIA_WIFI_5G_AX, OperationalBss, Service,

@@ -18,13 +18,13 @@ use dot1os_easymesh::{
     ClientReading, ClientSteerAction, ClientSteerOutcome, ClientSteerer, Controller, ControllerAction,
     ControllerConfig, DEFAULT_ETH_DEBOUNCE, DEFAULT_WEAK_RCPI, DfsFallbackGuard, EthernetDebounce, LinkMetricEntry,
     MAP_EXT_BACKHAUL_BSS, MAP_EXT_FRONTHAUL_BSS, MAX_ETH_MTU, MEDIA_ETH_GBE, MEDIA_WIFI_5G_AC, MEDIA_WIFI_5G_AX,
-    MSG_AP_METRICS_QUERY, MSG_ASSOC_STA_LINK_METRICS_RESPONSE, MSG_BACKHAUL_STEERING_REQUEST,
+    MSG_AP_METRICS_QUERY, MSG_ASSOC_STA_LINK_METRICS_RESPONSE, MSG_BACKHAUL_STEERING_REQUEST, MSG_BEACON_METRICS_QUERY,
     MSG_BEACON_METRICS_RESPONSE, MSG_CLIENT_ASSOC_CONTROL_REQUEST, MSG_CLIENT_STEERING_BTM_REPORT,
     MSG_CLIENT_STEERING_REQUEST, MSG_LINK_METRIC_RESPONSE, MSG_MULTI_AP_POLICY_CONFIG_REQUEST,
     MSG_OPERATING_CHANNEL_REPORT, MSG_STEERING_COMPLETED, MSG_UNASSOC_STA_LINK_METRICS_QUERY,
-    MSG_UNASSOC_STA_LINK_METRICS_RESPONSE, MULTICAST_1905, MidCache, OnboardingEvent, RadioInfo, Reassembler,
-    StaLinkMetric, SteerTargetBss, TopologySteerer, UnassocStaMetric, classify_backhaul_health, cmdu,
-    generate_backhaul_passphrase, generate_backhaul_ssid, should_enter_agent, tlv::Tlv,
+    MSG_UNASSOC_STA_LINK_METRICS_RESPONSE, MULTICAST_1905, MidCache, OPPORTUNISTIC_QUERY_RCPI, OnboardingEvent,
+    RadioInfo, Reassembler, StaLinkMetric, SteerTargetBss, TopologySteerer, UnassocStaMetric, classify_backhaul_health,
+    cmdu, generate_backhaul_passphrase, generate_backhaul_ssid, should_enter_agent, tlv::Tlv,
 };
 use dot1os_sdk::{Bus, Mac, Next, Number, Object, Picture, Time, Values, Wrong};
 use objects::{
@@ -60,6 +60,7 @@ const METRIC_INTERVAL: Duration = Duration::from_secs(10);
 const CLIENT_METRIC_INTERVAL: Duration = Duration::from_secs(2);
 const REMOTE_STALE_AFTER: Duration = Duration::from_secs(15);
 const UNASSOC_QUERY_INTERVAL: Duration = Duration::from_secs(4);
+const BEACON_QUERY_INTERVAL: Duration = Duration::from_secs(12);
 const AGENT_NET_SYNC_INTERVAL: Duration = Duration::from_secs(5);
 const ETH_PROBE_INTERVAL: Duration = Duration::from_secs(2);
 const DFS_ISLAND_TIMEOUT: Duration = Duration::from_secs(60);
@@ -285,6 +286,8 @@ struct ClientIdentity {
     layer3: String,
 }
 
+type PendingBeaconQueries = BTreeMap<[u8; 6], ([u8; 6], u16, u8, u8, Instant)>;
+
 struct MeshEngine {
     role: Role,
     effective_role: Role,
@@ -308,6 +311,8 @@ struct MeshEngine {
     last_client_metric_sent: Option<Instant>,
     last_client_steer_tick: Option<Instant>,
     last_unassoc_query: Option<Instant>,
+    last_beacon_query: Option<Instant>,
+    pending_beacon_queries: PendingBeaconQueries,
     last_agent_net_sync: Option<Instant>,
     last_eth_probe: Option<Instant>,
     last_up_eth_ports: BTreeSet<String>,
@@ -359,6 +364,8 @@ impl MeshEngine {
             last_client_metric_sent: None,
             last_client_steer_tick: None,
             last_unassoc_query: None,
+            last_beacon_query: None,
+            pending_beacon_queries: BTreeMap::new(),
             last_agent_net_sync: None,
             last_eth_probe: None,
             last_up_eth_ports: BTreeSet::new(),
@@ -926,7 +933,11 @@ pub fn run() -> io::Result<()> {
                 engine.force_client_metrics = true;
             }
             Next::Event { path, values } if path == BEACON_REPORT_EVENT => {
-                record_beacon_report(&mut engine, &bus.values, &values, now);
+                if engine.effective_role == Role::Agent {
+                    forward_agent_beacon_report(&mut engine, &values, &tx, now);
+                } else {
+                    record_beacon_report(&mut engine, &bus.values, &values, now);
+                }
             }
             Next::Own(event) => {
                 commit_id = handle_button(&mut engine, event, &mut tx, &mut bus, &mut agent_rows, commit_id)?;
@@ -1159,6 +1170,7 @@ fn apply_controller_actions(
                                         channel: e.channel,
                                         rcpi: e.rcpi,
                                         measured: true,
+                                        sta_mac: Some(e.sta_mac),
                                     },
                                     updated: now,
                                 },
@@ -1169,10 +1181,17 @@ fn apply_controller_actions(
                 OnboardingEvent::BeaconReport { agent, sta_mac, status: 0, elements } => {
                     for elem in elements {
                         if elem.len() >= 21 {
-                            let op_class = elem[0];
-                            let channel = elem[1];
-                            let rcpi = elem[13];
                             let Ok(bssid) = <[u8; 6]>::try_from(&elem[15..21]) else { continue };
+                            let mut op_class = elem[0];
+                            let mut channel = elem[1];
+                            if (op_class == 0 || channel == 0)
+                                && let Some((c, ch)) = lookup_local_bss_channel(&bus.values, bssid)
+                                    .or_else(|| engine.remote_bss.get(&bssid).map(|b| (b.op_class, b.channel)))
+                            {
+                                op_class = c;
+                                channel = ch;
+                            }
+                            let rcpi = elem[13];
                             let (owner_al, ssid) = lookup_bss_owner(engine, &bus.values, bssid)
                                 .unwrap_or((agent, default_fronthaul_ssid(&bus.values, &engine.last_profiles)));
                             engine.remote_unassoc.insert(
@@ -1186,10 +1205,12 @@ fn apply_controller_actions(
                                         channel,
                                         rcpi,
                                         measured: true,
+                                        sta_mac: Some(sta_mac),
                                     },
                                     updated: now,
                                 },
                             );
+                            engine.force_steer_tick = true;
                         }
                     }
                 }
@@ -1319,8 +1340,15 @@ fn apply_agent_actions(
                 bssid,
                 ssid,
             }) => {
-                if let Some(ap_row) = find_ap_for_bssid(&bus.values, bssid).or_else(|| first_fronthaul_ap(&bus.values))
+                let now = Instant::now();
+                engine
+                    .pending_beacon_queries
+                    .retain(|_, (_, _, _, _, at)| now.saturating_duration_since(*at) < Duration::from_secs(10));
+                if let Some(ap_row) = find_ap_for_sta(&bus.values, sta_mac)
+                    .or_else(|| find_ap_for_bssid(&bus.values, bssid))
+                    .or_else(|| first_fronthaul_ap(&bus.values))
                 {
+                    engine.pending_beacon_queries.insert(sta_mac, (controller, mid, op_class, channel, now));
                     let mut args = Values::new();
                     args.insert("MACAddress".into(), Mac(sta_mac).to_string());
                     args.insert("OperatingClass".into(), op_class.to_string());
@@ -1328,15 +1356,16 @@ fn apply_agent_actions(
                     args.insert("SSID".into(), ssid);
                     let id = engine.next_cmd_id();
                     let _ = bus.run(id, format!("{ap_row}X_ISPX-CO_ReqBeacon()"), args);
-                }
-                let msg = cmdu::Cmdu::new(
-                    MSG_BEACON_METRICS_RESPONSE,
-                    mid,
-                    false,
-                    vec![Tlv::BeaconMetricsResponse { sta_mac, status: 0, elements: Vec::new() }.encode()],
-                );
-                for frame in msg.encode_frames(engine.al_mac, controller, MAX_ETH_MTU) {
-                    tx.send_all(&frame);
+                } else {
+                    let msg = cmdu::Cmdu::new(
+                        MSG_BEACON_METRICS_RESPONSE,
+                        mid,
+                        false,
+                        vec![Tlv::BeaconMetricsResponse { sta_mac, status: 0, elements: Vec::new() }.encode()],
+                    );
+                    for frame in msg.encode_frames(engine.al_mac, controller, MAX_ETH_MTU) {
+                        tx.send_all(&frame);
+                    }
                 }
             }
             AgentAction::Event(OnboardingEvent::ClientSteerRequested {
@@ -2724,6 +2753,64 @@ fn target_phy_type_for_bssid(values: &Values, bssid: [u8; 6], op_class: u8) -> u
     }
 }
 
+fn find_ap_for_sta(values: &Values, sta_mac: [u8; 6]) -> Option<String> {
+    let target = Mac(sta_mac).to_string();
+    row_prefixes(values, "Device.WiFi.AccessPoint.").into_iter().find(|ap| {
+        row_prefixes(values, &format!("{ap}AssociatedDevice.")).into_iter().any(|sr| {
+            values.get(&format!("{sr}Active")).is_some_and(|a| a == "true")
+                && values.get(&format!("{sr}MACAddress")).is_some_and(|m| m.eq_ignore_ascii_case(&target))
+        })
+    })
+}
+
+fn lookup_local_bss_channel(values: &Values, bssid: [u8; 6]) -> Option<(u8, u8)> {
+    let target = Mac(bssid).to_string();
+    let srow = row_prefixes(values, "Device.WiFi.SSID.")
+        .into_iter()
+        .find(|s| values.get(&format!("{s}BSSID")).is_some_and(|b| b.eq_ignore_ascii_case(&target)))?;
+    let ll = values.get(&format!("{srow}LowerLayers"))?;
+    let rrow = resolve_ref(values, ll)?;
+    let band_name = values.get(&format!("{rrow}OperatingFrequencyBand")).map(String::as_str).unwrap_or("5GHz");
+    let band = Band::from_name(band_name).unwrap_or(Band::Ghz5);
+    let ch = live_radio_channel(values, &rrow)?;
+    let bw = values
+        .get(&format!("{rrow}CurrentOperatingChannelBandwidth"))
+        .or_else(|| values.get(&format!("{rrow}OperatingChannelBandwidth")))
+        .map(|s| parse_bw_mhz(s))
+        .unwrap_or(20);
+    Some((channel_to_op_class(band, ch, bw), ch))
+}
+
+fn forward_agent_beacon_report(engine: &mut MeshEngine, event: &Values, tx: &dyn Transport, now: Instant) {
+    let Some(ctrl) = engine.saved.enrolled_controller else { return };
+    let Some(sta) = event.get("MACAddress").and_then(|s| Mac::parse(s)) else { return };
+    let Some(bssid) = event.get("BSSID").and_then(|s| Mac::parse(s)) else { return };
+    let Some(rcpi) = event.get("SignalStrength").and_then(|s| s.parse::<u8>().ok()) else { return };
+    engine
+        .pending_beacon_queries
+        .retain(|_, (_, _, _, _, at)| now.saturating_duration_since(*at) < Duration::from_secs(10));
+    let (target_ctrl, mid, op_class, channel) = engine
+        .pending_beacon_queries
+        .get(&sta.0)
+        .copied()
+        .map(|(c, m, oc, ch, _)| (c, m, oc, ch))
+        .unwrap_or_else(|| (ctrl, engine.next_mid(), 0, 0));
+    let mut elem = vec![0u8; 21];
+    elem[0] = op_class;
+    elem[1] = channel;
+    elem[13] = rcpi;
+    elem[15..21].copy_from_slice(&bssid.0);
+    let msg = cmdu::Cmdu::new(
+        MSG_BEACON_METRICS_RESPONSE,
+        mid,
+        false,
+        vec![Tlv::BeaconMetricsResponse { sta_mac: sta.0, status: 0, elements: vec![elem] }.encode()],
+    );
+    for frame in msg.encode_frames(engine.al_mac, target_ctrl, MAX_ETH_MTU) {
+        tx.send_all(&frame);
+    }
+}
+
 fn sta_current_ssid(engine: &MeshEngine, values: &Values, sta_mac: [u8; 6]) -> String {
     if let Some(rs) = engine.remote_stas.get(&sta_mac)
         && let Some(rb) = engine.remote_bss.get(&rs.bssid)
@@ -3062,11 +3149,22 @@ fn record_beacon_report(engine: &mut MeshEngine, values: &Values, event: &Values
     let Some(rcpi) = event.get("SignalStrength").and_then(|s| s.parse::<u8>().ok()) else { return };
     let (al_mac, ssid) = lookup_bss_owner(engine, values, bssid.0)
         .unwrap_or((engine.al_mac, default_fronthaul_ssid(values, &engine.last_profiles)));
-    let (op_class, channel) = engine.remote_bss.get(&bssid.0).map(|b| (b.op_class, b.channel)).unwrap_or((115, 36));
+    let (op_class, channel) = lookup_local_bss_channel(values, bssid.0)
+        .or_else(|| engine.remote_bss.get(&bssid.0).map(|b| (b.op_class, b.channel)))
+        .unwrap_or((115, 36));
     engine.remote_unassoc.insert(
         (sta.0, bssid.0),
         UnassocObs {
-            candidate: CandidateAp { al_mac, bssid: bssid.0, ssid, op_class, channel, rcpi, measured: true },
+            candidate: CandidateAp {
+                al_mac,
+                bssid: bssid.0,
+                ssid,
+                op_class,
+                channel,
+                rcpi,
+                measured: true,
+                sta_mac: Some(sta.0),
+            },
             updated: now,
         },
     );
@@ -3086,6 +3184,7 @@ fn tick_client_steering(
     }
     let mut clients = Vec::<ClientReading>::new();
     let mut candidates = Vec::<CandidateAp>::new();
+    let mut local_targets = Vec::<(String, u8, u8)>::new();
     let mut bss_bytes = BTreeMap::<[u8; 6], u64>::new();
 
     // Local fronthaul BSSes & associated STAs.
@@ -3107,6 +3206,7 @@ fn tick_client_steering(
                 if port_name.is_empty() { (0, 0, 0, 0, 0, 0) } else { read_netdev_stats(&port_name) };
             let total = tx_b.saturating_add(rx_b);
             bss_bytes.insert(bssid.0, total);
+            local_targets.push((ssid_name.clone(), op_class, ch));
             candidates.push(CandidateAp {
                 al_mac: engine.al_mac,
                 bssid: bssid.0,
@@ -3115,6 +3215,7 @@ fn tick_client_steering(
                 channel: ch,
                 rcpi: 0,
                 measured: false,
+                sta_mac: None,
             });
             let Some(ap_row) = find_ap_for_ssid(values, &srow) else { continue };
             for sta_row in row_prefixes(values, &format!("{ap_row}AssociatedDevice.")) {
@@ -3150,6 +3251,7 @@ fn tick_client_steering(
             channel: b.channel,
             rcpi: 0,
             measured: false,
+            sta_mac: None,
         });
     }
     for (&sta_mac, s) in &engine.remote_stas {
@@ -3171,8 +3273,10 @@ fn tick_client_steering(
         });
     }
     // Measured candidates (802.11k Beacon Reports and Unassociated STA observations).
-    for obs in engine.remote_unassoc.values() {
-        candidates.push(obs.candidate.clone());
+    for (&(sta_mac, _), obs) in &engine.remote_unassoc {
+        let mut c = obs.candidate.clone();
+        c.sta_mac = Some(sta_mac);
+        candidates.push(c);
     }
 
     // Tick the centralized state machine and dispatch actions locally or over 0x893a.
@@ -3263,16 +3367,18 @@ fn tick_client_steering(
         }
     }
 
-    // Query peer Agents and idle local weak STAs after steering dispatch so ReqBeacon
+    // Query peer Agents and idle STAs after steering dispatch so ReqBeacon
     // never collides with an in-flight BSS_TM_REQ on wpa_supplicant.
+    let unassoc_due =
+        engine.last_unassoc_query.is_none_or(|last| now.saturating_duration_since(last) >= UNASSOC_QUERY_INTERVAL);
+    let beacon_due =
+        engine.last_beacon_query.is_none_or(|last| now.saturating_duration_since(last) >= BEACON_QUERY_INTERVAL);
     let weak_macs: Vec<[u8; 6]> = clients
         .iter()
         .filter(|c| c.rcpi != 255 && c.rcpi < c.weak_rcpi && !engine.client_steerer.is_busy(&c.sta_mac, now))
         .map(|c| c.sta_mac)
         .collect();
-    if !weak_macs.is_empty()
-        && engine.last_unassoc_query.is_none_or(|last| now.saturating_duration_since(last) >= UNASSOC_QUERY_INTERVAL)
-    {
+    if unassoc_due && !weak_macs.is_empty() {
         engine.last_unassoc_query = Some(now);
         let agents: Vec<[u8; 6]> = engine.saved.enrolled_agents.iter().copied().collect();
         for agent in agents {
@@ -3290,13 +3396,22 @@ fn tick_client_steering(
                 tx.send_all(&frame);
             }
         }
-        let local_al = engine.al_mac;
-        for c in clients.iter().filter(|c| c.al_mac == local_al && c.rcpi != 255 && c.rcpi < c.weak_rcpi) {
-            if engine.client_steerer.is_busy(&c.sta_mac, now) {
-                continue;
-            }
+    }
+    let local_al = engine.al_mac;
+    let mut sent_beacon_query = false;
+    for c in &clients {
+        if c.rcpi == 255 || engine.client_steerer.is_busy(&c.sta_mac, now) {
+            continue;
+        }
+        let query_weak = unassoc_due && c.rcpi < c.weak_rcpi;
+        let query_opp = beacon_due && c.rcpi < OPPORTUNISTIC_QUERY_RCPI;
+        if !query_weak && !query_opp {
+            continue;
+        }
+        sent_beacon_query = true;
+        if c.al_mac == local_al {
             let Some(ap_row) = find_ap_for_bssid(values, c.bssid) else { continue };
-            let peer_targets: std::collections::BTreeSet<(u8, u8)> =
+            let peer_targets: BTreeSet<(u8, u8)> =
                 engine.remote_bss.values().filter(|b| b.ssid == c.ssid).map(|b| (b.op_class, b.channel)).collect();
             for (op_class, channel) in peer_targets {
                 let mut args = Values::new();
@@ -3307,7 +3422,44 @@ fn tick_client_steering(
                 let id = engine.next_cmd_id();
                 let _ = bus.run(id, format!("{ap_row}X_ISPX-CO_ReqBeacon()"), args);
             }
+        } else {
+            let mut targets = BTreeSet::<(u8, u8)>::new();
+            for (ssid, op_class, ch) in &local_targets {
+                if *ssid == c.ssid {
+                    targets.insert((*op_class, *ch));
+                }
+            }
+            for b in engine.remote_bss.values() {
+                if b.al_mac != c.al_mac && b.ssid == c.ssid {
+                    targets.insert((b.op_class, b.channel));
+                }
+            }
+            for (op_class, channel) in targets {
+                let mid = engine.next_mid();
+                let q = cmdu::Cmdu::new(
+                    MSG_BEACON_METRICS_QUERY,
+                    mid,
+                    false,
+                    vec![
+                        Tlv::BeaconMetricsQuery {
+                            sta_mac: c.sta_mac,
+                            op_class,
+                            channel,
+                            bssid: [0xff; 6],
+                            reporting_detail: 0,
+                            ssid: c.ssid.clone(),
+                        }
+                        .encode(),
+                    ],
+                );
+                for frame in q.encode_frames(engine.al_mac, c.al_mac, MAX_ETH_MTU) {
+                    tx.send_all(&frame);
+                }
+            }
         }
+    }
+    if beacon_due && sent_beacon_query {
+        engine.last_beacon_query = Some(now);
     }
 
     let up = read_uptime();
@@ -4105,5 +4257,72 @@ IP address       HW type     Flags       HW address            Mask     Device\n
         assert!(fallback_tx.on_calls.borrow().is_empty());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn find_ap_for_sta_picks_matching_radio_ap() {
+        let mut values = Values::new();
+        values.insert("Device.WiFi.AccessPoint.1.Enable".into(), "true".into());
+        values.insert("Device.WiFi.AccessPoint.3.AssociatedDevice.1.Active".into(), "true".into());
+        values.insert("Device.WiFi.AccessPoint.3.AssociatedDevice.1.MACAddress".into(), "52:97:19:2a:f4:8f".into());
+        assert_eq!(
+            find_ap_for_sta(&values, [0x52, 0x97, 0x19, 0x2a, 0xf4, 0x8f]).as_deref(),
+            Some("Device.WiFi.AccessPoint.3.")
+        );
+        assert_eq!(find_ap_for_sta(&values, [0x02, 0, 0, 0, 9, 9]), None);
+    }
+
+    #[test]
+    fn forward_agent_beacon_report_encodes_0x8012_to_controller() {
+        use std::cell::RefCell;
+
+        struct CaptureTx(RefCell<Vec<Vec<u8>>>);
+        impl Transport for CaptureTx {
+            fn sync_ports(&mut self, _: &[(String, u32, [u8; 6])]) {}
+            fn send_all(&self, frame: &[u8]) {
+                self.0.borrow_mut().push(frame.to_vec());
+            }
+            fn recv(&mut self) -> Vec<([u8; 6], Vec<u8>)> {
+                Vec::new()
+            }
+            fn first_mac(&self) -> Option<[u8; 6]> {
+                None
+            }
+        }
+
+        let ctrl_al = [0xd4, 0x0d, 0xab, 0xe2, 0x90, 0x66];
+        let agent_al = [0x24, 0xf5, 0xa2, 0xbf, 0x01, 0x09];
+        let sta_mac = [0x52, 0x97, 0x19, 0x2a, 0xf4, 0x8f];
+        let bssid = [0x8a, 0x0c, 0x43, 0x26, 0x60, 0x30];
+        let saved = SavedState { enrolled_controller: Some(ctrl_al), ..SavedState::default() };
+        let mut engine = MeshEngine::new(agent_al, saved);
+        let now = Instant::now();
+        engine.pending_beacon_queries.insert(sta_mac, (ctrl_al, 4242, 124, 153, now));
+
+        let mut ev = Values::new();
+        ev.insert("MACAddress".into(), Mac(sta_mac).to_string());
+        ev.insert("BSSID".into(), Mac(bssid).to_string());
+        ev.insert("SignalStrength".into(), "140".into());
+
+        let tx = CaptureTx(RefCell::new(Vec::new()));
+        forward_agent_beacon_report(&mut engine, &ev, &tx, now);
+        let frames = tx.0.borrow();
+        assert_eq!(frames.len(), 1);
+        let frag = cmdu::decode_frame(&frames[0]).unwrap();
+        let (_, _, decoded) = Reassembler::default().push(frag, now).unwrap();
+        assert_eq!(decoded.msg_type, MSG_BEACON_METRICS_RESPONSE);
+        assert_eq!(decoded.mid, 4242);
+        let tlv = Tlv::decode(&decoded.tlvs[0]);
+        match tlv {
+            Tlv::BeaconMetricsResponse { sta_mac: s, status, elements } => {
+                assert_eq!(s, sta_mac);
+                assert_eq!(status, 0);
+                assert_eq!(elements.len(), 1);
+                assert_eq!(elements[0].len(), 21);
+                assert_eq!((elements[0][0], elements[0][1], elements[0][13]), (124, 153, 140));
+                assert_eq!(&elements[0][15..21], &bssid);
+            }
+            other => panic!("unexpected TLV: {other:?}"),
+        }
     }
 }
