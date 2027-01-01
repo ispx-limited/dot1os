@@ -8,14 +8,78 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
-  ci:
-    name: ci
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 0
+      - id: filter
+        shell: sh
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" HEAD)
+          if [ -z "$files" ]; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          code=false
+          printf '%s\n' "$files" | while IFS= read -r f; do
+            case "$f" in
+              *.md|docs/*|hooks/*|release-notes/*|mkdocs.yml|requirements.txt|.github/workflows/docs.yml|.github/ISSUE_TEMPLATE/*|.github/pull_request_template.md)
+                ;;
+              *)
+                echo "code"
+                break
+                ;;
+            esac
+          done | grep -q '^code$' && code=true || true
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+  lint:
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - run: python3 scripts/check.py
+      - run: sh scripts/check-kernel.sh
+      - if: needs.changes.outputs.code == 'true'
+        run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libssl-dev pkg-config
+      - if: needs.changes.outputs.code == 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-lint-${{ runner.os }}-
+      - if: needs.changes.outputs.code == 'true'
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
       - run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libssl-dev pkg-config
       - uses: actions/cache@v6
         with:
@@ -24,15 +88,71 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: cargo-test-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
           restore-keys: |
-            cargo-${{ runner.os }}-
-      - uses: docker/setup-buildx-action@v4
+            cargo-test-${{ runner.os }}-
+      - run: make test
+
+  arm:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - id: parts-cache
+        uses: actions/cache@v6
+        with:
+          path: target/parts/virt
+          key: parts-virt-${{ runner.os }}-${{ hashFiles('image/tools/**', 'image/chips/virt/chip.conf') }}
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/armv7-unknown-linux-musleabihf
+            target/release
+          key: cargo-arm-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-arm-${{ runner.os }}-
       # OpenSSL and hostapd, which are linked into the program for a router.
+      - if: steps.parts-cache.outputs.cache-hit != 'true'
+        run: |
+          docker build -q --build-arg ARCH=arm --build-arg WIFI=yes --build-arg WIFI_CLIENT=yes -t dot1os-tools:virt -f image/tools/Dockerfile image
+          image/parts.sh virt
+      - run: DOT1OS_USE_CACHED_PARTS=1 make arm
+
+  advisories:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    env:
+      DENY: "0.22.3"
+      DENY_SHA256: "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c"
+    steps:
+      - uses: actions/checkout@v7
       - run: |
-          docker buildx build --load \
-            --cache-from type=gha,scope=tools-virt \
-            --cache-to type=gha,scope=tools-virt,mode=max \
-            --build-arg ARCH=arm --build-arg WIFI=yes --build-arg WIFI_CLIENT=yes \
-            -t dot1os-tools:virt -f image/tools/Dockerfile image
-      - run: make lint test arm advisories
+          triple=x86_64-unknown-linux-musl
+          curl -fsSL -o /tmp/deny.tar.gz "https://github.com/EmbarkStudios/cargo-deny/releases/download/${DENY}/cargo-deny-${DENY}-${triple}.tar.gz"
+          printf '%s  %s\n' "$DENY_SHA256" /tmp/deny.tar.gz | sha256sum -c -
+          tar xzf /tmp/deny.tar.gz --strip-components=1 -C /tmp "cargo-deny-${DENY}-${triple}/cargo-deny"
+          rm -f /tmp/deny.tar.gz
+          /tmp/cargo-deny --locked check
+
+  ci:
+    name: ci
+    needs: [lint, test, arm, advisories]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          LINT: ${{ needs.lint.result }}
+          TEST: ${{ needs.test.result }}
+          ARM: ${{ needs.arm.result }}
+          ADVISORIES: ${{ needs.advisories.result }}
+        run: |
+          echo "lint=$LINT test=$TEST arm=$ARM advisories=$ADVISORIES"
+          [ "$LINT" = "success" ]
+          for r in "$TEST" "$ARM" "$ADVISORIES"; do
+            [ "$r" = "success" ] || [ "$r" = "skipped" ]
+          done
