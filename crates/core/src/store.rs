@@ -205,9 +205,28 @@ impl Store {
         if self.config.before.is_some() {
             self.undone = self.swap().into_keys().collect();
             self.prove();
+            let undone = self.undone.clone();
+            self.keep_reverted(&undone);
         }
         migrate_legacy_endpoints(&mut self.config);
         self
+    }
+
+    /// Marks paths reverted by a failed reachability trial as decided so subsequent boots do not re-apply them.
+    pub fn keep_reverted(&mut self, paths: &[String]) {
+        let Some(defaults) = &mut self.config.defaults else { return };
+        let mut changed = false;
+        for path in paths {
+            changed |= defaults.untouched.remove(path);
+            if let Some(row) = parent_row(path)
+                && self.config.rows.contains(&row)
+            {
+                changed |= defaults.rows.remove(&row);
+            }
+        }
+        if changed {
+            self.unsaved = true;
+        }
     }
 
     /// When the last commit was made, by the clock as it was then.
@@ -440,7 +459,14 @@ impl Store {
     ///
     /// A gateway that is new gets everything. On one that is in use a field that nobody has set follows the image, and so does
     /// a row that nobody has changed, also when it is no longer in the image. What somebody set or deleted stays as it is.
+    #[cfg(test)]
     pub fn first(&mut self) -> Option<Changes> {
+        self.first_checked(|_| false)
+    }
+
+    /// Like `first`, but starts a reachability trial when an already-managed gateway receives
+    /// image-default changes that `may_cut_off` flags as able to break controller connectivity.
+    pub fn first_checked(&mut self, may_cut_off: impl FnOnce(&Changes) -> bool) -> Option<Changes> {
         let known = |row: &FirstRow| {
             let columns = self.columns(&row.table);
             let field = |name: &String| columns.iter().any(|def| def.path.ends_with(&format!("{{i}}.{name}")));
@@ -525,6 +551,11 @@ impl Store {
         let outer = |row: &&String| !gone.iter().any(|other| other != *row && under(row, other));
         ops.extend(gone.iter().filter(outer).map(|path| Op::Delete { path: path.clone() }));
 
+        let had_external_controller =
+            self.config.rows.iter().any(|row| is_external_controller(row, &self.config.values));
+        let prior =
+            (had_external_controller && !ops.is_empty() && self.config.before.is_none()).then(|| self.config.clone());
+        let mut trial_started = false;
         if !ops.is_empty() {
             let last = self.config.last_commit;
             changes.extend(self.add_quietly("the image", ops));
@@ -532,11 +563,20 @@ impl Store {
                 // It was refused, and says why. Nothing is noted of what is not there.
                 return Some(changes);
             }
+            if let Some(prior) = prior
+                && may_cut_off(&changes)
+            {
+                self.config.before = Some(Box::new(prior));
+                trial_started = true;
+            }
         }
         if was.as_ref() != Some(&now) {
             for config in [Some(&mut self.config), self.waiting.as_mut()].into_iter().flatten() {
                 config.defaults = Some(now.clone());
             }
+            self.unsaved = true;
+        }
+        if trial_started {
             self.unsaved = true;
         }
         Some(changes)
@@ -576,6 +616,28 @@ impl Store {
         if gone.is_empty() {
             return gone;
         }
+        // Never orphan a managed gateway by dropping the last enabled external controller.
+        const CONTROLLERS: &str = "Device.LocalAgent.Controller.";
+        let existing_external: Vec<String> =
+            self.config.rows.iter().filter(|row| is_external_controller(row, &self.config.values)).cloned().collect();
+        if !existing_external.is_empty() {
+            let has_remaining_external = existing_external.iter().any(|row| !gone.contains(row))
+                || ops.iter().any(|op| matches!(op, Op::Add { table, values, .. } if table == CONTROLLERS && is_external_controller_fields(values)));
+            if !has_remaining_external {
+                gone.retain(|row| !existing_external.iter().any(|ctrl| under(row, ctrl)));
+            }
+        }
+        // Never lock out future OTA upgrades by dropping the last enabled signing key.
+        const IMAGE_KEYS: &str = "Device.DeviceInfo.X_ISPX-CO_ImageKey.";
+        let existing_keys: Vec<String> =
+            self.config.rows.iter().filter(|row| is_enabled_image_key(row, &self.config.values)).cloned().collect();
+        if !existing_keys.is_empty() {
+            let has_remaining_key = existing_keys.iter().any(|row| !gone.contains(row))
+                || ops.iter().any(|op| matches!(op, Op::Add { table, values, .. } if table == IMAGE_KEYS && is_enabled_image_key_fields(values)));
+            if !has_remaining_key {
+                gone.retain(|row| !existing_keys.iter().any(|k| under(row, k)));
+            }
+        }
         // How it will be, to see what still points where.
         let mut values = self.config.values.clone();
         for op in ops {
@@ -596,7 +658,7 @@ impl Store {
             });
             let pointed = pointed.collect::<BTreeSet<_>>();
             let before = gone.len();
-            gone.retain(|row| !pointed.iter().any(|to| under(to, row)));
+            gone.retain(|row| !pointed.iter().any(|to| under(to, row) || under(row, to)));
             // One that stays may point at another.
             if gone.len() == before {
                 return gone;
@@ -1248,6 +1310,27 @@ fn table_of(row: &str) -> String {
     trimmed.rfind('.').map_or(String::new(), |at| trimmed[..=at].into())
 }
 
+fn is_external_controller_fields(values: &BTreeMap<String, String>) -> bool {
+    values.get("Enable").is_none_or(|v| v != "false")
+        && !values.get("EndpointID").is_some_and(|ep| ep.starts_with("app::"))
+}
+
+fn is_external_controller(row: &str, values: &BTreeMap<String, String>) -> bool {
+    table_of(row) == "Device.LocalAgent.Controller."
+        && values.get(&format!("{row}Enable")).is_none_or(|v| v != "false")
+        && !values.get(&format!("{row}EndpointID")).is_some_and(|ep| ep.starts_with("app::"))
+}
+
+fn is_enabled_image_key_fields(values: &BTreeMap<String, String>) -> bool {
+    values.get("Enable").is_none_or(|v| v != "false") && values.get("Key").is_some_and(|k| !k.is_empty())
+}
+
+fn is_enabled_image_key(row: &str, values: &BTreeMap<String, String>) -> bool {
+    table_of(row) == "Device.DeviceInfo.X_ISPX-CO_ImageKey."
+        && values.get(&format!("{row}Enable")).is_none_or(|v| v != "false")
+        && values.get(&format!("{row}Key")).is_some_and(|k| !k.is_empty())
+}
+
 /// Migrates pre-TR-181-2.22 `Device.WiFi.EndPoint.{i}.LowerLayers` rows to `SSIDReference`
 /// backed by a dedicated `Device.WiFi.SSID.{j}.` row, and rewrites matching bridge port refs.
 fn migrate_legacy_endpoints(config: &mut Config) -> bool {
@@ -1649,6 +1732,229 @@ mod tests {
         let rows = |store: &Store| store.config.rows.iter().cloned().collect::<Vec<_>>();
         let left = rows(&start("[]"));
         assert_eq!(left, ["Device.Friend.2.", "Device.LocalAgent.Subscription.1."], "the controller's row needs it");
+    }
+
+    #[test]
+    fn an_image_without_controllers_keeps_the_last_controller_and_its_dependencies() {
+        let path = directory("keep-controller");
+        let defs = || {
+            vec![
+                Def::config("Device.MQTT.Client.{i}.Alias", Kind::Text { max: 32 }, ""),
+                Def::config("Device.LocalAgent.ControllerTrust.Role.{i}.Alias", Kind::Text { max: 32 }, ""),
+                Def::config(
+                    "Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.Targets",
+                    Kind::Text { max: 64 },
+                    "",
+                ),
+                Def::config("Device.LocalAgent.Controller.{i}.EndpointID", Kind::Text { max: 64 }, ""),
+                Def::config(
+                    "Device.LocalAgent.Controller.{i}.AssignedRole",
+                    Kind::row(&["Device.LocalAgent.ControllerTrust.Role."]),
+                    "",
+                ),
+                Def::config(
+                    "Device.LocalAgent.Controller.{i}.MTP.{i}.MQTT.Reference",
+                    Kind::row(&["Device.MQTT.Client."]),
+                    "",
+                ),
+            ]
+        };
+        let start = |image: &str| {
+            let mut store = open(&path);
+            store.own(lamps());
+            store.own(defs());
+            store.model(serde_json::from_str(image).unwrap());
+            store.first().unwrap();
+            save(&path, &encode(&store.config)).unwrap();
+            store
+        };
+        let image1 = r#"[
+            {"table": "Device.MQTT.Client.", "number": 1, "values": {"Alias": "b1"}},
+            {"table": "Device.LocalAgent.ControllerTrust.Role.", "number": 1, "values": {"Alias": "r1"}},
+            {"table": "Device.LocalAgent.ControllerTrust.Role.1.Permission.", "number": 1, "values": {"Targets": "Device."}},
+            {"table": "Device.LocalAgent.Controller.", "number": 1, "values": {"EndpointID": "self::c1", "AssignedRole": "Device.LocalAgent.ControllerTrust.Role.1"}},
+            {"table": "Device.LocalAgent.Controller.1.MTP.", "number": 1, "values": {"MQTT.Reference": "Device.MQTT.Client.1"}},
+            {"table": "Device.Person.", "number": 1, "values": {"Alias": "gone"}}
+        ]"#;
+        let _ = start(image1);
+
+        let kept = start("[]").config.rows.into_iter().collect::<Vec<_>>();
+        assert_eq!(
+            kept,
+            [
+                "Device.LocalAgent.Controller.1.",
+                "Device.LocalAgent.Controller.1.MTP.1.",
+                "Device.LocalAgent.ControllerTrust.Role.1.",
+                "Device.LocalAgent.ControllerTrust.Role.1.Permission.1.",
+                "Device.MQTT.Client.1.",
+            ]
+        );
+
+        let image3 = r#"[
+            {"table": "Device.MQTT.Client.", "number": 2, "values": {"Alias": "b2"}},
+            {"table": "Device.LocalAgent.Controller.", "number": 2, "values": {"EndpointID": "self::c2"}},
+            {"table": "Device.LocalAgent.Controller.2.MTP.", "number": 1, "values": {"MQTT.Reference": "Device.MQTT.Client.2"}}
+        ]"#;
+        let replaced = start(image3).config.rows.into_iter().collect::<Vec<_>>();
+        assert_eq!(
+            replaced,
+            ["Device.LocalAgent.Controller.2.", "Device.LocalAgent.Controller.2.MTP.1.", "Device.MQTT.Client.2.",]
+        );
+    }
+
+    #[test]
+    fn app_controller_does_not_allow_dropping_the_last_external_controller() {
+        let path = directory("app-ctrl-guard");
+        let defs = || {
+            vec![
+                Def::config("Device.MQTT.Client.{i}.Alias", Kind::Text { max: 32 }, ""),
+                Def::config("Device.LocalAgent.Controller.{i}.Enable", Kind::Bool, "true"),
+                Def::config("Device.LocalAgent.Controller.{i}.EndpointID", Kind::Text { max: 64 }, ""),
+                Def::config(
+                    "Device.LocalAgent.Controller.{i}.MTP.{i}.MQTT.Reference",
+                    Kind::row(&["Device.MQTT.Client."]),
+                    "",
+                ),
+            ]
+        };
+        let start = |image: &str| {
+            let mut store = open(&path);
+            store.own(defs());
+            store.model(serde_json::from_str(image).unwrap());
+            store.first().unwrap();
+            save(&path, &encode(&store.config)).unwrap();
+            store
+        };
+        let image1 = r#"[
+            {"table": "Device.MQTT.Client.", "number": 1, "values": {"Alias": "b1"}},
+            {"table": "Device.LocalAgent.Controller.", "number": 1, "values": {"Enable": "true", "EndpointID": "self::herder"}},
+            {"table": "Device.LocalAgent.Controller.1.MTP.", "number": 1, "values": {"MQTT.Reference": "Device.MQTT.Client.1"}}
+        ]"#;
+        let mut store = start(image1);
+        let add_app = Op::Add {
+            table: "Device.LocalAgent.Controller.".into(),
+            number: None,
+            values: [("Enable".into(), "true".into()), ("EndpointID".into(), "app::dot1os-ui".into())].into(),
+        };
+        commit(&path, &mut store, vec![add_app]).unwrap();
+        let kept = start("[]").config.rows.into_iter().collect::<Vec<_>>();
+        assert_eq!(
+            kept,
+            [
+                "Device.LocalAgent.Controller.1.",
+                "Device.LocalAgent.Controller.1.MTP.1.",
+                "Device.LocalAgent.Controller.2.",
+                "Device.MQTT.Client.1.",
+            ]
+        );
+    }
+
+    #[test]
+    fn an_image_without_keys_keeps_the_last_enabled_signing_key() {
+        let path = directory("keep-key");
+        let defs = || {
+            vec![
+                Def::config("Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Enable", Kind::Bool, "true"),
+                Def::config("Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Alias", Kind::Text { max: 32 }, ""),
+                Def::config("Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.Key", Kind::Text { max: 128 }, ""),
+            ]
+        };
+        let start = |image: &str| {
+            let mut store = open(&path);
+            store.own(defs());
+            store.model(serde_json::from_str(image).unwrap());
+            store.first().unwrap();
+            save(&path, &encode(&store.config)).unwrap();
+            store
+        };
+        let image1 = r#"[
+            {"table": "Device.DeviceInfo.X_ISPX-CO_ImageKey.", "number": 1, "values": {"Enable": "true", "Alias": "k1", "Key": "abc"}}
+        ]"#;
+        let _ = start(image1);
+        assert_eq!(
+            start("[]").config.rows.into_iter().collect::<Vec<_>>(),
+            ["Device.DeviceInfo.X_ISPX-CO_ImageKey.1."]
+        );
+        let image2 = r#"[
+            {"table": "Device.DeviceInfo.X_ISPX-CO_ImageKey.", "number": 2, "values": {"Enable": "true", "Alias": "k2", "Key": "def"}}
+        ]"#;
+        assert_eq!(
+            start(image2).config.rows.into_iter().collect::<Vec<_>>(),
+            ["Device.DeviceInfo.X_ISPX-CO_ImageKey.2."]
+        );
+    }
+
+    #[test]
+    fn first_checked_trials_link_changes_and_keeps_reverted_defaults() {
+        let path = directory("first-trial");
+        let defs = || {
+            vec![
+                Def::config("Device.MQTT.Client.{i}.BrokerAddress", Kind::Text { max: 64 }, ""),
+                Def::config("Device.LocalAgent.Controller.{i}.Enable", Kind::Bool, "true"),
+                Def::config("Device.LocalAgent.Controller.{i}.EndpointID", Kind::Text { max: 64 }, ""),
+            ]
+        };
+        let load = |image: &str| {
+            let mut store = open(&path);
+            store.own(defs());
+            store.model(serde_json::from_str(image).unwrap());
+            store.first_checked(|changes| changes.keys().any(|p| p.starts_with("Device.MQTT.Client.")));
+            save(&path, &encode(&store.config)).unwrap();
+            store
+        };
+        let good = r#"[
+            {"table": "Device.MQTT.Client.", "number": 1, "values": {"BrokerAddress": "good.example"}},
+            {"table": "Device.LocalAgent.Controller.", "number": 1, "values": {"Enable": "true", "EndpointID": "self::c1"}}
+        ]"#;
+        let bad = r#"[
+            {"table": "Device.MQTT.Client.", "number": 1, "values": {"BrokerAddress": "bad.example"}},
+            {"table": "Device.LocalAgent.Controller.", "number": 1, "values": {"Enable": "true", "EndpointID": "self::c1"}}
+        ]"#;
+        let store = load(good);
+        assert!(!store.on_trial(), "initial provisioning has no prior controller to protect");
+
+        // In-boot failed trial: swap -> prove -> keep_reverted stops the next boot from re-breaking it.
+        let mut store = load(bad);
+        assert!(store.on_trial());
+        assert_eq!(
+            store.config.values.get("Device.MQTT.Client.1.BrokerAddress").map(String::as_str),
+            Some("bad.example")
+        );
+        let reverted: Vec<String> = store.swap().into_keys().collect();
+        assert_eq!(
+            store.config.values.get("Device.MQTT.Client.1.BrokerAddress").map(String::as_str),
+            Some("good.example")
+        );
+        store.prove();
+        store.keep_reverted(&reverted);
+        save(&path, &encode(&store.config)).unwrap();
+        let next = load(bad);
+        assert!(!next.on_trial());
+        assert_eq!(
+            next.config.values.get("Device.MQTT.Client.1.BrokerAddress").map(String::as_str),
+            Some("good.example")
+        );
+
+        // Mid-trial reboot path: settled() rolls back `before` and marks reverted paths touched.
+        let path = directory("first-trial-reboot");
+        let load_r = |image: &str| {
+            let mut store = open(&path);
+            store.own(defs());
+            store.model(serde_json::from_str(image).unwrap());
+            store.first_checked(|changes| changes.keys().any(|p| p.starts_with("Device.MQTT.Client.")));
+            save(&path, &encode(&store.config)).unwrap();
+            store
+        };
+        let _ = load_r(good);
+        let mid_trial = load_r(bad);
+        assert!(mid_trial.on_trial());
+        // Simulate reboot before proving.
+        let rebooted = load_r(bad);
+        assert!(!rebooted.on_trial());
+        assert_eq!(
+            rebooted.config.values.get("Device.MQTT.Client.1.BrokerAddress").map(String::as_str),
+            Some("good.example")
+        );
     }
 
     /// Everything that it has stays, and it gets what it never had.

@@ -114,6 +114,13 @@ printf '/bin/sh\n' > "$work/shells"
         echo "pack.sh: first.json defines Device.SSH.Server. rows, but DOT1OS_SSH=yes is not set in dot1os.conf" >&2
         exit 1
     fi
+    if [ "$mode" != emulated ] && [ "$mode" != quick ] \
+        && grep -q '^DOT1OS_PROOF=.*usp\.ControllerHeard' "$work/dot1os.conf" 2>/dev/null \
+        && ! grep -q '^DOT1OS_USP_BROKER=.\+' "$work/dot1os.conf" 2>/dev/null \
+        && ! grep -q '"Device\.LocalAgent\.Controller\."' "$work/first.json" 2>/dev/null; then
+        echo "pack.sh: DOT1OS_PROOF requires usp.ControllerHeard, but neither DOT1OS_USP_BROKER nor Device.LocalAgent.Controller. is configured" >&2
+        exit 1
+    fi
     # There may be passwords in it. The core is root, and nobody else needs it.
     echo "file /etc/dot1os/first.json /work/first.json 600 0 0"
     if [ -d "$settings/managers" ]; then

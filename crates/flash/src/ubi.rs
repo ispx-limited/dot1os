@@ -357,6 +357,16 @@ impl Ubi {
         Ok(())
     }
 
+    /// Removes staging (`~<prefix>*`) and retired (`!<prefix>*`) volumes matching one of `prefixes`.
+    pub fn clean_temps_matching(&self, prefixes: &[&str]) -> io::Result<()> {
+        for (vol_id, name, _, _) in self.list_all()? {
+            if is_temp_for_prefixes(&name, prefixes) {
+                let _ = self.remove_id(vol_id);
+            }
+        }
+        Ok(())
+    }
+
     /// Creates a read-only `ubiblock` device for `vol_id` (or reuses it if already present)
     /// and returns `/dev/ubiblock{ubi_num}_{vol_id}`.
     #[allow(unsafe_code)]
@@ -442,6 +452,13 @@ impl Ubi {
         unsafe { ioctl(&self.dev, Setter::<UBI_IOCRMVOL_OP, i32>::new(vol_id))? };
         Ok(())
     }
+}
+
+fn is_temp_for_prefixes(name: &str, prefixes: &[&str]) -> bool {
+    let Some(rest) = name.strip_prefix('~').or_else(|| name.strip_prefix('!')) else {
+        return false;
+    };
+    prefixes.iter().any(|p| rest.starts_with(p))
 }
 
 fn validate_name(name: &str) -> io::Result<()> {
@@ -553,5 +570,16 @@ mod tests {
         assert!(validate_name("a\0b").is_err());
         assert!(validate_name(&"x".repeat(MAX_NAME_LEN)).is_ok());
         assert!(validate_name(&"x".repeat(MAX_NAME_LEN + 1)).is_err());
+    }
+
+    #[test]
+    fn matches_temp_volumes_by_prefix() {
+        let prefixes = ["b-", "d-"];
+        assert!(is_temp_for_prefixes("~b-abc", &prefixes));
+        assert!(is_temp_for_prefixes("!d-eu1", &prefixes));
+        assert!(!is_temp_for_prefixes("~kernel", &prefixes));
+        assert!(!is_temp_for_prefixes("~rootfs", &prefixes));
+        assert!(!is_temp_for_prefixes("!config", &prefixes));
+        assert!(!is_temp_for_prefixes("b-abc", &prefixes));
     }
 }
