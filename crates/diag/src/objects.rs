@@ -8,6 +8,9 @@ pub const IP_PING: &str = "Device.IP.Diagnostics.IPPing()";
 pub const TRACE_ROUTE: &str = "Device.IP.Diagnostics.TraceRoute()";
 pub const DOWNLOAD: &str = "Device.IP.Diagnostics.DownloadDiagnostics()";
 pub const UPLOAD: &str = "Device.IP.Diagnostics.UploadDiagnostics()";
+pub const IP_LAYER_CAP: &str = "Device.IP.Diagnostics.IPLayerCapacity()";
+pub const PACKET_CAPTURE: &str = "Device.PacketCaptureDiagnostics()";
+pub const SELF_TEST: &str = "Device.SelfTestDiagnostics()";
 pub const NS_LOOKUP: &str = "Device.DNS.Diagnostics.NSLookupDiagnostics()";
 pub const VENDOR_LOGS: &str = "Device.DeviceInfo.VendorLogFile.";
 
@@ -26,6 +29,10 @@ object! {
         UploadTransports: Text<32>,
         DownloadDiagnosticsMaxConnections: u32,
         UploadDiagnosticsMaxConnections: u32,
+        IPLayerCapacitySupported: bool,
+        IPLayerMaxConnections: u32,
+        IPLayerMaxIncrementalResult: u32,
+        IPLayerCapSupportedMetrics: Text<64>,
     }
 }
 
@@ -187,6 +194,112 @@ object! {
     }
 }
 
+object! {
+    pub status struct SelfTestOutput in "" {
+        Status: Text<64>,
+        Results: Text<2048>,
+    }
+}
+
+object! {
+    pub status struct CaptureInput in "" {
+        Interface: Text<256>,
+        Format: Text<16>,
+        Duration: u32,
+        PacketCount: u32,
+        ByteCount: u32,
+        FileTarget: Text<256>,
+        FilterExpression: Text<256>,
+        Username: Text<128>,
+        Password: Secret<128>,
+    }
+}
+
+object! {
+    pub status struct CaptureOutput in "" {
+        Status: Text<64>,
+    }
+}
+
+object! {
+    pub status struct CaptureResult in "PacketCaptureResult.{i}." {
+        FileLocation: Text<256>,
+        StartTime: Time,
+        EndTime: Time,
+        Count: u32,
+    }
+}
+
+object! {
+    pub status struct CapacityInput in "" {
+        Interface: Text<256>,
+        Role: Text<16>,
+        Host: Text<256>,
+        Port: u32,
+        ProtocolVersion: Text<16>,
+        DSCP: u32,
+        UDPPayloadMax: u32,
+        TestType: Text<16>,
+        IPDVEnable: bool,
+        IPRREnable: bool,
+        RIPREnable: bool,
+        NumberTestSubIntervals: u32,
+        TestSubInterval: u32,
+        StatusFeedbackInterval: u32,
+        StartSendingRate: u32,
+        RateAdjAlgorithm: Text<4>,
+        LowerThresh: u32,
+        UpperThresh: u32,
+        SeqErrThresh: u32,
+        HighSpeedDelta: u32,
+        HSpeedThresh: u32,
+    }
+}
+
+object! {
+    pub status struct CapacityOutput in "" {
+        Status: Text<64>,
+        StatusCode: u32,
+        StatusMessage: Text<256>,
+        BOMTime: Time,
+        EOMTime: Time,
+        TmaxUsed: u32,
+        TestInterval: u32,
+        ActiveFlows: u32,
+        MaxIPLayerCapacity: Text<32>,
+        TimeOfMax: Time,
+        MaxETHCapacityNoFCS: Text<32>,
+        MaxETHCapacityWithFCS: Text<32>,
+        MaxETHCapacityWithFCSVLAN: Text<32>,
+        LossRatioAtMax: Text<32>,
+        RTTRangeAtMax: Text<32>,
+        PDVRangeAtMax: Text<32>,
+        ReorderedRatioAtMax: Text<32>,
+        ReplicatedRatioAtMax: Text<32>,
+        RTTMinAtMax: Text<32>,
+        RTTMaxAtMax: Text<32>,
+        IPLayerCapacitySummary: Text<32>,
+        LossRatioSummary: Text<32>,
+        RTTRangeSummary: Text<32>,
+        PDVRangeSummary: Text<32>,
+        MinRTTSummary: Text<32>,
+        ReorderedRatioSummary: Text<32>,
+        ReplicatedRatioSummary: Text<32>,
+    }
+}
+
+object! {
+    pub status struct CapacityIncremental in "IncrementalResult.{i}." {
+        IPLayerCapacity: Text<32>,
+        TimeOfSubInterval: Time,
+        LossRatio: Text<32>,
+        RTTRange: Text<32>,
+        PDVRange: Text<32>,
+        ReorderedRatio: Text<32>,
+        ReplicatedRatio: Text<32>,
+    }
+}
+
 /// All TR-181 definitions owned by `diag`.
 pub fn defs() -> Vec<Def> {
     let mut out = IpDiagnostics::defs();
@@ -194,6 +307,19 @@ pub fn defs() -> Vec<Def> {
     out.push(command(TRACE_ROUTE, &TraceInput::defs(), &[TraceOutput::defs(), RouteHop::defs()].concat()));
     out.push(slow_command(DOWNLOAD, &DownloadInput::defs(), &DownloadOutput::defs(), 300));
     out.push(slow_command(UPLOAD, &UploadInput::defs(), &UploadOutput::defs(), 300));
+    out.push(slow_command(
+        IP_LAYER_CAP,
+        &CapacityInput::defs(),
+        &[CapacityOutput::defs(), CapacityIncremental::defs()].concat(),
+        120,
+    ));
+    out.push(slow_command(
+        PACKET_CAPTURE,
+        &CaptureInput::defs(),
+        &[CaptureOutput::defs(), CaptureResult::defs()].concat(),
+        60,
+    ));
+    out.push(command(SELF_TEST, &[], &SelfTestOutput::defs()));
     out.push(command(NS_LOOKUP, &NsInput::defs(), &[NsOutput::defs(), NsResult::defs()].concat()));
     out.extend(VendorLogFile::defs());
     out.push(command("Device.DeviceInfo.VendorLogFile.{i}.Upload()", &LogUploadInput::defs(), &[]));
@@ -215,5 +341,9 @@ pub fn capabilities() -> IpDiagnostics {
         UploadTransports: "HTTP".into(),
         DownloadDiagnosticsMaxConnections: 4,
         UploadDiagnosticsMaxConnections: 4,
+        IPLayerCapacitySupported: true,
+        IPLayerMaxConnections: 1,
+        IPLayerMaxIncrementalResult: 60,
+        IPLayerCapSupportedMetrics: "IPLR,Sampled_RTT,IPDV,IPRR,RIPR".into(),
     }
 }

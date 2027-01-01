@@ -202,7 +202,9 @@ pub fn run() -> io::Result<()> {
         }
         states(&bus.values, &drawn, &faults, &mut said);
         for (row, name) in &drawn.names {
-            if row.starts_with("Device.IP.Interface.") || row.starts_with("Device.Bridging.Bridge.") {
+            if row.starts_with("Device.IP.Interface.")
+                || (row.starts_with("Device.Bridging.Bridge.") && row.contains(".Port."))
+            {
                 if count || !counts.contains_key(name) {
                     counts.insert(name.clone(), Stats::of(name));
                 }

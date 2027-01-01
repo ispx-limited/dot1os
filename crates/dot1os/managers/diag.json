@@ -6,7 +6,9 @@
   "owns": [
     "Device.IP.Diagnostics.",
     "Device.DNS.Diagnostics.",
-    "Device.DeviceInfo.VendorLogFile."
+    "Device.DeviceInfo.VendorLogFile.",
+    "Device.PacketCaptureDiagnostics()",
+    "Device.SelfTestDiagnostics()"
   ],
   "reads": [
     "Device.IP.Interface.",

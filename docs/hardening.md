@@ -35,6 +35,7 @@ dot1os does not lock providers or makers out of their own gateways. It starts sh
 | DNS rebind exceptions | `Device.DNS.RebindProtection.` | Allows private IPs in upstream DNS answers | Keep `Enable` true with minimal exceptions |
 | Inbound IPv4 ports | `Device.NAT.PortMapping.{i}.` | Forwards WAN TCP/UDP ports to LAN (with hairpin NAT) | Leave empty or disabled |
 | Inbound IPv6 ports | `Device.Firewall.Pinhole.{i}.` | Opens inbound IPv6 traffic by MAC or IP | Leave empty or disabled |
+| Packet capture diagnostics | `Device.PacketCaptureDiagnostics()` | Header-only `libpcap` capture (zero payload bytes) bounded to 30 s, 1000 packets, and 512 KiB; requires an explicit `ControllerTrust.Role` permission | Omit `Device.PacketCaptureDiagnostics()` from roles |
 
 Most production settings live in your provider [profile](profile.md).
 
