@@ -737,7 +737,7 @@ fn reconcile<H: Hardware>(values: &Values, hardware: &mut H, state: &mut State) 
         hardware.replace(&short, &rules(&known, short.len() > 1))?;
         state.made = (known, short);
     }
-    if !state.forwards && !state.made.1.is_empty() {
+    if !state.forwards && (!state.made.1.is_empty() || !state.made.0.forwards.is_empty()) {
         hardware.enable_forwarding()?;
         state.forwards = true;
     }
@@ -1443,6 +1443,30 @@ mod tests {
         assert_eq!(empty_hw.applied[0].2, hardware::Offload::None);
         reconcile(&Values::new(), &mut empty_hw, &mut empty_state).unwrap();
         assert!(!empty_hw.forwarding_enabled);
+
+        // An app port mapping enables forwarding even when no WAN firewall policy is active.
+        let mut app_values = Values::new();
+        app_values.insert("Device.IP.Interface.2.Enable".into(), "true".into());
+        app_values.insert("Device.IP.Interface.2.Status".into(), "Up".into());
+        app_values.insert("Device.IP.Interface.2.Name".into(), "br1".into());
+        app_values.insert("Device.IP.Interface.7.Enable".into(), "true".into());
+        app_values.insert("Device.IP.Interface.7.Status".into(), "Up".into());
+        app_values.insert("Device.IP.Interface.7.Name".into(), "app1".into());
+        app_values.insert("Device.IP.Interface.7.LowerLayers".into(), "Device.SoftwareModules.ExecutionUnit.4".into());
+        app_values.insert("Device.NAT.PortMapping.1.Enable".into(), "true".into());
+        app_values.insert("Device.NAT.PortMapping.1.Interface".into(), "Device.IP.Interface.2".into());
+        app_values.insert("Device.NAT.PortMapping.1.Protocol".into(), "TCP".into());
+        app_values.insert("Device.NAT.PortMapping.1.ExternalPort".into(), "8443".into());
+        app_values.insert("Device.NAT.PortMapping.1.InternalPort".into(), "8443".into());
+        app_values.insert("Device.NAT.PortMapping.1.InternalClient".into(), "172.30.0.6".into());
+        let mut app_hw = hardware::Simulated::new(false);
+        app_hw.runtime.ipv4.insert("br1".into(), vec![("192.168.1.10".parse().unwrap(), 24)]);
+        app_hw.runtime.ipv4.insert("app1".into(), vec![("172.30.0.5".parse().unwrap(), 30)]);
+        let mut app_state = State::default();
+        let app_pic = reconcile(&app_values, &mut app_hw, &mut app_state).unwrap();
+        assert_eq!(app_pic.get("Device.NAT.PortMapping.1.Status"), Some("Enabled"));
+        assert!(app_hw.forwarding_enabled);
+        assert!(app_state.forwards);
     }
 
     #[test]

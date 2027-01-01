@@ -77,6 +77,67 @@ struct ActiveDataVol {
     usage_bytes: u64,
 }
 
+/// Tracks which optional fields were explicitly passed in `Update()` so omitted settings stay intact.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct UpdateFields {
+    auto_start: bool,
+    privileged: bool,
+    mem: bool,
+    disk: bool,
+    cpu: bool,
+    req_roles: bool,
+    opt_roles: bool,
+    trust_paths: bool,
+    share_parent_net: bool,
+    access_ifaces: bool,
+    port_mappings: bool,
+    env_vars: bool,
+    app_data: bool,
+    signature: bool,
+}
+
+impl UpdateFields {
+    fn all() -> UpdateFields {
+        UpdateFields {
+            auto_start: true,
+            privileged: true,
+            mem: true,
+            disk: true,
+            cpu: true,
+            req_roles: true,
+            opt_roles: true,
+            trust_paths: true,
+            share_parent_net: true,
+            access_ifaces: true,
+            port_mappings: true,
+            env_vars: true,
+            app_data: true,
+            signature: true,
+        }
+    }
+
+    fn from_given(given: &Values) -> UpdateFields {
+        let has_key = |k: &str| given.contains_key(k);
+        let has_prefix = |p: &str| given.keys().any(|k| k.starts_with(p));
+        UpdateFields {
+            auto_start: has_key("DisableAutoStart"),
+            privileged: has_key("Privileged"),
+            mem: has_key("AllocatedMemory"),
+            disk: has_key("AllocatedDiskSpace"),
+            cpu: has_key("AllocatedCPUPercent"),
+            req_roles: has_key("RequiredRoles"),
+            opt_roles: has_key("OptionalRoles"),
+            trust_paths: has_key("RegisterTrustPaths"),
+            share_parent_net: has_key("NetworkConfig.ShareParentNetwork"),
+            access_ifaces: has_key("NetworkConfig.AccessInterfaces"),
+            port_mappings: has_prefix("NetworkConfig.PortMapping."),
+            env_vars: has_prefix("EnvVariable."),
+            app_data: has_prefix("ApplicationData."),
+            signature: has_key("X_ISPX-CO_Signature"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct PendingUnitCfg {
     auto_start: bool,
@@ -96,6 +157,7 @@ struct PendingUnitCfg {
     has_app_data: bool,
     retain_data: bool,
     signature: String,
+    provided: UpdateFields,
 }
 
 impl PendingUnitCfg {
@@ -110,6 +172,7 @@ impl PendingUnitCfg {
         app_data: Vec<DataVolSpec>,
         has_app_data: bool,
         retain_data: bool,
+        provided: UpdateFields,
     ) -> PendingUnitCfg {
         let host_mounts = host_objects
             .iter()
@@ -142,6 +205,7 @@ impl PendingUnitCfg {
             has_app_data,
             retain_data,
             signature: unit.Signature.0.trim().to_string(),
+            provided,
         }
     }
 }
@@ -1423,6 +1487,158 @@ fn commit_install(
     bus.commit(state.next_commit, ops)
 }
 
+fn build_update_ops(
+    values: &Values,
+    store: &AppStore,
+    data_usage_by_row: &mut BTreeMap<String, u64>,
+    du_row: &str,
+    eu_row: &str,
+    unit: &UnitCommit,
+) -> Vec<Op> {
+    let UnitCommit { uuid, name, url, version, cfg } = unit;
+    let p = cfg.provided;
+    let mut du_sets = vec![("Name", name.clone()), ("URL", url.clone()), ("Version", version.clone())];
+    if p.signature {
+        du_sets.push(("X_ISPX-CO_Signature", cfg.signature.clone()));
+    }
+    let mut ops = to_ops_set(du_row, du_sets);
+    if eu_row.is_empty() {
+        return ops;
+    }
+
+    let mut eu_sets = vec![("Name", name.clone())];
+    if p.auto_start {
+        eu_sets.push(("AutoStart", cfg.auto_start.to_string()));
+    }
+    if p.privileged {
+        eu_sets.push(("Privileged", cfg.privileged.to_string()));
+    }
+    if p.mem {
+        eu_sets.push(("AllocatedMemory", cfg.mem.to_string()));
+    }
+    if p.disk {
+        eu_sets.push(("AllocatedDiskSpace", cfg.disk.to_string()));
+    }
+    if p.cpu {
+        eu_sets.push(("AllocatedCPUPercent", cfg.cpu.to_string()));
+    }
+    if p.req_roles {
+        eu_sets.push(("RequiredRoles", join_list(&cfg.req_roles)));
+    }
+    if p.opt_roles {
+        eu_sets.push(("OptionalRoles", join_list(&cfg.opt_roles)));
+    }
+    if p.trust_paths {
+        eu_sets.push(("RegisterTrustPaths", join_list(&cfg.trust_paths)));
+    }
+    if p.share_parent_net {
+        eu_sets.push(("NetworkConfig.ShareParentNetwork", cfg.share_parent_net.to_string()));
+    }
+    if p.access_ifaces {
+        eu_sets.push(("NetworkConfig.AccessInterfaces", join_list(&cfg.access_ifaces)));
+    }
+    ops.extend(to_ops_set(eu_row, eu_sets));
+
+    let eu_cfg = ExecutionUnitConfig::read(values, eu_row);
+    let existing_net = ExecutionUnitNetworkConfig::read(values, &format!("{eu_row}NetworkConfig."));
+    let effective_share_parent =
+        if p.share_parent_net { cfg.share_parent_net } else { existing_net.ShareParentNetwork };
+    let env_row = if eu_cfg.ExecutionEnvRef.0.is_empty() {
+        format!("{EXEC_ENVS}1.")
+    } else {
+        format!("{}.", eu_cfg.ExecutionEnvRef.0.trim_end_matches('.'))
+    };
+    let range = ExecEnvConfig::read(values, &env_row).NetworkRange.0;
+    let slot = network::slot_for_eu(values, eu_row, &range).unwrap_or(0);
+    let app_v4 = if slot > 0 { network::slot_addrs(&range, slot).ok().map(|s| s.app_v4) } else { None };
+    if (p.req_roles || p.opt_roles)
+        && let Some(ctrl_row) = find_app_controller(values, uuid)
+    {
+        let eff_req = if p.req_roles { &cfg.req_roles } else { &eu_cfg.RequiredRoles };
+        let eff_opt = if p.opt_roles { &cfg.opt_roles } else { &eu_cfg.OptionalRoles };
+        let role_refs = resolve_role_refs(values, eff_req, eff_opt);
+        ops.push(Op::Set { path: format!("{ctrl_row}AssignedRole"), value: role_refs.join(",") });
+    }
+    if p.env_vars {
+        for (old_row, _) in ExecutionUnitEnvVar::inside(values, eu_row) {
+            ops.push(Op::Delete { path: old_row });
+        }
+        for (idx, (k, v)) in cfg.env_vars.iter().enumerate() {
+            let mut vals = BTreeMap::new();
+            vals.insert("Alias".into(), format!("env-{}", idx + 1));
+            vals.insert("Key".into(), k.clone());
+            vals.insert("Value".into(), v.clone());
+            ops.push(Op::Add { table: format!("{eu_row}EnvVariable."), number: None, values: vals });
+        }
+    }
+    let existing_data = app_data_rows_for(values, uuid);
+    if cfg.has_app_data && p.app_data {
+        let keep_names: BTreeSet<&str> = cfg.app_data.iter().map(|v| v.name.as_str()).collect();
+        for (old_row, old_vol) in &existing_data {
+            if !cfg.retain_data || !keep_names.contains(old_vol.Name.0.as_str()) {
+                let _ = store.remove_data(&data::data_key(uuid, &old_vol.Name.0));
+                data_usage_by_row.remove(old_row);
+            }
+            ops.push(Op::Delete { path: old_row.clone() });
+        }
+        for vol in &cfg.app_data {
+            let alias = unique_alias(
+                values,
+                &format!("{env_row}ApplicationData."),
+                &format!("{}-{}", eu_cfg.Alias.0, vol.name),
+                uuid,
+            );
+            let mut vals = BTreeMap::new();
+            vals.insert("Alias".into(), alias);
+            vals.insert("Name".into(), vol.name.clone());
+            vals.insert("Capacity".into(), vol.cap_mib.to_string());
+            vals.insert("Encrypted".into(), "false".into());
+            vals.insert(
+                "Retain".into(),
+                match vol.retain {
+                    RetainPolicy::UntilStopped => "UntilStopped",
+                    RetainPolicy::Forever => "Forever",
+                }
+                .into(),
+            );
+            vals.insert("AccessPath".into(), vol.access_path.clone());
+            vals.insert("ApplicationUUID".into(), uuid.clone());
+            ops.push(Op::Add { table: format!("{env_row}ApplicationData."), number: None, values: vals });
+        }
+    } else if !cfg.retain_data {
+        for (old_row, old_vol) in &existing_data {
+            let _ = store.remove_data(&data::data_key(uuid, &old_vol.Name.0));
+            data_usage_by_row.remove(old_row);
+        }
+    }
+    let replace_policies = p.access_ifaces || p.share_parent_net;
+    let replace_pms = p.port_mappings || p.share_parent_net;
+    if replace_policies || replace_pms {
+        ops.extend(network::build_selective_cleanup_ops(
+            values,
+            eu_row,
+            &eu_cfg.Alias.0,
+            app_v4,
+            replace_policies,
+            replace_pms,
+            false,
+        ));
+        if !effective_share_parent && let Some(ip_row) = network::find_ip_iface(values, eu_row) {
+            if replace_policies {
+                let eff_access = if p.access_ifaces { &cfg.access_ifaces } else { &existing_net.AccessInterfaces };
+                ops.extend(network::build_policy_ops(&eu_cfg.Alias.0, ip_row.trim_end_matches('.'), eff_access));
+            }
+            if replace_pms
+                && p.port_mappings
+                && let Some(v4) = app_v4
+            {
+                ops.extend(network::build_port_mapping_ops(&eu_cfg.Alias.0, v4, &cfg.port_mappings));
+            }
+        }
+    }
+    ops
+}
+
 fn commit_update(
     bus: &mut Bus<Event>,
     state: &mut State,
@@ -1433,113 +1649,12 @@ fn commit_update(
     unit: UnitCommit,
 ) -> io::Result<()> {
     let (id, started) = op;
-    let UnitCommit { uuid, name, url, version, cfg } = unit;
     if let Some(app) = state.running.get(&eu_row) {
         state.restart_after_update.insert(eu_row.clone());
         app.request_stop();
     }
-    let mut ops = to_ops_set(
-        &du_row,
-        vec![
-            ("Name", name.clone()),
-            ("URL", url.clone()),
-            ("Version", version.clone()),
-            ("X_ISPX-CO_Signature", cfg.signature.clone()),
-        ],
-    );
-    if !eu_row.is_empty() {
-        ops.extend(to_ops_set(
-            &eu_row,
-            vec![
-                ("Name", name),
-                ("AutoStart", cfg.auto_start.to_string()),
-                ("Privileged", cfg.privileged.to_string()),
-                ("AllocatedMemory", cfg.mem.to_string()),
-                ("AllocatedDiskSpace", cfg.disk.to_string()),
-                ("AllocatedCPUPercent", cfg.cpu.to_string()),
-                ("RequiredRoles", join_list(&cfg.req_roles)),
-                ("OptionalRoles", join_list(&cfg.opt_roles)),
-                ("RegisterTrustPaths", join_list(&cfg.trust_paths)),
-                ("NetworkConfig.ShareParentNetwork", cfg.share_parent_net.to_string()),
-                ("NetworkConfig.AccessInterfaces", join_list(&cfg.access_ifaces)),
-            ],
-        ));
-        let eu_cfg = ExecutionUnitConfig::read(&bus.values, &eu_row);
-        let env_row = if eu_cfg.ExecutionEnvRef.0.is_empty() {
-            format!("{EXEC_ENVS}1.")
-        } else {
-            format!("{}.", eu_cfg.ExecutionEnvRef.0.trim_end_matches('.'))
-        };
-        let range = ExecEnvConfig::read(&bus.values, &env_row).NetworkRange.0;
-        let slot = network::slot_for_eu(&bus.values, &eu_row, &range).unwrap_or(0);
-        let app_v4 = if slot > 0 { network::slot_addrs(&range, slot).ok().map(|s| s.app_v4) } else { None };
-        let role_refs = resolve_role_refs(&bus.values, &cfg.req_roles, &cfg.opt_roles);
-        if let Some(ctrl_row) = find_app_controller(&bus.values, &uuid) {
-            ops.push(Op::Set { path: format!("{ctrl_row}AssignedRole"), value: role_refs.join(",") });
-        }
-        for (old_row, _) in ExecutionUnitEnvVar::inside(&bus.values, &eu_row) {
-            ops.push(Op::Delete { path: old_row });
-        }
-        for (idx, (k, v)) in cfg.env_vars.iter().enumerate() {
-            let mut values = BTreeMap::new();
-            values.insert("Alias".into(), format!("env-{}", idx + 1));
-            values.insert("Key".into(), k.clone());
-            values.insert("Value".into(), v.clone());
-            ops.push(Op::Add { table: format!("{eu_row}EnvVariable."), number: None, values });
-        }
-        let existing_data = app_data_rows_for(&bus.values, &uuid);
-        if cfg.has_app_data {
-            let keep_names: BTreeSet<&str> = cfg.app_data.iter().map(|v| v.name.as_str()).collect();
-            for (old_row, old_vol) in &existing_data {
-                if !cfg.retain_data || !keep_names.contains(old_vol.Name.0.as_str()) {
-                    let _ = store.remove_data(&data::data_key(&uuid, &old_vol.Name.0));
-                    state.data_usage_by_row.remove(old_row);
-                }
-                ops.push(Op::Delete { path: old_row.clone() });
-            }
-            for vol in &cfg.app_data {
-                let alias = unique_alias(
-                    &bus.values,
-                    &format!("{env_row}ApplicationData."),
-                    &format!("{}-{}", eu_cfg.Alias.0, vol.name),
-                    &uuid,
-                );
-                let mut values = BTreeMap::new();
-                values.insert("Alias".into(), alias);
-                values.insert("Name".into(), vol.name.clone());
-                values.insert("Capacity".into(), vol.cap_mib.to_string());
-                values.insert("Encrypted".into(), "false".into());
-                values.insert(
-                    "Retain".into(),
-                    match vol.retain {
-                        RetainPolicy::UntilStopped => "UntilStopped",
-                        RetainPolicy::Forever => "Forever",
-                    }
-                    .into(),
-                );
-                values.insert("AccessPath".into(), vol.access_path.clone());
-                values.insert("ApplicationUUID".into(), uuid.clone());
-                ops.push(Op::Add { table: format!("{env_row}ApplicationData."), number: None, values });
-            }
-        } else if !cfg.retain_data {
-            for (old_row, old_vol) in &existing_data {
-                let _ = store.remove_data(&data::data_key(&uuid, &old_vol.Name.0));
-                state.data_usage_by_row.remove(old_row);
-            }
-        }
-        ops.extend(network::build_cleanup_ops(&bus.values, &eu_row, &eu_cfg.Alias.0, app_v4, false));
-        if !cfg.share_parent_net
-            && let (Some(ip_row), Some(v4)) = (network::find_ip_iface(&bus.values, &eu_row), app_v4)
-        {
-            ops.extend(network::build_rule_ops(
-                &eu_cfg.Alias.0,
-                ip_row.trim_end_matches('.'),
-                v4,
-                &cfg.access_ifaces,
-                &cfg.port_mappings,
-            ));
-        }
-    }
+    let ops = build_update_ops(&bus.values, store, &mut state.data_usage_by_row, &du_row, &eu_row, &unit);
+    let UnitCommit { uuid, url, version, .. } = unit;
 
     state.next_commit += 1;
     state.pending.push(Pending {
@@ -1598,6 +1713,7 @@ fn handle_install(
         app_data,
         has_app_data,
         true,
+        UpdateFields::all(),
     );
     let name = image.short_name();
     let creds = creds_of(&unit);
@@ -1688,6 +1804,7 @@ fn handle_update(
         app_data,
         !data_inputs.is_empty(),
         only.RetainData,
+        UpdateFields::from_given(given),
     );
     let name = image.short_name();
     let creds = creds_of(&unit);
@@ -2266,5 +2383,99 @@ mod tests {
             "Device.SoftwareModules.DeploymentUnit.2.",
             "Device.SoftwareModules.ExecutionUnit.2."
         ));
+    }
+
+    #[test]
+    fn update_preserves_omitted_env_roles_and_network_rules() {
+        let dir = std::env::temp_dir().join(format!("dot1os-apps-update-preserve-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = AppStore::open(dir.to_str().unwrap()).unwrap();
+        let du_row = format!("{DEPLOYMENT_UNITS}1.");
+        let eu_row = format!("{EXECUTION_UNITS}1.");
+        let values = Values::from([
+            (format!("{EXEC_ENVS}1.Alias"), "default".into()),
+            (format!("{EXEC_ENVS}1.NetworkRange"), "172.30.0.0/16".into()),
+            (format!("{du_row}UUID"), "u-1".into()),
+            (format!("{du_row}Alias"), "ui".into()),
+            (format!("{du_row}ExecutionEnvRef"), format!("{EXEC_ENVS}1")),
+            (format!("{eu_row}EUID"), "u-1".into()),
+            (format!("{eu_row}Alias"), "ui".into()),
+            (format!("{eu_row}ExecutionEnvRef"), format!("{EXEC_ENVS}1")),
+            (format!("{eu_row}RequiredRoles"), "subscriber-ui".into()),
+            (format!("{eu_row}EnvVariable.1.Alias"), "env-1".into()),
+            (format!("{eu_row}EnvVariable.1.Key"), "UI_USERNAME".into()),
+            (format!("{eu_row}EnvVariable.1.Value"), "admin".into()),
+            (format!("{CONTROLLERS}2.EndpointID"), "app::u-1".into()),
+            (format!("{CONTROLLERS}2.AssignedRole"), "Device.LocalAgent.ControllerTrust.Role.2".into()),
+            ("Device.LocalAgent.ControllerTrust.Role.2.Alias".into(), "subscriber-ui".into()),
+            ("Device.LocalAgent.ControllerTrust.Role.2.Enable".into(), "true".into()),
+            ("Device.IP.Interface.4.LowerLayers".into(), format!("{EXECUTION_UNITS}[EUID==\"u-1\"]")),
+            ("Device.IP.Interface.4.IPv4Address.1.IPAddress".into(), "172.30.0.5".into()),
+            ("Device.Firewall.Policy.1.Alias".into(), "ui-out-1".into()),
+            ("Device.Firewall.Policy.1.SourceInterface".into(), "Device.IP.Interface.4".into()),
+            ("Device.NAT.PortMapping.1.Alias".into(), "ui-pm-1".into()),
+            ("Device.NAT.PortMapping.1.InternalClient".into(), "172.30.0.6".into()),
+        ]);
+
+        // 1. URL-only Update must not delete env vars, policies, or port mappings, or clear roles/limits.
+        let url_only = Values::from([("URL".into(), "docker://example.com/ui@sha256:aaa".into())]);
+        let cfg_only = PendingUnitCfg::from_inputs(
+            &UnitInput::read(&url_only, ""),
+            &ResourcesInput::read(&url_only, ""),
+            &NetworkInput::read(&url_only, ""),
+            Vec::new(),
+            &[],
+            &[],
+            Vec::new(),
+            false,
+            true,
+            UpdateFields::from_given(&url_only),
+        );
+        let commit_only = UnitCommit {
+            uuid: "u-1".into(),
+            name: "ui".into(),
+            url: "docker://example.com/ui@sha256:aaa".into(),
+            version: "aaa".into(),
+            cfg: cfg_only,
+        };
+        let mut usage = BTreeMap::new();
+        let ops = build_update_ops(&values, &store, &mut usage, &du_row, &eu_row, &commit_only);
+        assert!(ops.iter().all(|op| !matches!(op, Op::Delete { .. })), "unexpected delete: {ops:?}");
+        assert!(ops.iter().all(|op| !matches!(op, Op::Set { path, .. } if path.ends_with("AssignedRole") || path.ends_with("RequiredRoles") || path.ends_with("AllocatedMemory") || path.ends_with("AutoStart") || path.ends_with("X_ISPX-CO_Signature"))), "unexpected overwrite: {ops:?}");
+
+        // 2. Explicit EnvVariable replaces only EnvVariable while leaving policies and port mappings intact.
+        let env_only = Values::from([
+            ("URL".into(), "docker://example.com/ui@sha256:bbb".into()),
+            ("EnvVariable.1.Key".into(), "NEW_KEY".into()),
+            ("EnvVariable.1.Value".into(), "val".into()),
+        ]);
+        let env_inputs = EnvVarInput::all(&env_only);
+        let cfg_env = PendingUnitCfg::from_inputs(
+            &UnitInput::read(&env_only, ""),
+            &ResourcesInput::read(&env_only, ""),
+            &NetworkInput::read(&env_only, ""),
+            Vec::new(),
+            &[],
+            &env_inputs,
+            Vec::new(),
+            false,
+            true,
+            UpdateFields::from_given(&env_only),
+        );
+        let commit_env = UnitCommit {
+            uuid: "u-1".into(),
+            name: "ui".into(),
+            url: "docker://example.com/ui@sha256:bbb".into(),
+            version: "bbb".into(),
+            cfg: cfg_env,
+        };
+        let ops_env = build_update_ops(&values, &store, &mut usage, &du_row, &eu_row, &commit_env);
+        assert!(ops_env.contains(&Op::Delete { path: format!("{eu_row}EnvVariable.1.") }));
+        assert!(
+            ops_env.iter().all(
+                |op| !matches!(op, Op::Delete { path } if path.contains("Firewall") || path.contains("PortMapping"))
+            )
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -138,21 +138,15 @@ fn norm_ref(path: &str) -> &str {
 /// Derives an execution unit's `/30` slot from its standard `Device.IP.Interface.{k}.` row.
 pub fn slot_for_eu(values: &Values, eu_row: &str, range_raw: &str) -> Option<u32> {
     let (base, len) = parse_range(range_raw).ok()?;
-    let target = norm_ref(eu_row);
-    for row in rows::rows(values, IP_IFACES) {
-        let lower = values.get(&format!("{row}LowerLayers")).map(String::as_str).unwrap_or("");
-        if norm_ref(lower) != target {
-            continue;
-        }
-        let addr_table = format!("{row}IPv4Address.");
-        for addr_row in rows::rows(values, &addr_table) {
-            if let Some(ip) = values.get(&format!("{addr_row}IPAddress")).and_then(|s| s.parse::<Ipv4Addr>().ok())
-                && overlaps(ip, 32, base, len)
-            {
-                let slot = (u32::from(ip) - u32::from(base)) / 4;
-                if slot >= 1 {
-                    return Some(slot);
-                }
+    let row = find_ip_iface(values, eu_row)?;
+    let addr_table = format!("{row}IPv4Address.");
+    for addr_row in rows::rows(values, &addr_table) {
+        if let Some(ip) = values.get(&format!("{addr_row}IPAddress")).and_then(|s| s.parse::<Ipv4Addr>().ok())
+            && overlaps(ip, 32, base, len)
+        {
+            let slot = (u32::from(ip) - u32::from(base)) / 4;
+            if slot >= 1 {
+                return Some(slot);
             }
         }
     }
@@ -279,6 +273,13 @@ pub fn build_rule_ops(
     access_ifaces: &TextList,
     port_mappings: &[PortMappingSpec],
 ) -> Vec<Op> {
+    let mut ops = build_policy_ops(base_alias, iface_ref, access_ifaces);
+    ops.extend(build_port_mapping_ops(base_alias, app_v4, port_mappings));
+    ops
+}
+
+/// Builds `Op::Add` ops for an app's outbound firewall policies.
+pub fn build_policy_ops(base_alias: &str, iface_ref: &str, access_ifaces: &TextList) -> Vec<Op> {
     let base = short_alias(base_alias);
     let mut ops = Vec::new();
     for (idx, target) in access_ifaces.0.iter().enumerate() {
@@ -294,6 +295,13 @@ pub fn build_rule_ops(
         vals.insert("TargetChain".into(), "Accept".into());
         ops.push(Op::Add { table: POLICIES.into(), number: None, values: vals });
     }
+    ops
+}
+
+/// Builds `Op::Add` ops for an app's port mappings.
+pub fn build_port_mapping_ops(base_alias: &str, app_v4: Ipv4Addr, port_mappings: &[PortMappingSpec]) -> Vec<Op> {
+    let base = short_alias(base_alias);
+    let mut ops = Vec::new();
     for (idx, pm) in port_mappings.iter().enumerate() {
         let mut vals = BTreeMap::new();
         vals.insert("Enable".into(), "true".into());
@@ -365,13 +373,30 @@ pub fn build_cleanup_ops(
     app_v4: Option<Ipv4Addr>,
     include_ip_iface: bool,
 ) -> Vec<Op> {
+    build_selective_cleanup_ops(values, eu_row, eu_alias, app_v4, true, true, include_ip_iface)
+}
+
+/// Builds `Op::Delete` ops for selected app network resources so `Update()` preserves omitted fields.
+pub fn build_selective_cleanup_ops(
+    values: &Values,
+    eu_row: &str,
+    eu_alias: &str,
+    app_v4: Option<Ipv4Addr>,
+    remove_policies: bool,
+    remove_pms: bool,
+    include_ip_iface: bool,
+) -> Vec<Op> {
     let (policies, pms) = find_app_refs(values, eu_row, eu_alias, app_v4);
     let mut ops = Vec::new();
-    for p in policies {
-        ops.push(Op::Delete { path: p });
+    if remove_policies {
+        for p in policies {
+            ops.push(Op::Delete { path: p });
+        }
     }
-    for pm in pms {
-        ops.push(Op::Delete { path: pm });
+    if remove_pms {
+        for pm in pms {
+            ops.push(Op::Delete { path: pm });
+        }
     }
     if include_ip_iface && let Some(ip_row) = find_ip_iface(values, eu_row) {
         ops.push(Op::Delete { path: ip_row });
@@ -453,6 +478,9 @@ mod tests {
             "Device.Firewall.Policy.7.SourceInterface".into(),
             r#"Device.IP.Interface.[Alias=="ubiapp"]"#.into(),
         );
+
+        values.insert("Device.IP.Interface.4.IPv4Address.1.IPAddress".into(), "172.30.0.5".into());
+        assert_eq!(slot_for_eu(&values, "Device.SoftwareModules.ExecutionUnit.1.", DEFAULT_RANGE), Some(1));
 
         let del = build_cleanup_ops(&values, "Device.SoftwareModules.ExecutionUnit.1.", "ubiapp", None, true);
         assert_eq!(
