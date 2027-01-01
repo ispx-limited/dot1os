@@ -52,7 +52,7 @@ fn main() -> std::io::Result<()> {
 | Tell of something that happened | `bus.event` |
 | Say when it was | `Time::now()`, which is nothing while the gateway does not know the time |
 | Find a part of the hardware | `bus.find` |
-| Offer a command | `command` in the definitions, then `Next::Run`, and `bus.ran` when it is done. `slow_command` for one that may take more than five minutes |
+| Offer a command | `command` in the definitions, then `Next::Run`, and `bus.ran` when it is done. `sync_command` for one that answers directly with `OperateResp` instead of `OperationComplete` (`async="false"` in TR-181). `slow_command` for one that may take more than five minutes |
 | Refuse a change, with the reason | `Next::Check`, and `bus.answer` |
 | Hear from your own threads | `bus.teller` |
 | Hear every word as it comes, such as events and new rows of others, and keep no picture | `Bus::relay`, and `bus.hear` |

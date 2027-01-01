@@ -66,6 +66,8 @@ pub enum Kind {
         output: Vec<String>,
         #[serde(default, skip_serializing_if = "is_zero")]
         longest: u32,
+        #[serde(default, skip_serializing_if = "is_false")]
+        sync: bool,
     },
     /// Up to `most` of the same, with commas between them.
     List {
@@ -76,6 +78,10 @@ pub enum Kind {
 
 fn is_zero(number: &u32) -> bool {
     *number == 0
+}
+
+fn is_false(flag: &bool) -> bool {
+    !*flag
 }
 
 impl Kind {

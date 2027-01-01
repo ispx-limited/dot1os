@@ -1862,6 +1862,7 @@ mod tests {
             input: fields(&["Times", "Window.{i}.Start"]),
             output: fields(&["Seen.{i}.By"]),
             longest,
+            sync: false,
         };
         let defs = vec![
             Def::status("Device.Lamp.Blink()", kind(0)),

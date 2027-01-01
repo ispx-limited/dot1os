@@ -1,6 +1,8 @@
 //! TR-181 2.20 objects, commands and events for `Device.SoftwareModules.` (decision 0039).
 
-use dot1os_sdk::{Def, Field, List, Number, Object, Secret, Text, Time, choice, command, event, object, slow_command};
+use dot1os_sdk::{
+    Def, Field, List, Number, Object, Secret, Text, Time, choice, command, event, object, slow_command, sync_command,
+};
 
 pub const ROOT: &str = "Device.SoftwareModules.";
 pub const EXEC_ENVS: &str = "Device.SoftwareModules.ExecEnv.";
@@ -401,7 +403,7 @@ pub fn defs() -> Vec<Def> {
     defs.push(slow_command(&format!("{ROOT}InstallDU()"), &install_in, &InstallOutput::defs(), 3600));
     defs.push(slow_command(&format!("{DEPLOYMENT_UNITS}{{i}}.Update()"), &update_in, &[], 3600));
     defs.push(command(&format!("{DEPLOYMENT_UNITS}{{i}}.Uninstall()"), &UninstallInput::defs(), &[]));
-    defs.push(command(&format!("{EXECUTION_UNITS}{{i}}.SetRequestedState()"), &RequestedStateInput::defs(), &[]));
+    defs.push(sync_command(&format!("{EXECUTION_UNITS}{{i}}.SetRequestedState()"), &RequestedStateInput::defs(), &[]));
     defs.push(event(DU_STATE_CHANGE, &[StateChange::FIELDS]));
     let _: &[Field] = StateChange::FIELDS;
     defs

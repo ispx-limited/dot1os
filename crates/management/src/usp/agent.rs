@@ -69,6 +69,8 @@ pub struct Agent {
     running: Vec<(u64, Running)>,
     pending_validations: Vec<(u64, Running, Vec<usize>)>,
     pending_replays: Vec<(u64, Running, Vec<String>)>,
+    pending_sync: BTreeMap<u64, PendingSyncOperate>,
+    next_sync_op: u64,
     pub runs: u64,
     proof: Option<Proof>,
     /// Changes that were undone, and that the controller has not been told of.
@@ -95,6 +97,21 @@ pub struct Running {
     /// What the controller calls this one.
     pub key: String,
     pub values: BTreeMap<String, String>,
+    sync_op: Option<u64>,
+}
+
+impl Running {
+    pub fn is_sync(&self) -> bool {
+        self.sync_op.is_some()
+    }
+}
+
+type SyncOutcome = Result<BTreeMap<String, String>, String>;
+
+struct PendingSyncOperate {
+    id: String,
+    answer: bool,
+    results: Vec<(String, Option<SyncOutcome>)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -177,6 +194,8 @@ impl Agent {
             running: Vec::new(),
             pending_validations: Vec::new(),
             pending_replays: Vec::new(),
+            pending_sync: BTreeMap::new(),
+            next_sync_op: 0,
             runs: 0,
             proof: None,
             undone: Vec::new(),
@@ -827,7 +846,7 @@ impl Agent {
                                     }
                                     continue;
                                 }
-                                if let Kind::Command { input, output, .. } = &def.kind {
+                                if let Kind::Command { input, output, sync, .. } = &def.kind {
                                     if commands {
                                         w.msg(4, |w| {
                                             w.str(1, name);
@@ -837,8 +856,8 @@ impl Agent {
                                             for field in output {
                                                 w.str(3, field);
                                             }
-                                            // It is done later, and not at once.
-                                            w.uint(4, 2);
+                                            // TR-369 command_type: 1 = sync, 2 = async.
+                                            w.uint(4, if *sync { 1 } else { 2 });
                                         });
                                     }
                                     continue;
@@ -1445,16 +1464,27 @@ impl Agent {
     /// is, and what comes of it is told later to whoever subscribed.
     fn operate(&mut self, id: &str, asked: &str, key: &str, answer: bool, values: BTreeMap<String, String>) -> Output {
         let mut out = Output::default();
-        let known = matches!(self.model.def(asked).map(|def| &def.kind), Some(Kind::Command { .. }));
+        let def_kind = self.model.def(asked).map(|def| &def.kind);
+        let is_sync = matches!(def_kind, Some(Kind::Command { sync: true, .. }));
+        let known = matches!(def_kind, Some(Kind::Command { .. }));
         let mut commands = if known { self.expand(asked) } else { Vec::new() };
         let found = commands.len();
         commands.retain(|command| self.permit.may(Of::Command, Right::Execute, command));
         let could = self.permit.could(Of::Command, Right::Execute, &Model::kind(asked));
         let is_denied = commands.len() < found || known && !could;
+        let sync_op = if is_sync && !commands.is_empty() {
+            self.next_sync_op += 1;
+            let op_id = self.next_sync_op;
+            let results = commands.iter().map(|command| (command.clone(), None)).collect();
+            self.pending_sync.insert(op_id, PendingSyncOperate { id: id.into(), answer, results });
+            Some(op_id)
+        } else {
+            None
+        };
         for command in commands {
             self.runs += 1;
             let number = self.runs;
-            let running = Running { command, key: key.into(), values: values.clone() };
+            let running = Running { command, key: key.into(), values: values.clone(), sync_op };
             if running.command == VALIDATE {
                 if answer {
                     out.records.push(self.response(id, 7, 7, |w| {
@@ -1496,7 +1526,8 @@ impl Agent {
             self.running.push((number, running.clone()));
             out.runs.push((number, running));
         }
-        if answer && (!out.runs.is_empty() || out.records.is_empty()) {
+        // Synchronous commands hold their OperateResp until the core returns every outcome.
+        if answer && sync_op.is_none() && (!out.runs.is_empty() || out.records.is_empty()) {
             out.records.push(self.response(id, 7, 7, |w| {
                 for (number, running) in &out.runs {
                     w.msg(1, |w| {
@@ -1754,9 +1785,63 @@ impl Agent {
         Some(self.running.remove(at).1)
     }
 
-    /// What came of a command, for whoever subscribed, also if another controller asked for it.
+    /// Cancels an in-flight command when a peer disconnects, releasing any pending sync state.
+    pub fn drop_run(&mut self, number: u64) {
+        if let Some(run) = self.take_run(number)
+            && let Some(op_id) = run.sync_op
+        {
+            self.pending_sync.remove(&op_id);
+        }
+    }
+
+    /// What came of a command: synchronous commands return `OperateResp` directly to the
+    /// caller, while async commands emit `OperationComplete` to subscribers.
     pub fn ran(&mut self, run: &Running, values: &BTreeMap<String, String>, wrong: Option<&str>) -> Output {
         let mut out = Output::default();
+        if let Some(op_id) = run.sync_op {
+            let outcome = match wrong {
+                None => Ok(values.clone()),
+                Some(why) => Err(why.to_string()),
+            };
+            let ready = if let Some(pending) = self.pending_sync.get_mut(&op_id) {
+                if let Some((_, slot)) =
+                    pending.results.iter_mut().find(|(cmd, slot)| *cmd == run.command && slot.is_none())
+                {
+                    *slot = Some(outcome);
+                }
+                pending.results.iter().all(|(_, slot)| slot.is_some())
+            } else {
+                false
+            };
+            if ready
+                && let Some(pending) = self.pending_sync.remove(&op_id)
+                && pending.answer
+            {
+                out.records.push(self.response(&pending.id, 7, 7, |w| {
+                    for (command, result) in &pending.results {
+                        w.msg(1, |w| {
+                            w.str(1, command);
+                            match result {
+                                Some(Ok(vals)) => {
+                                    w.msg(3, |w| {
+                                        for (name, value) in vals {
+                                            w.entry(1, name, value);
+                                        }
+                                    });
+                                }
+                                Some(Err(why)) => {
+                                    w.msg(4, |w| {
+                                        w.fixed32(1, 7022).str(2, why);
+                                    });
+                                }
+                                None => {}
+                            };
+                        });
+                    }
+                }));
+            }
+            return out;
+        }
         let Running { command, key, .. } = run;
         let mut wanted = if self.linked { self.subscribers("OperationComplete", command) } else { Vec::new() };
         if wanted.is_empty() && self.direct_notify {
@@ -2255,7 +2340,7 @@ mod tests {
     #[test]
     fn a_command_needs_the_right_to_run_it() {
         let mut agent = agent();
-        let kind = || Kind::Command { input: vec![], output: vec![], longest: 0 };
+        let kind = || Kind::Command { input: vec![], output: vec![], longest: 0, sync: false };
         let defs = ["Device.Lamp.Blink()", "Device.Lamp.Burn()"].map(|path| dot1os_sdk::Def::status(path, kind()));
         agent.model.learn(defs.to_vec());
         agent.permit = crate::usp::roles::tests::permit(
@@ -2310,7 +2395,7 @@ mod tests {
     #[test]
     fn a_command_is_answered_twice() {
         let mut agent = agent();
-        let kind = Kind::Command { input: vec!["Times".into()], output: vec!["Seen".into()], longest: 0 };
+        let kind = Kind::Command { input: vec!["Times".into()], output: vec!["Seen".into()], longest: 0, sync: false };
         agent.model.learn(vec![dot1os_sdk::Def::status("Device.Lamp.Blink()", kind)]);
         let row = format!("{SUBSCRIPTIONS}20.");
         for (name, value) in [
@@ -2344,6 +2429,79 @@ mod tests {
         assert!(out.runs.is_empty());
         let failure = fields(dig(&out.records[0], &[7, 2, 2, 2, 7, 1, 4])).unwrap();
         assert_eq!(get(&failure, 1), Some(Value::Fixed32(7022)));
+    }
+
+    #[test]
+    fn sync_commands_report_type_one_and_answer_with_operate_resp() {
+        let mut agent = agent();
+        let sync_kind = Kind::Command { input: vec!["RequestedState".into()], output: vec![], longest: 0, sync: true };
+        let async_kind = Kind::Command { input: vec![], output: vec![], longest: 0, sync: false };
+        agent.model.learn(vec![
+            dot1os_sdk::Def::status("Device.Lamp.Switch()", sync_kind),
+            dot1os_sdk::Def::status("Device.Lamp.Blink()", async_kind),
+        ]);
+        agent.model.values.insert("Device.Lamp.Node.1.Name".into(), "n1".into());
+        agent.model.values.insert("Device.Lamp.Node.2.Name".into(), "n2".into());
+        let node_sync = Kind::Command { input: vec![], output: vec!["Ok".into()], longest: 0, sync: true };
+        agent.model.learn(vec![
+            dot1os_sdk::Def::status("Device.Lamp.Node.{i}.Name", Kind::Text { max: 16 }),
+            dot1os_sdk::Def::status("Device.Lamp.Node.{i}.Ping()", node_sync),
+        ]);
+        agent.link_up();
+
+        // GetSupportedDM reports command_type 1 for sync and 2 for async.
+        let dm = agent.record(&ask("self::acs", 2, |w| {
+            w.str(1, "Device.Lamp.").bool(2, true).bool(3, true).bool(4, true).bool(5, false);
+        }));
+        let obj = fields(dig(&dm.records[0], &[7, 2, 2, 2, 2, 1, 5])).unwrap();
+        let mut types = BTreeMap::new();
+        for entry in all(&obj, 4) {
+            let f = fields(entry.bytes()).unwrap();
+            types.insert(get(&f, 1).unwrap().str().to_string(), get(&f, 4).unwrap().uint());
+        }
+        assert_eq!(types.get("Switch()"), Some(&1));
+        assert_eq!(types.get("Blink()"), Some(&2));
+
+        // Single sync command: no immediate response, then OperateResp with req_output_args (and no OperationComplete).
+        let req = ask("self::acs", 7, |w| {
+            w.str(1, "Device.Lamp.Switch()").str(2, "k1").bool(3, true).entry(4, "RequestedState", "Active");
+        });
+        let out = agent.record(&req);
+        assert!(out.records.is_empty());
+        assert_eq!(out.runs.len(), 1);
+        assert!(out.runs[0].1.is_sync());
+        let run = agent.take_run(out.runs[0].0).unwrap();
+        let done = agent.ran(&run, &BTreeMap::new(), None);
+        assert_eq!(done.records.len(), 1);
+        let op_res = fields(dig(&done.records[0], &[7, 2, 2, 2, 7, 1])).unwrap();
+        assert!(get(&op_res, 3).is_some(), "req_output_args present");
+        let body = fields(dig(&done.records[0], &[7, 2, 2])).unwrap();
+        assert!(get(&body, 1).is_none(), "no Notify/OperationComplete");
+
+        // Error case returns cmd_failure inside OperateResp.
+        let out_err = agent.record(&req);
+        let run_err = agent.take_run(out_err.runs[0].0).unwrap();
+        let fail = agent.ran(&run_err, &BTreeMap::new(), Some("boom"));
+        let failure = fields(dig(&fail.records[0], &[7, 2, 2, 2, 7, 1, 4])).unwrap();
+        assert_eq!(get(&failure, 1), Some(Value::Fixed32(7022)));
+        assert_eq!(get(&failure, 2).unwrap().str(), "boom");
+
+        // Wildcard sync command aggregates both runs into one OperateResp.
+        let multi = ask("self::acs", 7, |w| {
+            w.str(1, "Device.Lamp.Node.*.Ping()").str(2, "k2").bool(3, true);
+        });
+        let out_m = agent.record(&multi);
+        assert!(out_m.records.is_empty());
+        assert_eq!(out_m.runs.len(), 2);
+        let r1 = agent.take_run(out_m.runs[0].0).unwrap();
+        let r2 = agent.take_run(out_m.runs[1].0).unwrap();
+        let mid = agent.ran(&r1, &BTreeMap::from([("Ok".into(), "1".into())]), None);
+        assert!(mid.records.is_empty(), "wait for second matched command");
+        let last = agent.ran(&r2, &BTreeMap::from([("Ok".into(), "2".into())]), None);
+        assert_eq!(last.records.len(), 1);
+        let body = fields(dig(&last.records[0], &[7, 2, 2, 2, 7])).unwrap();
+        assert_eq!(all(&body, 1).count(), 2);
+        assert!(agent.pending_sync.is_empty());
     }
 
     #[test]

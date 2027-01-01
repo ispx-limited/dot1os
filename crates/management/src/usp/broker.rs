@@ -428,7 +428,7 @@ impl BrokerState {
         if let Some(slot) = self.apps.get_mut(euid) {
             for (kind, local_id) in stale {
                 match kind {
-                    OpKind::Run => drop(slot.agent.take_run(local_id)),
+                    OpKind::Run => slot.agent.drop_run(local_id),
                     OpKind::Validate => drop(slot.agent.take_validation(local_id)),
                     OpKind::Replay => drop(slot.agent.take_replay(local_id)),
                     OpKind::Commit | OpKind::Proxy => {}
