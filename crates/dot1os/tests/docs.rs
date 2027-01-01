@@ -189,7 +189,10 @@ fn is_link_path(manager: &Manager, path: &str) -> bool {
 fn schema() -> String {
     let mut objects = BTreeMap::<String, ObjectSchema>::new();
     let root = objects.entry("Device.".into()).or_default();
-    root.events.insert("Boot!".into(), json!({ "fields": ["Cause", "CommandKey", "FirmwareUpdated", "ParameterMap"] }));
+    root.events.insert(
+        "Boot!".into(),
+        json!({ "fields": ["Cause", "CommandKey", "FirmwareUpdated", "ParameterMap", "Reason"] }),
+    );
 
     for ours in OURS {
         let manager = Manager::read(ours.file).unwrap();

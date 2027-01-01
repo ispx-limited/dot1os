@@ -5,7 +5,7 @@ use super::agent::{Agent, Output, Running};
 use super::model::Model;
 use super::pb::{Value, fields, get};
 use super::roles::{Of, Permit, Right};
-use super::{BOOTS, Boot, CONTROLLERS, Client, Controller, Mtp, MtpMqtt};
+use super::{AGENT_MTPS, AgentMtp, AgentMtpMqtt, BOOTS, Boot, CONTROLLERS, Client, Controller, Mtp, MtpMqtt};
 use dot1os_bus::{Hear, Op};
 use dot1os_sdk::{Gather, Object};
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,6 +44,8 @@ struct Each {
     topic: String,
     /// The rows of its brokers.
     brokers: Vec<String>,
+    /// Optional configured response topic for each broker row.
+    response_topics: BTreeMap<String, String>,
     at: usize,
     /// How often in a row a broker could not be reached.
     failures: u32,
@@ -90,6 +92,7 @@ pub struct Group {
 pub struct Wanted {
     pub client: Client,
     pub password: String,
+    pub response_topic: String,
     pub wait: Duration,
 }
 
@@ -161,7 +164,8 @@ impl Group {
                 // How a broker is comes from here, and is heard again.
                 let set = |path: &String| !path.ends_with(".Status") && !path.ends_with("NumberOfEntries");
                 let about = |path: &String| {
-                    [super::CLIENTS, CONTROLLERS, super::ROLES].iter().any(|table| path.starts_with(table)) && set(path)
+                    [super::CLIENTS, CONTROLLERS, AGENT_MTPS, super::ROLES].iter().any(|table| path.starts_with(table))
+                        && set(path)
                 };
                 is_other = values.keys().any(about);
             }
@@ -229,18 +233,40 @@ impl Group {
                 continue;
             }
             let (mut brokers, mut topic) = (Vec::new(), String::new());
+            let mut response_topics = BTreeMap::new();
+            let mut configured_reply_to = String::new();
             let mut has_uds = false;
             for (mtp, about) in Mtp::inside(values, &row).into_iter().filter(|(_, mtp)| mtp.Enable) {
                 if about.Protocol == super::Protocol::UDS {
                     has_uds = true;
                     continue;
                 }
+                if about.Protocol != super::Protocol::MQTT {
+                    continue;
+                }
                 let mqtt = MtpMqtt::read(values, &format!("{mtp}MQTT."));
-                let Some(client) = mqtt.Reference.0.filter(|_| about.Protocol == super::Protocol::MQTT) else {
+                let (client_ref, resp_topic) = match mqtt.AgentMTPReference.0 {
+                    Some(agent_mtp_row) => {
+                        let agent_mtp = AgentMtp::read(values, &agent_mtp_row);
+                        if !agent_mtp.Enable || agent_mtp.Protocol != super::Protocol::MQTT {
+                            continue;
+                        }
+                        let agent_mqtt = AgentMtpMqtt::read(values, &format!("{agent_mtp_row}MQTT."));
+                        (agent_mqtt.Reference.0, agent_mqtt.ResponseTopicConfigured.0)
+                    }
+                    None => (mqtt.Reference.0, String::new()),
+                };
+                let Some(client) = client_ref else {
                     continue;
                 };
                 let usable = Client::read(values, &client);
                 if usable.Enable && !usable.BrokerAddress.is_empty() && !brokers.contains(&client) {
+                    if !resp_topic.is_empty() {
+                        response_topics.insert(client.clone(), resp_topic.clone());
+                        if configured_reply_to.is_empty() {
+                            configured_reply_to = resp_topic;
+                        }
+                    }
                     brokers.push(client);
                 }
                 if topic.is_empty() {
@@ -253,7 +279,12 @@ impl Group {
             if topic.is_empty() {
                 topic = format!("usp/v1/controller/{}", self.endpoint);
             }
-            let topic = format!("{topic}/reply-to=usp%2Fv1%2Fagent%2F{}", self.endpoint);
+            let reply_to = if configured_reply_to.is_empty() {
+                format!("usp%2Fv1%2Fagent%2F{}", self.endpoint)
+            } else {
+                configured_reply_to.trim_end_matches('/').replace('/', "%2F")
+            };
+            let topic = format!("{topic}/reply-to={reply_to}");
             let same =
                 before.iter().position(|each| each.agent.row == row && each.agent.controller == *controller.EndpointID);
             let each = match same.map(|index| before.swap_remove(index)) {
@@ -264,14 +295,14 @@ impl Group {
                         (each.failures, each.up) = (0, false);
                         each.agent.link_down();
                     }
-                    Each { topic, brokers, at: now.unwrap_or(0), ..each }
+                    Each { topic, brokers, response_topics, at: now.unwrap_or(0), ..each }
                 }
                 None => {
                     let mut agent = Agent::new(self.endpoint.clone(), controller.EndpointID.0.clone(), row.clone());
                     let boot = Boot::read(values, &boot_row(&row));
                     agent.boot_said = boot.BootSaid && boot.EndpointID == controller.EndpointID;
                     agent.is_updated = self.is_updated;
-                    Each { agent, topic, brokers, at: 0, failures: 0, up: false }
+                    Each { agent, topic, brokers, response_topics, at: 0, failures: 0, up: false }
                 }
             };
             self.each.push(each);
@@ -306,12 +337,18 @@ impl Group {
         let mut wanted = Vec::<(String, Wanted)>::new();
         for each in &self.each {
             let Some(broker) = each.broker() else { continue };
+            let response_topic = each.response_topics.get(broker).cloned().unwrap_or_default();
             match wanted.iter_mut().find(|(row, _)| row == broker) {
-                Some((_, wanted)) => wanted.wait = wanted.wait.min(each.wait()),
+                Some((_, wanted)) => {
+                    wanted.wait = wanted.wait.min(each.wait());
+                    if wanted.response_topic.is_empty() && !response_topic.is_empty() {
+                        wanted.response_topic = response_topic;
+                    }
+                }
                 None => {
                     let client = Client::read(&self.model.values, broker);
                     let password = self.secrets.get(&format!("{broker}Password")).cloned().unwrap_or_default();
-                    wanted.push((broker.clone(), Wanted { client, password, wait: each.wait() }));
+                    wanted.push((broker.clone(), Wanted { client, password, response_topic, wait: each.wait() }));
                 }
             }
         }
@@ -682,5 +719,37 @@ mod tests {
         let out = group.hear(Hear::Replayed { id: rid, buffer_start: 100, events: vec![] }).0;
         assert_eq!(topics(&out), [(ONE, "usp/v1/controller/os::gateway")]);
         assert_eq!(out.done, [rid]);
+    }
+
+    #[test]
+    fn mtp_mqtt_prefers_agent_mtp_reference_over_legacy_reference() {
+        let mut group = group();
+        group.hear(values(&format!(
+            "{AGENT_MTPS}1.Enable=true {AGENT_MTPS}1.Protocol=MQTT {AGENT_MTPS}1.MQTT.Reference={TWO} \
+             {AGENT_MTPS}1.MQTT.ResponseTopicConfigured=custom/agent/in \
+             {CONTROLLERS}1.MTP.1.MQTT.AgentMTPReference={AGENT_MTPS}1 {CONTROLLERS}1.MTP.1.MQTT.Reference={ONE}"
+        )));
+        group.configure();
+        assert_eq!(group.each[0].broker().map(String::as_str), Some(TWO));
+        assert!(group.each[0].topic.ends_with("/reply-to=custom%2Fagent%2Fin"));
+        assert_eq!(group.wanted()[TWO].response_topic, "custom/agent/in");
+
+        // When the referenced Agent MTP is disabled, do not fall back to legacy Reference.
+        group.hear(values(&format!("{AGENT_MTPS}1.Enable=false")));
+        group.configure();
+        assert_eq!(group.each[0].broker().map(String::as_str), Some(TWO));
+        // Remove the second controller MTP so only MTP.1 remains.
+        group.hear(Hear::Changed {
+            values: [(format!("{CONTROLLERS}1.MTP.2.Enable"), Some("false".into()))].into_iter().collect(),
+        });
+        group.configure();
+        assert_eq!(group.each[0].broker(), None);
+
+        // When AgentMTPReference is cleared, legacy Reference still works.
+        group.hear(Hear::Changed {
+            values: [(format!("{CONTROLLERS}1.MTP.1.MQTT.AgentMTPReference"), None)].into_iter().collect(),
+        });
+        group.configure();
+        assert_eq!(group.each[0].broker().map(String::as_str), Some(ONE));
     }
 }

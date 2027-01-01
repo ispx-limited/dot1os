@@ -46,6 +46,18 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 - Hardware backend boundaries in `firewall` and `flash` (matching `network` and `wifi`, #155). **Done.**
 - Multi-AP Mesh (#104 to #109): virtual Wi-Fi labs with `mac80211_hwsim` and containerlab (#104, **Done**); extender architecture settled in [0048](decisions/0048-extenders-speak-easymesh-and-run-the-same-image.md) and [mesh.md](mesh.md) (#105, **Done**); EasyMesh joining, deny-by-default trust, `agent_off`, `wps`/`mesh` LED triggers, and `labs/mesh/` (#106, **Done**); 4-address WDS wireless backhaul, VLAN 10/20 traffic separation, Ethernet debounce, anti-flapping policy, flow offload flush hooks, and `labs/mesh-backhaul/` (#107, **Done**); AP/STA/link metrics, controller-only client steering, unified `Device.Hosts`, and `labs/mesh-steer/` (#108, **Done**); dual-unit hardware tests (#109, **Done**).
 
+### 0.4.0: Standards depth, AIOps telemetry, release images, and VoIP/FXS
+
+- Audit TR-181 Issue 2 Amendment 22 USP and companion BBF models (`TR-104`, `TR-140`, `TR-143`, `TR-157`, #250). **Done.**
+- Fix TR-181 2.22 USP spec drift and standardize replaceable `X_ISPX-CO_` extensions (#255).
+- AIOps interface, system health, and routing telemetry (`Stats`, `ProcessStatus`, `TemperatureStatus`, `Routing`, `InterfaceStack`, #256).
+- Advanced AIOps diagnostics (TR-471 `IPLayerCapacity`, bounded `PacketCaptureDiagnostics`, `SelfTestDiagnostics`, #257).
+- `Device.BulkData.` periodic telemetry push for AIOps baselines (#258).
+- `Device.QoS.` queue stats, classification, and shaping for bufferbloat and VoIP (#259).
+- Release versioning (#86), release contents and licensing (#87), and per-model/chipset release images (#251).
+- TR-104 Issue 2 Voice service and minimal SIP client for VoIP/FXS boards (#252).
+- Evaluate TR-140 Storage service as an optional OCI app (#253).
+
 ### 1.0.0: Proven in real FTTx homes
 
 - 20 restarts in a row, including 5 power cuts, with no manual help (#110).

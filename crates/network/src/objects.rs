@@ -11,7 +11,8 @@ pub const BRIDGES: &str = "Device.Bridging.Bridge.";
 
 pub type Id = Number<1, 4094>;
 
-choice!(Status { Down, Up, Error, Disabled, NotPresent });
+choice!(InterfaceStatus { Down, Up, Error, NotPresent });
+choice!(AdminStatus { Disabled, Enabled, Error });
 tables!(
     /// Where a VLAN can be.
     Ports = "Device.Ethernet.Interface.",
@@ -40,7 +41,7 @@ object! {
 object! {
     pub status struct SocketState in "Device.Ethernet.Interface.{i}." by Name {
         Name: Text<16>,
-        Status: Status,
+        Status: InterfaceStatus,
         MACAddress: Text<17>,
     }
 }
@@ -105,13 +106,13 @@ object! {
     /// A row that has a port of Linux.
     pub status struct Named in "Device.Ethernet.VLANTermination.{i}." | "Device.Bridging.Bridge.{i}.Port.{i}."
         | "Device.IP.Interface.{i}." by Name {
-        Status: Status,
+        Status: InterfaceStatus,
         Name: Text<16>,
     }
 }
 object! {
     pub status struct State in "Device.Bridging.Bridge.{i}." | "Device.IP.Interface.{i}.IPv4Address.{i}." {
-        Status: Status,
+        Status: AdminStatus,
     }
 }
 object! {
