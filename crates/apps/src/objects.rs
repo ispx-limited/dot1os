@@ -255,7 +255,7 @@ object! {
         RegisterTrustPaths: TextList = "",
         ModuleVersion: Text<32> = "",
         /// Base64 ML-DSA-65 (or interim ECDSA P-384) signature over `dot1os-app-v1\nsha256:<digest>\n`.
-        Signature: Text<6144> = "",
+        Signature as "X_ISPX-CO_Signature": Text<6144> = "",
     }
 }
 
