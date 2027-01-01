@@ -7,6 +7,7 @@
 mod agent;
 pub mod broker;
 mod broker_service;
+mod bulkdata;
 mod group;
 pub mod local;
 mod model;
@@ -72,6 +73,10 @@ struct Usp {
     system: String,
     /// The change that has to be proven.
     latest: Arc<Mutex<u64>>,
+    /// Periodic `Device.BulkData.` scheduler and retained report buffer.
+    bulkdata: bulkdata::Scheduler,
+    /// Last published `Device.BulkData.Enable` state so status stays current.
+    bulkdata_enabled: Option<bool>,
 }
 
 pub fn run() -> io::Result<()> {
@@ -84,9 +89,29 @@ pub fn run() -> io::Result<()> {
     let mut bus = Bus::relay(defs(), first, &["Device.", "usp."])?;
     // Nobody waits for what an earlier life of this manager asked.
     bus.gone(REQUESTS)?;
-    let (group, lines, latest) = (Group::default(), BTreeMap::new(), Arc::new(Mutex::new(0)));
+    let (mut group, lines, latest) = (Group::default(), BTreeMap::new(), Arc::new(Mutex::new(0)));
+    group.bulkdata_limits = bulkdata::Limits::from_env();
     let system = std::env::var("DOT1OS_BUILT").unwrap_or_default();
-    let mut usp = Usp { bus, group, lines, last_line: 0, papers, system, latest };
+    let mut usp = Usp {
+        bus,
+        group,
+        lines,
+        last_line: 0,
+        papers,
+        system,
+        latest,
+        bulkdata: bulkdata::Scheduler::default(),
+        bulkdata_enabled: None,
+    };
+    let tick_tell = usp.bus.teller();
+    thread::spawn(move || {
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            if !tick_tell((0, mqtt::Event::BulkDataTick)) {
+                break;
+            }
+        }
+    });
     // Whether controllers or brokers are others than those that we are connected to.
     let mut is_late = false;
     loop {
@@ -109,6 +134,7 @@ pub fn run() -> io::Result<()> {
             is_other = true;
         }
         usp.work(work)?;
+        usp.sync_bulkdata()?;
         if is_other {
             // What somebody may do counts at once.
             usp.group.permit();
@@ -130,6 +156,22 @@ pub fn run() -> io::Result<()> {
 
 impl Usp {
     fn heard(&mut self, hear: Hear) -> (Work, bool) {
+        if let Hear::Remembered { value } = &hear {
+            if let Ok(saved) = serde_json::from_str::<BTreeMap<String, String>>(value) {
+                for (row, owner) in saved {
+                    self.group.profile_owners.entry(row).or_insert(owner);
+                }
+                self.group.owners_dirty = true;
+            }
+            return (Work::default(), false);
+        }
+        if let Hear::Check { id, values } = &hear {
+            let wrong = bulkdata::validate_changes(&self.group.model, values, self.group.bulkdata_limits)
+                .err()
+                .map(|why| (bulkdata::ROOT.into(), why));
+            let _ = self.bus.answer(*id, wrong);
+            return (Work::default(), false);
+        }
         if let Hear::Prove { id } = &hear {
             // A thread of its own, which ends once the change is proven or is another one.
             let id = *id;
@@ -158,6 +200,10 @@ impl Usp {
     }
 
     fn told(&mut self, number: u32, event: mqtt::Event) -> (Work, bool) {
+        if matches!(event, mqtt::Event::BulkDataTick) {
+            self.tick_bulkdata();
+            return (Work::default(), false);
+        }
         if let mqtt::Event::Time(id) = event {
             self.try_now();
             return (self.group.time_for_proof(id), false);
@@ -172,7 +218,7 @@ impl Usp {
                 (self.group.up(broker), false)
             }
             mqtt::Event::Record(bytes) => (self.group.record(broker, &bytes), false),
-            mqtt::Event::Down | mqtt::Event::Time(_) => {
+            mqtt::Event::Down | mqtt::Event::Time(_) | mqtt::Event::BulkDataTick => {
                 (line.queue, line.failed) = (None, true);
                 self.group.down(broker);
                 (Work::default(), true)
@@ -334,6 +380,60 @@ impl Usp {
             self.bus.say(&row, &AgentMtpState { Status: status })?;
         }
         Ok(())
+    }
+
+    fn sync_bulkdata(&mut self) -> io::Result<()> {
+        let enabled = bulkdata::BulkDataConfig::read(&self.group.model.values, bulkdata::ROOT).Enable;
+        if self.bulkdata_enabled != Some(enabled) {
+            self.bulkdata_enabled = Some(enabled);
+            let status = bulkdata::status_object(enabled, self.group.bulkdata_limits);
+            self.bus.say(bulkdata::ROOT, &status)?;
+            self.group.model.put(bulkdata::ROOT, &status);
+        }
+        if self.group.owners_dirty {
+            self.group.owners_dirty = false;
+            if let Ok(encoded) = serde_json::to_string(&self.group.profile_owners) {
+                self.bus.remember(encoded)?;
+            }
+            for (row, owner) in &self.group.profile_owners {
+                if self.group.model.values.keys().any(|k| k.starts_with(row.as_str())) {
+                    let now = bulkdata::BulkDataProfileNow { Controller: owner.as_str().into() };
+                    self.bus.say(row, &now)?;
+                    self.group.model.put(row, &now);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn tick_bulkdata(&mut self) {
+        let wall_secs = dot1os_clock::read().as_secs();
+        let wall_synced = self.group.model.values.get("Device.Time.Status").map(String::as_str) == Some("Synchronized");
+        let clock = bulkdata::TickClock { now: std::time::Instant::now(), wall_secs, wall_synced };
+        let due = {
+            let group = &self.group;
+            self.bulkdata.take_due(
+                &group.model,
+                group.bulkdata_limits,
+                &group.profile_owners,
+                |controller| group.permit_for(controller),
+                clock,
+            )
+        };
+        for item in due {
+            let work = self.group.push_bulkdata(&item.profile_row, &item.controller_row, &item.payload);
+            let mut delivered = false;
+            for (broker, topic, record) in work.letters {
+                if let Some(queue) = self.lines.get(&broker).and_then(|line| line.queue.as_ref())
+                    && queue.try_send((topic, record)).is_ok()
+                {
+                    delivered = true;
+                }
+            }
+            if !delivered {
+                self.bulkdata.retain_failed(&item.profile_row, item.entries, item.retain_limit);
+            }
+        }
     }
 }
 
@@ -585,6 +685,7 @@ pub fn defs() -> Vec<Def> {
         MtpMqtt::defs(),
         Subscription::defs(),
         Request::defs(),
+        bulkdata::defs(),
         vec![
             event(CHANGE_UNDONE, &[Undone::FIELDS]),
             command(VALIDATE, &ValidateInput::defs(), &[ValidateOutput::defs(), ValidateRefusal::defs()].concat()),

@@ -67,6 +67,11 @@ KEYS = {
         "factory_serial": (str, None),
     },
     "emulator": {"speed": (int, "SPEED")},
+    "bulkdata": {
+        "max_profiles": (int, "DOT1OS_BULKDATA_MAX_PROFILES"),
+        "max_parameter_references": (int, "DOT1OS_BULKDATA_MAX_PARAMS"),
+        "min_reporting_interval": (int, "DOT1OS_BULKDATA_MIN_INTERVAL"),
+    },
 }
 # What the gateway says about itself, and has to fit there. It goes in dot1os.conf.
 SAYS = {
@@ -82,6 +87,11 @@ PROFILE = {
     # What an image is, and who may replace it (docs/profile.md).
     "images": {"provider": (str, "DOT1OS_PROVIDER"), "version": (str, "DOT1OS_VERSION"), "oldest": (str, None), "keys": (list, None)},
     "router": {"country": (str, None)},
+    "bulkdata": {
+        "max_profiles": (int, "DOT1OS_BULKDATA_MAX_PROFILES"),
+        "max_parameter_references": (int, "DOT1OS_BULKDATA_MAX_PARAMS"),
+        "min_reporting_interval": (int, "DOT1OS_BULKDATA_MIN_INTERVAL"),
+    },
 }
 NEEDED = [("router", "maker"), ("router", "model"), ("router", "chip"), ("router", "memory_mb"), ("image", "most_bytes")]
 

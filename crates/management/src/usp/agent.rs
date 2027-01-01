@@ -79,6 +79,8 @@ pub struct Agent {
     pub direct_notify: bool,
     /// Restrict `Device.LocalAgent.Subscription.` visibility and mutations to rows owned by `self.row`.
     pub scope_subscriptions: bool,
+    /// Resource limits enforced on `Device.BulkData.` mutations.
+    pub bulkdata_limits: super::bulkdata::Limits,
 }
 
 /// A change after which the controller has to be reached.
@@ -201,6 +203,7 @@ impl Agent {
             undone: Vec::new(),
             direct_notify: false,
             scope_subscriptions: false,
+            bulkdata_limits: super::bulkdata::Limits::default(),
         }
     }
 
@@ -236,6 +239,24 @@ impl Agent {
         }
         self.ask_for_proof(&mut out);
         self.tell_undone(&mut out);
+        out
+    }
+
+    /// Emits `Device.BulkData.Profile.{i}.Push!` when this controller is linked and subscribed.
+    pub fn push_bulkdata(&mut self, profile_row: &str, data: &str) -> Output {
+        let mut out = Output::default();
+        if !self.linked {
+            return out;
+        }
+        let event_path = format!("{profile_row}Push!");
+        for id in self.subscribers("Event", &event_path) {
+            out.records.push(self.notify(&id, |w| {
+                w.msg(3, |w| {
+                    w.str(1, profile_row).str(2, "Push!");
+                    w.entry(3, "Data", data);
+                });
+            }));
+        }
         out
     }
 
@@ -1079,7 +1100,7 @@ impl Agent {
     }
 
     /// Sends a change to the core or dynamic service. With `partial` each object stands alone.
-    fn change(&mut self, message: String, verb: Verb, partial: bool, objects: Vec<Object>) -> Output {
+    fn change(&mut self, message: String, verb: Verb, partial: bool, mut objects: Vec<Object>) -> Output {
         let mut out = Output::default();
         let wrong = objects.iter().find_map(|object| match &object.outcome {
             Outcome::Local(Err(e)) => Some(e),
@@ -1088,6 +1109,22 @@ impl Agent {
         if let Some((code, why)) = wrong.filter(|_| !partial) {
             out.records.push(self.error(&message, *code, why));
             return out;
+        }
+        if !partial {
+            let all_ops: Vec<Op> = objects.iter().flat_map(|o| o.ops.iter().cloned()).collect();
+            if let Err(why) = super::bulkdata::validate_ops(&self.model, &all_ops, self.bulkdata_limits) {
+                out.records.push(self.error(&message, 7012, &why));
+                return out;
+            }
+        } else {
+            for object in &mut objects {
+                if !object.ops.is_empty()
+                    && let Err(why) = super::bulkdata::validate_ops(&self.model, &object.ops, self.bulkdata_limits)
+                {
+                    object.ops.clear();
+                    object.outcome = Outcome::Local(Err((7012, why)));
+                }
+            }
         }
         let proxy_indices: Vec<usize> = (0..objects.len()).filter(|at| objects[*at].proxy_op.is_some()).collect();
         let with_work: Vec<usize> = (0..objects.len()).filter(|at| !objects[*at].ops.is_empty()).collect();
@@ -1701,6 +1738,9 @@ impl Agent {
                     }
                 }
             }
+        }
+        if let Err(why) = super::bulkdata::validate_ops(&self.model, &expanded_ops, self.bulkdata_limits) {
+            refusals.push((0, super::bulkdata::ROOT.into(), "limit_exceeded", why));
         }
         Ok((expanded_ops, op_map, refusals))
     }

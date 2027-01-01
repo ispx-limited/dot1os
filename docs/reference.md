@@ -44,6 +44,9 @@ that reads it.
 | `DOT1OS_APPS` | apps, broker | Where app images and saved data are kept: a folder, or `ubi:` and a part of the flash. Enables `Device.SoftwareModules.` and the USP Broker when set. |
 | `DOT1OS_FLASH_CYCLES` | apps | Rated erase cycles of the apps flash part, used to compute the shared daily flash write budget. Defaults to 100000 on UBI and 10000 on a folder. |
 | `DOT1OS_LEDS` | led | Folder of LED sysfs entries, for testing. Defaults to /sys/class/leds. |
+| `DOT1OS_BULKDATA_MAX_PROFILES` | usp | Maximum number of `Device.BulkData.Profile.{i}.` instances (`-1` for unbounded). Defaults to `8`. |
+| `DOT1OS_BULKDATA_MAX_PARAMS` | usp | Maximum total referenced and wildcard-expanded parameters across all BulkData profiles (`-1` for unbounded). Defaults to `128`. |
+| `DOT1OS_BULKDATA_MIN_INTERVAL` | usp | Minimum `ReportingInterval` in seconds for BulkData profiles (`0` for no minimum). Defaults to `10`. |
 
 ## Data model
 
@@ -82,6 +85,31 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Bridging.Bridge.{i}.VLANPort.{i}.VLAN` | row of `Device.Bridging.Bridge.{i}.VLAN.` | yes | - |
 | `Device.Bridging.Bridge.{i}.VLANPortNumberOfEntries` | unsigned number | no | - |
 | `Device.Bridging.BridgeNumberOfEntries` | unsigned number | no | - |
+| `Device.BulkData.Enable` | boolean | yes | `true` |
+| `Device.BulkData.EncodingTypes` | text, up to 32 | no | - |
+| `Device.BulkData.MaxNumberOfParameterReferences` | number, -1 to 4096 | no | - |
+| `Device.BulkData.MaxNumberOfProfiles` | number, -1 to 64 | no | - |
+| `Device.BulkData.MinReportingInterval` | unsigned number | no | - |
+| `Device.BulkData.ParameterWildCardSupported` | boolean | no | - |
+| `Device.BulkData.Profile.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.BulkData.Profile.{i}.Controller` | text, up to 256 | no | - |
+| `Device.BulkData.Profile.{i}.Enable` | boolean | yes | `false` |
+| `Device.BulkData.Profile.{i}.EncodingType` | one of `JSON` | yes | `JSON` |
+| `Device.BulkData.Profile.{i}.JSONEncoding.ReportFormat` | one of `ObjectHierarchy`, `NameValuePair` | yes | `ObjectHierarchy` |
+| `Device.BulkData.Profile.{i}.JSONEncoding.ReportTimestamp` | one of `Unix-Epoch`, `ISO-8601`, `None` | yes | `Unix-Epoch` |
+| `Device.BulkData.Profile.{i}.Name` | text, up to 64 | yes | - |
+| `Device.BulkData.Profile.{i}.NumberOfRetainedFailedReports` | number, -1 to 100 | yes | `0` |
+| `Device.BulkData.Profile.{i}.Parameter.{i}.Exclude` | boolean | yes | `false` |
+| `Device.BulkData.Profile.{i}.Parameter.{i}.Name` | text, up to 64 | yes | - |
+| `Device.BulkData.Profile.{i}.Parameter.{i}.Reference` | text, up to 256 | yes | - |
+| `Device.BulkData.Profile.{i}.ParameterNumberOfEntries` | unsigned number | no | - |
+| `Device.BulkData.Profile.{i}.Protocol` | one of `USPEventNotif` | yes | `USPEventNotif` |
+| `Device.BulkData.Profile.{i}.Push!` | event with `Data` | no | - |
+| `Device.BulkData.Profile.{i}.ReportingInterval` | number, 1 to 86400 | yes | `86400` |
+| `Device.BulkData.Profile.{i}.TimeReference` | date and time | yes | `0001-01-01T00:00:00Z` |
+| `Device.BulkData.ProfileNumberOfEntries` | unsigned number | no | - |
+| `Device.BulkData.Protocols` | text, up to 64 | no | - |
+| `Device.BulkData.Status` | one of `Enabled`, `Disabled`, `Error` | no | - |
 | `Device.DHCPv4.Client.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.DHCPv4.Client.{i}.DHCPServer` | IPv4 address | no | - |
 | `Device.DHCPv4.Client.{i}.DHCPStatus` | one of `Init`, `Selecting`, `Requesting`, `Bound`, `Renewing`, `Rebinding` | no | - |
@@ -928,6 +956,8 @@ of each row.
 | `Device.Bridging.Bridge.{i}.Port.{i}.` | `Alias`, `Name` |
 | `Device.Bridging.Bridge.{i}.VLAN.{i}.` | `Alias`, `VLANID` |
 | `Device.Bridging.Bridge.{i}.VLANPort.{i}.` | `Alias`, `Port`, `VLAN` |
+| `Device.BulkData.Profile.{i}.` | `Alias` |
+| `Device.BulkData.Profile.{i}.Parameter.{i}.` | - |
 | `Device.DHCPv4.Client.{i}.` | `Alias`, `Interface` |
 | `Device.DHCPv4.Client.{i}.ReqOption.{i}.` | `Tag` |
 | `Device.DHCPv4.Client.{i}.SentOption.{i}.` | `Alias`, `Tag` |

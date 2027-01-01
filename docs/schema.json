@@ -307,6 +307,194 @@
       },
       "table": true
     },
+    "Device.BulkData.": {
+      "checks": true,
+      "managers": [
+        "usp"
+      ],
+      "parameters": {
+        "Enable": {
+          "default": "true",
+          "type": "bool",
+          "writable": true
+        },
+        "EncodingTypes": {
+          "max": 32,
+          "type": "text",
+          "writable": false
+        },
+        "MaxNumberOfParameterReferences": {
+          "max": 4096,
+          "min": -1,
+          "type": "int",
+          "writable": false
+        },
+        "MaxNumberOfProfiles": {
+          "max": 64,
+          "min": -1,
+          "type": "int",
+          "writable": false
+        },
+        "MinReportingInterval": {
+          "type": "uint",
+          "writable": false
+        },
+        "ParameterWildCardSupported": {
+          "type": "bool",
+          "writable": false
+        },
+        "ProfileNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "Protocols": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Enabled",
+            "Disabled",
+            "Error"
+          ],
+          "writable": false
+        }
+      }
+    },
+    "Device.BulkData.Profile.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "events": {
+        "Push!": {
+          "fields": [
+            "Data"
+          ]
+        }
+      },
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "usp"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "Controller": {
+          "max": 256,
+          "type": "text",
+          "writable": false
+        },
+        "Enable": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "EncodingType": {
+          "default": "JSON",
+          "type": "choice",
+          "values": [
+            "JSON"
+          ],
+          "writable": true
+        },
+        "Name": {
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "NumberOfRetainedFailedReports": {
+          "default": "0",
+          "max": 100,
+          "min": -1,
+          "type": "int",
+          "writable": true
+        },
+        "ParameterNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "Protocol": {
+          "default": "USPEventNotif",
+          "type": "choice",
+          "values": [
+            "USPEventNotif"
+          ],
+          "writable": true
+        },
+        "ReportingInterval": {
+          "default": "86400",
+          "max": 86400,
+          "min": 1,
+          "type": "int",
+          "writable": true
+        },
+        "TimeReference": {
+          "default": "0001-01-01T00:00:00Z",
+          "type": "datetime",
+          "writable": true
+        }
+      },
+      "table": true
+    },
+    "Device.BulkData.Profile.{i}.JSONEncoding.": {
+      "checks": true,
+      "managers": [
+        "usp"
+      ],
+      "parameters": {
+        "ReportFormat": {
+          "default": "ObjectHierarchy",
+          "type": "choice",
+          "values": [
+            "ObjectHierarchy",
+            "NameValuePair"
+          ],
+          "writable": true
+        },
+        "ReportTimestamp": {
+          "default": "Unix-Epoch",
+          "type": "choice",
+          "values": [
+            "Unix-Epoch",
+            "ISO-8601",
+            "None"
+          ],
+          "writable": true
+        }
+      }
+    },
+    "Device.BulkData.Profile.{i}.Parameter.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "managers": [
+        "usp"
+      ],
+      "parameters": {
+        "Exclude": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "Name": {
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "Reference": {
+          "max": 256,
+          "type": "text",
+          "writable": true
+        }
+      },
+      "table": true
+    },
     "Device.DHCPv4.": {
       "managers": [
         "dhcp"
@@ -2922,6 +3110,7 @@
       "table": true
     },
     "Device.LocalAgent.": {
+      "checks": true,
       "commands": {
         "X_ISPX-CO_ReplayEvents()": {
           "input": [
@@ -2991,6 +3180,7 @@
       }
     },
     "Device.LocalAgent.Controller.{i}.": {
+      "checks": true,
       "creatable": true,
       "keys": [
         "Alias",
@@ -3040,6 +3230,7 @@
       "table": true
     },
     "Device.LocalAgent.Controller.{i}.MTP.{i}.": {
+      "checks": true,
       "creatable": true,
       "keys": [
         "Alias",
@@ -3077,6 +3268,7 @@
       "table": true
     },
     "Device.LocalAgent.Controller.{i}.MTP.{i}.MQTT.": {
+      "checks": true,
       "managers": [
         "usp"
       ],
@@ -3106,6 +3298,7 @@
       }
     },
     "Device.LocalAgent.ControllerTrust.": {
+      "checks": true,
       "managers": [
         "usp"
       ],
@@ -3117,6 +3310,7 @@
       }
     },
     "Device.LocalAgent.ControllerTrust.Role.{i}.": {
+      "checks": true,
       "creatable": true,
       "keys": [
         "Alias",
@@ -3160,6 +3354,7 @@
       "table": true
     },
     "Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.": {
+      "checks": true,
       "creatable": true,
       "keys": [
         "Alias",
@@ -3231,6 +3426,7 @@
       "table": true
     },
     "Device.LocalAgent.MTP.{i}.": {
+      "checks": true,
       "creatable": true,
       "keys": [
         "Alias",
@@ -3274,6 +3470,7 @@
       "table": true
     },
     "Device.LocalAgent.MTP.{i}.MQTT.": {
+      "checks": true,
       "managers": [
         "usp"
       ],
@@ -3293,6 +3490,7 @@
       }
     },
     "Device.LocalAgent.Request.{i}.": {
+      "checks": true,
       "creatable": false,
       "keys": [
         "Alias"
@@ -3336,6 +3534,7 @@
       "table": true
     },
     "Device.LocalAgent.Subscription.{i}.": {
+      "checks": true,
       "creatable": true,
       "keys": [
         "Alias",
@@ -3404,6 +3603,7 @@
       "table": true
     },
     "Device.MQTT.": {
+      "checks": true,
       "managers": [
         "usp"
       ],
@@ -3415,6 +3615,7 @@
       }
     },
     "Device.MQTT.Client.{i}.": {
+      "checks": true,
       "creatable": true,
       "keys": [
         "Alias"

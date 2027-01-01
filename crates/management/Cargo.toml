@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 dot1os-sdk.workspace = true
+dot1os-clock.workspace = true
 # What addresses that begin alike look like.
 dot1os-net.workspace = true
 dot1os-bus.workspace = true
