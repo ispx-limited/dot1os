@@ -56,6 +56,7 @@ pub(crate) fn watch() {
 #[derive(Default)]
 struct State {
     steered_irqs: BTreeMap<u32, usize>,
+    pinned_irqs: BTreeSet<u32>,
     applied_rps: BTreeSet<u32>,
 }
 
@@ -131,23 +132,29 @@ struct NetDev {
 }
 
 struct PendingDevice {
+    device_key: PathBuf,
     owner: Option<String>,
     specific_keys: Vec<String>,
     driver_key: Option<String>,
 }
 
 struct DiscoveredIrqs {
-    all: BTreeSet<u32>,
+    ordered: Vec<u32>,
     by_iface: BTreeMap<String, BTreeSet<u32>>,
+}
+
+fn canonical_device_key(device_dir: &Path) -> PathBuf {
+    fs::canonicalize(device_dir).unwrap_or_else(|_| device_dir.to_path_buf())
 }
 
 fn record_device(
     device_dir: &Path,
     iface_name: Option<&str>,
-    direct_irqs: &mut BTreeSet<u32>,
+    by_device: &mut BTreeMap<PathBuf, BTreeSet<u32>>,
     pending: &mut Vec<PendingDevice>,
     by_iface: &mut BTreeMap<String, BTreeSet<u32>>,
 ) {
+    let device_key = canonical_device_key(device_dir);
     let mut found_direct = false;
     let msi_dir = device_dir.join("msi_irqs");
     if msi_dir.is_dir() {
@@ -156,7 +163,7 @@ fn record_device(
                 if let Some(irq) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok())
                     && irq > 0
                 {
-                    direct_irqs.insert(irq);
+                    by_device.entry(device_key.clone()).or_default().insert(irq);
                     found_direct = true;
                     if let Some(name) = iface_name {
                         by_iface.entry(name.to_owned()).or_default().insert(irq);
@@ -167,7 +174,7 @@ fn record_device(
     } else if let Some(irq) = fs::read_to_string(device_dir.join("irq")).ok().and_then(|s| s.trim().parse::<u32>().ok())
         && irq > 0
     {
-        direct_irqs.insert(irq);
+        by_device.entry(device_key.clone()).or_default().insert(irq);
         found_direct = true;
         if let Some(name) = iface_name {
             by_iface.entry(name.to_owned()).or_default().insert(irq);
@@ -194,7 +201,7 @@ fn record_device(
     }
     let driver_key = link_basename(&device_dir.join("driver")).filter(|k| !k.is_empty());
     if !specific_keys.is_empty() || driver_key.is_some() {
-        pending.push(PendingDevice { owner: iface_name.map(str::to_owned), specific_keys, driver_key });
+        pending.push(PendingDevice { device_key, owner: iface_name.map(str::to_owned), specific_keys, driver_key });
     }
 }
 
@@ -203,7 +210,7 @@ fn is_switch_user_port(iface: &Path) -> bool {
 }
 
 fn discover_device_irqs(netdevs: &[NetDev], sys_ieee80211: &Path, proc_irq: &Path) -> DiscoveredIrqs {
-    let mut all = BTreeSet::new();
+    let mut by_device: BTreeMap<PathBuf, BTreeSet<u32>> = BTreeMap::new();
     let mut by_iface: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
     let mut pending = Vec::new();
 
@@ -212,7 +219,7 @@ fn discover_device_irqs(netdevs: &[NetDev], sys_ieee80211: &Path, proc_irq: &Pat
         if !device.exists() || is_switch_user_port(&netdev.path) {
             continue;
         }
-        record_device(&device, Some(&netdev.name), &mut all, &mut pending, &mut by_iface);
+        record_device(&device, Some(&netdev.name), &mut by_device, &mut pending, &mut by_iface);
     }
 
     if let Ok(entries) = fs::read_dir(sys_ieee80211) {
@@ -221,7 +228,7 @@ fn discover_device_irqs(netdevs: &[NetDev], sys_ieee80211: &Path, proc_irq: &Pat
             if !device.exists() {
                 continue;
             }
-            record_device(&device, None, &mut all, &mut pending, &mut by_iface);
+            record_device(&device, None, &mut by_device, &mut pending, &mut by_iface);
         }
     }
 
@@ -250,7 +257,7 @@ fn discover_device_irqs(netdevs: &[NetDev], sys_ieee80211: &Path, proc_irq: &Pat
             for (irq, action) in &actions {
                 if dev.specific_keys.iter().any(|key| action_matches_key(action, key)) {
                     matched = true;
-                    all.insert(*irq);
+                    by_device.entry(dev.device_key.clone()).or_default().insert(*irq);
                     if let Some(owner) = &dev.owner {
                         by_iface.entry(owner.clone()).or_default().insert(*irq);
                     }
@@ -259,7 +266,7 @@ fn discover_device_irqs(netdevs: &[NetDev], sys_ieee80211: &Path, proc_irq: &Pat
             if !matched && let Some(driver) = &dev.driver_key {
                 for (irq, action) in &actions {
                     if action_matches_key(action, driver) {
-                        all.insert(*irq);
+                        by_device.entry(dev.device_key.clone()).or_default().insert(*irq);
                         if let Some(owner) = &dev.owner {
                             by_iface.entry(owner.clone()).or_default().insert(*irq);
                         }
@@ -269,27 +276,112 @@ fn discover_device_irqs(netdevs: &[NetDev], sys_ieee80211: &Path, proc_irq: &Pat
         }
     }
 
-    DiscoveredIrqs { all, by_iface }
+    // Interleave IRQs round-robin across devices so a single multi-IRQ device
+    // does not consume every physical core before another device gets one.
+    let mut groups: Vec<Vec<u32>> =
+        by_device.into_values().filter(|irqs| !irqs.is_empty()).map(|irqs| irqs.into_iter().collect()).collect();
+    groups.sort_by_key(|group| group[0]);
+    let max_depth = groups.iter().map(Vec::len).max().unwrap_or(0);
+    let mut ordered = Vec::new();
+    let mut seen = BTreeSet::new();
+    for depth in 0..max_depth {
+        for group in &groups {
+            if let Some(&irq) = group.get(depth)
+                && seen.insert(irq)
+            {
+                ordered.push(irq);
+            }
+        }
+    }
+
+    DiscoveredIrqs { ordered, by_iface }
 }
 
-fn steer_irqs_in(proc_irq: &Path, cpu_order: &[usize], irqs: &BTreeSet<u32>, steered: &mut BTreeMap<u32, usize>) {
+fn parse_hex_mask_first_cpu(text: &str) -> Option<usize> {
+    let last = text.trim().rsplit(',').next()?.trim();
+    let mask = u64::from_str_radix(last, 16).ok()?;
+    (mask != 0).then(|| mask.trailing_zeros() as usize)
+}
+
+fn pinned_irq_cpu(proc_irq: &Path, irq: u32, cpu_order: &[usize]) -> usize {
+    let dir = proc_irq.join(irq.to_string());
+    if let Ok(text) = fs::read_to_string(dir.join("effective_affinity_list"))
+        && let Some(&cpu) = online_cpu_ids(&text).first()
+    {
+        return cpu;
+    }
+    if let Ok(text) = fs::read_to_string(dir.join("effective_affinity"))
+        && let Some(cpu) = parse_hex_mask_first_cpu(&text)
+    {
+        return cpu;
+    }
+    if let Ok(text) = fs::read_to_string(dir.join("smp_affinity_list"))
+        && let Some(&cpu) = online_cpu_ids(&text).first()
+    {
+        return cpu;
+    }
+    if let Ok(text) = fs::read_to_string(dir.join("smp_affinity"))
+        && let Some(cpu) = parse_hex_mask_first_cpu(&text)
+    {
+        return cpu;
+    }
+    cpu_order[0]
+}
+
+fn pick_least_loaded_cpu(cpu_order: &[usize], steered: &BTreeMap<u32, usize>) -> Option<usize> {
+    cpu_order.iter().copied().min_by_key(|&candidate| steered.values().filter(|&&c| c == candidate).count())
+}
+
+fn steer_irqs_in(
+    proc_irq: &Path,
+    cpu_order: &[usize],
+    irqs: &[u32],
+    steered: &mut BTreeMap<u32, usize>,
+    pinned: &mut BTreeSet<u32>,
+) {
     if cpu_order.is_empty() {
         return;
     }
     steered.retain(|irq, _| proc_irq.join(irq.to_string()).is_dir());
+    pinned.retain(|irq| proc_irq.join(irq.to_string()).is_dir());
 
-    for &irq in irqs {
-        if steered.contains_key(&irq) {
-            continue;
-        }
-        let Some(&cpu) =
-            cpu_order.iter().min_by_key(|&&candidate| steered.values().filter(|&&c| c == candidate).count())
-        else {
-            break;
-        };
+    let new_irqs: Vec<u32> = irqs.iter().copied().filter(|irq| !steered.contains_key(irq)).collect();
+    if new_irqs.is_empty() {
+        return;
+    }
+
+    let mut placed_now = Vec::new();
+    let mut saw_pinned = false;
+    for &irq in &new_irqs {
+        let Some(cpu) = pick_least_loaded_cpu(cpu_order, steered) else { break };
         let mask = cpu_mask_hex(1u64 << cpu);
         if fs::write(proc_irq.join(format!("{irq}/smp_affinity")), mask).is_ok() {
             steered.insert(irq, cpu);
+            placed_now.push(irq);
+        } else {
+            let actual = pinned_irq_cpu(proc_irq, irq, cpu_order);
+            steered.insert(irq, actual);
+            pinned.insert(irq);
+            saw_pinned = true;
+        }
+    }
+
+    // If any IRQ in this batch could not be migrated, re-place the movable IRQs
+    // from this same batch around the pinned IRQ's actual CPU.
+    if saw_pinned && !placed_now.is_empty() {
+        for &irq in &placed_now {
+            steered.remove(&irq);
+        }
+        for &irq in &placed_now {
+            let Some(cpu) = pick_least_loaded_cpu(cpu_order, steered) else { break };
+            let mask = cpu_mask_hex(1u64 << cpu);
+            if fs::write(proc_irq.join(format!("{irq}/smp_affinity")), mask).is_ok() {
+                steered.insert(irq, cpu);
+            } else {
+                let actual = pinned_irq_cpu(proc_irq, irq, cpu_order);
+                steered.insert(irq, actual);
+                pinned.insert(irq);
+            }
         }
     }
 }
@@ -318,7 +410,7 @@ fn apply_in(
         .collect();
 
     let discovered = discover_device_irqs(&netdevs, sys_ieee80211, proc_irq);
-    steer_irqs_in(proc_irq, cpu_order, &discovered.all, &mut state.steered_irqs);
+    steer_irqs_in(proc_irq, cpu_order, &discovered.ordered, &mut state.steered_irqs, &mut state.pinned_irqs);
 
     let all_mask = cpus.iter().fold(0u64, |mask, &cpu| mask | (1u64 << cpu));
     let mut present = BTreeSet::new();
@@ -612,6 +704,141 @@ mod tests {
         assert_eq!(fs::read_to_string(proc_irq.join("42/smp_affinity")).unwrap(), "2");
         assert_eq!(fs::read_to_string(sys_net.join("eth0/queues/rx-0/rps_cpus")).unwrap(), "2");
         assert_eq!(fs::read_to_string(sys_net.join("wifi1/queues/rx-0/rps_cpus")).unwrap(), "1");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn interleaves_multi_irq_ethernet_and_wifi_across_physical_cores() {
+        let root = temp_root("interleave");
+        let sys_cpu = root.join("sys/devices/system/cpu");
+        let sys_net = root.join("sys/class/net");
+        let sys_wifi = root.join("sys/class/ieee80211");
+        let proc_irq = root.join("proc/irq");
+        let devs = root.join("devices");
+        fs::create_dir_all(&sys_net).unwrap();
+        fs::create_dir_all(&sys_wifi).unwrap();
+        fs::create_dir_all(&proc_irq).unwrap();
+
+        write_cpu_topology(&sys_cpu, &[(0, 0), (1, 0), (2, 1), (3, 1)]);
+        let cpus = vec![0, 1, 2, 3];
+        let order = cpu_spread_order(&sys_cpu, &cpus);
+        assert_eq!(order, vec![0, 2, 1, 3]);
+
+        // Ethernet device with two driver-matched IRQs (23 active, 24 secondary).
+        let eth_dev = devs.join("1fb50000.ethernet");
+        let eth_drv = devs.join("drivers/eth_plat");
+        fs::create_dir_all(&eth_dev).unwrap();
+        fs::create_dir_all(&eth_drv).unwrap();
+        symlink(&eth_drv, eth_dev.join("driver")).unwrap();
+        mk_net_link(&sys_net, "eth0", 2, &eth_dev, false);
+        mk_irq(&proc_irq, 23, "eth_plat-0.0");
+        mk_irq(&proc_irq, 24, "eth_plat-1.0");
+
+        // Switch user port: gets RPS, does not steer a switch IRQ.
+        let sw_dev = devs.join("1fb58000.ethernet-switch");
+        fs::create_dir_all(&sw_dev).unwrap();
+        mk_net_link(&sys_net, "lan1", 3, &sw_dev, true);
+
+        // Dual-band Wi-Fi device with one MSI IRQ (28) shared by phy0/phy1/wifi1/wifi2.
+        let wifi_dev = devs.join("0000:01:00.0");
+        fs::create_dir_all(wifi_dev.join("msi_irqs")).unwrap();
+        fs::write(wifi_dev.join("msi_irqs/28"), "").unwrap();
+        fs::create_dir_all(sys_wifi.join("phy0")).unwrap();
+        fs::create_dir_all(sys_wifi.join("phy1")).unwrap();
+        symlink(&wifi_dev, sys_wifi.join("phy0/device")).unwrap();
+        symlink(&wifi_dev, sys_wifi.join("phy1/device")).unwrap();
+        mk_net_link(&sys_net, "wifi1", 8, &wifi_dev, false);
+        mk_net_link(&sys_net, "wifi2", 9, &wifi_dev, false);
+        mk_irq(&proc_irq, 28, "wifi_msi");
+
+        let mut state = State::default();
+        apply_in(&sys_net, &sys_wifi, &proc_irq, &cpus, &order, &mut state);
+
+        // Interleaved order [23, 28, 24] onto spread order [0, 2, 1, 3].
+        assert_eq!(fs::read_to_string(proc_irq.join("23/smp_affinity")).unwrap(), "1");
+        assert_eq!(fs::read_to_string(proc_irq.join("28/smp_affinity")).unwrap(), "4");
+        assert_eq!(fs::read_to_string(proc_irq.join("24/smp_affinity")).unwrap(), "2");
+
+        // eth0 excludes CPUs 0 and 1 (mask 0x3 -> 0xc), wifi1/wifi2 exclude CPU 2 (0x4 -> 0xb).
+        assert_eq!(fs::read_to_string(sys_net.join("eth0/queues/rx-0/rps_cpus")).unwrap(), "c");
+        assert_eq!(fs::read_to_string(sys_net.join("lan1/queues/rx-0/rps_cpus")).unwrap(), "e");
+        assert_eq!(fs::read_to_string(sys_net.join("wifi1/queues/rx-0/rps_cpus")).unwrap(), "b");
+        assert_eq!(fs::read_to_string(sys_net.join("wifi2/queues/rx-0/rps_cpus")).unwrap(), "b");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn steers_movable_irqs_away_from_unsteerable_msi_irq() {
+        let root = temp_root("unsteerable");
+        let sys_cpu = root.join("sys/devices/system/cpu");
+        let sys_net = root.join("sys/class/net");
+        let sys_wifi = root.join("sys/class/ieee80211");
+        let proc_irq = root.join("proc/irq");
+        let devs = root.join("devices");
+        fs::create_dir_all(&sys_net).unwrap();
+        fs::create_dir_all(&sys_wifi).unwrap();
+        fs::create_dir_all(&proc_irq).unwrap();
+
+        write_cpu_topology(&sys_cpu, &[(0, 0), (1, 0), (2, 1), (3, 1)]);
+        let cpus = vec![0, 1, 2, 3];
+        let order = cpu_spread_order(&sys_cpu, &cpus);
+        assert_eq!(order, vec![0, 2, 1, 3]);
+
+        // Ethernet device with two steerable driver-matched IRQs (23 active, 24 secondary).
+        let eth_dev = devs.join("1fb50000.ethernet");
+        let eth_drv = devs.join("drivers/eth_plat");
+        fs::create_dir_all(&eth_dev).unwrap();
+        fs::create_dir_all(&eth_drv).unwrap();
+        symlink(&eth_drv, eth_dev.join("driver")).unwrap();
+        mk_net_link(&sys_net, "eth0", 2, &eth_dev, false);
+        mk_irq(&proc_irq, 23, "eth_plat-0.0");
+        mk_irq(&proc_irq, 24, "eth_plat-1.0");
+
+        // Switch user port: gets RPS, does not steer a switch IRQ.
+        let sw_dev = devs.join("1fb58000.ethernet-switch");
+        fs::create_dir_all(&sw_dev).unwrap();
+        mk_net_link(&sys_net, "lan1", 3, &sw_dev, true);
+
+        // Dual-band Wi-Fi device with one unsteerable MSI IRQ (28) pinned on CPU 0.
+        let wifi_dev = devs.join("0000:01:00.0");
+        fs::create_dir_all(wifi_dev.join("msi_irqs")).unwrap();
+        fs::write(wifi_dev.join("msi_irqs/28"), "").unwrap();
+        fs::create_dir_all(sys_wifi.join("phy0")).unwrap();
+        fs::create_dir_all(sys_wifi.join("phy1")).unwrap();
+        symlink(&wifi_dev, sys_wifi.join("phy0/device")).unwrap();
+        symlink(&wifi_dev, sys_wifi.join("phy1/device")).unwrap();
+        mk_net_link(&sys_net, "wifi1", 8, &wifi_dev, false);
+        mk_net_link(&sys_net, "wifi2", 9, &wifi_dev, false);
+        let irq28 = proc_irq.join("28");
+        fs::create_dir_all(irq28.join("wifi_msi")).unwrap();
+        // Make smp_affinity a directory so writes fail even when running as root.
+        fs::create_dir_all(irq28.join("smp_affinity")).unwrap();
+        fs::write(irq28.join("effective_affinity"), "0\n").unwrap();
+        fs::write(irq28.join("effective_affinity_list"), "").unwrap();
+        fs::write(irq28.join("smp_affinity_list"), "0-3\n").unwrap();
+
+        let mut state = State::default();
+        apply_in(&sys_net, &sys_wifi, &proc_irq, &cpus, &order, &mut state);
+
+        assert!(state.pinned_irqs.contains(&28));
+        assert_eq!(state.steered_irqs.get(&28), Some(&0));
+        assert_eq!(fs::read_to_string(proc_irq.join("23/smp_affinity")).unwrap(), "4");
+        assert_eq!(fs::read_to_string(proc_irq.join("24/smp_affinity")).unwrap(), "2");
+
+        // eth0 excludes CPUs 2 and 1 (mask 0x6 -> 0x9); wifi1/wifi2 exclude CPU 0 (0x1 -> 0xe).
+        assert_eq!(fs::read_to_string(sys_net.join("eth0/queues/rx-0/rps_cpus")).unwrap(), "9");
+        assert_eq!(fs::read_to_string(sys_net.join("lan1/queues/rx-0/rps_cpus")).unwrap(), "e");
+        assert_eq!(fs::read_to_string(sys_net.join("wifi1/queues/rx-0/rps_cpus")).unwrap(), "e");
+        assert_eq!(fs::read_to_string(sys_net.join("wifi2/queues/rx-0/rps_cpus")).unwrap(), "e");
+
+        // Manual overrides on movable IRQ 23 and eth0 RPS must survive subsequent passes.
+        fs::write(proc_irq.join("23/smp_affinity"), "8").unwrap();
+        fs::write(sys_net.join("eth0/queues/rx-0/rps_cpus"), "3").unwrap();
+        apply_in(&sys_net, &sys_wifi, &proc_irq, &cpus, &order, &mut state);
+        assert_eq!(fs::read_to_string(proc_irq.join("23/smp_affinity")).unwrap(), "8");
+        assert_eq!(fs::read_to_string(sys_net.join("eth0/queues/rx-0/rps_cpus")).unwrap(), "3");
 
         let _ = fs::remove_dir_all(&root);
     }
