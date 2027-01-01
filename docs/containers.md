@@ -26,6 +26,7 @@ scripts/lab.sh pppoe down
 | `pppoe` | PPPoE with CHAP on VLAN 101, full packets of 1500 bytes, and IPv6 on the same link |
 | `two-routers` | The same as `dhcp`. The home has a second router in it, with a home of its own |
 | `diag` | An `away` host behind `isp`, verifying IPv4 and IPv6 ping, 2-hop traceroute, DNS lookup, TR-143 HTTP speed tests, and redacted `VendorLogFile` upload |
+| `qos` | An `away` host behind `isp`, verifying `Device.QoS.` shaping under UDP saturation, DSCP marking and checksum rewrite, VoIP priority preservation, live `QueueStats`, and clean row deletion |
 | `wifi` | Two dot1os routers and three phones over virtual `mac80211_hwsim` radios, verifying WPA3, online traffic, live signal attenuation, and band steering from 5 GHz to 2.4 GHz |
 | `mesh` | A dot1os Controller, a dot1os `Agent` extender, a raw `0x893a` stranger, and two phones over virtual `mac80211_hwsim` radios, verifying `agent_off`, direct dial-out MQTT USP from both nodes, deny-by-default onboarding, `InitiateWPSPBC()`, `Renew` passphrase rotation, and restart persistence |
 | `mesh-backhaul` | A dot1os Controller and two dot1os `Agent` extenders over virtual `mac80211_hwsim` radios, verifying random hidden backhaul SSIDs, Ethernet flap debounce, 4-address WDS wireless failover, VLAN 10/20 traffic separation over WDS, RSSI health hysteresis, 2-extender anti-flapping, 5 GHz channel change recovery, and Ethernet re-plug switchback |
