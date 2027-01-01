@@ -59,6 +59,14 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Bridging.Bridge.{i}.Port.{i}.ManagementPort` | boolean | yes | `false` |
 | `Device.Bridging.Bridge.{i}.Port.{i}.Name` | text, up to 16 | no | - |
 | `Device.Bridging.Bridge.{i}.Port.{i}.PVID` | number, 1 to 4094 | yes | `1` |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Stats.BytesReceived` | large unsigned number | no | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Stats.BytesSent` | large unsigned number | no | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Stats.DiscardPacketsReceived` | large unsigned number | no | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Stats.DiscardPacketsSent` | large unsigned number | no | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Stats.ErrorsReceived` | large unsigned number | no | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Stats.ErrorsSent` | large unsigned number | no | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Stats.PacketsReceived` | large unsigned number | no | - |
+| `Device.Bridging.Bridge.{i}.Port.{i}.Stats.PacketsSent` | large unsigned number | no | - |
 | `Device.Bridging.Bridge.{i}.Port.{i}.Status` | one of `Down`, `Up`, `Error`, `NotPresent` | no | - |
 | `Device.Bridging.Bridge.{i}.PortNumberOfEntries` | unsigned number | no | - |
 | `Device.Bridging.Bridge.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
@@ -240,10 +248,21 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.DeviceInfo.MemoryStatus.Free` | unsigned number | no | - |
 | `Device.DeviceInfo.MemoryStatus.Total` | unsigned number | no | - |
 | `Device.DeviceInfo.ModelName` | text, up to 64 | no | - |
+| `Device.DeviceInfo.ProcessStatus.CPUUsage` | number, 0 to 100 | no | - |
 | `Device.DeviceInfo.ProductClass` | text, up to 64 | no | - |
 | `Device.DeviceInfo.ProvisioningCode` | text, up to 64 | yes | - |
 | `Device.DeviceInfo.SerialNumber` | text, up to 64 | no | - |
 | `Device.DeviceInfo.SoftwareVersion` | text, up to 64 | no | - |
+| `Device.DeviceInfo.TemperatureStatus.TemperatureSensor.{i}.Enable` | boolean | no | - |
+| `Device.DeviceInfo.TemperatureStatus.TemperatureSensor.{i}.LastUpdate` | date and time | no | - |
+| `Device.DeviceInfo.TemperatureStatus.TemperatureSensor.{i}.MaxTime` | date and time | no | - |
+| `Device.DeviceInfo.TemperatureStatus.TemperatureSensor.{i}.MaxValue` | number, -274 to 1000 | no | - |
+| `Device.DeviceInfo.TemperatureStatus.TemperatureSensor.{i}.MinTime` | date and time | no | - |
+| `Device.DeviceInfo.TemperatureStatus.TemperatureSensor.{i}.MinValue` | number, -274 to 1000 | no | - |
+| `Device.DeviceInfo.TemperatureStatus.TemperatureSensor.{i}.Name` | text, up to 64 | no | - |
+| `Device.DeviceInfo.TemperatureStatus.TemperatureSensor.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.DeviceInfo.TemperatureStatus.TemperatureSensor.{i}.Value` | number, -274 to 1000 | no | - |
+| `Device.DeviceInfo.TemperatureStatus.TemperatureSensorNumberOfEntries` | unsigned number | no | - |
 | `Device.DeviceInfo.UpTime` | unsigned number | no | - |
 | `Device.DeviceInfo.VendorLogFile.{i}.Alias` | text, up to 64 | no | - |
 | `Device.DeviceInfo.VendorLogFile.{i}.MaximumSize` | unsigned number | no | - |
@@ -347,8 +366,21 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.IP.Interface.{i}.IPv6PrefixNumberOfEntries` | unsigned number | no | - |
 | `Device.IP.Interface.{i}.LowerLayers` | row of `Device.Ethernet.Interface.` or `Device.Ethernet.VLANTermination.` or `Device.Bridging.Bridge.{i}.Port.` or `Device.PPP.Interface.` or `Device.SoftwareModules.ExecutionUnit.` | yes | - |
 | `Device.IP.Interface.{i}.Name` | text, up to 16 | no | - |
+| `Device.IP.Interface.{i}.Stats.BytesReceived` | large unsigned number | no | - |
+| `Device.IP.Interface.{i}.Stats.BytesSent` | large unsigned number | no | - |
+| `Device.IP.Interface.{i}.Stats.DiscardPacketsReceived` | large unsigned number | no | - |
+| `Device.IP.Interface.{i}.Stats.DiscardPacketsSent` | large unsigned number | no | - |
+| `Device.IP.Interface.{i}.Stats.ErrorsReceived` | large unsigned number | no | - |
+| `Device.IP.Interface.{i}.Stats.ErrorsSent` | large unsigned number | no | - |
+| `Device.IP.Interface.{i}.Stats.PacketsReceived` | large unsigned number | no | - |
+| `Device.IP.Interface.{i}.Stats.PacketsSent` | large unsigned number | no | - |
 | `Device.IP.Interface.{i}.Status` | one of `Down`, `Up`, `Error`, `NotPresent` | no | - |
 | `Device.IP.InterfaceNumberOfEntries` | unsigned number | no | - |
+| `Device.InterfaceStack.{i}.HigherAlias` | text, up to 64 | no | - |
+| `Device.InterfaceStack.{i}.HigherLayer` | text, up to 256 | no | - |
+| `Device.InterfaceStack.{i}.LowerAlias` | text, up to 64 | no | - |
+| `Device.InterfaceStack.{i}.LowerLayer` | text, up to 256 | no | - |
+| `Device.InterfaceStackNumberOfEntries` | unsigned number | no | - |
 | `Device.LEDs.BrightnessLimiter` | number, 0 to 100 | yes | `100` |
 | `Device.LEDs.LED.{i}.Alias` | where the hardware is | yes | - |
 | `Device.LEDs.LED.{i}.BrightnessLimiter` | number, 0 to 100 | yes | `100` |
@@ -516,13 +548,16 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Routing.Router.{i}.IPv4Forwarding.{i}.DestIPAddress` | IPv4 address | no | - |
 | `Device.Routing.Router.{i}.IPv4Forwarding.{i}.DestSubnetMask` | IPv4 address | no | - |
 | `Device.Routing.Router.{i}.IPv4Forwarding.{i}.Enable` | boolean | no | - |
+| `Device.Routing.Router.{i}.IPv4Forwarding.{i}.ForwardingMetric` | number, -1 to 4194304 | no | - |
 | `Device.Routing.Router.{i}.IPv4Forwarding.{i}.GatewayIPAddress` | IPv4 address | no | - |
 | `Device.Routing.Router.{i}.IPv4Forwarding.{i}.Interface` | text, up to 64 | no | - |
 | `Device.Routing.Router.{i}.IPv4Forwarding.{i}.Origin` | text, up to 16 | no | - |
+| `Device.Routing.Router.{i}.IPv4Forwarding.{i}.StaticRoute` | boolean | no | - |
 | `Device.Routing.Router.{i}.IPv4Forwarding.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.Routing.Router.{i}.IPv4ForwardingNumberOfEntries` | unsigned number | no | - |
 | `Device.Routing.Router.{i}.IPv6Forwarding.{i}.DestIPPrefix` | text, up to 43 | no | - |
 | `Device.Routing.Router.{i}.IPv6Forwarding.{i}.Enable` | boolean | no | - |
+| `Device.Routing.Router.{i}.IPv6Forwarding.{i}.ForwardingMetric` | number, -1 to 4194304 | no | - |
 | `Device.Routing.Router.{i}.IPv6Forwarding.{i}.Interface` | text, up to 64 | no | - |
 | `Device.Routing.Router.{i}.IPv6Forwarding.{i}.NextHop` | IPv6 address | no | - |
 | `Device.Routing.Router.{i}.IPv6Forwarding.{i}.Origin` | text, up to 16 | no | - |
@@ -836,6 +871,18 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.Radio.{i}.OperatingStandards` | list of 8 at most: text, up to 4 | yes | - |
 | `Device.WiFi.Radio.{i}.PossibleChannels` | list of 128 at most: text, up to 8 | no | - |
 | `Device.WiFi.Radio.{i}.RegulatoryDomain` | text, up to 3 | yes | - |
+| `Device.WiFi.Radio.{i}.Stats.BytesReceived` | large unsigned number | no | - |
+| `Device.WiFi.Radio.{i}.Stats.BytesSent` | large unsigned number | no | - |
+| `Device.WiFi.Radio.{i}.Stats.DiscardPacketsReceived` | large unsigned number | no | - |
+| `Device.WiFi.Radio.{i}.Stats.DiscardPacketsSent` | large unsigned number | no | - |
+| `Device.WiFi.Radio.{i}.Stats.ErrorsReceived` | large unsigned number | no | - |
+| `Device.WiFi.Radio.{i}.Stats.ErrorsSent` | large unsigned number | no | - |
+| `Device.WiFi.Radio.{i}.Stats.FCSErrorCount` | unsigned number | no | - |
+| `Device.WiFi.Radio.{i}.Stats.Noise` | number, -200 to 0 | no | - |
+| `Device.WiFi.Radio.{i}.Stats.PLCPErrorCount` | unsigned number | no | - |
+| `Device.WiFi.Radio.{i}.Stats.PacketsReceived` | large unsigned number | no | - |
+| `Device.WiFi.Radio.{i}.Stats.PacketsSent` | large unsigned number | no | - |
+| `Device.WiFi.Radio.{i}.Stats.TotalChannelChangeCount` | unsigned number | no | - |
 | `Device.WiFi.Radio.{i}.Status` | one of `Down`, `Up`, `Dormant`, `NotPresent`, `LowerLayerDown`, `Error` | no | - |
 | `Device.WiFi.Radio.{i}.SupportedFrequencyBands` | list of 8 at most: text, up to 8 | no | - |
 | `Device.WiFi.Radio.{i}.SupportedOperatingChannelBandwidths` | list of 8 at most: text, up to 16 | no | - |
@@ -891,6 +938,7 @@ of each row.
 | `Device.DNS.Relay.Forwarding.{i}.` | `Alias` |
 | `Device.DNS.Relay.X_ISPX-CO_Fault.{i}.` | `Sequence` |
 | `Device.DeviceInfo.FirmwareImage.{i}.` | `Alias` |
+| `Device.DeviceInfo.TemperatureStatus.TemperatureSensor.{i}.` | `Name` |
 | `Device.DeviceInfo.VendorLogFile.{i}.` | `Alias` |
 | `Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}.` | `Key` |
 | `Device.Ethernet.Interface.{i}.` | `Alias`, `Name` |
@@ -902,6 +950,7 @@ of each row.
 | `Device.IP.Interface.{i}.IPv4Address.{i}.` | `Alias`, `IPAddress`, `SubnetMask` |
 | `Device.IP.Interface.{i}.IPv6Address.{i}.` | `IPAddress` |
 | `Device.IP.Interface.{i}.IPv6Prefix.{i}.` | `Prefix` |
+| `Device.InterfaceStack.{i}.` | `HigherLayer`, `LowerLayer` |
 | `Device.LEDs.LED.{i}.` | `Alias` |
 | `Device.LEDs.LED.{i}.CycleElement.{i}.` | `Alias` |
 | `Device.LocalAgent.Controller.{i}.` | `Alias`, `EndpointID` |

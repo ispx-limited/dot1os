@@ -12,7 +12,7 @@ dot1os does **not** put a language model on the router. The gateway stays small,
 
 ## 2. Troubleshooting over USP
 
-A USP controller or ACS can already run [remote diagnostics](architecture.md#remote-diagnostics) (DNS lookup, ping, traceroute, HTTP speed tests) and read structured Wi-Fi events, join refusals, and rollback records.
+A USP controller or ACS can already run [remote diagnostics](architecture.md#remote-diagnostics) (DNS lookup, ping, traceroute, HTTP speed tests) and read per-interface counters (`IP.Interface.{i}.Stats.`, `Bridging.Bridge.{i}.Port.{i}.Stats.`, `WiFi.Radio.{i}.Stats.`), CPU and temperature health (`DeviceInfo.ProcessStatus.`, `DeviceInfo.TemperatureStatus.`), routing tables (`Routing.Router.{i}.`), layer stacks (`InterfaceStack.{i}.`), structured Wi-Fi events, join refusals, and rollback records.
 
 An external USP-to-MCP bridge is proposed to expose those same operations to AI support tools under a scoped role:
 
@@ -54,6 +54,7 @@ Every app uses explicit TR-181 roles that subscribers can see, keeps raw connect
 | Scoped `ControllerTrust.Role` permissions and 90 s auto-rollback | Works now |
 | 10 MB `dot1os-router` container for labs and digital twins | Works now |
 | Remote diagnostics and bounded in-memory logs (#99) | Works now |
+| Interface, radio, CPU, temperature, routing, and stack telemetry (#256) | Works now |
 | Sandboxed OCI app runtime, USP Broker sockets, and flash budgets | Works now |
 | Causal fault records (#152) | Works now |
 | Preflight dry-run commit checks (`Device.LocalAgent.X_ISPX-CO_Validate()`, #150) | Works now |

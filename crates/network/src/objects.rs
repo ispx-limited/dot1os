@@ -255,11 +255,13 @@ object! {
     pub status struct Forward4 in "Device.Routing.Router.{i}.IPv4Forwarding.{i}." by DestIPAddress, DestSubnetMask, GatewayIPAddress {
         Enable: bool,
         Status: AdminStatus,
+        StaticRoute: bool,
         DestIPAddress: Option<Ipv4Addr>,
         DestSubnetMask: Option<Ipv4Addr>,
         GatewayIPAddress: Option<Ipv4Addr>,
         Interface: Text<64>,
         Origin: Text<16>,
+        ForwardingMetric: Number<-1, 4_194_304>,
     }
 }
 object! {
@@ -270,6 +272,16 @@ object! {
         NextHop: Option<Ipv6Addr>,
         Interface: Text<64>,
         Origin: Text<16>,
+        ForwardingMetric: Number<-1, 4_194_304>,
+    }
+}
+object! {
+    /// Interface layer relationships (`TR-181i2` Section 4.3).
+    pub status struct InterfaceStack in "Device.InterfaceStack.{i}." by HigherLayer, LowerLayer {
+        HigherLayer: Text<256>,
+        LowerLayer: Text<256>,
+        HigherAlias: Text<64>,
+        LowerAlias: Text<64>,
     }
 }
 
@@ -280,7 +292,9 @@ pub fn defs() -> Vec<Def> {
         [Vlan::defs(), VlanPort::defs(), Network::defs(), Address::defs(), Named::defs(), State::defs()].concat(),
     );
     defs.extend([Address6::defs(), Prefix6::defs(), PrefixTiming::defs()].concat());
-    defs.extend([Router::defs(), Forward4::defs(), Forward6::defs()].concat());
-    defs.extend(Stats::defs().into_iter().filter(|def| def.path.starts_with(PORTS)));
+    defs.extend([Router::defs(), Forward4::defs(), Forward6::defs(), InterfaceStack::defs()].concat());
+    defs.extend(Stats::defs().into_iter().filter(|def| {
+        def.path.starts_with(PORTS) || def.path.starts_with("Device.IP.Interface.") || def.path.starts_with(BRIDGES)
+    }));
     defs
 }

@@ -3,7 +3,7 @@
   "when": "DOT1OS_MACHINE",
   "user": 106,
   "rights": ["network"],
-  "owns": ["Device.Ethernet.", "Device.Bridging.", "Device.IP.Interface.", "Device.Routing.", "network."],
-  "reads": ["Device.Ethernet.", "Device.Bridging.", "Device.IP.", "Device.WiFi.SSID.", "Device.WiFi.DataElements.Network.", "Device.DHCPv4.Client.", "Device.PPP.", "Device.DHCPv6.", "Device.RouterAdvertisement.", "Device.SoftwareModules.", "dhcp.", "ppp.", "apps."],
+  "owns": ["Device.Ethernet.", "Device.Bridging.", "Device.IP.Interface.", "Device.Routing.", "Device.InterfaceStack.", "network."],
+  "reads": ["Device.Ethernet.", "Device.Bridging.", "Device.IP.", "Device.WiFi.Radio.", "Device.WiFi.SSID.", "Device.WiFi.DataElements.Network.", "Device.DHCPv4.Client.", "Device.PPP.", "Device.DHCPv6.", "Device.RouterAdvertisement.", "Device.SoftwareModules.", "dhcp.", "ppp.", "apps."],
   "link": true
 }

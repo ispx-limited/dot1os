@@ -56,8 +56,9 @@ MIPS32EL = mipsel-unknown-linux-gnu
 # 6230000 was needed for USP Broker Operate/direct_notify, app Subscription isolation, and dot1oscli supported (6219420 bytes, +27672 B / +27 KB vs 6191748).
 # 6260000 was needed for native TR-181 2.22 Wi-Fi, EndPoint/SSID, and EasyMesh DataElements objects (Default8021Q, SSIDtoVIDMapping, Network.SSID, STABlock, SetTrafficSeparation, SetSSID, ClientSteer, MeasurementReport) and wifi. internal bus hooks (6252476 bytes, +33056 B vs 6219420).
 # 6275000 was needed for native TR-181 2.22 DNS, DHCPv4/v6, Routing, PPP, and SoftwareModules compliance (DNS.Relay.Stats, DHCPv4/v6 Stats and ReqOption/ReceivedOption, Routing.Router IPv4/IPv6Forwarding) and internal bus prefixes (6267500 bytes, +15024 B vs 6252476).
-# The smallest room for an image is 6 MiB (6291456 bytes).
-LIMIT = 6275000
+# 6320000 was needed for AIOps interface, radio, CPU, temperature, routing, and stack telemetry (#256: 6312892 bytes, +45392 B vs 6267500).
+# Uncompressed 32-bit ARM ELF size guard (router most_bytes = 6291456 bounds the compressed squashfs image).
+LIMIT = 6320000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)

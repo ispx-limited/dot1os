@@ -62,6 +62,16 @@ object! {
     }
 }
 object! {
+    /// Per-radio noise floor, PHY error counters, and channel change count.
+    /// Byte/packet counters on the same object come from `dot1os_net::Stats`.
+    pub status struct RadioStats in "Device.WiFi.Radio.{i}.Stats." {
+        Noise: Option<Number<-200, 0>>,
+        FCSErrorCount: Option<u32>,
+        PLCPErrorCount: Option<u32>,
+        TotalChannelChangeCount: u32,
+    }
+}
+object! {
     pub config struct Name in "Device.WiFi.SSID.{i}." by Alias {
         Alias: Text<64> = "",
         Enable: bool = "true",
@@ -231,7 +241,9 @@ object! {
 
 /// The parameters this manager answers for.
 pub fn defs() -> Vec<Def> {
-    let mut defs = [Radio::defs(), RadioState::defs(), Name::defs(), NameState::defs(), Point::defs()].concat();
+    let mut defs =
+        [Radio::defs(), RadioState::defs(), RadioStats::defs(), Name::defs(), NameState::defs(), Point::defs()]
+            .concat();
     defs.extend([PointState::defs(), Security::defs(), SecurityState::defs(), Device::defs()].concat());
     defs.extend(
         [
