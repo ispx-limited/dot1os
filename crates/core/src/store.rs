@@ -206,6 +206,7 @@ impl Store {
             self.undone = self.swap().into_keys().collect();
             self.prove();
         }
+        migrate_legacy_endpoints(&mut self.config);
         self
     }
 
@@ -1247,6 +1248,66 @@ fn table_of(row: &str) -> String {
     trimmed.rfind('.').map_or(String::new(), |at| trimmed[..=at].into())
 }
 
+/// Migrates pre-TR-181-2.22 `Device.WiFi.EndPoint.{i}.LowerLayers` rows to `SSIDReference`
+/// backed by a dedicated `Device.WiFi.SSID.{j}.` row, and rewrites matching bridge port refs.
+fn migrate_legacy_endpoints(config: &mut Config) -> bool {
+    const EP_TABLE: &str = "Device.WiFi.EndPoint.";
+    const SSID_TABLE: &str = "Device.WiFi.SSID.";
+    const BRIDGE_PREFIX: &str = "Device.Bridging.Bridge.";
+
+    let legacy_eps: Vec<(String, String)> = config
+        .rows
+        .iter()
+        .filter(|row| {
+            row.strip_prefix(EP_TABLE)
+                .and_then(|rest| rest.strip_suffix('.'))
+                .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .filter_map(|ep_row| {
+            let has_ref = config.values.get(&format!("{ep_row}SSIDReference")).is_some_and(|v| !v.is_empty());
+            let lower = config.values.get(&format!("{ep_row}LowerLayers")).filter(|v| !v.is_empty())?.clone();
+            (!has_ref).then(|| (ep_row.clone(), lower))
+        })
+        .collect();
+    if legacy_eps.is_empty() {
+        return false;
+    }
+
+    let max_existing = config
+        .rows
+        .iter()
+        .filter_map(|row| row.strip_prefix(SSID_TABLE)?.strip_suffix('.')?.parse::<u32>().ok())
+        .max()
+        .unwrap_or(0);
+    let mut next_ssid = config.next.get(SSID_TABLE).copied().unwrap_or(1).max(max_existing + 1);
+
+    for (ep_row, radio_ref) in legacy_eps {
+        let j = next_ssid;
+        next_ssid += 1;
+        let ssid_row = format!("{SSID_TABLE}{j}.");
+        let ssid_ref = format!("{SSID_TABLE}{j}");
+        config.rows.insert(ssid_row.clone());
+        config.values.insert(format!("{ssid_row}Alias"), format!("backhaul-sta-{j}"));
+        config.values.insert(format!("{ssid_row}Enable"), "true".into());
+        config.values.insert(format!("{ssid_row}LowerLayers"), radio_ref);
+        config.values.insert(format!("{ssid_row}SSID"), String::new());
+        config.values.insert(format!("{ep_row}SSIDReference"), ssid_ref.clone());
+        config.values.remove(&format!("{ep_row}LowerLayers"));
+
+        let ep_no_dot = ep_row.trim_end_matches('.');
+        for (key, value) in &mut config.values {
+            if key.starts_with(BRIDGE_PREFIX)
+                && key.ends_with(".LowerLayers")
+                && (value == &ep_row || value == ep_no_dot)
+            {
+                *value = ssid_ref.clone();
+            }
+        }
+    }
+    config.next.insert(SSID_TABLE.into(), next_ssid);
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1947,5 +2008,40 @@ mod tests {
 
         let reopened = Store::read(Some(&b));
         assert_eq!(reopened.remembered("network"), Some(latest));
+    }
+
+    #[test]
+    fn migrates_legacy_endpoint_lower_layers_to_ssid_reference() {
+        let mut cfg = Config::default();
+        cfg.rows.insert("Device.WiFi.SSID.1.".into());
+        cfg.rows.insert("Device.WiFi.SSID.5.".into());
+        cfg.rows.insert("Device.WiFi.EndPoint.1.".into());
+        cfg.rows.insert("Device.Bridging.Bridge.1.Port.8.".into());
+        cfg.next.insert("Device.WiFi.SSID.".into(), 6);
+        cfg.values.insert("Device.WiFi.EndPoint.1.Enable".into(), "true".into());
+        cfg.values.insert("Device.WiFi.EndPoint.1.LowerLayers".into(), "Device.WiFi.Radio.3".into());
+        cfg.values.insert("Device.Bridging.Bridge.1.Port.8.LowerLayers".into(), "Device.WiFi.EndPoint.1".into());
+        let saved = serde_json::to_vec(&cfg).unwrap();
+
+        let store = Store::read(Some(&saved));
+        assert!(store.config.rows.contains("Device.WiFi.SSID.6."));
+        assert_eq!(store.config.values.get("Device.WiFi.SSID.6.Alias").map(String::as_str), Some("backhaul-sta-6"));
+        assert_eq!(store.config.values.get("Device.WiFi.SSID.6.Enable").map(String::as_str), Some("true"));
+        assert_eq!(
+            store.config.values.get("Device.WiFi.SSID.6.LowerLayers").map(String::as_str),
+            Some("Device.WiFi.Radio.3")
+        );
+        assert_eq!(store.config.values.get("Device.WiFi.SSID.6.SSID").map(String::as_str), Some(""));
+        assert_eq!(
+            store.config.values.get("Device.WiFi.EndPoint.1.SSIDReference").map(String::as_str),
+            Some("Device.WiFi.SSID.6")
+        );
+        assert!(!store.config.values.contains_key("Device.WiFi.EndPoint.1.LowerLayers"));
+        assert_eq!(
+            store.config.values.get("Device.Bridging.Bridge.1.Port.8.LowerLayers").map(String::as_str),
+            Some("Device.WiFi.SSID.6")
+        );
+        assert!(!store.unsaved);
+        assert!(!migrate_legacy_endpoints(&mut store.config.clone()));
     }
 }

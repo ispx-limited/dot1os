@@ -4332,6 +4332,7 @@
             "OptionalRoles",
             "RegisterTrustPaths",
             "ModuleVersion",
+            "X_ISPX-CO_Signature",
             "UUID",
             "ExecutionEnvRef",
             "Resources.AllocatedDiskSpace",
@@ -4413,6 +4414,7 @@
             "OptionalRoles",
             "RegisterTrustPaths",
             "ModuleVersion",
+            "X_ISPX-CO_Signature",
             "RetainData",
             "Resources.AllocatedDiskSpace",
             "Resources.AllocatedMemory",
@@ -4507,6 +4509,11 @@
         },
         "Version": {
           "max": 32,
+          "type": "text",
+          "writable": true
+        },
+        "X_ISPX-CO_Signature": {
+          "max": 6144,
           "type": "text",
           "writable": true
         }
@@ -4613,6 +4620,15 @@
           "type": "list",
           "writable": true
         },
+        "X_ISPX-CO_AllowedRegistries": {
+          "max_items": 32,
+          "of": {
+            "max": 256,
+            "type": "text"
+          },
+          "type": "list",
+          "writable": true
+        },
         "X_ISPX-CO_DailyFlashBudgetKiB": {
           "default": "0",
           "max": 4194304,
@@ -4664,6 +4680,11 @@
           "default": "172.30.0.0/16",
           "max": 64,
           "type": "text",
+          "writable": true
+        },
+        "X_ISPX-CO_RequireSignature": {
+          "default": "false",
+          "type": "bool",
           "writable": true
         }
       },

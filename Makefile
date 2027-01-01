@@ -57,9 +57,10 @@ MIPS32EL = mipsel-unknown-linux-gnu
 # 6260000 was needed for native TR-181 2.22 Wi-Fi, EndPoint/SSID, and EasyMesh DataElements objects (Default8021Q, SSIDtoVIDMapping, Network.SSID, STABlock, SetTrafficSeparation, SetSSID, ClientSteer, MeasurementReport) and wifi. internal bus hooks (6252476 bytes, +33056 B vs 6219420).
 # 6275000 was needed for native TR-181 2.22 DNS, DHCPv4/v6, Routing, PPP, and SoftwareModules compliance (DNS.Relay.Stats, DHCPv4/v6 Stats and ReqOption/ReceivedOption, Routing.Router IPv4/IPv6Forwarding) and internal bus prefixes (6267500 bytes, +15024 B vs 6252476).
 # 6320000 was needed for AIOps interface, radio, CPU, temperature, routing, and stack telemetry (#256: 6312892 bytes, +45392 B vs 6267500).
+# 6340000 was needed for app registry allowlist and ML-DSA-65/P-384 image signature verification (X_ISPX-CO_AllowedRegistries, X_ISPX-CO_RequireSignature, X_ISPX-CO_Signature; 6329860 bytes, +16968 B vs 6312892).
 # 6375000 was needed for TR-471 IPLayerCapacity(), bounded header-only PacketCaptureDiagnostics(), SelfTestDiagnostics(), and explicit role gating (#257: 6366852 bytes, +53960 B vs 6312892).
 # Uncompressed 32-bit ARM ELF size guard (router most_bytes = 6291456 bounds the compressed squashfs image).
-LIMIT = 6375000
+LIMIT = 6395000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)

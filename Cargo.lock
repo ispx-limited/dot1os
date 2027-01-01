@@ -110,6 +110,7 @@ dependencies = [
  "dot1os-net",
  "dot1os-sdk",
  "dot1os-tls",
+ "ml-dsa",
  "openssl",
  "rustix",
  "serde",
