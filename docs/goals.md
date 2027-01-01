@@ -41,13 +41,13 @@ Measured on 64-bit ARM Wi-Fi 6 hardware with 1 Gbps WAN and LAN links and bidire
 
 ### Emulated router regression guards
 
-`make image-test` runs full images in QEMU locked to fixed CPU speeds and fails if any limit is exceeded.
+`make image-test` runs full images in QEMU locked to fixed CPU speeds and fails if any limit is exceeded. Boot time and memory limits rose after `#196` with post-quantum TLS/signing (`ML-KEM`/`ML-DSA-65`), the `local` CLI manager, and the `mesh` manager with embedded `wpa_supplicant`.
 
-| Metric | Standard (716 MHz) | Constrained (358 MHz, 64 MB) | Limits |
-|---|---|---|---|
-| Kernel start to managed and SSH open | 3.10 s | 5.15 s | 3.3 s and 5.2 s |
-| Memory in use, kernel included | 16 MB | 15 MB | 17 MB and 15 MB |
-| Emulated OS image | 4.6 MB | - | Includes signed Wi-Fi modules, SSH, and BusyBox |
+| Metric | Cudy WR3000H v1 (`speed = 1`) | Standard (716 MHz, `speed = 2`) | Constrained (358 MHz, 64 MB, `speed = 3`) | Limits |
+|---|---|---|---|---|
+| Kernel start to managed and SSH open | 1.95 s | 4.32 s | 7.94 s | 2.4 s, 4.6 s, and 8.2 s |
+| Memory in use, kernel included | 16 MB | 18 MB | 16 MB | 17 MB, 19 MB, and 17 MB |
+| Emulated OS image | 4.6 MB | - | - | Includes signed Wi-Fi modules, SSH, and BusyBox |
 
 ### Developer feedback
 

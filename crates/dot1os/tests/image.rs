@@ -471,13 +471,19 @@ fn a_good_start(like: &str, ssh: u16, seconds: f32, megabytes: u32) {
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_velop_starts_is_managed_and_can_be_logged_in_to() {
-    a_good_start("linksys-whw03v2", 22022, 3.3, 17);
+    a_good_start("linksys-whw03v2", 22022, 4.6, 19);
 }
 
 #[test]
 #[ignore = "needs an emulator, see make image-test"]
 fn a_small_and_slow_router_does_too() {
-    a_good_start("small", 22024, 5.2, 15);
+    a_good_start("small", 22024, 8.2, 17);
+}
+
+#[test]
+#[ignore = "needs an emulator, see make image-test"]
+fn a_cudy_wr3000h_starts_is_managed_and_can_be_logged_in_to() {
+    a_good_start("cudy-wr3000h-v1", 22026, 2.4, 17);
 }
 
 #[test]

@@ -7,7 +7,7 @@ Supported chipsets and hardware models that dot1os has booted on. A router appea
 | Chip | Arch | Ethernet | Offload | Wi-Fi | Dual-slot | Remaining work |
 |---|---|---|---|---|---|---|
 | `ipq40xx` | 32-bit ARM | IPQ4019 EDMA (4 queues) | Software flowtable | `ath10k` (3 radios, signed) | Yes (UBI) | IPv6 PD, PPPoE |
-| `filogic` | 64-bit ARM | MTK GMAC and MT7531 DSA | HW PPE (bidirectional) | `mt7915e` Wi-Fi 6 (signed) | No (single slot) | 2.5G multi-client, live single-slot OTA proof |
+| `filogic` | 64-bit ARM | MTK GMAC and MT7531 DSA | HW PPE (bidirectional) | `mt7915e` Wi-Fi 6 (signed) | No (single slot) | 2.5G multi-client |
 | `econet` | 32-bit BE MIPS | `econet_eth` and MT7530 DSA | Software and RPS (PPE pending) | `mt7915e` Wi-Fi 6 (signed) | Yes (`reservearea` `eb5:4095:01`) | PPE offload, live dual-slot OTA proof |
 | `mt7621` | 32-bit LE MIPS | `mtk_soc_eth` and MT7530 DSA | HW PPE (bidirectional) | `mt76x2e` dual-radio Wi-Fi 5 (signed) | No (RAM boot only) | Multi-client Wi-Fi soak, optional persistent flash |
 | `octeon` | 64-bit BE MIPS | Cavium Octeon GMAC | None (bench only) | None | No | Bench regression guard only |
@@ -177,5 +177,11 @@ names of TR-181.
 ## Add one
 
 A router with a chip that is already in `image/chips` needs a [model](#describe-a-model), a measurement of its speed, and a start on real hardware.
+
+Second-model onboarding summary (`cudy-wr3000h-v1`, `filogic`, 64-bit ARM):
+
+- **Time taken:** 49 minutes 42 seconds from zero `aarch64` support to green build, tests, images, and labs; 1 hour 50 minutes total including retail unlock, read-only MTD backup, TFTP recovery, and live boot.
+- **Generalized changes outside its own folders:** `make arm64` and `image/build-program.sh` (`make program CHIP=<chip>`), `NFT_FLOWTABLE_HW_OFFLOAD` with bridge/VLAN-to-DSA leaf-port expansion, split UBI single-slot atomic OTA staging and swap, `Device.LEDs.`, `dot1os-linux` `chip/<chip>-6.12` branches, and `image/pack.sh` clearing `SINGLE_SLOT` and `UIMAGE` in emulated mode.
+- **What the docs previously missed (now added):** [onboarding.md](onboarding.md) documents OpenWrt reference checks, `diag` images, `/bin/diag-capture`, `make check-dtb MODEL=<model>`, and `scripts/check-control-plane.sh`.
 
 For upcoming FTTx reference hardware, the `aarch64` build plan, and the low-cost test kit, see [hardware.md](hardware.md).
