@@ -48,7 +48,7 @@ describe a feature as working unless a test shows it.
   Put shared fixes on `linux-6.12` first, propagate them with `scripts/merge-linux-to-chips.sh` (`git merge linux-6.12`, never rebase or force-push on shared branches), push without `--force`, and update `KERNEL_COMMIT` in `image/chips/<chip>/chip.conf`.
   `make lint` runs `scripts/check-kernel.sh` to catch any chip branch or pin that fell behind `linux-6.12`; set `KERNEL_HOLD_REASON="..."` in a chip's `chip.conf` only while that chip waits on hardware proof.
   For fast single-chip kernel iteration, run `make image-parts CHIPS=<chip>`.
-- Run `make lint test` before you finish, and `make image-test` when anything that goes in an image changed. While automated PR checks are paused, paste the exact local check results and anything not tested in the PR body. A fix
+- Run `make lint test` before you finish, and `make image-test` when anything that goes in an image changed. Record anything not tested in the PR body. A fix
   comes with a test that fails without it.
 - **Everything is made with the SDK** ([0026](docs/decisions/0026-everything-is-built-with-the-sdk.md)). Describe an object
   once with `object!`, and never write the same work twice. If the SDK lacks something, add it there, so that the next

@@ -24,6 +24,8 @@ survive real gateways and why, and results from controllers we have not tried.
 
 ## Check your change
 
+Pull requests run `ci` (`make lint test arm advisories`) and `pr-title` (Conventional Commits title check) automatically on GitHub Actions, and `docs` (`mkdocs build --strict`) runs automatically when documentation files change. `main` requires `ci` and `pr-title` to pass before merge. Run `make image-test`, `make labs`, `make fuzz`, and `make coverage` locally by hand.
+
 ```
 make lint test
 ```

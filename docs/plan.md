@@ -25,8 +25,8 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 - Per-unit secret boundaries on flash (#93). **Done.**
 - Vulnerability reporting policy via [SECURITY.md](https://github.com/ispx-limited/dot1os/blob/main/SECURITY.md) (#94). **Done.**
 - Signed A/B upgrades (#91). **Done.**
-- Automated CI checks on every pull request (#85).
-- Public repository readiness and clean history (#95, moved to 1.0.0).
+- Automated CI checks on every pull request (#85). **Done.**
+- Public repository readiness and clean history (#95). **Done.**
 
 ### 0.2.0: Home-ready, OCI apps, and AI operations
 
