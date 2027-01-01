@@ -75,7 +75,8 @@ arm: ## Build the program for a 32-bit ARM router, and check its size. Needs `ma
 # 7080000 was needed for EasyMesh R2 AP/STA/unassociated/beacon metrics, ClientSteerer, and unified Device.Hosts correlation (7057800 bytes, +115904 B / +113 KB vs 6941896).
 # 7100000 was needed for automatic single-bridge Agent mode networking and multi-VLAN bridge FDB Controller verification (7093320 bytes, +14032 B / +14 KB vs 7079288).
 # 7520000 was needed for EasyMesh upstream audit fixes: hostapd CONFIG_MBO=y and CONFIG_WPS=y, libwpasupplicant.a CONFIG_WPS=y and CONFIG_CTRL_IFACE=y, and mesh steering/resilience fixes (7506936 bytes, +413616 B / +404 KB vs 7093320).
-LIMIT_ARM64 = 7520000
+# 7540000 was needed for deferring local band steering to mesh, 5/6 GHz unmeasured fallback preference, and ping-pong cooldown backoff (7520776 bytes, +3328 B vs 7517448).
+LIMIT_ARM64 = 7540000
 STAGE1_LIMIT_ARM64 = 450000
 
 arm64: ## Build the program for a 64-bit ARM router, and check its size. Needs `make image-parts CHIPS=filogic` once

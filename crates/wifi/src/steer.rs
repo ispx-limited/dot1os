@@ -22,6 +22,8 @@ const KEPT_OFF: Duration = Duration::from_secs(10);
 /// How long a device is left alone after a move, after one that failed, and after several.
 const MOVED: Duration = Duration::from_secs(60);
 const FAILED: Duration = Duration::from_secs(300);
+const PING_PONG_WINDOW: Duration = Duration::from_secs(600);
+const PING_PONG_BACKOFF: Duration = Duration::from_secs(1800);
 const GIVEN_UP: Duration = Duration::from_secs(24 * 3600);
 const TRIES: u32 = 3;
 /// How much better than weak it has to be on a faster radio, in dB. Without room between the two
@@ -158,6 +160,7 @@ struct Device {
     moving: Option<Move>,
     failures: u32,
     rests: Option<Instant>,
+    last_moved: Option<(String, Instant, u32)>,
 }
 
 /// What can be asked of a device on a port. A back end leaves out what it does not know.
@@ -242,7 +245,16 @@ impl Steering {
                 None if self.devices.len() >= MOST => continue,
                 None => {
                     let (seen, who) = (Vec::new(), *who);
-                    let device = Device { who, can: None, seen, should: None, moving: None, failures: 0, rests: None };
+                    let device = Device {
+                        who,
+                        can: None,
+                        seen,
+                        should: None,
+                        moving: None,
+                        failures: 0,
+                        rests: None,
+                        last_moved: None,
+                    };
                     self.devices.push(device);
                     self.devices.len() - 1
                 }
@@ -370,11 +382,25 @@ fn go_on(
         end(&moving, Outcome::Moved);
         *if moving.kept_off { &mut counts.gave_in } else { &mut counts.followed } += 1;
         if moving.kept_off {
-            acts.push(Act::LetBack { port: from, who });
+            acts.push(Act::LetBack { port: from.clone(), who });
         } else if still_here {
-            acts.push(Act::Forget { port: from, who });
+            acts.push(Act::Forget { port: from.clone(), who });
         }
-        (device.failures, device.rests) = (0, Some(now + MOVED));
+        let repeats = match &device.last_moved {
+            Some((prev_from, prev_at, prev_n))
+                if *prev_from == from && now.saturating_duration_since(*prev_at) < PING_PONG_WINDOW =>
+            {
+                prev_n + 1
+            }
+            _ => 1,
+        };
+        device.last_moved = Some((from, now, repeats));
+        let cooldown = match repeats {
+            1 => MOVED,
+            2 => FAILED,
+            _ => PING_PONG_BACKOFF,
+        };
+        (device.failures, device.rests) = (0, Some(now + cooldown));
         return None;
     }
     if now < moving.until {
@@ -615,5 +641,29 @@ mod tests {
         home.at(0, &[("five", -60)]);
         home.at(5, &[("two", -40)]);
         assert_eq!(home.at(10, &[("two", -40)]).len(), 1);
+    }
+
+    #[test]
+    fn repeated_moves_from_same_radio_escalate_cooldown() {
+        let mut home = Home::new(Policy::Force, can(&["2GHz", "5GHz"], true));
+        // Move 1: 5 GHz -> 2.4 GHz (60 s cooldown).
+        assert!(home.at(0, &[("five", -80)]).is_empty());
+        assert!(matches!(home.at(5, &[("five", -80)])[..], [Act::Ask { force: true, .. }]));
+        assert!(home.at(6, &[("two", -65)]).is_empty());
+        // Still resting at 60 s after move 1 (6 + 59 = 65 s), resumes after 6 + 60 = 66 s.
+        assert!(home.at(65, &[("five", -80)]).is_empty());
+        assert!(home.at(66, &[("five", -80)]).is_empty()); // first dwell sample
+        // Move 2 within 5 min window -> 300 s cooldown.
+        assert!(matches!(home.at(71, &[("five", -80)])[..], [Act::Ask { force: true, .. }]));
+        assert!(home.at(72, &[("two", -65)]).is_empty());
+        assert!(home.at(371, &[("five", -80)]).is_empty());
+        assert!(home.at(372, &[("five", -80)]).is_empty()); // first dwell sample
+        // Move 3 within 5 min window -> 1800 s cooldown.
+        assert!(matches!(home.at(377, &[("five", -80)])[..], [Act::Ask { force: true, .. }]));
+        assert!(home.at(378, &[("two", -65)]).is_empty());
+        assert!(home.at(1000, &[("five", -80)]).is_empty());
+        assert!(home.at(2177, &[("five", -80)]).is_empty());
+        assert!(home.at(2178, &[("five", -80)]).is_empty()); // first dwell sample
+        assert!(matches!(home.at(2183, &[("five", -80)])[..], [Act::Ask { force: true, .. }]));
     }
 }

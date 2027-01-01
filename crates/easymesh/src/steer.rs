@@ -27,6 +27,10 @@ pub const BLOCK_VALIDITY: Duration = Duration::from_secs(10);
 pub const MOVED_COOLDOWN: Duration = Duration::from_secs(60);
 /// Cooldown after a failed steer attempt.
 pub const FAILED_COOLDOWN: Duration = Duration::from_secs(300);
+/// Window in which repeated moves from the same origin BSS escalate cooldown.
+pub const PING_PONG_WINDOW: Duration = Duration::from_secs(600);
+/// Escalated cooldown after repeated moves from the same origin BSS.
+pub const PING_PONG_BACKOFF: Duration = Duration::from_secs(1800);
 /// Backoff after consecutive failures.
 pub const GIVEN_UP_COOLDOWN: Duration = Duration::from_secs(24 * 3600);
 pub const MAX_FAILURES: u32 = 3;
@@ -134,6 +138,7 @@ struct StaTrack {
     active: Option<ActiveMove>,
     failures: u32,
     cooldown_until: Option<Instant>,
+    last_moved: Option<([u8; 6], Instant, u32)>,
 }
 
 /// Centralized cross-AP client steering state machine run on the EasyMesh Controller.
@@ -180,7 +185,21 @@ impl ClientSteerer {
                     outcome: ClientSteerOutcome::Moved,
                 });
                 track.failures = 0;
-                track.cooldown_until = Some(now + MOVED_COOLDOWN);
+                let repeats = match track.last_moved {
+                    Some((prev_from, prev_at, prev_n))
+                        if prev_from == mv.from_bssid && now.saturating_duration_since(prev_at) < PING_PONG_WINDOW =>
+                    {
+                        prev_n + 1
+                    }
+                    _ => 1,
+                };
+                track.last_moved = Some((mv.from_bssid, now, repeats));
+                let cooldown = match repeats {
+                    1 => MOVED_COOLDOWN,
+                    2 => FAILED_COOLDOWN,
+                    _ => PING_PONG_BACKOFF,
+                };
+                track.cooldown_until = Some(now + cooldown);
                 continue;
             }
             if now < mv.until {
@@ -268,7 +287,7 @@ impl ClientSteerer {
                 candidates
                     .iter()
                     .filter(|c| !c.measured && c.bssid != cur.bssid && c.al_mac != cur.al_mac && c.ssid == cur.ssid)
-                    .max_by_key(|c| c.rcpi)
+                    .max_by_key(|c| (c.op_class >= 115, c.rcpi))
             });
             let Some(target) = best else {
                 track.dwell = None;
@@ -563,5 +582,71 @@ mod tests {
         let ap_for_a = [cand(GW, GW_BSS, 140)];
         assert!(s.tick(t0, &[c_b.clone()], &ap_for_a).is_empty());
         assert!(s.tick(t0 + Duration::from_secs(5), &[c_b], &ap_for_a).is_empty());
+    }
+
+    #[test]
+    fn unmeasured_fallback_prefers_5ghz_over_24ghz_peer() {
+        let mut s = ClientSteerer::default();
+        let t0 = Instant::now();
+        let peer_2g: [u8; 6] = [0x02, 0, 0, 0, 2, 1];
+        let peer_5g: [u8; 6] = [0x02, 0, 0, 0, 2, 2];
+        let cands = [
+            CandidateAp {
+                al_mac: EXT,
+                bssid: peer_2g,
+                ssid: "Main".into(),
+                op_class: 81,
+                channel: 1,
+                rcpi: 0,
+                measured: false,
+                sta_mac: None,
+            },
+            CandidateAp {
+                al_mac: EXT,
+                bssid: peer_5g,
+                ssid: "Main".into(),
+                op_class: 115,
+                channel: 40,
+                rcpi: 0,
+                measured: false,
+                sta_mac: None,
+            },
+        ];
+        let weak = [client(GW, GW_BSS, 56, 0, true, true)];
+        assert!(s.tick(t0, &weak, &cands).is_empty());
+        let acts = s.tick(t0 + Duration::from_secs(5), &weak, &cands);
+        assert!(matches!(acts[..], [ClientSteerAction::Btm { target_bssid, .. }] if target_bssid == peer_5g));
+    }
+
+    #[test]
+    fn repeated_moves_from_same_bssid_escalate_cooldown() {
+        let mut s = ClientSteerer::default();
+        let t0 = Instant::now();
+        let weak = [client(GW, GW_BSS, 56, 0, true, true)];
+        let moved = [client(EXT, EXT_BSS, 130, 0, true, true)];
+        let ap = [cand(EXT, EXT_BSS, 130)];
+
+        // Move 1 -> 60 s cooldown.
+        assert!(s.tick(t0, &weak, &ap).is_empty());
+        assert!(matches!(s.tick(t0 + Duration::from_secs(5), &weak, &ap)[..], [ClientSteerAction::Btm { .. }]));
+        assert!(s.tick(t0 + Duration::from_secs(6), &moved, &[]).is_empty());
+        assert!(s.is_busy(&STA, t0 + Duration::from_secs(65)));
+        assert!(!s.is_busy(&STA, t0 + Duration::from_secs(66)));
+
+        // Move 2 within 5 min -> 300 s cooldown.
+        let t2 = t0 + Duration::from_secs(66);
+        assert!(s.tick(t2, &weak, &ap).is_empty());
+        assert!(matches!(s.tick(t2 + Duration::from_secs(5), &weak, &ap)[..], [ClientSteerAction::Btm { .. }]));
+        assert!(s.tick(t2 + Duration::from_secs(6), &moved, &[]).is_empty());
+        assert!(s.is_busy(&STA, t2 + Duration::from_secs(305)));
+        assert!(!s.is_busy(&STA, t2 + Duration::from_secs(306)));
+
+        // Move 3 within 5 min -> 1800 s cooldown.
+        let t3 = t2 + Duration::from_secs(306);
+        assert!(s.tick(t3, &weak, &ap).is_empty());
+        assert!(matches!(s.tick(t3 + Duration::from_secs(5), &weak, &ap)[..], [ClientSteerAction::Btm { .. }]));
+        assert!(s.tick(t3 + Duration::from_secs(6), &moved, &[]).is_empty());
+        assert!(s.is_busy(&STA, t3 + Duration::from_secs(1805)));
+        assert!(!s.is_busy(&STA, t3 + Duration::from_secs(1806)));
     }
 }
