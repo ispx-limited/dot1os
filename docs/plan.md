@@ -49,7 +49,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 ### 1.0.0: Proven in real FTTx homes
 
 - 20 restarts in a row, including 5 power cuts, with no manual help (#110).
-- Second modern 2.5G FTTx router model (#111).
+- Second modern 2.5G FTTx router model (#111). **Done.**
 - Every [target](goals.md#targets) met on real hardware, including under 20 s restart to internet and Wi-Fi (#112, #113).
 - 30-day soak across multiple real homes (#114).
 - Independent operator deploys and manages a gateway from the docs alone (#115).

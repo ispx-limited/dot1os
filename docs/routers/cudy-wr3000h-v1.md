@@ -36,8 +36,12 @@ Tested in RAM (`WPA3-Personal-Transition`, `country_code=GB`, bridged on `br1`, 
 | 2.4 GHz (`wifi1`) | Ch 1, 20 MHz, `802.11ax` | 95 / 85 Mbps | 14 ms / 1 ms | 0 drops (106.0 MB TX, 139.2 MB RX) |
 | 5 GHz (`wifi2`) | Ch 36, 80 MHz, `802.11ax` | 533 / 110 Mbps | 13 ms / 1 ms | 0 drops (461.0 MB TX, 132.7 MB RX); 175.9 MB available RAM under load |
 
+## Single-slot OTA and mesh Controller soak (31 December 2026 to 1 January 2027)
+
+- Remote ML-DSA-65 signed single-slot UBI OTA upgrades over Herder succeeded across `0.3.0-mesh5`, `0.3.0-mesh6`, and `0.3.0-mesh7` (`FirmwareImage.2.` staging download and SHA-256 verification in `5 s`, atomic volume swap and reboot in `55 s`).
+- Ran as the EasyMesh Controller for a Linksys WHW03 V2 Agent on `IEEE 802.11ac` wireless WDS backhaul (`585` Mbps PHY rate), including a 9.5-hour soak on `0.3.0-mesh6` with zero crashes, zero backhaul errors, and real phone 802.11k/11v steering.
+
 ## Missing or not tried
 
 - Multi-client 2.5G WAN aggregate throughput.
 - Multi-client Wi-Fi soak, WED Wi-Fi hardware offload (`wed_enable=Y`), IPv6 PD, and PPPoE.
-- Single-slot remote upgrades.

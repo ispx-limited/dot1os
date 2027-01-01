@@ -31,7 +31,7 @@ model_dir=$([ -d "$1" ] && (cd "$1" && pwd) || echo "$here/image/routers/$1")
 mode=${4:-}
 if [ -n "$mode" ] && [ "$mode" != diag ]; then
     # The emulated router takes a bare kernel, and has a pretend flash chip.
-    CHIP=virt FIT= DEVICE_TREE= START_COUNT="NAND simulator partition 0" SLOT_SETTING="NAND simulator partition 1 boot_part"
+    CHIP=virt FIT= UIMAGE= DEVICE_TREE= SINGLE_SLOT= START_COUNT="NAND simulator partition 0" SLOT_SETTING="NAND simulator partition 1 boot_part"
     SLOTS="NAND simulator partition 2,NAND simulator partition 3"
     STATE="NAND simulator partition 4"
     [ -z "${APPS:-}" ] || APPS="ubi:NAND simulator partition 5"
@@ -366,7 +366,7 @@ docker run --rm -v "$work:/work" -u 0 -e ARCH="$ARCH" -e CROSS_COMPILE="$CROSS" 
             0x[0-9a-fA-F]*) ;;
             *) echo \"pack.sh: invalid uImage entry address: \$entry\" >&2; exit 1 ;;
         esac
-        mkimage -A '$ARCH' -O linux -T kernel -C '${UIMAGE}' -a "\$entry" -e "\$entry" -n '$MODEL' -d /tmp/kernel.dtb /work/kernel > /dev/null
+        mkimage -A '$ARCH' -O linux -T kernel -C '${UIMAGE:-}' -a "\$entry" -e "\$entry" -n '$MODEL' -d /tmp/kernel.dtb /work/kernel > /dev/null
     elif [ $KERNEL = vmlinux ]; then
         # The bootloader takes the bare program, without the notes that old ones trip over.
         ${CROSS}objcopy --update-section .appended_dtb=\$dtb /work/kernel
