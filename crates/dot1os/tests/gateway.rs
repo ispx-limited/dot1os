@@ -118,7 +118,15 @@ fn a_change_outlives_a_crash_and_a_restart() {
     controller.message();
     controller.set("FriendlyName", "Lounge");
     assert_eq!(controller.read(NAME), "Lounge");
-    let cpu = controller.read("Device.DeviceInfo.ProcessStatus.CPUUsage");
+    let wait = Instant::now();
+    let cpu = loop {
+        let val = controller.read("Device.DeviceInfo.ProcessStatus.CPUUsage");
+        if !val.is_empty() {
+            break val;
+        }
+        assert!(wait.elapsed() < Duration::from_secs(5), "device did not publish CPUUsage");
+        std::thread::sleep(Duration::from_millis(20));
+    };
     let cpu_val: u32 = cpu.parse().unwrap_or_else(|_| panic!("expected CPUUsage 0..=100, got {cpu:?}"));
     assert!(cpu_val <= 100, "CPUUsage out of range: {cpu_val}");
     let sensors = controller.read("Device.DeviceInfo.TemperatureStatus.TemperatureSensorNumberOfEntries");
