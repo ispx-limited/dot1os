@@ -11,6 +11,8 @@ use std::time::{Duration, Instant};
 pub const STEER_MARGIN_RCPI: u8 = 16;
 /// Default RCPI threshold below which a client is considered weak (80 = -70 dBm).
 pub const DEFAULT_WEAK_RCPI: u8 = 80;
+/// RCPI threshold below which 802.11k beacon reports are polled for opportunistic roaming (110 = -55 dBm).
+pub const OPPORTUNISTIC_QUERY_RCPI: u8 = 110;
 /// Severely weak RCPI threshold that overrides busy-client protection (60 = -80 dBm).
 pub const SEVERE_RCPI: u8 = 60;
 /// Traffic rate above which a non-critical client is held off from steering (6 Mbps).
@@ -52,6 +54,8 @@ pub struct CandidateAp {
     pub rcpi: u8,
     /// True when backed by an Unassociated STA or 802.11k Beacon Report measurement.
     pub measured: bool,
+    /// Client MAC this measurement belongs to, or `None` for shared unmeasured fallback BSSes.
+    pub sta_mac: Option<[u8; 6]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -242,16 +246,23 @@ impl ClientSteerer {
                 continue;
             }
             let weak_thresh = if cur.weak_rcpi == 0 { DEFAULT_WEAK_RCPI } else { cur.weak_rcpi };
+            let is_weak = cur.rcpi < weak_thresh;
+            let force_move = cur.force && is_weak;
             let measured_best = candidates
                 .iter()
                 .filter(|c| {
-                    c.measured && c.al_mac != cur.al_mac && c.bssid != cur.bssid && c.ssid == cur.ssid && c.rcpi != 255
+                    c.measured
+                        && (c.sta_mac.is_none() || c.sta_mac == Some(cur.sta_mac))
+                        && c.al_mac != cur.al_mac
+                        && c.bssid != cur.bssid
+                        && c.ssid == cur.ssid
+                        && c.rcpi != 255
                 })
                 .filter(|c| c.rcpi >= cur.rcpi.saturating_add(STEER_MARGIN_RCPI))
-                .filter(|c| cur.rcpi < weak_thresh || c.rcpi >= cur.rcpi.saturating_add(STEER_MARGIN_RCPI * 2))
+                .filter(|c| is_weak || c.rcpi >= cur.rcpi.saturating_add(STEER_MARGIN_RCPI * 2))
                 .max_by_key(|c| c.rcpi);
             let best = measured_best.or_else(|| {
-                if cur.rcpi >= weak_thresh {
+                if !is_weak {
                     return None;
                 }
                 candidates
@@ -297,7 +308,8 @@ impl ClientSteerer {
             track.dwell = None;
             if cur.btm_capable {
                 // Give AssocControl fallback a deterministic window ahead of AP disassoc_timer backstop.
-                let disassoc_timer = ((BTM_WAIT + Duration::from_secs(2)).as_millis() / 102) as u16;
+                let disassoc_timer =
+                    if force_move { ((BTM_WAIT + Duration::from_secs(2)).as_millis() / 102) as u16 } else { 0 };
                 actions.push(ClientSteerAction::Btm {
                     sta_mac: cur.sta_mac,
                     from_al: cur.al_mac,
@@ -305,7 +317,7 @@ impl ClientSteerer {
                     target_bssid: target.bssid,
                     op_class: target.op_class,
                     channel: target.channel,
-                    disassoc_imminent: cur.force,
+                    disassoc_imminent: force_move,
                     disassoc_timer,
                 });
                 track.active = Some(ActiveMove {
@@ -315,10 +327,10 @@ impl ClientSteerer {
                     started: now,
                     until: now + BTM_WAIT,
                     rcpi_before: cur.rcpi,
-                    force: cur.force,
+                    force: force_move,
                     blocked: false,
                 });
-            } else if cur.force {
+            } else if force_move {
                 actions.push(ClientSteerAction::AssocControl {
                     sta_mac: cur.sta_mac,
                     from_al: cur.al_mac,
@@ -375,7 +387,16 @@ mod tests {
     }
 
     fn cand(al: [u8; 6], bssid: [u8; 6], rcpi: u8) -> CandidateAp {
-        CandidateAp { al_mac: al, bssid, ssid: "Main".into(), op_class: 115, channel: 36, rcpi, measured: true }
+        CandidateAp {
+            al_mac: al,
+            bssid,
+            ssid: "Main".into(),
+            op_class: 115,
+            channel: 36,
+            rcpi,
+            measured: true,
+            sta_mac: Some(STA),
+        }
     }
 
     #[test]
@@ -478,6 +499,7 @@ mod tests {
                 channel: 36,
                 rcpi: 120,
                 measured: true,
+                sta_mac: Some(STA),
             },
             CandidateAp {
                 al_mac: alt_al,
@@ -487,6 +509,7 @@ mod tests {
                 channel: 44,
                 rcpi: 200,
                 measured: false,
+                sta_mac: None,
             },
         ];
         // Strong client never falls back to unmeasured candidate.
@@ -506,5 +529,39 @@ mod tests {
         assert!(s2.tick(t0, &weak, &fallback_only).is_empty());
         let acts2 = s2.tick(t0 + Duration::from_secs(5), &weak, &fallback_only);
         assert!(matches!(acts2[..], [ClientSteerAction::Btm { target_bssid, .. }] if target_bssid == alt_bss));
+    }
+
+    #[test]
+    fn opportunistic_steer_sends_gentle_btm_without_blacklist_kick() {
+        let mut s = ClientSteerer::default();
+        let t0 = Instant::now();
+        // -59 dBm (RCPI 102) on EXT, measured GW at -40 dBm (RCPI 140) -> +38 RCPI (> +32 margin).
+        let c = [client(EXT, EXT_BSS, 102, 0, true, true)];
+        let ap = [cand(GW, GW_BSS, 140)];
+        assert!(s.tick(t0, &c, &ap).is_empty());
+        let acts = s.tick(t0 + Duration::from_secs(5), &c, &ap);
+        assert!(matches!(
+            acts[..],
+            [ClientSteerAction::Btm { target_bssid: GW_BSS, disassoc_imminent: false, disassoc_timer: 0, .. }]
+        ));
+        // If declined past BTM_WAIT, no AssocControl block is emitted.
+        let after = s.tick(t0 + Duration::from_secs(11), &c, &ap);
+        assert!(after.is_empty());
+        let recs = s.take_records();
+        assert_eq!(recs.len(), 1);
+        assert_eq!(recs[0].outcome, ClientSteerOutcome::Stayed);
+        assert!(!recs[0].forced);
+    }
+
+    #[test]
+    fn measured_candidate_is_scoped_to_matching_sta() {
+        let mut s = ClientSteerer::default();
+        let t0 = Instant::now();
+        let sta_b: [u8; 6] = [0x02, 0, 0, 0, 9, 2];
+        let mut c_b = client(EXT, EXT_BSS, 102, 0, true, true);
+        c_b.sta_mac = sta_b;
+        let ap_for_a = [cand(GW, GW_BSS, 140)];
+        assert!(s.tick(t0, &[c_b.clone()], &ap_for_a).is_empty());
+        assert!(s.tick(t0 + Duration::from_secs(5), &[c_b], &ap_for_a).is_empty());
     }
 }

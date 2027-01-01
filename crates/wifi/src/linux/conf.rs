@@ -236,6 +236,24 @@ fn default_phy_type(op_class: u8) -> u8 {
     }
 }
 
+/// Maps an operating class + primary channel to its 20 MHz primary operating class
+/// (IEEE 802.11 Table E-4) so Neighbor Reports and Beacon Requests never pair an
+/// 80/160 MHz center-frequency class (128/129) with a 20 MHz primary channel.
+fn primary_op_class(op_class: u8, channel: u8) -> u8 {
+    if (131..=137).contains(&op_class) {
+        return 131;
+    }
+    match channel {
+        1..=14 => 81,
+        36..=48 => 115,
+        52..=64 => 118,
+        100..=144 => 121,
+        149..=161 => 124,
+        165..=177 => 125,
+        _ => op_class,
+    }
+}
+
 /// How hostapd is told of a step of a move, and by which port.
 pub fn step(act: &Act) -> (&str, String) {
     match act {
@@ -279,29 +297,28 @@ pub fn btm_req(
     disassoc_timer: u16,
     phy_type: Option<u8>,
 ) -> (&str, String) {
+    let class = primary_op_class(op_class, channel);
     let phy = phy_type.unwrap_or_else(|| default_phy_type(op_class));
     let (mbo, end) = if disassoc_imminent {
         (" mbo=0:100:0", format!(" disassoc_imminent=1 disassoc_timer={disassoc_timer}"))
     } else {
         (" mbo=0:0:0", String::new())
     };
-    let to = format!("neighbor={target_bssid},0x0000008f,{op_class},{channel},{phy},0301ff");
+    let to = format!("neighbor={target_bssid},0x0000008f,{class},{channel},{phy},0301ff");
     (port, format!("BSS_TM_REQ {who} pref=1 abridged=1 valid_int=255{mbo}{end} {to}"))
 }
 
-/// Formats a `hostapd` `REQ_BEACON` command (IEEE 802.11k passive/active beacon report).
+/// Formats a `hostapd` `REQ_BEACON` command (IEEE 802.11-2020 active beacon report).
 pub fn req_beacon<'a>(port: &'a str, who: Mac, op_class: u8, channel: u8, ssid: &str) -> (&'a str, String) {
+    let class = primary_op_class(op_class, channel);
     let hex_ssid: String = ssid.bytes().map(|b| format!("{b:02x}")).collect();
+    // op_class(1), channel(1), rand_ival LE(2)=0, duration LE(2)=50 TUs, mode(1)=active, bssid(6)=wildcard.
+    let head = format!("{class:02x}{channel:02x}0000320001ffffffffffff");
     if hex_ssid.is_empty() {
-        (port, format!("REQ_BEACON {who} req_mode=00 {op_class:02x}{channel:02x}000000640100ffffffffffff"))
+        (port, format!("REQ_BEACON {who} req_mode=00 {head}020100"))
     } else {
         let len = ssid.len();
-        (
-            port,
-            format!(
-                "REQ_BEACON {who} req_mode=00 {op_class:02x}{channel:02x}000000640100ffffffffffff00{len:02x}{hex_ssid}"
-            ),
-        )
+        (port, format!("REQ_BEACON {who} req_mode=00 {head}00{len:02x}{hex_ssid}020100"))
     }
 }
 
@@ -407,14 +424,15 @@ mod tests {
             cmd,
             "BSS_TM_REQ 02:00:00:00:09:01 pref=1 abridged=1 valid_int=255 mbo=0:0:0 neighbor=02:00:00:00:02:02,0x0000008f,115,36,9,0301ff"
         );
+        assert_eq!(primary_op_class(128, 153), 124);
         let (_, forced) = btm_req("wifi1", sta, target, 128, 153, true, 49, Some(14));
         assert!(forced.contains("mbo=0:100:0 disassoc_imminent=1 disassoc_timer=49"));
-        assert!(forced.contains("neighbor=02:00:00:00:02:02,0x0000008f,128,153,14,0301ff"));
+        assert!(forced.contains("neighbor=02:00:00:00:02:02,0x0000008f,124,153,14,0301ff"));
 
         let (_, empty_ssid) = req_beacon("wifi1", sta, 115, 36, "");
-        assert_eq!(empty_ssid, "REQ_BEACON 02:00:00:00:09:01 req_mode=00 7324000000640100ffffffffffff");
-        let (_, with_ssid) = req_beacon("wifi1", sta, 115, 36, "Main");
-        assert_eq!(with_ssid, "REQ_BEACON 02:00:00:00:09:01 req_mode=00 7324000000640100ffffffffffff00044d61696e");
+        assert_eq!(empty_ssid, "REQ_BEACON 02:00:00:00:09:01 req_mode=00 73240000320001ffffffffffff020100");
+        let (_, with_ssid) = req_beacon("wifi1", sta, 128, 153, "Main");
+        assert_eq!(with_ssid, "REQ_BEACON 02:00:00:00:09:01 req_mode=00 7c990000320001ffffffffffff00044d61696e020100");
     }
 
     #[test]
