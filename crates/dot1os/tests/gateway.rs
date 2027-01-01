@@ -930,6 +930,8 @@ fn apps_fetch_from_registry_reconcile_and_gc() {
     controller.message();
     let soon = Instant::now();
     while controller.read("Device.SoftwareModules.ExecEnv.1.Status") != "Up"
+        || controller.read("Device.SoftwareModules.DeploymentUnit.1.Status") != "Installed"
+        || controller.read("Device.SoftwareModules.DeploymentUnit.1.Resolved") != "true"
         || !apps_dir.join(&layer_d).is_file()
         || std::fs::read(apps_dir.join(&cfg_d)).ok().as_deref() != Some(cfg.as_slice())
         || apps_dir.join(&stale_d).exists()
