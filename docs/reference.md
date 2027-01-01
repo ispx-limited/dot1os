@@ -333,6 +333,11 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.IP.Diagnostics.DownloadDiagnostics()` | command that takes `Interface`, `DownloadURL`, `DSCP`, `ProtocolVersion`, `NumberOfConnections`, `TimeBasedTestDuration` and gives `Status`, `IPAddressUsed`, `ROMTime`, `BOMTime`, `EOMTime`, `TCPOpenRequestTime`, `TCPOpenResponseTime`, `TestBytesReceived`, `TotalBytesReceived`, `TotalBytesSent` | no | - |
 | `Device.IP.Diagnostics.DownloadDiagnosticsMaxConnections` | unsigned number | no | - |
 | `Device.IP.Diagnostics.DownloadTransports` | text, up to 32 | no | - |
+| `Device.IP.Diagnostics.IPLayerCapSupportedMetrics` | text, up to 64 | no | - |
+| `Device.IP.Diagnostics.IPLayerCapacity()` | command that takes `Interface`, `Role`, `Host`, `Port`, `ProtocolVersion`, `DSCP`, `UDPPayloadMax`, `TestType`, `IPDVEnable`, `IPRREnable`, `RIPREnable`, `NumberTestSubIntervals`, `TestSubInterval`, `StatusFeedbackInterval`, `StartSendingRate`, `RateAdjAlgorithm`, `LowerThresh`, `UpperThresh`, `SeqErrThresh`, `HighSpeedDelta`, `HSpeedThresh` and gives `Status`, `StatusCode`, `StatusMessage`, `BOMTime`, `EOMTime`, `TmaxUsed`, `TestInterval`, `ActiveFlows`, `MaxIPLayerCapacity`, `TimeOfMax`, `MaxETHCapacityNoFCS`, `MaxETHCapacityWithFCS`, `MaxETHCapacityWithFCSVLAN`, `LossRatioAtMax`, `RTTRangeAtMax`, `PDVRangeAtMax`, `ReorderedRatioAtMax`, `ReplicatedRatioAtMax`, `RTTMinAtMax`, `RTTMaxAtMax`, `IPLayerCapacitySummary`, `LossRatioSummary`, `RTTRangeSummary`, `PDVRangeSummary`, `MinRTTSummary`, `ReorderedRatioSummary`, `ReplicatedRatioSummary`, `IncrementalResult.{i}.IPLayerCapacity`, `IncrementalResult.{i}.TimeOfSubInterval`, `IncrementalResult.{i}.LossRatio`, `IncrementalResult.{i}.RTTRange`, `IncrementalResult.{i}.PDVRange`, `IncrementalResult.{i}.ReorderedRatio`, `IncrementalResult.{i}.ReplicatedRatio` | no | - |
+| `Device.IP.Diagnostics.IPLayerCapacitySupported` | boolean | no | - |
+| `Device.IP.Diagnostics.IPLayerMaxConnections` | unsigned number | no | - |
+| `Device.IP.Diagnostics.IPLayerMaxIncrementalResult` | unsigned number | no | - |
 | `Device.IP.Diagnostics.IPPing()` | command that takes `Interface`, `ProtocolVersion`, `Host`, `NumberOfRepetitions`, `Timeout`, `DataBlockSize`, `DSCP` and gives `Status`, `IPAddressUsed`, `SuccessCount`, `FailureCount`, `AverageResponseTime`, `MinimumResponseTime`, `MaximumResponseTime`, `AverageResponseTimeDetailed`, `MinimumResponseTimeDetailed`, `MaximumResponseTimeDetailed` | no | - |
 | `Device.IP.Diagnostics.IPv4DownloadDiagnosticsSupported` | boolean | no | - |
 | `Device.IP.Diagnostics.IPv4PingSupported` | boolean | no | - |
@@ -536,6 +541,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.PPP.Interface.{i}.X_ISPX-CO_FaultNumberOfEntries` | unsigned number | no | - |
 | `Device.PPP.Interface.{i}.X_ISPX-CO_TimeoutCount` | unsigned number | no | - |
 | `Device.PPP.InterfaceNumberOfEntries` | unsigned number | no | - |
+| `Device.PacketCaptureDiagnostics()` | command that takes `Interface`, `Format`, `Duration`, `PacketCount`, `ByteCount`, `FileTarget`, `FilterExpression`, `Username`, `Password` and gives `Status`, `PacketCaptureResult.{i}.FileLocation`, `PacketCaptureResult.{i}.StartTime`, `PacketCaptureResult.{i}.EndTime`, `PacketCaptureResult.{i}.Count` | no | - |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.Enable` | boolean | yes | `true` |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
@@ -578,6 +584,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SSH.Server.{i}.Status` | one of `Disabled`, `Enabled`, `Error`, `Error_Misconfigured` | no | - |
 | `Device.SSH.ServerNumberOfEntries` | unsigned number | no | - |
 | `Device.SSH.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.SelfTestDiagnostics()` | command that takes nothing and gives `Status`, `Results` | no | - |
 | `Device.SoftwareModules.DUStateChange!` | event with `UUID`, `DeploymentUnitRef`, `Version`, `CurrentState`, `Resolved`, `ExecutionUnitRefList`, `StartTime`, `CompleteTime`, `OperationPerformed`, `FaultCode`, `FaultString` | no | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.DUID` | text, up to 64 | no | - |

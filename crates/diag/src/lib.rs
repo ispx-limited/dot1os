@@ -1,18 +1,37 @@
 //! The `diag` manager: unprivileged (`packets` right only) TR-181 diagnostics
 //! and bounded in-memory ring-buffer logs (`Device.DeviceInfo.VendorLogFile.`).
 
+mod capacity;
+mod capture;
 mod dns;
 mod http;
 mod icmp;
 mod logs;
 mod objects;
+mod selftest;
 
 pub use objects::defs;
+
+/// Exercises packet capture redaction/filtering and TR-471 PDU decoders for fuzzing.
+pub fn fuzz(bytes: &[u8]) {
+    let _ = capture::redact_frame(bytes);
+    if let Ok(s) = std::str::from_utf8(bytes)
+        && let Ok(f) = capture::Filter::parse(s)
+    {
+        let _ = f.matches(bytes);
+    }
+    let _ = capacity::SetupPdu::decode(bytes);
+    let _ = capacity::LoadPdu::decode(bytes);
+    let _ = capacity::FeedbackPdu::decode(bytes);
+}
 
 use dot1os_sdk::{Bus, Next, Picture, Values};
 use dot1os_tls::Authorities;
 use logs::{LogStore, MAX_BYTES};
-use objects::{DOWNLOAD, IP_DIAG, IP_PING, NS_LOOKUP, TRACE_ROUTE, UPLOAD, VENDOR_LOGS, VendorLogFile, capabilities};
+use objects::{
+    DOWNLOAD, IP_DIAG, IP_LAYER_CAP, IP_PING, NS_LOOKUP, PACKET_CAPTURE, SELF_TEST, TRACE_ROUTE, UPLOAD, VENDOR_LOGS,
+    VendorLogFile, capabilities,
+};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::PathBuf;
@@ -69,6 +88,11 @@ pub fn run() -> io::Result<()> {
                         let res = http::upload_log(&url, &user, &pass, &ca, &auth, &content);
                         let _ = tell(Done::Upload(id, res));
                     });
+                    continue;
+                }
+                if path == SELF_TEST {
+                    let out = selftest::run_selftest(&bus.values);
+                    bus.ran_values(id, out)?;
                     continue;
                 }
                 if active_diag.is_some() {
@@ -130,6 +154,38 @@ pub fn run() -> io::Result<()> {
                             duration_secs: arg_u32(&args, "TimeBasedTestDuration", 0),
                             test_file_length: arg_u64(&args, "TestFileLength", 1024 * 1024),
                             authorities: auth,
+                        }),
+                        PACKET_CAPTURE => capture::run_capture(&capture::CaptureRequest {
+                            interface: iface,
+                            format: arg(&args, "Format"),
+                            duration_secs: arg_u32(&args, "Duration", 0),
+                            packet_count: arg_u32(&args, "PacketCount", 0),
+                            byte_count: arg_u32(&args, "ByteCount", 0),
+                            file_target: arg(&args, "FileTarget"),
+                            filter: arg(&args, "FilterExpression"),
+                            username: arg(&args, "Username"),
+                            password: arg(&args, "Password"),
+                            authorities: auth,
+                        }),
+                        IP_LAYER_CAP => capacity::run_capacity(&capacity::CapacityRequest {
+                            host: arg(&args, "Host"),
+                            port: arg_u32(&args, "Port", capacity::DEFAULT_PORT.into()) as u16,
+                            protocol: arg(&args, "ProtocolVersion"),
+                            interface: iface,
+                            dscp: arg_u32(&args, "DSCP", 0),
+                            role: arg(&args, "Role"),
+                            test_type: arg(&args, "TestType"),
+                            rate_alg: arg(&args, "RateAdjAlgorithm"),
+                            sub_interval_ms: arg_u32(&args, "TestSubInterval", 0),
+                            num_sub_intervals: arg_u32(&args, "NumberTestSubIntervals", 0),
+                            feedback_interval_ms: arg_u32(&args, "StatusFeedbackInterval", 0),
+                            payload_max: arg_u32(&args, "UDPPayloadMax", 0),
+                            start_rate_idx: arg_u32(&args, "StartSendingRate", 0),
+                            lower_thresh: arg_u32(&args, "LowerThresh", 0),
+                            upper_thresh: arg_u32(&args, "UpperThresh", 0),
+                            seq_err_thresh: arg_u32(&args, "SeqErrThresh", 0),
+                            high_speed_delta: arg_u32(&args, "HighSpeedDelta", 0),
+                            hspeed_thresh: arg_u32(&args, "HSpeedThresh", 0),
                         }),
                         _ => {
                             let mut err = BTreeMap::new();

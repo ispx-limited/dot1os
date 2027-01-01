@@ -8,6 +8,9 @@ use super::{CONTROLLERS, Controller, Permission, Role};
 use dot1os_bus::is_instance;
 use dot1os_sdk::{Object, Values};
 
+/// Sensitive command that requires an explicit role target (wildcard `Device.` does not grant it).
+pub const PACKET_CAPTURE: &str = "Device.PacketCaptureDiagnostics()";
+
 /// What a right is about. A path of an object ends with a dot, and that of an instance as well.
 #[derive(Debug, Clone, Copy)]
 pub enum Of {
@@ -76,6 +79,15 @@ impl Entry {
     fn has(&self, of: Of, right: Right) -> bool {
         self.rights[of as usize][right as usize]
     }
+
+    fn is_explicit_target(&self, path: &str) -> bool {
+        let path_parts: Vec<&str> = parts(path).collect();
+        self.targets.iter().any(|target| {
+            target.len() >= 2
+                && target.len() == path_parts.len()
+                && target.iter().zip(&path_parts).all(|(want, got)| want == got)
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -110,6 +122,12 @@ impl Permit {
 
     /// Whether this may be done with a real path.
     pub fn may(&self, of: Of, right: Right, path: &str) -> bool {
+        if matches!(of, Of::Command) && matches!(right, Right::Execute) && path == PACKET_CAPTURE {
+            let explicit = |role: &Vec<Entry>| {
+                role.iter().find(|entry| entry.is_explicit_target(path)).is_some_and(|entry| entry.has(of, right))
+            };
+            return self.roles.iter().any(explicit);
+        }
         let allows = |role: &Vec<Entry>| {
             role.iter().find(|entry| entry.fits(path) == Fit::Whole).is_some_and(|entry| entry.has(of, right))
         };
@@ -118,6 +136,9 @@ impl Permit {
 
     /// Whether it may be done with some instance of a path of the data model, which has `{i}` for each.
     pub fn could(&self, of: Of, right: Right, path: &str) -> bool {
+        if matches!(of, Of::Command) && matches!(right, Right::Execute) && path == PACKET_CAPTURE {
+            return self.may(of, right, path);
+        }
         let allows = |role: &Vec<Entry>| {
             for entry in role {
                 match entry.fits(path) {
@@ -292,5 +313,27 @@ pub mod tests {
         values.insert(format!("{ROLE}1.Enable"), "false".into());
         assert!(Permit::read(&values, &format!("{CONTROLLERS}1.")).is_nothing(), "it is turned off");
         assert!(Permit::read(&Values::new(), &format!("{CONTROLLERS}1.")).is_nothing(), "without a role");
+    }
+
+    #[test]
+    fn packet_capture_requires_explicit_role_target() {
+        let wildcard = permit("1 1 Device rwxn rwxn rwxn rwxn");
+        assert!(wildcard.may(Of::Command, Right::Execute, "Device.IP.Diagnostics.IPPing()"));
+        assert!(!wildcard.may(Of::Command, Right::Execute, PACKET_CAPTURE));
+        assert!(!wildcard.could(Of::Command, Right::Execute, PACKET_CAPTURE));
+
+        let explicit = permit(
+            "1 1 Device rwxn rwxn rwxn rwxn
+             1 10 Device.PacketCaptureDiagnostics() ---- ---- ---- r-xn",
+        );
+        assert!(explicit.may(Of::Command, Right::Execute, PACKET_CAPTURE));
+        assert!(explicit.could(Of::Command, Right::Execute, PACKET_CAPTURE));
+
+        let no_exec = permit(
+            "1 1 Device rwxn rwxn rwxn rwxn
+             1 10 Device.PacketCaptureDiagnostics() ---- ---- ---- r--n",
+        );
+        assert!(!no_exec.may(Of::Command, Right::Execute, PACKET_CAPTURE));
+        assert!(!no_exec.could(Of::Command, Right::Execute, PACKET_CAPTURE));
     }
 }

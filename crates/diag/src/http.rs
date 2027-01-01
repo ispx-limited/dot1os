@@ -512,6 +512,18 @@ pub fn upload_log(
     default_auth: &Authorities,
     body: &str,
 ) -> Result<(), String> {
+    upload_bytes(raw_url, username, password, ca_bundle, default_auth, "text/plain; charset=utf-8", body.as_bytes())
+}
+
+pub fn upload_bytes(
+    raw_url: &str,
+    username: &str,
+    password: &str,
+    ca_bundle: &str,
+    default_auth: &Authorities,
+    content_type: &str,
+    body: &[u8],
+) -> Result<(), String> {
     let url = parse_url(raw_url)?;
     let addr = resolve_target(&url, "Any")?;
     let mut temp_ca: Option<PathBuf> = None;
@@ -533,14 +545,14 @@ pub fn upload_log(
             String::new()
         };
         let req = format!(
-            "PUT {} HTTP/1.1\r\nHost: {}\r\nContent-Type: text/plain; charset=utf-8\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n",
+            "PUT {} HTTP/1.1\r\nHost: {}\r\nContent-Type: {content_type}\r\n{}Content-Length: {}\r\nConnection: close\r\n\r\n",
             url.path,
             host_header(&url),
             auth_hdr,
             body.len()
         );
         stream.write_all(req.as_bytes()).map_err(|e| e.to_string())?;
-        stream.write_all(body.as_bytes()).map_err(|e| e.to_string())?;
+        stream.write_all(body).map_err(|e| e.to_string())?;
         stream.flush().map_err(|e| e.to_string())?;
         let mut reader = BufReader::new(stream);
         let (status, _, _, _) = read_headers(&mut reader).map_err(|e| e.to_string())?;

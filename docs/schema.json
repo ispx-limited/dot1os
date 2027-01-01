@@ -2,6 +2,36 @@
   "data_model": "urn:broadband-forum-org:tr-181-2-18-1-usp",
   "objects": {
     "Device.": {
+      "commands": {
+        "PacketCaptureDiagnostics()": {
+          "input": [
+            "Interface",
+            "Format",
+            "Duration",
+            "PacketCount",
+            "ByteCount",
+            "FileTarget",
+            "FilterExpression",
+            "Username",
+            "Password"
+          ],
+          "longest": 60,
+          "output": [
+            "Status",
+            "PacketCaptureResult.{i}.FileLocation",
+            "PacketCaptureResult.{i}.StartTime",
+            "PacketCaptureResult.{i}.EndTime",
+            "PacketCaptureResult.{i}.Count"
+          ]
+        },
+        "SelfTestDiagnostics()": {
+          "input": [],
+          "output": [
+            "Status",
+            "Results"
+          ]
+        }
+      },
       "events": {
         "Boot!": {
           "fields": [
@@ -14,6 +44,7 @@
         }
       },
       "managers": [
+        "diag",
         "network"
       ],
       "parameters": {
@@ -2231,6 +2262,68 @@
             "TotalBytesSent"
           ]
         },
+        "IPLayerCapacity()": {
+          "input": [
+            "Interface",
+            "Role",
+            "Host",
+            "Port",
+            "ProtocolVersion",
+            "DSCP",
+            "UDPPayloadMax",
+            "TestType",
+            "IPDVEnable",
+            "IPRREnable",
+            "RIPREnable",
+            "NumberTestSubIntervals",
+            "TestSubInterval",
+            "StatusFeedbackInterval",
+            "StartSendingRate",
+            "RateAdjAlgorithm",
+            "LowerThresh",
+            "UpperThresh",
+            "SeqErrThresh",
+            "HighSpeedDelta",
+            "HSpeedThresh"
+          ],
+          "longest": 120,
+          "output": [
+            "Status",
+            "StatusCode",
+            "StatusMessage",
+            "BOMTime",
+            "EOMTime",
+            "TmaxUsed",
+            "TestInterval",
+            "ActiveFlows",
+            "MaxIPLayerCapacity",
+            "TimeOfMax",
+            "MaxETHCapacityNoFCS",
+            "MaxETHCapacityWithFCS",
+            "MaxETHCapacityWithFCSVLAN",
+            "LossRatioAtMax",
+            "RTTRangeAtMax",
+            "PDVRangeAtMax",
+            "ReorderedRatioAtMax",
+            "ReplicatedRatioAtMax",
+            "RTTMinAtMax",
+            "RTTMaxAtMax",
+            "IPLayerCapacitySummary",
+            "LossRatioSummary",
+            "RTTRangeSummary",
+            "PDVRangeSummary",
+            "MinRTTSummary",
+            "ReorderedRatioSummary",
+            "ReplicatedRatioSummary",
+            "IncrementalResult.{i}.IPLayerCapacity",
+            "IncrementalResult.{i}.TimeOfSubInterval",
+            "IncrementalResult.{i}.LossRatio",
+            "IncrementalResult.{i}.RTTRange",
+            "IncrementalResult.{i}.PDVRange",
+            "IncrementalResult.{i}.ReorderedRatio",
+            "IncrementalResult.{i}.ReplicatedRatio"
+          ]
+        },
         "IPPing()": {
           "input": [
             "Interface",
@@ -2311,6 +2404,23 @@
         "DownloadTransports": {
           "max": 32,
           "type": "text",
+          "writable": false
+        },
+        "IPLayerCapSupportedMetrics": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "IPLayerCapacitySupported": {
+          "type": "bool",
+          "writable": false
+        },
+        "IPLayerMaxConnections": {
+          "type": "uint",
+          "writable": false
+        },
+        "IPLayerMaxIncrementalResult": {
+          "type": "uint",
           "writable": false
         },
         "IPv4DownloadDiagnosticsSupported": {

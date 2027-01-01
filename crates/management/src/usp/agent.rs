@@ -1505,6 +1505,10 @@ impl Agent {
                 }
                 if out.runs.is_empty() {
                     let (code, why) = match known {
+                        _ if is_denied && asked == super::roles::PACKET_CAPTURE => (
+                            DENIED,
+                            "packet capture requires an explicit ControllerTrust.Role permission targeting Device.PacketCaptureDiagnostics()",
+                        ),
                         _ if is_denied => (DENIED, "this controller may not do that"),
                         true => (7016, "there is no such row"),
                         false => (7022, "this command is not supported"),
