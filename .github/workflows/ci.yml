@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - run: sudo apt-get update -qq && sudo apt-get install -qqy --no-install-recommends libssl-dev pkg-config
       # OpenSSL and hostapd, which are linked into the program for a router.
-      - run: docker build -q --build-arg CHIP=virt -t dot1os-tools:virt -f image/tools/Dockerfile image
+      - run: docker build -q --build-arg ARCH=arm --build-arg WIFI=yes --build-arg WIFI_CLIENT=yes -t dot1os-tools:virt -f image/tools/Dockerfile image
       - run: make lint test arm advisories

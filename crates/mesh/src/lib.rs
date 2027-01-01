@@ -4264,9 +4264,9 @@ IP address       HW type     Flags       HW address            Mask     Device\n
         let mut values = Values::new();
         values.insert("Device.WiFi.AccessPoint.1.Enable".into(), "true".into());
         values.insert("Device.WiFi.AccessPoint.3.AssociatedDevice.1.Active".into(), "true".into());
-        values.insert("Device.WiFi.AccessPoint.3.AssociatedDevice.1.MACAddress".into(), "52:97:19:2a:f4:8f".into());
+        values.insert("Device.WiFi.AccessPoint.3.AssociatedDevice.1.MACAddress".into(), "02:00:00:00:00:aa".into());
         assert_eq!(
-            find_ap_for_sta(&values, [0x52, 0x97, 0x19, 0x2a, 0xf4, 0x8f]).as_deref(),
+            find_ap_for_sta(&values, [0x02, 0x00, 0x00, 0x00, 0x00, 0xaa]).as_deref(),
             Some("Device.WiFi.AccessPoint.3.")
         );
         assert_eq!(find_ap_for_sta(&values, [0x02, 0, 0, 0, 9, 9]), None);
