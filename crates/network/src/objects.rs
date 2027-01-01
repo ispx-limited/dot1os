@@ -1,7 +1,7 @@
 //! What the network manager answers for, as TR-181 has it.
 
 use dot1os_net::Stats;
-use dot1os_sdk::{Def, Link, List, Number, Object, Place, Text, choice, object, tables};
+use dot1os_sdk::{Def, Link, List, Number, Object, Place, Text, Time, choice, object, tables};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub const PORTS: &str = "Device.Ethernet.Interface.";
@@ -27,10 +27,9 @@ tables!(
     "Device.SoftwareModules.ExecutionUnit."
 );
 tables!(
-    /// What can be in a bridge. A name of a radio or backhaul STA is a port, for as long as it is up.
+    /// What can be in a bridge. A Wi-Fi SSID (AP or upstream backhaul STA) is a port while up.
     Members = "Device.Ethernet.Interface.",
-    "Device.WiFi.SSID.",
-    "Device.WiFi.EndPoint."
+    "Device.WiFi.SSID."
 );
 tables!(Vlans = "Device.Bridging.Bridge.{i}.VLAN.");
 tables!(BridgePorts = "Device.Bridging.Bridge.{i}.Port.");
@@ -193,16 +192,18 @@ object! {
 choice!(Source { PrefixDelegation, Child });
 choice!(PrefixState { Preferred, Deprecated });
 object! {
-    /// What the provider gave, on its network, and the parts of it, on the networks at home. The times are in
-    /// seconds since the gateway started.
+    /// What the provider gave, on its network, and the parts of it, on the networks at home.
     pub status struct Prefix6 in "Device.IP.Interface.{i}.IPv6Prefix.{i}." by Prefix {
         Prefix: Text<43>,
         PrefixStatus: PrefixState,
         Origin: Source,
         /// A part of it that the provider keeps for the line.
         Excluded as "X_ISPX-CO_Excluded": Text<43>,
+        /// Monotonic uptime seconds retained for boot-before-NTP RA countdowns.
         PreferredUntil as "X_ISPX-CO_PreferredUntil": Option<u64>,
         ValidUntil as "X_ISPX-CO_ValidUntil": Option<u64>,
+        PreferredLifetime: Time,
+        ValidLifetime: Time,
     }
 }
 object! {

@@ -1,4 +1,4 @@
-# EasyMesh Agent A (ext1) with Ethernet uplink (eth1), 4-address WDS bSTA (EndPoint.1),
+# EasyMesh Agent A (ext1) with Ethernet uplink (eth1), 4-address WDS bSTA (EndPoint.1 -> WiFi.SSID.4),
 # Main (VLAN 10) and Guest (VLAN 20) fronthaul BSSs, and Ethernet debounce.
 [start]
 "LocalAgent.X_ISPX-CO_LocalCLIEnable" = true
@@ -13,7 +13,7 @@
 "Bridging.Bridge.1.Port.6" = { Alias = "wifi-2g", LowerLayers = "WiFi.SSID.1", PVID = 10 }
 "Bridging.Bridge.1.Port.7" = { Alias = "wifi-5g", LowerLayers = "WiFi.SSID.2", PVID = 10 }
 "Bridging.Bridge.1.Port.8" = { Alias = "uplink", LowerLayers = "Ethernet.Interface.1", PVID = 10 }
-"Bridging.Bridge.1.Port.9" = { Alias = "backhaul-sta", LowerLayers = "WiFi.EndPoint.1", PVID = 10 }
+"Bridging.Bridge.1.Port.9" = { Alias = "backhaul-sta", LowerLayers = "WiFi.SSID.4", PVID = 10 }
 "Bridging.Bridge.1.Port.10" = { Alias = "wifi-guest", LowerLayers = "WiFi.SSID.3", PVID = 20 }
 
 "Bridging.Bridge.1.VLAN.1" = { Alias = "main", Name = "main", VLANID = 10 }
@@ -29,15 +29,19 @@
 "Bridging.Bridge.1.VLANPort.7" = { Alias = "bsta-guest", VLAN = "Bridging.Bridge.1.VLAN.2", Port = "Bridging.Bridge.1.Port.9", Untagged = false }
 "Bridging.Bridge.1.VLANPort.8" = { Alias = "wg-guest", VLAN = "Bridging.Bridge.1.VLAN.2", Port = "Bridging.Bridge.1.Port.10", Untagged = true }
 
+"WiFi.DataElements.Network.SSID.1" = { Alias = "ext-2g", SSID = "unconfigured", Enable = true, HaulType = "Fronthaul" }
+"WiFi.DataElements.Network.SSID.2" = { Alias = "ext-5g", SSID = "unconfigured", Enable = true, HaulType = "Fronthaul" }
+"WiFi.DataElements.Network.SSID.3" = { Alias = "ext-guest", SSID = "unconfigured", Enable = true, HaulType = "Fronthaul" }
+
 "WiFi.SSID.1" = { Alias = "ext-2g", Enable = false, LowerLayers = "WiFi.Radio.1", SSID = "unconfigured" }
 "WiFi.SSID.2" = { Alias = "ext-5g", Enable = false, LowerLayers = "WiFi.Radio.2", SSID = "unconfigured" }
 "WiFi.SSID.3" = { Alias = "ext-guest", Enable = false, LowerLayers = "WiFi.Radio.2", SSID = "unconfigured" }
+"WiFi.SSID.4" = { Alias = "backhaul", Enable = true, LowerLayers = "WiFi.Radio.2", SSID = "" }
 
 [start."WiFi.AccessPoint.1"]
 Alias = "ext-2g"
 Enable = false
 SSIDReference = "WiFi.SSID.1"
-"X_ISPX-CO_MultiAP" = 2
 "Security.ModeEnabled" = "WPA3-Personal"
 "Security.SAEPassphrase" = "unconfigured-pass"
 
@@ -45,7 +49,6 @@ SSIDReference = "WiFi.SSID.1"
 Alias = "ext-5g"
 Enable = false
 SSIDReference = "WiFi.SSID.2"
-"X_ISPX-CO_MultiAP" = 2
 "Security.ModeEnabled" = "WPA3-Personal"
 "Security.SAEPassphrase" = "unconfigured-pass"
 
@@ -53,14 +56,14 @@ SSIDReference = "WiFi.SSID.2"
 Alias = "ext-guest"
 Enable = false
 SSIDReference = "WiFi.SSID.3"
-"X_ISPX-CO_MultiAP" = 2
 "Security.ModeEnabled" = "WPA3-Personal"
 "Security.SAEPassphrase" = "unconfigured-pass"
 
 [start."WiFi.EndPoint.1"]
 Alias = "backhaul"
 Enable = false
-LowerLayers = "WiFi.Radio.2"
+SSIDReference = "WiFi.SSID.4"
+ProfileReference = "WiFi.EndPoint.1.Profile.1"
 
 [start."WiFi.EndPoint.1.Profile.1"]
 Alias = "backhaul"

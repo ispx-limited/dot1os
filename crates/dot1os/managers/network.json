@@ -4,6 +4,6 @@
   "user": 106,
   "rights": ["network"],
   "owns": ["Device.Ethernet.", "Device.Bridging.", "Device.IP.Interface."],
-  "reads": ["Device.Ethernet.", "Device.Bridging.", "Device.IP.", "Device.WiFi.SSID.", "Device.WiFi.EndPoint.", "Device.WiFi.DataElements.Network.", "Device.DHCPv4.Client.", "Device.PPP.", "Device.DHCPv6.", "Device.RouterAdvertisement.", "Device.SoftwareModules."],
+  "reads": ["Device.Ethernet.", "Device.Bridging.", "Device.IP.", "Device.WiFi.SSID.", "Device.WiFi.DataElements.Network.", "Device.DHCPv4.Client.", "Device.PPP.", "Device.DHCPv6.", "Device.RouterAdvertisement.", "Device.SoftwareModules."],
   "link": true
 }

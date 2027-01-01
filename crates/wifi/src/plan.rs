@@ -45,6 +45,7 @@ pub struct Network {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct EndPointPlan {
     pub row: String,
+    pub ssid_row: String,
     pub device: String,
     pub radio_row: String,
     pub mac: [u8; 6],
@@ -226,6 +227,11 @@ impl Drawing<'_> {
                 .find(|mac| station.networks.iter().all(|other| other.mac != *mac));
             station.networks.push(Network { mac: free.unwrap_or(hardware.mac), ..network });
         }
+        for (row, asked) in EndPoint::all(self.values) {
+            if let Some(ssid_ref) = &asked.SSIDReference.0 {
+                served.insert(ssid_ref.clone(), row);
+            }
+        }
         for (name, _) in Name::all(self.values).into_iter().filter(|(name, _)| !served.contains_key(name)) {
             self.not_yet(&name, "", "it has no access point");
         }
@@ -297,6 +303,7 @@ impl Drawing<'_> {
             self.not_yet(&security, "KeyPassphrase", "it has no password yet");
             return None;
         }
+        let multi_ap = ssid_haul_type(self.values, &asked.Alias, &its.Alias, &text);
         Some(Network {
             row: name.into(),
             point: point.into(),
@@ -308,7 +315,7 @@ impl Drawing<'_> {
             most: Some(asked.MaxAllowedAssociations).filter(|most| *most > 0),
             wpa2,
             wpa3,
-            multi_ap: asked.MultiAP.0 as u8,
+            multi_ap,
             backhaul_wps: None,
         })
     }
@@ -318,14 +325,26 @@ impl Drawing<'_> {
             if !asked.Enable {
                 continue;
             }
-            let Some(radio_row) = asked.LowerLayers.0.clone() else {
-                self.not_yet(&row, "LowerLayers", "it is on no radio");
+            let Some(ssid_row) = asked.SSIDReference.0.clone() else {
+                self.not_yet(&row, "SSIDReference", "it has no SSID reference");
+                continue;
+            };
+            let its = Name::read(self.values, &ssid_row);
+            if !its.Enable {
+                continue;
+            }
+            let Some(radio_row) = its.LowerLayers.0.clone() else {
+                self.not_yet(&ssid_row, "LowerLayers", "it is on no radio");
                 continue;
             };
             let Some(hardware) = radios.iter().find(|r| r.row == radio_row) else { continue };
-            let Some((prof_row, prof)) =
-                EndPointProfile::inside(self.values, &row).into_iter().find(|(_, p)| p.Enable && !p.SSID.is_empty())
-            else {
+            let profiles = EndPointProfile::inside(self.values, &row);
+            let prof_ref = norm_ref(&asked.ProfileReference);
+            let picked = (!prof_ref.is_empty())
+                .then(|| profiles.iter().find(|(pr, p)| *pr == prof_ref && p.Enable && !p.SSID.is_empty()))
+                .flatten()
+                .or_else(|| profiles.iter().find(|(_, p)| p.Enable && !p.SSID.is_empty()));
+            let Some((prof_row, prof)) = picked else {
                 self.not_yet(&row, "Profile", "no enabled profile with SSID");
                 continue;
             };
@@ -346,16 +365,65 @@ impl Drawing<'_> {
                 row.clone(),
                 EndPointPlan {
                     row,
+                    ssid_row,
                     device,
                     radio_row,
                     mac,
-                    ssid: prof.SSID.0,
+                    ssid: prof.SSID.0.clone(),
                     wpa2,
                     wpa3,
-                    target_bssid: asked.TargetBSSID,
+                    target_bssid: None,
                 },
             );
         }
+    }
+}
+
+fn norm_ref(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let full = if trimmed.starts_with("Device.") { trimmed.to_string() } else { format!("Device.{trimmed}") };
+    if full.ends_with('.') { full } else { format!("{full}.") }
+}
+
+/// Derives Multi-AP role (`0` normal, `1` backhaul, `2` fronthaul, `3` both) from
+/// standard `Device.WiFi.DataElements.Network.SSID.{i}.HaulType`.
+fn ssid_haul_type(values: &Values, ap_alias: &str, ssid_alias: &str, ssid: &str) -> u8 {
+    let prefix = "Device.WiFi.DataElements.Network.SSID.";
+    let mut rows = Vec::new();
+    for key in values.keys() {
+        if let Some(rest) = key.strip_prefix(prefix)
+            && let Some((num, _)) = rest.split_once('.')
+        {
+            let row = format!("{prefix}{num}.");
+            if !rows.contains(&row) {
+                rows.push(row);
+            }
+        }
+    }
+    let val = |row: &str, field: &str| values.get(&format!("{row}{field}")).map(String::as_str).unwrap_or("");
+    let matched = rows
+        .iter()
+        .find(|row| {
+            let alias = val(row, "Alias");
+            !alias.is_empty() && ((!ap_alias.is_empty() && alias == ap_alias) || alias == ssid_alias)
+        })
+        .or_else(|| {
+            (!ssid.is_empty() && ssid != "unconfigured" && ssid != "placeholder-bh")
+                .then(|| rows.iter().find(|row| val(row, "SSID") == ssid))
+                .flatten()
+        });
+    let Some(row) = matched else { return 0 };
+    let haul = val(row, "HaulType");
+    let bh = haul.split(',').any(|h| h.trim().eq_ignore_ascii_case("Backhaul"));
+    let fh = haul.split(',').any(|h| h.trim().eq_ignore_ascii_case("Fronthaul"));
+    match (bh, fh) {
+        (true, true) => 3,
+        (true, false) => 1,
+        (false, true) => 2,
+        (false, false) => 0,
     }
 }
 

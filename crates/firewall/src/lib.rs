@@ -24,13 +24,13 @@ use std::time::Duration;
 
 /// The object that says that the rules are in place. A start without them is not a good one.
 const FIREWALL: &str = "Device.Firewall.";
-const BACKHAUL_CHANGE: &str = "Device.WiFi.DataElements.Network.BackhaulChange!";
 const DISASSOCIATED: &str = "Device.WiFi.DataElements.DisassociationEvent.Disassociated!";
 const STEERED: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!";
 const CLIENT_STEERED: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_ClientSteered!";
 
 fn should_flush_flowtable(event_path: &str) -> bool {
-    matches!(event_path, BACKHAUL_CHANGE | DISASSOCIATED | STEERED | CLIENT_STEERED)
+    (event_path.starts_with("Device.WiFi.DataElements.Network.Device.") && event_path.ends_with(".BackhaulChange!"))
+        || matches!(event_path, DISASSOCIATED | STEERED | CLIENT_STEERED)
 }
 
 const ICMP: u8 = 1;
@@ -1463,7 +1463,7 @@ mod tests {
 
     #[test]
     fn flushes_flowtable_on_backhaul_roam_and_steer_events() {
-        assert!(should_flush_flowtable(BACKHAUL_CHANGE));
+        assert!(should_flush_flowtable("Device.WiFi.DataElements.Network.Device.1.BackhaulChange!"));
         assert!(should_flush_flowtable(DISASSOCIATED));
         assert!(should_flush_flowtable(STEERED));
         assert!(should_flush_flowtable(CLIENT_STEERED));

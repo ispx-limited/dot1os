@@ -1,7 +1,7 @@
 //! What the Wi-Fi manager answers for, as TR-181 has it.
 
 use dot1os_net::Stats;
-use dot1os_sdk::{Def, Link, List, Mac, Number, Object, Place, Secret, Text, choice, command, object, tables};
+use dot1os_sdk::{Def, Link, List, Mac, Number, Object, Place, Secret, Text, args, choice, command, object, tables};
 
 pub const RADIOS: &str = "Device.WiFi.Radio.";
 
@@ -10,6 +10,15 @@ tables!(Names = "Device.WiFi.SSID.");
 choice!(Status { Down, Up, Dormant, NotPresent, LowerLayerDown, Error });
 choice!(PointStatus { Disabled, Enabled, Misconfigured = "Error_Misconfigured", Error });
 choice!(EndPointStatus { Disabled, Enabled, Misconfigured = "Error_Misconfigured", Error });
+choice!(EndPointConnStatus {
+    Disabled,
+    Idle,
+    Connecting,
+    Connected,
+    Disconnected,
+    Misconfigured = "Error_Misconfigured",
+    Error,
+});
 choice!(
     /// What somebody has to know to join. The last one is both of the others.
     Mode { Wpa2 = "WPA2-Personal", Wpa3 = "WPA3-Personal", Both = "WPA3-Personal-Transition" }
@@ -65,6 +74,7 @@ object! {
         Status: Status,
         /// The port that Linux has for it. Empty while it is not on the air.
         Name: Text<16>,
+        Upstream: bool,
         BSSID: Option<Mac>,
         MACAddress: Option<Mac>,
     }
@@ -78,8 +88,6 @@ object! {
         IsolationEnable: bool = "false",
         /// 0 is as many as the radio takes.
         MaxAllowedAssociations: u32 = "0",
-        /// 0 = normal, 1 = backhaul BSS (hidden + wds_sta), 2 = fronthaul BSS, 3 = both.
-        MultiAP as "X_ISPX-CO_MultiAP": Number<0, 3> = "0",
     }
 }
 object! {
@@ -112,8 +120,8 @@ object! {
     pub config struct EndPoint in "Device.WiFi.EndPoint.{i}." by Alias {
         Alias: Text<64> = "",
         Enable: bool = "false",
-        LowerLayers: Link<Radios> = "",
-        TargetBSSID as "X_ISPX-CO_TargetBSSID": Option<Mac> = "",
+        SSIDReference: Link<Names> = "",
+        ProfileReference: Text<128> = "",
     }
 }
 
@@ -134,14 +142,18 @@ object! {
 }
 
 object! {
-    pub status struct EndPointState in "Device.WiFi.EndPoint.{i}." by Name {
+    pub status struct EndPointState in "Device.WiFi.EndPoint.{i}." {
         Status: EndPointStatus,
-        Name: Text<16>,
-        BSSID: Option<Mac>,
-        SignalStrength: Option<Number<-200, 0>>,
-        Channel: Option<Number<0, 255>>,
+        ConnectionStatus: EndPointConnStatus,
+    }
+}
+
+object! {
+    pub status struct EndPointStats in "Device.WiFi.EndPoint.{i}.Stats." {
         LastDataDownlinkRate: Option<u32>,
         LastDataUplinkRate: Option<u32>,
+        SignalStrength: Option<Number<-200, 0>>,
+        Retransmissions: u32,
     }
 }
 
@@ -204,37 +216,16 @@ object! {
 
 /// Looks who else is on the air, which takes some seconds.
 pub const LOOK_AROUND: &str = "Device.WiFi.NeighboringWiFiDiagnostic()";
-pub const STEER_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_Steer()";
-pub const ASSOC_CONTROL_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_AssocControl()";
-pub const REQ_BEACON_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_ReqBeacon()";
-pub const AP_WPS_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_WpsPbc()";
-pub const EP_WPS_CMD: &str = "Device.WiFi.EndPoint.{i}.X_ISPX-CO_WpsPbc()";
+pub const STEER_CMD: &str = "wifi.AccessPoint.{i}.Steer()";
+pub const ASSOC_CONTROL_CMD: &str = "wifi.AccessPoint.{i}.AssocControl()";
+pub const REQ_BEACON_CMD: &str = "wifi.AccessPoint.{i}.ReqBeacon()";
+pub const AP_WPS_CMD: &str = "Device.WiFi.AccessPoint.{i}.WPS.InitiateWPSPBC()";
+pub const EP_WPS_CMD: &str = "wifi.EndPoint.{i}.WpsPbc()";
+pub const EP_STEER_CMD: &str = "wifi.EndPoint.{i}.Steer()";
 
 object! {
-    pub status struct SteerArgs in "" {
-        MACAddress: Mac,
-        TargetBSSID: Mac,
-        OperatingClass: Number<0, 255>,
-        Channel: Number<0, 255>,
-        DisassocImminent: bool,
-        DisassocTimer: Number<0, 65535>,
-        PhyType: Option<Number<0, 255>>,
-    }
-}
-
-object! {
-    pub status struct AssocControlArgs in "" {
-        MACAddress: Mac,
-        Block: bool,
-    }
-}
-
-object! {
-    pub status struct ReqBeaconArgs in "" {
-        MACAddress: Mac,
-        OperatingClass: Number<0, 255>,
-        Channel: Number<0, 255>,
-        SSID: Text<32>,
+    pub status struct WpsOut in "" {
+        Status: Text<32>,
     }
 }
 
@@ -242,14 +233,36 @@ object! {
 pub fn defs() -> Vec<Def> {
     let mut defs = [Radio::defs(), RadioState::defs(), Name::defs(), NameState::defs(), Point::defs()].concat();
     defs.extend([PointState::defs(), Security::defs(), SecurityState::defs(), Device::defs()].concat());
-    defs.extend([EndPoint::defs(), EndPointProfile::defs(), EndPointSecurity::defs(), EndPointState::defs()].concat());
+    defs.extend(
+        [
+            EndPoint::defs(),
+            EndPointProfile::defs(),
+            EndPointSecurity::defs(),
+            EndPointState::defs(),
+            EndPointStats::defs(),
+        ]
+        .concat(),
+    );
     defs.extend(Moves::defs());
     defs.push(command(LOOK_AROUND, &[], &[Nearby::defs(), Neighbour::defs()].concat()));
-    defs.push(command(STEER_CMD, &SteerArgs::defs(), &[]));
-    defs.push(command(ASSOC_CONTROL_CMD, &AssocControlArgs::defs(), &[]));
-    defs.push(command(REQ_BEACON_CMD, &ReqBeaconArgs::defs(), &[]));
-    defs.push(command(AP_WPS_CMD, &[], &[]));
+    defs.push(command(
+        STEER_CMD,
+        &args(&[
+            "MACAddress",
+            "TargetBSSID",
+            "OperatingClass",
+            "Channel",
+            "DisassocImminent",
+            "DisassocTimer",
+            "PhyType",
+        ]),
+        &[],
+    ));
+    defs.push(command(ASSOC_CONTROL_CMD, &args(&["MACAddress", "Block"]), &[]));
+    defs.push(command(REQ_BEACON_CMD, &args(&["MACAddress", "OperatingClass", "Channel", "SSID"]), &[]));
+    defs.push(command(AP_WPS_CMD, &[], &WpsOut::defs()));
     defs.push(command(EP_WPS_CMD, &[], &[]));
+    defs.push(command(EP_STEER_CMD, &args(&["TargetBSSID"]), &[]));
     defs.extend([crate::associations::defs(), crate::refusals::defs(), crate::history::defs()].concat());
     defs.extend(Stats::defs().into_iter().filter(|def| def.path.starts_with("Device.WiFi.")));
     defs

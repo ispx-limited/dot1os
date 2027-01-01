@@ -21,7 +21,9 @@ const TIDY: Duration = Duration::from_millis(500);
 pub struct Client {
     child: Child,
     pub device: String,
+    pub ssid_row: String,
     pub radio_place: String,
+    pub mac: [u8; 6],
     conf_text: String,
     conf_path: PathBuf,
     pub connected: bool,
@@ -55,7 +57,9 @@ impl Client {
         Ok(Client {
             child,
             device: plan.device.clone(),
+            ssid_row: plan.ssid_row.clone(),
             radio_place: radio.place.clone(),
+            mac: plan.mac,
             conf_text,
             conf_path,
             connected: false,
@@ -184,6 +188,7 @@ mod tests {
     fn renders_multi_ap_backhaul_sta_wpa3_config() {
         let plan = EndPointPlan {
             row: "Device.WiFi.EndPoint.1.".into(),
+            ssid_row: "Device.WiFi.SSID.4.".into(),
             device: "bsta1".into(),
             radio_row: "Device.WiFi.Radio.2.".into(),
             mac: [0x02, 0, 0, 0, 2, 0x21],

@@ -26,12 +26,13 @@ use dot1os_easymesh::{
     RadioInfo, Reassembler, StaLinkMetric, SteerTargetBss, TopologySteerer, UnassocStaMetric, classify_backhaul_health,
     cmdu, generate_backhaul_passphrase, generate_backhaul_ssid, should_enter_agent, tlv::Tlv,
 };
-use dot1os_sdk::{Bus, Mac, Next, Number, Object, Picture, Time, Values, Wrong};
+use dot1os_sdk::{Bus, List, Mac, Next, Number, Object, Picture, Time, Values, Wrong};
 use objects::{
-    AGENT_ONBOARD, BACKHAUL_CHANGE, BackhaulChanged, BackhaulState, BackhaulStats, Bss, CLIENT_STEERED,
-    ClientSteerEvent, ControllerOpMode, CurrentOpClass, Fault, HOSTS, Host, JoinState, MeshState, NETWORK, NODES,
-    NetConfig, NetState, NodeRadio, NodeState, NodeWpsConfig, NodeWpsState, ONBOARD_FAULT, Onboarded, Past, ROLE_PATH,
-    Role, STEERED, Station, SteeringSummary, UnassociatedSta, WpsStatus,
+    AGENT_ONBOARD, BackhaulChanged, BackhaulState, BackhaulStats, Bss, CLIENT_STEERED, CONTROLLER_BTM_STEER,
+    ClientSteerEvent, CommandStatus, ControllerBtmSteer, ControllerOpMode, CurrentOpClass, Default8021Q, Fault, HOSTS,
+    Host, JoinState, MeshState, NETWORK, NETWORK_SSIDS, NODES, NetConfig, NetState, NetworkSsid, NodeRadio, NodeState,
+    NodeWpsConfig, NodeWpsState, ONBOARD_FAULT, Onboarded, Past, ROLE_PATH, Role, SET_SSID, SET_TRAFFIC_SEP, STEERED,
+    SsidToVid, StaBlock, Station, SteeringSummary, UnassociatedSta, WpsStatus,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{self, File};
@@ -41,6 +42,7 @@ use std::time::{Duration, Instant};
 use transport::{LinuxTransport, Transport};
 
 const WATCHED: &[&str] = &[
+    "wifi.",
     "Device.WiFi.",
     "Device.Ethernet.Interface.",
     "Device.IP.Interface.",
@@ -67,7 +69,9 @@ const DFS_ISLAND_TIMEOUT: Duration = Duration::from_secs(60);
 const L3_RECHECK_SETTLE: Duration = Duration::from_secs(20);
 const ASSOCIATED_EVENT: &str = "Device.WiFi.DataElements.AssociationEvent.Associated!";
 const DISASSOCIATED_EVENT: &str = "Device.WiFi.DataElements.DisassociationEvent.Disassociated!";
-const BEACON_REPORT_EVENT: &str = "Device.WiFi.DataElements.X_ISPX-CO_BeaconReport!";
+const BEACON_REPORT_EVENT: &str = "wifi.BeaconReport!";
+const MAX_BEACON_STAS: usize = 64;
+const MAX_BEACON_REPORTS_PER_STA: usize = 4;
 
 struct StaEntry {
     mac: Mac,
@@ -288,6 +292,8 @@ struct ClientIdentity {
 
 type PendingBeaconQueries = BTreeMap<[u8; 6], ([u8; 6], u16, u8, u8, Instant)>;
 
+type TrafficPolicy = (u16, u8, Vec<(String, u16)>);
+
 struct MeshEngine {
     role: Role,
     effective_role: Role,
@@ -316,7 +322,7 @@ struct MeshEngine {
     last_agent_net_sync: Option<Instant>,
     last_eth_probe: Option<Instant>,
     last_up_eth_ports: BTreeSet<String>,
-    last_policy_sent: Option<(u16, String)>,
+    last_policy_sent: Option<TrafficPolicy>,
     agent_backhaul: BTreeMap<[u8; 6], AgentBackhaulInfo>,
     agent_identities: BTreeMap<[u8; 6], (String, String)>,
     pending_agent_profiles: Option<Vec<BssProfile>>,
@@ -335,6 +341,8 @@ struct MeshEngine {
     last_local_stas: BTreeSet<[u8; 6]>,
     force_client_metrics: bool,
     force_steer_tick: bool,
+    applied_sta_blocks: Vec<(Mac, Mac)>,
+    beacon_reports: Vec<(Mac, Vec<String>)>,
     mid: u16,
     cmd_id: u64,
 }
@@ -388,6 +396,8 @@ impl MeshEngine {
             last_local_stas: BTreeSet::new(),
             force_client_metrics: false,
             force_steer_tick: false,
+            applied_sta_blocks: Vec::new(),
+            beacon_reports: Vec::new(),
             mid: 1000,
             cmd_id: 1,
         }
@@ -591,19 +601,18 @@ pub fn run() -> io::Result<()> {
             }
         }
 
-        // Controller pushes 802.1Q traffic separation policy to enrolled agents when configured.
+        // Controller pushes 802.1Q traffic separation policy from standard Default8021Q / SSIDtoVIDMapping tables.
         if engine.effective_role == Role::Controller {
-            let cfg = NetConfig::read(&bus.values, NETWORK);
-            let policy_key = (cfg.PrimaryVLANID.0 as u16, cfg.TrafficSeparation.0.clone());
+            let (primary_vid, default_pcp, ssid_vlans) = read_traffic_policy(&bus.values, &local_row);
+            let policy_key = (primary_vid, default_pcp, ssid_vlans.clone());
             if !engine.saved.enrolled_agents.is_empty()
-                && (policy_key.0 > 0 || !policy_key.1.is_empty())
+                && (primary_vid > 0 || !ssid_vlans.is_empty())
                 && engine.last_policy_sent.as_ref() != Some(&policy_key)
             {
-                let ssid_vlans = parse_traffic_separation(&policy_key.1);
                 let mid = engine.next_mid();
                 let mut tlvs = vec![Tlv::AlMac(engine.al_mac).encode()];
-                if policy_key.0 > 0 {
-                    tlvs.push(Tlv::Default8021QSettings { primary_vlan_id: policy_key.0, default_pcp: 0 }.encode());
+                if primary_vid > 0 {
+                    tlvs.push(Tlv::Default8021QSettings { primary_vlan_id: primary_vid, default_pcp }.encode());
                 }
                 if !ssid_vlans.is_empty() {
                     tlvs.push(Tlv::TrafficSeparationPolicy(ssid_vlans).encode());
@@ -616,6 +625,7 @@ pub fn run() -> io::Result<()> {
                     engine.last_policy_sent = Some(policy_key);
                 }
             }
+            reconcile_sta_blocks(&mut engine, &mut tx, &mut bus);
         }
 
         // Agent auto-configures bridge/DHCP, checks Controller presence on Ethernet, runs debounce, and reports metrics.
@@ -681,21 +691,19 @@ pub fn run() -> io::Result<()> {
                     bus.commit_local(commit_id, ops)?;
                     commit_id += 1;
                 }
-                let (_, media_wifi) = backhaul_wifi_media(&bus.values);
-                let media = match new_path {
-                    BackhaulPath::Ethernet => "IEEE 802.3ab",
-                    BackhaulPath::Wireless => media_wifi,
-                    BackhaulPath::Down => "",
-                };
+                let target_bssid = endpoint_ssid_row(&bus.values)
+                    .and_then(|srow| bus.values.get(&format!("{srow}BSSID")))
+                    .cloned()
+                    .unwrap_or_else(|| Mac(engine.saved.enrolled_controller.unwrap_or([0; 6])).to_string());
+                let reason = if new_path == BackhaulPath::Down { "Not_Associated" } else { "Associated" };
+                let evt_path = format!("{local_row}BackhaulChange!");
                 bus.event(
-                    BACKHAUL_CHANGE,
+                    &evt_path,
                     &BackhaulChanged {
-                        ID: Mac(engine.al_mac),
-                        BackhaulMACAddress: Mac(engine.saved.enrolled_controller.unwrap_or([0; 6]))
-                            .to_string()
-                            .as_str()
-                            .into(),
-                        BackhaulMediaType: media.into(),
+                        MACAddress: Mac(engine.al_mac),
+                        TargetBSSID: target_bssid.as_str().into(),
+                        ResultCode: "Success".into(),
+                        ReasonCode: reason.into(),
                     },
                 )?;
             }
@@ -714,7 +722,10 @@ pub fn run() -> io::Result<()> {
                 engine.pending_agent_profiles = None;
             }
             // Track bsta1 link transitions for join-failure blacklist and L3 retry reset (iopsys 1b58074, a622e8b).
-            let bsta_bssid = bus.values.get("Device.WiFi.EndPoint.1.BSSID").and_then(|s| Mac::parse(s)).map(|m| m.0);
+            let bsta_bssid = endpoint_ssid_row(&bus.values)
+                .and_then(|srow| bus.values.get(&format!("{srow}BSSID")))
+                .and_then(|s| Mac::parse(s))
+                .map(|m| m.0);
             let bsta_up =
                 bus.values.get("Device.WiFi.EndPoint.1.Status").is_some_and(|s| s == "Enabled") && bsta_bssid.is_some();
             if bsta_up != engine.last_bsta_up {
@@ -904,19 +915,35 @@ pub fn run() -> io::Result<()> {
                         let acts = ctrl.open_wps(Instant::now());
                         apply_controller_actions(&mut engine, acts, &mut tx, &mut bus, &mut agent_rows)?;
                         trigger_wps_on_fronthaul(&mut engine, &mut bus);
-                        Ok(Picture::default())
+                        let mut pic = Picture::default();
+                        pic.say("", &CommandStatus { Status: "Success".into() });
+                        Ok(pic)
                     } else if let Some(agent) = &mut engine.agent {
                         agent.request_reconfig();
                         engine.wps_status = WpsStatus::InProgress;
                         engine.join_state = JoinState::Waiting;
                         commit_id = trigger_wps_on_agent(&mut engine, &mut bus, commit_id)?;
-                        Ok(Picture::default())
+                        let mut pic = Picture::default();
+                        pic.say("", &CommandStatus { Status: "Success".into() });
+                        Ok(pic)
                     } else {
                         Err("mesh role not active".into())
                     };
                     bus.ran(id, result)?;
-                } else if path.ends_with(".SteerWiFiBackhaul()") {
+                } else if path.ends_with(".MultiAPDevice.Backhaul.SteerWiFiBackhaul()") {
                     let result = handle_steer_backhaul(&mut engine, &path, &args, &agent_rows, &mut tx, &mut bus);
+                    bus.ran(id, result)?;
+                } else if path == SET_TRAFFIC_SEP {
+                    let (result, next_id) = handle_set_traffic_separation(&local_row, &args, &mut bus, commit_id);
+                    commit_id = next_id;
+                    engine.last_policy_sent = None;
+                    bus.ran(id, result)?;
+                } else if path == SET_SSID {
+                    let (result, next_id) = handle_set_ssid(&args, &mut bus, commit_id);
+                    commit_id = next_id;
+                    bus.ran(id, result)?;
+                } else if path.ends_with(".ClientSteer()") {
+                    let result = handle_client_steer(&mut engine, &path, &args, &mut tx, &mut bus);
                     bus.ran(id, result)?;
                 } else {
                     bus.ran(id, Err("unknown mesh command".into()))?;
@@ -1045,7 +1072,7 @@ fn apply_controller_actions(
                         engine.status_until = Some(now + FAULT_FOR);
                     }
                 }
-                OnboardingEvent::Accepted { al_mac, via_allowlist, already_enrolled } => {
+                OnboardingEvent::Accepted { al_mac, via_allowlist: _, already_enrolled: _ } => {
                     engine.wps_status = WpsStatus::Configured;
                     engine.join_state = JoinState::Joined;
                     engine.status_until = Some(now + CONFIRM_FOR);
@@ -1057,13 +1084,20 @@ fn apply_controller_actions(
                     {
                         agent_rows.insert(al_mac, row);
                     }
+                    let bh_mac =
+                        engine.agent_backhaul.get(&al_mac).map(|i| Mac(i.peer_mac).to_string()).unwrap_or_default();
+                    let bh_al = engine
+                        .agent_backhaul
+                        .get(&al_mac)
+                        .map(|i| Mac(i.peer_mac).to_string())
+                        .unwrap_or_else(|| Mac(engine.al_mac).to_string());
                     bus.event(
                         AGENT_ONBOARD,
                         &Onboarded {
-                            ID: Mac(al_mac),
-                            Role: "Agent".into(),
-                            ViaAllowlist: via_allowlist,
-                            AlreadyEnrolled: already_enrolled,
+                            DeviceID: Mac(al_mac),
+                            BackhaulSta: "".into(),
+                            BackhaulMACAddress: bh_mac.as_str().into(),
+                            BackhaulALID: bh_al.as_str().into(),
                         },
                     )?;
                 }
@@ -1087,12 +1121,18 @@ fn apply_controller_actions(
                         let changed = prev.is_some_and(|(p, m)| p != neighbor_al || m != media);
                         engine.agent_backhaul.insert(agent, info);
                         if changed {
+                            let evt_row = agent_rows
+                                .get(&agent)
+                                .map(String::as_str)
+                                .unwrap_or("Device.WiFi.DataElements.Network.Device.1.");
+                            let evt_path = format!("{evt_row}BackhaulChange!");
                             bus.event(
-                                BACKHAUL_CHANGE,
+                                &evt_path,
                                 &BackhaulChanged {
-                                    ID: Mac(agent),
-                                    BackhaulMACAddress: Mac(neighbor_al).to_string().as_str().into(),
-                                    BackhaulMediaType: media.into(),
+                                    MACAddress: Mac(agent),
+                                    TargetBSSID: Mac(neighbor_al).to_string().as_str().into(),
+                                    ResultCode: "Success".into(),
+                                    ReasonCode: "Associated".into(),
                                 },
                             )?;
                         }
@@ -1287,14 +1327,10 @@ fn apply_agent_actions(
             }
             AgentAction::Event(OnboardingEvent::BackhaulSteerRequested { target_bssid, .. }) => {
                 if bus.values.contains_key("Device.WiFi.EndPoint.1.Enable") {
-                    bus.commit_local(
-                        commit_id,
-                        vec![Op::Set {
-                            path: "Device.WiFi.EndPoint.1.X_ISPX-CO_TargetBSSID".into(),
-                            value: Mac(target_bssid).to_string(),
-                        }],
-                    )?;
-                    commit_id += 1;
+                    let mut args = Values::new();
+                    args.insert("TargetBSSID".into(), Mac(target_bssid).to_string());
+                    let id = engine.next_cmd_id();
+                    let _ = bus.run(id, "wifi.EndPoint.1.Steer()".into(), args);
                 }
             }
             AgentAction::Event(OnboardingEvent::ApMetricsQuery { requester, mid }) => {
@@ -1355,7 +1391,7 @@ fn apply_agent_actions(
                     args.insert("Channel".into(), channel.to_string());
                     args.insert("SSID".into(), ssid);
                     let id = engine.next_cmd_id();
-                    let _ = bus.run(id, format!("{ap_row}X_ISPX-CO_ReqBeacon()"), args);
+                    let _ = bus.run(id, wifi_ap_cmd(&ap_row, "ReqBeacon()"), args);
                 } else {
                     let msg = cmdu::Cmdu::new(
                         MSG_BEACON_METRICS_RESPONSE,
@@ -1394,7 +1430,7 @@ fn apply_agent_actions(
                             target_phy_type_for_bssid(&bus.values, tgt.bssid, tgt.op_class).to_string(),
                         );
                         let id = engine.next_cmd_id();
-                        let _ = bus.run(id, format!("{ap_row}X_ISPX-CO_Steer()"), args);
+                        let _ = bus.run(id, wifi_ap_cmd(ap_row, "Steer()"), args);
                         0
                     } else {
                         7
@@ -1430,7 +1466,7 @@ fn apply_agent_actions(
                         args.insert("MACAddress".into(), Mac(sta_mac).to_string());
                         args.insert("Block".into(), block.to_string());
                         let id = engine.next_cmd_id();
-                        let _ = bus.run(id, format!("{ap_row}X_ISPX-CO_AssocControl()"), args);
+                        let _ = bus.run(id, wifi_ap_cmd(&ap_row, "AssocControl()"), args);
                     }
                 }
             }
@@ -1522,6 +1558,7 @@ fn publish(
                 let sta_key = (mac.0, bssid.0);
                 live_sta_keys.insert(sta_key);
                 sta.TimeStamp = *engine.sta_ts.entry(sta_key).or_insert_with(Time::now);
+                sta.MeasurementReport = sta_measurement_reports(&engine.beacon_reports, mac);
                 let sta_row = engine.history.show_station(&mut pic, &bss_row, sta);
                 active_wifi_hosts.push((
                     mac,
@@ -1546,7 +1583,7 @@ fn publish(
         let al = engine.saved.enrolled_controller.unwrap_or([0; 6]);
         let bmac = peer_mac.unwrap_or(al);
         pic.say(
-            &format!("{local_row}MultiAPDevice.Backhaul."),
+            local_row,
             &BackhaulState {
                 BackhaulMACAddress: Mac(bmac).to_string().as_str().into(),
                 BackhaulALID: Mac(al).to_string().as_str().into(),
@@ -1590,7 +1627,7 @@ fn publish(
         pic.say(&format!("{row}WPS."), &NodeWpsState { Status: WpsStatus::Configured });
         if let Some(info) = engine.agent_backhaul.get(&mac) {
             pic.say(
-                &format!("{row}MultiAPDevice.Backhaul."),
+                row,
                 &BackhaulState {
                     BackhaulMACAddress: Mac(info.peer_mac).to_string().as_str().into(),
                     BackhaulALID: Mac(info.peer_mac).to_string().as_str().into(),
@@ -1675,6 +1712,7 @@ fn publish(
                     ErrorsSent: 0,
                     ErrorsReceived: 0,
                     RetransCount: 0,
+                    MeasurementReport: sta_measurement_reports(&engine.beacon_reports, Mac(sta_mac)),
                     IPV4Address: id.map(|i| i.ipv4.as_str()).unwrap_or("").into(),
                     IPV6Address: id.map(|i| i.ipv6.as_str()).unwrap_or("").into(),
                     Hostname: id.map(|i| i.hostname.as_str()).unwrap_or("").into(),
@@ -1869,44 +1907,341 @@ fn handle_steer_backhaul(
     let Some(target) = args.get("TargetBSS").and_then(|s| Mac::parse(s)) else {
         return Err("missing or invalid TargetBSS".into());
     };
-    let dev_prefix = path.strip_suffix("SteerWiFiBackhaul()").unwrap_or("");
+    let dev_prefix = path.strip_suffix("MultiAPDevice.Backhaul.SteerWiFiBackhaul()").unwrap_or("");
     let Some((&agent_mac, _)) = agent_rows.iter().find(|(_, row)| row.as_str() == dev_prefix) else {
         return Err("unknown mesh agent".into());
     };
+    let channel = args.get("Channel").and_then(|s| s.parse::<u8>().ok()).unwrap_or(36);
     let mid = engine.next_mid();
     let msg = cmdu::Cmdu::new(
         MSG_BACKHAUL_STEERING_REQUEST,
         mid,
         false,
         vec![
-            Tlv::BackhaulSteeringRequest { sta_mac: agent_mac, target_bssid: target.0, op_class: 115, channel: 36 }
+            Tlv::BackhaulSteeringRequest { sta_mac: agent_mac, target_bssid: target.0, op_class: 115, channel }
                 .encode(),
         ],
     );
     for frame in msg.encode_frames(engine.al_mac, agent_mac, MAX_ETH_MTU) {
         tx.send_all(&frame);
     }
+    let evt_path = format!("{dev_prefix}BackhaulChange!");
     let _ = bus.event(
-        BACKHAUL_CHANGE,
+        &evt_path,
         &BackhaulChanged {
-            ID: Mac(agent_mac),
-            BackhaulMACAddress: target.to_string().as_str().into(),
-            BackhaulMediaType: "IEEE 802.11ax".into(),
+            MACAddress: Mac(agent_mac),
+            TargetBSSID: target.to_string().as_str().into(),
+            ResultCode: "Success".into(),
+            ReasonCode: "Associated".into(),
         },
     );
-    Ok(Picture::default())
+    let mut pic = Picture::default();
+    pic.say("", &CommandStatus { Status: "Success".into() });
+    Ok(pic)
 }
 
-fn parse_traffic_separation(spec: &str) -> Vec<(String, u16)> {
-    let mut out = Vec::new();
-    for item in spec.split(',') {
-        let Some((ssid, vid)) = item.trim().split_once(':') else { continue };
-        let Ok(vid) = vid.trim().parse::<u16>() else { continue };
-        if !ssid.trim().is_empty() && (1..=4094).contains(&vid) {
-            out.push((ssid.trim().to_string(), vid));
+fn wifi_ap_cmd(ap_row: &str, name: &str) -> String {
+    let n = ap_row.strip_prefix("Device.WiFi.AccessPoint.").unwrap_or(ap_row);
+    let n = if n.ends_with('.') { n.to_string() } else { format!("{n}.") };
+    format!("wifi.AccessPoint.{n}{name}")
+}
+
+fn endpoint_ssid_row(values: &Values) -> Option<String> {
+    values.get("Device.WiFi.EndPoint.1.SSIDReference").and_then(|r| resolve_ref(values, r))
+}
+
+fn read_traffic_policy(values: &Values, local_row: &str) -> (u16, u8, Vec<(String, u16)>) {
+    let dev_row = if local_row.is_empty() { "Device.WiFi.DataElements.Network.Device.1." } else { local_row };
+    let mut primary_vid = 0u16;
+    let mut default_pcp = 0u8;
+    for (_, cfg) in Default8021Q::inside(values, dev_row) {
+        if cfg.Enable && cfg.PrimaryVID.0 > 0 {
+            primary_vid = cfg.PrimaryVID.0 as u16;
+            default_pcp = cfg.DefaultPCP.0 as u8;
+            break;
         }
     }
-    out
+    let mut mappings = Vec::new();
+    for (_, m) in SsidToVid::inside(values, dev_row) {
+        let vid = m.VID.0 as u16;
+        if !m.SSID.is_empty() && (1..=4094).contains(&vid) {
+            mappings.push((m.SSID.0, vid));
+        }
+    }
+    (primary_vid, default_pcp, mappings)
+}
+
+fn handle_set_traffic_separation(
+    local_row: &str,
+    args: &Values,
+    bus: &mut Bus<button::ButtonEvent>,
+    mut commit_id: u64,
+) -> (Result<Picture, String>, u64) {
+    let dev_row = if local_row.is_empty() { "Device.WiFi.DataElements.Network.Device.1." } else { local_row };
+    let enable = args.get("Enable").is_some_and(|v| v == "true");
+    let mut ops = Vec::new();
+    for (row, _) in Default8021Q::inside(&bus.values, dev_row) {
+        ops.push(Op::Set { path: format!("{row}Enable"), value: enable.to_string() });
+    }
+    if enable {
+        let mut idx = 1usize;
+        loop {
+            let ssid_key = format!("SSIDtoVIDMapping.{idx}.SSID");
+            let vid_key = format!("SSIDtoVIDMapping.{idx}.VID");
+            let Some(ssid) = args.get(&ssid_key) else { break };
+            let Some(vid) = args.get(&vid_key).and_then(|v| v.parse::<u16>().ok()) else { break };
+            let existing =
+                SsidToVid::inside(&bus.values, dev_row).into_iter().find(|(_, m)| m.SSID.0 == *ssid).map(|(r, _)| r);
+            if let Some(row) = existing {
+                ops.push(Op::Set { path: format!("{row}VID"), value: vid.to_string() });
+            } else {
+                let target = format!("{dev_row}SSIDtoVIDMapping.{idx}.");
+                ops.push(Op::Set { path: format!("{target}SSID"), value: ssid.clone() });
+                ops.push(Op::Set { path: format!("{target}VID"), value: vid.to_string() });
+            }
+            idx += 1;
+        }
+    }
+    if !ops.is_empty() {
+        if let Err(e) = bus.commit_local(commit_id, ops) {
+            return (Err(e.to_string()), commit_id);
+        }
+        commit_id += 1;
+    }
+    let mut pic = Picture::default();
+    pic.say("", &CommandStatus { Status: "Success".into() });
+    (Ok(pic), commit_id)
+}
+
+fn handle_set_ssid(
+    args: &Values,
+    bus: &mut Bus<button::ButtonEvent>,
+    mut commit_id: u64,
+) -> (Result<Picture, String>, u64) {
+    let Some(ssid) = args.get("SSID").filter(|s| !s.is_empty()) else {
+        return (Err("missing SSID".into()), commit_id);
+    };
+    let existing = NetworkSsid::all(&bus.values).into_iter().find(|(_, e)| e.SSID.0 == *ssid).map(|(r, _)| r);
+    let action = args.get("AddRemoveChange").map(String::as_str).unwrap_or("Change");
+    let mut ops = Vec::new();
+    if action.eq_ignore_ascii_case("Remove") {
+        if let Some(row) = existing {
+            ops.push(Op::Set { path: format!("{row}Enable"), value: "false".into() });
+        }
+    } else if let Some(row) = existing {
+        if let Some(en) = args.get("Enable") {
+            ops.push(Op::Set { path: format!("{row}Enable"), value: en.clone() });
+        }
+        if let Some(adv) = args.get("AdvertisementEnabled") {
+            ops.push(Op::Set { path: format!("{row}AdvertisementEnabled"), value: adv.clone() });
+        }
+        if let Some(ht) = args.get("HaulType").filter(|s| !s.is_empty()) {
+            ops.push(Op::Set { path: format!("{row}HaulType"), value: ht.clone() });
+        }
+        if let Some(band) = args.get("Band").filter(|s| !s.is_empty()) {
+            ops.push(Op::Set { path: format!("{row}Band"), value: band.clone() });
+        }
+    } else {
+        let next = NetworkSsid::all(&bus.values).len() + 1;
+        let row = format!("{NETWORK_SSIDS}{next}.");
+        ops.push(Op::Set { path: format!("{row}Alias"), value: ssid.clone() });
+        ops.push(Op::Set { path: format!("{row}SSID"), value: ssid.clone() });
+        if let Some(en) = args.get("Enable") {
+            ops.push(Op::Set { path: format!("{row}Enable"), value: en.clone() });
+        }
+        if let Some(ht) = args.get("HaulType").filter(|s| !s.is_empty()) {
+            ops.push(Op::Set { path: format!("{row}HaulType"), value: ht.clone() });
+        }
+    }
+    if let Some(pass) = args.get("PassPhrase").filter(|p| !p.is_empty()) {
+        for ap in row_prefixes(&bus.values, "Device.WiFi.AccessPoint.") {
+            if let Some(sref) = bus.values.get(&format!("{ap}SSIDReference"))
+                && let Some(srow) = resolve_ref(&bus.values, sref)
+                && bus.values.get(&format!("{srow}SSID")).is_some_and(|s| s == ssid)
+            {
+                ops.push(Op::Set { path: format!("{ap}Security.SAEPassphrase"), value: pass.clone() });
+            }
+        }
+    }
+    if !ops.is_empty() {
+        if let Err(e) = bus.commit_local(commit_id, ops) {
+            return (Err(e.to_string()), commit_id);
+        }
+        commit_id += 1;
+    }
+    let mut pic = Picture::default();
+    pic.say("", &CommandStatus { Status: "Success".into() });
+    (Ok(pic), commit_id)
+}
+
+fn handle_client_steer(
+    engine: &mut MeshEngine,
+    path: &str,
+    args: &Values,
+    tx: &mut dyn Transport,
+    bus: &mut Bus<button::ButtonEvent>,
+) -> Result<Picture, String> {
+    let Some(target) = args.get("TargetBSSID").and_then(|s| Mac::parse(s)) else {
+        return Err("missing or invalid TargetBSSID".into());
+    };
+    let sta_row = path.strip_suffix("ClientSteer()").unwrap_or("");
+    let Some(sta_mac) = bus.values.get(&format!("{sta_row}MACAddress")).and_then(|s| Mac::parse(s)).map(|m| m.0) else {
+        return Err("unknown STA".into());
+    };
+    let imminent = args.get("BTMDisassociationImminent").is_some_and(|s| s == "true");
+    let timer = args.get("BTMDisassociationTimer").and_then(|s| s.parse::<u16>().ok()).unwrap_or(0);
+    let op_class = args.get("TargetBSSOperatingClass").and_then(|s| s.parse::<u8>().ok()).unwrap_or(115);
+    let channel = args.get("TargetBSSChannel").and_then(|s| s.parse::<u8>().ok()).unwrap_or(36);
+    if let Some(ap_row) = find_ap_for_sta(&bus.values, sta_mac) {
+        let mut wargs = Values::new();
+        wargs.insert("MACAddress".into(), Mac(sta_mac).to_string());
+        wargs.insert("TargetBSSID".into(), target.to_string());
+        wargs.insert("OperatingClass".into(), op_class.to_string());
+        wargs.insert("Channel".into(), channel.to_string());
+        wargs.insert("DisassocImminent".into(), imminent.to_string());
+        wargs.insert("DisassocTimer".into(), timer.to_string());
+        wargs.insert("PhyType".into(), target_phy_type_for_bssid(&bus.values, target.0, op_class).to_string());
+        let id = engine.next_cmd_id();
+        let _ = bus.run(id, wifi_ap_cmd(&ap_row, "Steer()"), wargs);
+    } else if let Some(rs) = engine.remote_stas.get(&sta_mac) {
+        let (from_al, from_bssid) = (rs.al_mac, rs.bssid);
+        let mid = engine.next_mid();
+        let msg = cmdu::Cmdu::new(
+            MSG_CLIENT_STEERING_REQUEST,
+            mid,
+            false,
+            vec![
+                Tlv::SteeringRequest {
+                    bssid: from_bssid,
+                    mandate: imminent,
+                    disassoc_imminent: imminent,
+                    abridged: true,
+                    window_sec: 10,
+                    disassoc_timer: timer,
+                    sta_macs: vec![sta_mac],
+                    targets: vec![SteerTargetBss { bssid: target.0, op_class, channel }],
+                }
+                .encode(),
+            ],
+        );
+        for frame in msg.encode_frames(engine.al_mac, from_al, MAX_ETH_MTU) {
+            tx.send_all(&frame);
+        }
+    } else {
+        return Err("STA is not associated".into());
+    }
+    let mut pic = Picture::default();
+    pic.say("", &CommandStatus { Status: "Success".into() });
+    Ok(pic)
+}
+
+fn reconcile_sta_blocks(engine: &mut MeshEngine, tx: &mut dyn Transport, bus: &mut Bus<button::ButtonEvent>) {
+    let mut desired = Vec::<(Mac, Mac)>::new();
+    for (_, entry) in StaBlock::inside(&bus.values, NETWORK) {
+        if entry.BlockedSTA == Mac([0; 6]) {
+            continue;
+        }
+        if entry.BSSID.0.is_empty() {
+            for ap in row_prefixes(&bus.values, "Device.WiFi.AccessPoint.") {
+                if let Some(sref) = bus.values.get(&format!("{ap}SSIDReference"))
+                    && let Some(srow) = resolve_ref(&bus.values, sref)
+                    && let Some(bssid) = bus.values.get(&format!("{srow}BSSID")).and_then(|s| Mac::parse(s))
+                {
+                    desired.push((entry.BlockedSTA, bssid));
+                }
+            }
+            for &bssid in engine.remote_bss.keys() {
+                desired.push((entry.BlockedSTA, Mac(bssid)));
+            }
+        } else {
+            for bssid in entry.BSSID.0 {
+                desired.push((entry.BlockedSTA, bssid));
+            }
+        }
+    }
+    desired.sort();
+    desired.dedup();
+    if desired == engine.applied_sta_blocks {
+        return;
+    }
+    let send_block = |engine: &mut MeshEngine,
+                      sta: Mac,
+                      bssid: Mac,
+                      block: bool,
+                      tx: &mut dyn Transport,
+                      bus: &mut Bus<button::ButtonEvent>| {
+        if let Some(ap_row) = find_ap_for_bssid(&bus.values, bssid.0) {
+            let mut args = Values::new();
+            args.insert("MACAddress".into(), sta.to_string());
+            args.insert("Block".into(), block.to_string());
+            let id = engine.next_cmd_id();
+            let _ = bus.run(id, wifi_ap_cmd(&ap_row, "AssocControl()"), args);
+        } else if let Some(rb) = engine.remote_bss.get(&bssid.0) {
+            let from_al = rb.al_mac;
+            let mid = engine.next_mid();
+            let msg = cmdu::Cmdu::new(
+                MSG_CLIENT_ASSOC_CONTROL_REQUEST,
+                mid,
+                false,
+                vec![
+                    Tlv::ClientAssocControlRequest { bssid: bssid.0, block, validity_sec: 0, sta_macs: vec![sta.0] }
+                        .encode(),
+                ],
+            );
+            for frame in msg.encode_frames(engine.al_mac, from_al, MAX_ETH_MTU) {
+                tx.send_all(&frame);
+            }
+        }
+    };
+    let old = std::mem::take(&mut engine.applied_sta_blocks);
+    for &(sta, bssid) in &old {
+        if !desired.contains(&(sta, bssid)) {
+            send_block(engine, sta, bssid, false, tx, bus);
+        }
+    }
+    for &(sta, bssid) in &desired {
+        if !old.contains(&(sta, bssid)) {
+            send_block(engine, sta, bssid, true, tx, bus);
+        }
+    }
+    engine.applied_sta_blocks = desired;
+}
+
+fn sta_measurement_reports(reports: &[(Mac, Vec<String>)], mac: Mac) -> List<dot1os_sdk::Text<64>, 8> {
+    let mut out = Vec::new();
+    if let Some((_, raw)) = reports.iter().find(|(m, _)| *m == mac) {
+        for r in raw.iter().take(8) {
+            let end = r.floor_char_boundary(64.min(r.len()));
+            out.push(r[..end].into());
+        }
+    }
+    List(out)
+}
+
+fn ssid_haul_type(values: &Values, ap_row: &str, ssid_row: &str) -> u8 {
+    let ap_alias = values.get(&format!("{ap_row}Alias")).map(String::as_str).unwrap_or("");
+    let ssid_alias = values.get(&format!("{ssid_row}Alias")).map(String::as_str).unwrap_or("");
+    let ssid_val = values.get(&format!("{ssid_row}SSID")).map(String::as_str).unwrap_or("");
+    let entries = NetworkSsid::all(values);
+    let matched = entries
+        .iter()
+        .find(|(_, e)| {
+            !e.Alias.is_empty() && ((!ap_alias.is_empty() && e.Alias.0 == ap_alias) || e.Alias.0 == ssid_alias)
+        })
+        .or_else(|| {
+            (!ssid_val.is_empty() && ssid_val != "unconfigured" && ssid_val != "placeholder-bh")
+                .then(|| entries.iter().find(|(_, e)| e.SSID.0 == ssid_val))
+                .flatten()
+        });
+    let Some((_, entry)) = matched else { return 0 };
+    let bh = entry.HaulType.0.iter().any(|h| h.eq_ignore_ascii_case("Backhaul"));
+    let fh = entry.HaulType.0.iter().any(|h| h.eq_ignore_ascii_case("Fronthaul"));
+    match (bh, fh) {
+        (true, true) => 3,
+        (true, false) => 1,
+        (false, true) => 2,
+        (false, false) => 0,
+    }
 }
 
 fn build_vlan_separation_ops(values: &Values, primary_vlan: u16, ssid_vlans: &[(String, u16)]) -> Vec<Op> {
@@ -2239,11 +2574,14 @@ fn read_agent_uplink_metrics(values: &Values, path: BackhaulPath) -> (u8, u32, O
         BackhaulPath::Ethernet => (255, 1000, None),
         BackhaulPath::Down => (255, 0, None),
         BackhaulPath::Wireless => {
-            let bssid = values.get("Device.WiFi.EndPoint.1.BSSID").and_then(|s| Mac::parse(s)).map(|m| m.0);
-            let dbm = values.get("Device.WiFi.EndPoint.1.SignalStrength").and_then(|s| s.parse::<i32>().ok());
+            let bssid = endpoint_ssid_row(values)
+                .and_then(|srow| values.get(&format!("{srow}BSSID")))
+                .and_then(|s| Mac::parse(s))
+                .map(|m| m.0);
+            let dbm = values.get("Device.WiFi.EndPoint.1.Stats.SignalStrength").and_then(|s| s.parse::<i32>().ok());
             let rcpi = dbm_to_rcpi(dbm);
             let rate_kbps = values
-                .get("Device.WiFi.EndPoint.1.LastDataDownlinkRate")
+                .get("Device.WiFi.EndPoint.1.Stats.LastDataDownlinkRate")
                 .and_then(|s| s.parse::<u32>().ok())
                 .unwrap_or(0);
             (rcpi, rate_kbps / 1000, bssid)
@@ -2275,8 +2613,7 @@ fn read_ssid_multi_ap(values: &Values, ssid_row: &str) -> u8 {
         .find(|ap| {
             values.get(&format!("{ap}SSIDReference")).and_then(|r| resolve_ref(values, r)).is_some_and(|r| r == target)
         })
-        .and_then(|ap| values.get(&format!("{ap}X_ISPX-CO_MultiAP")))
-        .and_then(|v| v.parse::<u8>().ok())
+        .map(|ap| ssid_haul_type(values, &ap, &target))
         .unwrap_or(0)
 }
 
@@ -2320,15 +2657,19 @@ fn read_radios(values: &Values) -> Vec<RadioInfo> {
 
 fn sync_controller_backhaul_ops(values: &Values, bh_ssid: &str, bh_pass: &str) -> Vec<Op> {
     let aps = row_prefixes(values, "Device.WiFi.AccessPoint.");
-    let target = aps
-        .iter()
-        .find(|ap| values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "1"))
-        .or_else(|| aps.iter().find(|ap| values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "3")));
+    let multi_ap = |ap: &str| {
+        values
+            .get(&format!("{ap}SSIDReference"))
+            .and_then(|r| resolve_ref(values, r))
+            .map(|srow| ssid_haul_type(values, ap, &srow))
+            .unwrap_or(0)
+    };
+    let target = aps.iter().find(|ap| multi_ap(ap) == 1).or_else(|| aps.iter().find(|ap| multi_ap(ap) == 3));
     let Some(ap) = target else { return Vec::new() };
     let Some(ssid_ref) = values.get(&format!("{ap}SSIDReference")) else { return Vec::new() };
     let Some(ssid_row) = resolve_ref(values, ssid_ref) else { return Vec::new() };
     let mut ops = Vec::new();
-    let is_dedicated = values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "1");
+    let is_dedicated = multi_ap(ap) == 1;
     if is_dedicated {
         if values.get(&format!("{ssid_row}Enable")).map(String::as_str) != Some("true") {
             ops.push(Op::Set { path: format!("{ssid_row}Enable"), value: "true".into() });
@@ -2339,6 +2680,16 @@ fn sync_controller_backhaul_ops(values: &Values, bh_ssid: &str, bh_pass: &str) -
     }
     if values.get(&format!("{ssid_row}SSID")).map(String::as_str) != Some(bh_ssid) {
         ops.push(Op::Set { path: format!("{ssid_row}SSID"), value: bh_ssid.into() });
+    }
+    let ap_alias = values.get(&format!("{ap}Alias")).map(String::as_str).unwrap_or("");
+    let ssid_alias = values.get(&format!("{ssid_row}Alias")).map(String::as_str).unwrap_or("");
+    for (nrow, entry) in NetworkSsid::all(values) {
+        if !entry.Alias.is_empty()
+            && ((!ap_alias.is_empty() && entry.Alias.0 == ap_alias) || entry.Alias.0 == ssid_alias)
+            && entry.SSID.0 != bh_ssid
+        {
+            ops.push(Op::Set { path: format!("{nrow}SSID"), value: bh_ssid.into() });
+        }
     }
     if values.get(&format!("{ap}Security.ModeEnabled")).map(String::as_str) != Some("WPA3-Personal") {
         ops.push(Op::Set { path: format!("{ap}Security.ModeEnabled"), value: "WPA3-Personal".into() });
@@ -2355,11 +2706,11 @@ fn read_bss_profiles(values: &Values) -> Vec<BssProfile> {
         if values.get(&format!("{ap}Enable")).is_some_and(|e| e == "false") {
             continue;
         }
-        if values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "1") {
-            continue;
-        }
         let Some(ssid_ref) = values.get(&format!("{ap}SSIDReference")) else { continue };
         let Some(ssid_row) = resolve_ref(values, ssid_ref) else { continue };
+        if ssid_haul_type(values, &ap, &ssid_row) == 1 {
+            continue;
+        }
         let Some(ssid) = values.get(&format!("{ssid_row}SSID")).filter(|s| !s.is_empty()) else { continue };
         let Some(radio_ref) = values.get(&format!("{ssid_row}LowerLayers")) else { continue };
         let Some(radio_row) = resolve_ref(values, radio_ref) else { continue };
@@ -2414,11 +2765,11 @@ fn build_agent_wifi_ops(values: &Values, profiles: &[BssProfile]) -> Vec<Op> {
             if used_aps.contains(ap) {
                 return false;
             }
-            if values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "1") {
-                return false;
-            }
             let Some(ssid_ref) = values.get(&format!("{ap}SSIDReference")) else { return false };
             let Some(ssid_row) = resolve_ref(values, ssid_ref) else { return false };
+            if ssid_haul_type(values, ap, &ssid_row) == 1 {
+                return false;
+            }
             let Some(radio_ref) = values.get(&format!("{ssid_row}LowerLayers")) else { return false };
             let Some(radio_row) = resolve_ref(values, radio_ref) else { return false };
             values.get(&format!("{radio_row}OperatingFrequencyBand")).is_some_and(|b| b == profile.band.as_name())
@@ -2521,6 +2872,7 @@ fn read_associated_sta_details(
             ErrorsSent: tx_e,
             ErrorsReceived: rx_e,
             RetransCount: 0,
+            MeasurementReport: List::default(),
             IPV4Address: id.map(|i| i.ipv4.as_str()).unwrap_or("").into(),
             IPV6Address: id.map(|i| i.ipv6.as_str()).unwrap_or("").into(),
             Hostname: id.map(|i| i.hostname.as_str()).unwrap_or("").into(),
@@ -2707,8 +3059,8 @@ fn decode_media_type(code: u16) -> &'static str {
 }
 
 fn backhaul_wifi_media(values: &Values) -> (u16, &'static str) {
-    let stds = values
-        .get("Device.WiFi.EndPoint.1.LowerLayers")
+    let stds = endpoint_ssid_row(values)
+        .and_then(|srow| values.get(&format!("{srow}LowerLayers")))
         .and_then(|ll| resolve_ref(values, ll))
         .and_then(|rrow| {
             values
@@ -2855,12 +3207,17 @@ fn trigger_wps_on_fronthaul(engine: &mut MeshEngine, bus: &mut Bus<button::Butto
         .into_iter()
         .filter(|ap| {
             bus.values.get(&format!("{ap}Enable")).is_some_and(|e| e == "true")
-                && !bus.values.get(&format!("{ap}X_ISPX-CO_MultiAP")).is_some_and(|v| v == "1")
+                && bus
+                    .values
+                    .get(&format!("{ap}SSIDReference"))
+                    .and_then(|r| resolve_ref(&bus.values, r))
+                    .map(|srow| ssid_haul_type(&bus.values, ap, &srow))
+                    != Some(1)
         })
         .collect();
     for ap in aps {
         let id = engine.next_cmd_id();
-        let _ = bus.run(id, format!("{ap}X_ISPX-CO_WpsPbc()"), Values::new());
+        let _ = bus.run(id, format!("{ap}WPS.InitiateWPSPBC()"), Values::new());
     }
 }
 
@@ -2878,7 +3235,7 @@ fn trigger_wps_on_agent(
             commit_id += 1;
         }
         let id = engine.next_cmd_id();
-        let _ = bus.run(id, "Device.WiFi.EndPoint.1.X_ISPX-CO_WpsPbc()".into(), Values::new());
+        let _ = bus.run(id, "wifi.EndPoint.1.WpsPbc()".into(), Values::new());
     }
     Ok(commit_id)
 }
@@ -3147,6 +3504,19 @@ fn record_beacon_report(engine: &mut MeshEngine, values: &Values, event: &Values
     let Some(sta) = event.get("MACAddress").and_then(|s| Mac::parse(s)) else { return };
     let Some(bssid) = event.get("BSSID").and_then(|s| Mac::parse(s)) else { return };
     let Some(rcpi) = event.get("SignalStrength").and_then(|s| s.parse::<u8>().ok()) else { return };
+    if let Some(raw) = event.get("RawReport").filter(|s| !s.is_empty()) {
+        if let Some((_, list)) = engine.beacon_reports.iter_mut().find(|(m, _)| *m == sta) {
+            if list.len() >= MAX_BEACON_REPORTS_PER_STA {
+                list.remove(0);
+            }
+            list.push(raw.clone());
+        } else {
+            if engine.beacon_reports.len() >= MAX_BEACON_STAS {
+                engine.beacon_reports.remove(0);
+            }
+            engine.beacon_reports.push((sta, vec![raw.clone()]));
+        }
+    }
     let (al_mac, ssid) = lookup_bss_owner(engine, values, bssid.0)
         .unwrap_or((engine.al_mac, default_fronthaul_ssid(values, &engine.last_profiles)));
     let (op_class, channel) = lookup_local_bss_channel(values, bssid.0)
@@ -3307,7 +3677,7 @@ fn tick_client_steering(
                             target_phy_type_for_bssid(values, target_bssid, op_class).to_string(),
                         );
                         let id = engine.next_cmd_id();
-                        let _ = bus.run(id, format!("{ap_row}X_ISPX-CO_Steer()"), args);
+                        let _ = bus.run(id, wifi_ap_cmd(&ap_row, "Steer()"), args);
                     }
                 } else {
                     let mid = engine.next_mid();
@@ -3341,7 +3711,7 @@ fn tick_client_steering(
                         args.insert("MACAddress".into(), Mac(sta_mac).to_string());
                         args.insert("Block".into(), block.to_string());
                         let id = engine.next_cmd_id();
-                        let _ = bus.run(id, format!("{ap_row}X_ISPX-CO_AssocControl()"), args);
+                        let _ = bus.run(id, wifi_ap_cmd(&ap_row, "AssocControl()"), args);
                     }
                 } else {
                     let mid = engine.next_mid();
@@ -3420,7 +3790,7 @@ fn tick_client_steering(
                 args.insert("Channel".into(), channel.to_string());
                 args.insert("SSID".into(), c.ssid.clone());
                 let id = engine.next_cmd_id();
-                let _ = bus.run(id, format!("{ap_row}X_ISPX-CO_ReqBeacon()"), args);
+                let _ = bus.run(id, wifi_ap_cmd(&ap_row, "ReqBeacon()"), args);
             }
         } else {
             let mut targets = BTreeSet::<(u8, u8)>::new();
@@ -3496,6 +3866,12 @@ fn tick_client_steering(
                 SignalBefore: Number(sig_before),
                 SignalAfter: sig_after,
             },
+        )?;
+        let btm_bssid = rec.to_bssid.unwrap_or(rec.from_bssid);
+        let btm_code = if rec.outcome == ClientSteerOutcome::Moved { "Accept" } else { "Reject_Unspecified" };
+        bus.event(
+            CONTROLLER_BTM_STEER,
+            &ControllerBtmSteer { BSSID: Mac(btm_bssid), STAMAC: Mac(rec.sta_mac), BTMStatusCode: btm_code.into() },
         )?;
     }
     Ok(())
@@ -3608,9 +3984,23 @@ mod tests {
     }
 
     #[test]
-    fn parses_traffic_separation_and_ignores_invalid_entries() {
-        let parsed = parse_traffic_separation("Main:10, Guest:20, bad, Zero:0, TooHigh:4095, :30, Open:abc");
-        assert_eq!(parsed, vec![("Main".to_string(), 10), ("Guest".to_string(), 20)]);
+    fn reads_traffic_policy_from_standard_tables_and_ignores_invalid_vids() {
+        let mut v = Values::new();
+        let dev = "Device.WiFi.DataElements.Network.Device.1.";
+        v.insert(format!("{dev}Default8021Q.1.Enable"), "true".into());
+        v.insert(format!("{dev}Default8021Q.1.PrimaryVID"), "10".into());
+        v.insert(format!("{dev}Default8021Q.1.DefaultPCP"), "3".into());
+        v.insert(format!("{dev}SSIDtoVIDMapping.1.SSID"), "Main".into());
+        v.insert(format!("{dev}SSIDtoVIDMapping.1.VID"), "10".into());
+        v.insert(format!("{dev}SSIDtoVIDMapping.2.SSID"), "Guest".into());
+        v.insert(format!("{dev}SSIDtoVIDMapping.2.VID"), "20".into());
+        v.insert(format!("{dev}SSIDtoVIDMapping.3.SSID"), "Zero".into());
+        v.insert(format!("{dev}SSIDtoVIDMapping.3.VID"), "0".into());
+        v.insert(format!("{dev}SSIDtoVIDMapping.4.SSID"), "TooHigh".into());
+        v.insert(format!("{dev}SSIDtoVIDMapping.4.VID"), "4095".into());
+        let (primary, pcp, mappings) = read_traffic_policy(&v, dev);
+        assert_eq!((primary, pcp), (10, 3));
+        assert_eq!(mappings, vec![("Main".to_string(), 10), ("Guest".to_string(), 20)]);
     }
 
     #[test]
@@ -3642,13 +4032,18 @@ mod tests {
     fn agent_wifi_ops_pairs_multiple_ssids_on_same_band_and_skips_backhaul_ap() {
         let mut values = Values::new();
         values.insert("Device.WiFi.Radio.1.OperatingFrequencyBand".into(), "5GHz".into());
-        for (i, multi_ap) in [(1, "1"), (2, "2"), (3, "0")] {
+        for (i, haul) in [(1, "Backhaul"), (2, "Fronthaul"), (3, "")] {
+            values.insert(format!("Device.WiFi.SSID.{i}.Alias"), format!("s{i}"));
             values.insert(format!("Device.WiFi.SSID.{i}.LowerLayers"), "Device.WiFi.Radio.1".into());
             values.insert(format!("Device.WiFi.SSID.{i}.Enable"), "true".into());
             values.insert(format!("Device.WiFi.SSID.{i}.SSID"), format!("Old{i}"));
+            values.insert(format!("Device.WiFi.AccessPoint.{i}.Alias"), format!("s{i}"));
             values.insert(format!("Device.WiFi.AccessPoint.{i}.Enable"), "true".into());
             values.insert(format!("Device.WiFi.AccessPoint.{i}.SSIDReference"), format!("Device.WiFi.SSID.{i}"));
-            values.insert(format!("Device.WiFi.AccessPoint.{i}.X_ISPX-CO_MultiAP"), multi_ap.into());
+            if !haul.is_empty() {
+                values.insert(format!("Device.WiFi.DataElements.Network.SSID.{i}.Alias"), format!("s{i}"));
+                values.insert(format!("Device.WiFi.DataElements.Network.SSID.{i}.HaulType"), haul.into());
+            }
             values.insert(format!("Device.WiFi.AccessPoint.{i}.Security.ModeEnabled"), "WPA3-Personal".into());
         }
         let profiles = vec![
@@ -3687,20 +4082,26 @@ mod tests {
     fn sync_controller_backhaul_and_read_profiles_handle_dedicated_backhaul() {
         let mut values = Values::new();
         values.insert("Device.WiFi.Radio.1.OperatingFrequencyBand".into(), "5GHz".into());
+        values.insert("Device.WiFi.SSID.1.Alias".into(), "main".into());
         values.insert("Device.WiFi.SSID.1.LowerLayers".into(), "Device.WiFi.Radio.1".into());
         values.insert("Device.WiFi.SSID.1.SSID".into(), "Main".into());
+        values.insert("Device.WiFi.AccessPoint.1.Alias".into(), "main".into());
         values.insert("Device.WiFi.AccessPoint.1.Enable".into(), "true".into());
         values.insert("Device.WiFi.AccessPoint.1.SSIDReference".into(), "Device.WiFi.SSID.1".into());
-        values.insert("Device.WiFi.AccessPoint.1.X_ISPX-CO_MultiAP".into(), "2".into());
+        values.insert("Device.WiFi.DataElements.Network.SSID.1.Alias".into(), "main".into());
+        values.insert("Device.WiFi.DataElements.Network.SSID.1.HaulType".into(), "Fronthaul".into());
         values.insert("Device.WiFi.AccessPoint.1.Security.ModeEnabled".into(), "WPA3-Personal".into());
         values.insert("Device.WiFi.AccessPoint.1.Security.SAEPassphrase".into(), "main-pass".into());
 
+        values.insert("Device.WiFi.SSID.2.Alias".into(), "bh".into());
         values.insert("Device.WiFi.SSID.2.LowerLayers".into(), "Device.WiFi.Radio.1".into());
         values.insert("Device.WiFi.SSID.2.Enable".into(), "false".into());
         values.insert("Device.WiFi.SSID.2.SSID".into(), "Placeholder".into());
+        values.insert("Device.WiFi.AccessPoint.2.Alias".into(), "bh".into());
         values.insert("Device.WiFi.AccessPoint.2.Enable".into(), "false".into());
         values.insert("Device.WiFi.AccessPoint.2.SSIDReference".into(), "Device.WiFi.SSID.2".into());
-        values.insert("Device.WiFi.AccessPoint.2.X_ISPX-CO_MultiAP".into(), "1".into());
+        values.insert("Device.WiFi.DataElements.Network.SSID.2.Alias".into(), "bh".into());
+        values.insert("Device.WiFi.DataElements.Network.SSID.2.HaulType".into(), "Backhaul".into());
         values.insert("Device.WiFi.AccessPoint.2.Security.ModeEnabled".into(), "WPA2-Personal".into());
 
         let ops = sync_controller_backhaul_ops(&values, "a1b2c3d4e5f60708", "random-bh-pass");
@@ -3726,17 +4127,18 @@ mod tests {
         assert_eq!(read_agent_uplink_metrics(&v, BackhaulPath::Wireless), (255, 0, None));
 
         let mut w = Values::new();
-        w.insert("Device.WiFi.EndPoint.1.BSSID".into(), "02:aa:bb:cc:dd:ee".into());
-        w.insert("Device.WiFi.EndPoint.1.SignalStrength".into(), "-65".into());
-        w.insert("Device.WiFi.EndPoint.1.LastDataDownlinkRate".into(), "866700".into());
+        w.insert("Device.WiFi.EndPoint.1.SSIDReference".into(), "Device.WiFi.SSID.4".into());
+        w.insert("Device.WiFi.SSID.4.BSSID".into(), "02:aa:bb:cc:dd:ee".into());
+        w.insert("Device.WiFi.EndPoint.1.Stats.SignalStrength".into(), "-65".into());
+        w.insert("Device.WiFi.EndPoint.1.Stats.LastDataDownlinkRate".into(), "866700".into());
         assert_eq!(
             read_agent_uplink_metrics(&w, BackhaulPath::Wireless),
             (90, 866, Some([0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee]))
         );
 
-        w.insert("Device.WiFi.EndPoint.1.SignalStrength".into(), "-130".into());
+        w.insert("Device.WiFi.EndPoint.1.Stats.SignalStrength".into(), "-130".into());
         assert_eq!(read_agent_uplink_metrics(&w, BackhaulPath::Wireless).0, 0);
-        w.insert("Device.WiFi.EndPoint.1.SignalStrength".into(), "10".into());
+        w.insert("Device.WiFi.EndPoint.1.Stats.SignalStrength".into(), "10".into());
         assert_eq!(read_agent_uplink_metrics(&w, BackhaulPath::Wireless).0, 220);
     }
 
@@ -3942,7 +4344,8 @@ IP address       HW type     Flags       HW address            Mask     Device\n
         values.insert("Device.WiFi.SSID.1.SSID".into(), "old".into());
         values.insert("Device.WiFi.AccessPoint.1.Enable".into(), "true".into());
         values.insert("Device.WiFi.AccessPoint.1.SSIDReference".into(), "Device.WiFi.SSID.[Alias==\"main1\"]".into());
-        values.insert("Device.WiFi.AccessPoint.1.X_ISPX-CO_MultiAP".into(), "2".into());
+        values.insert("Device.WiFi.DataElements.Network.SSID.1.Alias".into(), "main1".into());
+        values.insert("Device.WiFi.DataElements.Network.SSID.1.HaulType".into(), "Fronthaul".into());
         values.insert("Device.WiFi.AccessPoint.1.Security.ModeEnabled".into(), "WPA3-Personal".into());
         let profiles = vec![BssProfile {
             band: Band::Ghz24,
@@ -4189,7 +4592,8 @@ IP address       HW type     Flags       HW address            Mask     Device\n
         assert_eq!(match_unassoc_bss(&rbss, agent, 36, "Main").map(|x| x.0), Some([0x02, 0, 0, 0, 2, 2]));
         assert_eq!(match_unassoc_bss(&rbss, agent, 44, "Main"), None);
 
-        v.insert("Device.WiFi.EndPoint.1.LowerLayers".into(), "Device.WiFi.Radio.3".into());
+        v.insert("Device.WiFi.EndPoint.1.SSIDReference".into(), "Device.WiFi.SSID.4".into());
+        v.insert("Device.WiFi.SSID.4.LowerLayers".into(), "Device.WiFi.Radio.3".into());
         v.insert("Device.WiFi.Radio.3.OperatingStandards".into(), "a,n,ac".into());
         assert_eq!(backhaul_wifi_media(&v), (MEDIA_WIFI_5G_AC, "IEEE 802.11ac"));
         assert_eq!(decode_media_type(MEDIA_WIFI_5G_AC), "IEEE 802.11ac");

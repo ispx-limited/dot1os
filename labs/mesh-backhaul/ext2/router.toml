@@ -25,6 +25,10 @@
 "Bridging.Bridge.1.VLANPort.5" = { Alias = "up-guest", VLAN = "Bridging.Bridge.1.VLAN.2", Port = "Bridging.Bridge.1.Port.8", Untagged = false }
 "Bridging.Bridge.1.VLANPort.6" = { Alias = "wg-guest", VLAN = "Bridging.Bridge.1.VLAN.2", Port = "Bridging.Bridge.1.Port.9", Untagged = true }
 
+"WiFi.DataElements.Network.SSID.1" = { Alias = "ext2-2g", SSID = "unconfigured", Enable = true, HaulType = "Fronthaul" }
+"WiFi.DataElements.Network.SSID.2" = { Alias = "ext2-5g", SSID = "unconfigured", Enable = true, HaulType = "Fronthaul" }
+"WiFi.DataElements.Network.SSID.3" = { Alias = "ext2-guest", SSID = "unconfigured", Enable = true, HaulType = "Fronthaul" }
+
 "WiFi.SSID.1" = { Alias = "ext2-2g", Enable = false, LowerLayers = "WiFi.Radio.1", SSID = "unconfigured" }
 "WiFi.SSID.2" = { Alias = "ext2-5g", Enable = false, LowerLayers = "WiFi.Radio.2", SSID = "unconfigured" }
 "WiFi.SSID.3" = { Alias = "ext2-guest", Enable = false, LowerLayers = "WiFi.Radio.2", SSID = "unconfigured" }
@@ -33,7 +37,6 @@
 Alias = "ext2-2g"
 Enable = false
 SSIDReference = "WiFi.SSID.1"
-"X_ISPX-CO_MultiAP" = 2
 "Security.ModeEnabled" = "WPA3-Personal"
 "Security.SAEPassphrase" = "unconfigured-pass"
 
@@ -41,7 +44,6 @@ SSIDReference = "WiFi.SSID.1"
 Alias = "ext2-5g"
 Enable = false
 SSIDReference = "WiFi.SSID.2"
-"X_ISPX-CO_MultiAP" = 2
 "Security.ModeEnabled" = "WPA3-Personal"
 "Security.SAEPassphrase" = "unconfigured-pass"
 
@@ -49,6 +51,5 @@ SSIDReference = "WiFi.SSID.2"
 Alias = "ext2-guest"
 Enable = false
 SSIDReference = "WiFi.SSID.3"
-"X_ISPX-CO_MultiAP" = 2
 "Security.ModeEnabled" = "WPA3-Personal"
 "Security.SAEPassphrase" = "unconfigured-pass"

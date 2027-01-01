@@ -3,7 +3,7 @@
 //! the rows, the checks and what a controller sees stay the same.
 
 use crate::neighbours::Heard;
-use crate::objects::{Device, EndPointState};
+use crate::objects::{Device, EndPointState, EndPointStats};
 use crate::plan::{EndPointPlan, OnAir};
 use crate::steer::{About, Act};
 use dot1os_sdk::Mac;
@@ -74,6 +74,20 @@ pub struct Refused {
     pub reason: u32,
 }
 
+/// Runtime state of one active 4-address WDS backhaul STA endpoint.
+#[derive(Debug, Clone, Default)]
+pub struct EndPointLive {
+    pub row: String,
+    pub ssid_row: String,
+    pub radio_place: String,
+    pub state: EndPointState,
+    pub stats: EndPointStats,
+    pub device: String,
+    pub bssid: Option<Mac>,
+    pub mac: Mac,
+    pub channel: Option<u32>,
+}
+
 /// What has happened by itself since the last time.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct News {
@@ -85,8 +99,8 @@ pub struct News {
     pub joined: Vec<(String, Mac)>,
     /// Stations that disassociated `(network, mac, reason_code)`.
     pub left: Vec<(String, Mac, u32)>,
-    /// 802.11k beacon reports `(sta_mac, target_bssid, rcpi)`.
-    pub beacons: Vec<(Mac, Mac, u8)>,
+    /// 802.11k beacon reports `(sta_mac, target_bssid, rcpi, raw_base64)`.
+    pub beacons: Vec<(Mac, Mac, u8, String)>,
     pub refused: Vec<Refused>,
     /// What a radio heard that was asked to `listen`, by its place, or why it could not.
     pub heard: Vec<(String, Result<Heard, String>)>,
@@ -109,9 +123,9 @@ pub trait Hardware {
     /// Reconciles 4-address WDS backhaul STA endpoints (`Device.WiFi.EndPoint.{i}.`).
     fn make_endpoints(&mut self, _wanted: &BTreeMap<String, EndPointPlan>) {}
 
-    /// Live status for each active endpoint keyed by `EndPoint` row.
-    fn endpoint_states(&mut self) -> BTreeMap<String, EndPointState> {
-        BTreeMap::new()
+    /// Live status and stats for each active endpoint.
+    fn endpoint_states(&mut self) -> Vec<EndPointLive> {
+        Vec::new()
     }
 
     fn states(&mut self) -> BTreeMap<String, State>;

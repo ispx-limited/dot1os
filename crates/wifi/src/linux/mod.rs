@@ -8,13 +8,13 @@ mod kernel;
 mod scan;
 mod server;
 
-use crate::hardware::{Band, Hardware, News, Radio, State};
+use crate::hardware::{Band, EndPointLive, Hardware, News, Radio, State};
 use crate::neighbours::{Heard, choose};
-use crate::objects::{Device, EndPointState, EndPointStatus};
+use crate::objects::{Device, EndPointConnStatus, EndPointState, EndPointStats, EndPointStatus};
 use crate::plan::{EndPointPlan, OnAir, block};
 use crate::steer::{About, Act, Can};
 use client::{Client, end_old_clients};
-use dot1os_sdk::{Gather, Mac, Number};
+use dot1os_sdk::{Gather, Mac};
 use joins::Joins;
 use kernel::{Found, Kernel};
 use server::Server;
@@ -67,7 +67,7 @@ pub struct Linux {
     /// The places of those that listen now.
     listening: BTreeSet<String>,
     heard: Vec<(String, Result<Heard, String>)>,
-    beacons: Vec<(Mac, Mac, u8)>,
+    beacons: Vec<(Mac, Mac, u8, String)>,
     joins: Joins,
     /// Whether a radio is in another state than when somebody last asked for news.
     radios_changed: bool,
@@ -389,27 +389,38 @@ impl Hardware for Linux {
         }
     }
 
-    fn endpoint_states(&mut self) -> BTreeMap<String, EndPointState> {
+    fn endpoint_states(&mut self) -> Vec<EndPointLive> {
         let ports = self.kernel.interfaces().unwrap_or_default();
-        let mut out = BTreeMap::new();
+        let mut out = Vec::new();
         for (row, client) in &mut self.clients {
             client.poll_alive();
             let port = ports.iter().find(|p| p.name == client.device);
             let station = port.and_then(|p| self.kernel.devices(p.index, None).ok()).and_then(|mut v| v.pop());
             client.connected = station.is_some();
             let status = if client.failed.is_some() { EndPointStatus::Error } else { EndPointStatus::Enabled };
-            out.insert(
-                row.clone(),
-                EndPointState {
-                    Status: status,
-                    Name: client.device.as_str().into(),
-                    BSSID: station.as_ref().map(|s| s.MACAddress),
-                    SignalStrength: station.as_ref().and_then(|s| s.SignalStrength),
-                    Channel: port.and_then(|p| p.channel).map(|c| Number(c.into())),
+            let conn_status = if client.failed.is_some() {
+                EndPointConnStatus::Error
+            } else if client.connected {
+                EndPointConnStatus::Connected
+            } else {
+                EndPointConnStatus::Connecting
+            };
+            out.push(EndPointLive {
+                row: row.clone(),
+                ssid_row: client.ssid_row.clone(),
+                radio_place: client.radio_place.clone(),
+                state: EndPointState { Status: status, ConnectionStatus: conn_status },
+                stats: EndPointStats {
                     LastDataDownlinkRate: station.as_ref().and_then(|s| s.LastDataDownlinkRate),
                     LastDataUplinkRate: station.as_ref().and_then(|s| s.LastDataUplinkRate),
+                    SignalStrength: station.as_ref().and_then(|s| s.SignalStrength),
+                    Retransmissions: 0,
                 },
-            );
+                device: client.device.clone(),
+                bssid: station.as_ref().map(|s| s.MACAddress),
+                mac: Mac(client.mac),
+                channel: port.and_then(|p| p.channel),
+            });
         }
         out
     }
@@ -491,9 +502,25 @@ impl Hardware for Linux {
     }
 }
 
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(chunk[0]);
+        let b1 = u32::from(chunk.get(1).copied().unwrap_or(0));
+        let b2 = u32::from(chunk.get(2).copied().unwrap_or(0));
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(char::from(TABLE[((n >> 18) & 63) as usize]));
+        out.push(char::from(TABLE[((n >> 12) & 63) as usize]));
+        out.push(if chunk.len() > 1 { char::from(TABLE[((n >> 6) & 63) as usize]) } else { '=' });
+        out.push(if chunk.len() > 2 { char::from(TABLE[(n & 63) as usize]) } else { '=' });
+    }
+    out
+}
+
 /// Parses a `hostapd` `BEACON-RESP-RX <sta> <token> <rep_mode> <hex_body>` line
-/// into `(sta_mac, target_bssid, rcpi)` per IEEE 802.11-2020 Beacon Report layout.
-fn parse_beacon_resp(line: &str) -> Option<(Mac, Mac, u8)> {
+/// into `(sta_mac, target_bssid, rcpi, raw_base64)` per IEEE 802.11-2020 Beacon Report layout.
+fn parse_beacon_resp(line: &str) -> Option<(Mac, Mac, u8, String)> {
     let rest = line.split_once("BEACON-RESP-RX ")?.1;
     let mut parts = rest.split_whitespace();
     let sta = Mac::parse(parts.next()?)?;
@@ -513,7 +540,7 @@ fn parse_beacon_resp(line: &str) -> Option<(Mac, Mac, u8)> {
     }
     let rcpi = bytes[13];
     let bssid: [u8; 6] = bytes[15..21].try_into().ok()?;
-    Some((sta, Mac(bssid), rcpi))
+    Some((sta, Mac(bssid), rcpi, encode_base64(&bytes)))
 }
 
 /// The beacon of a neighbour, for `make fuzz`.
@@ -549,10 +576,11 @@ mod tests {
     fn parses_beacon_resp_rx_line() {
         // op_class(1), chan(1), start_time(8), duration(2), frame_info(1), rcpi(1)=0xa0, rsni(1), bssid(6)
         let line = "BEACON-RESP-RX 02:00:00:00:09:01 1 00 73240000000000000000640000a050020000000202";
-        let (sta, bssid, rcpi) = parse_beacon_resp(line).unwrap();
+        let (sta, bssid, rcpi, raw) = parse_beacon_resp(line).unwrap();
         assert_eq!(sta, Mac([0x02, 0x00, 0x00, 0x00, 0x09, 0x01]));
         assert_eq!(bssid, Mac([0x02, 0x00, 0x00, 0x00, 0x02, 0x02]));
         assert_eq!(rcpi, 0xa0);
+        assert!(!raw.is_empty());
 
         // Non-zero report mode (e.g. incap/refused) is rejected.
         let rejected = "BEACON-RESP-RX 02:00:00:00:09:01 1 02 73240000000000000000640000a050020000000202";

@@ -18,7 +18,7 @@ pub use bus::{Bus, Next, Picture, Word, Wrong};
 pub use common::random;
 pub use dot1os_bus::{Def, Gather, Hear, Kind, Op, hex_decode, hex_encode};
 pub use faults::{FaultLog, FaultRecord, MAX_FAULTS, Severity, fault_defs};
-pub use object::{Field, Object, Written, command, event, read_field, slow_command};
+pub use object::{Field, Object, Written, args, command, event, read_field, slow_command};
 pub use value::{Hex, Link, List, Mac, Number, Place, Secret, Tables, Text, Time, Value};
 
 /// Everything that is known, as it is on the bus.
