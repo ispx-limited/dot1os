@@ -8,6 +8,7 @@
 
 pub mod hardware;
 mod nft;
+mod qos;
 
 use dot1os_net::{Netlink, number as port_number};
 use dot1os_sdk::common::{Enabled, Networks};
@@ -189,6 +190,7 @@ pub fn defs() -> Vec<Def> {
         RuleState::defs(),
         RowState::defs(),
         Firewall::defs(),
+        qos::defs(),
     ]
     .concat()
 }
@@ -277,6 +279,14 @@ struct Known {
     hairpin: Vec<Rule>,
     /// Forward accept rules for IPv4 port mappings and IPv6 pinholes.
     forwards: Vec<Rule>,
+    /// QoS classification rules applied to forwarded packets.
+    qos_forward: Vec<Rule>,
+    /// QoS classification rules applied to router-originated packets.
+    qos_output: Vec<Rule>,
+    /// Ports with active QoS shaping/queueing, excluded from flowtable offload.
+    qos_ports: BTreeSet<String>,
+    /// True when any active QoS classification sets `HardwareOffloadEnabled = false`.
+    qos_no_offload: bool,
 }
 
 /// What a row of `Device.SSH.Server.` lets in. One whose network is not there lets in nobody, and does not count for all.
@@ -727,12 +737,69 @@ fn resolve_flow_port(net: &Path, port: &str, seen: &mut BTreeSet<String>, out: &
 struct State {
     made: (Known, Vec<String>),
     forwards: bool,
+    applied_qdiscs: BTreeMap<String, qos::InterfaceQdisc>,
+    failed_qdiscs: BTreeSet<String>,
+    has_enabled_stats: bool,
 }
 
 fn reconcile<H: Hardware>(values: &Values, hardware: &mut H, state: &mut State) -> io::Result<Picture> {
     let runtime = hardware.runtime();
-    let (known, picture) = read(values, &runtime);
-    let short = hardware.flow_ports(&known.policies);
+    let (mut known, mut picture) = read(values, &runtime);
+    let plan = qos::compile(values, &known.nat);
+
+    // Sync root qdiscs per port without crashing firewall policy enforcement if a qdisc fails.
+    let removed: Vec<String> = state.applied_qdiscs.keys().filter(|p| !plan.qdiscs.contains_key(*p)).cloned().collect();
+    for port in removed {
+        if hardware.clear_qdisc(&port).is_ok() {
+            state.applied_qdiscs.remove(&port);
+            state.failed_qdiscs.remove(&port);
+        } else {
+            state.failed_qdiscs.insert(port);
+        }
+    }
+    for (port, spec) in &plan.qdiscs {
+        if state.applied_qdiscs.get(port) != Some(spec) || state.failed_qdiscs.contains(port) {
+            match hardware.apply_qdisc(port, &spec.to_spec()) {
+                Ok(_) => {
+                    state.applied_qdiscs.insert(port.clone(), spec.clone());
+                    state.failed_qdiscs.remove(port);
+                }
+                Err(_) => {
+                    state.failed_qdiscs.insert(port.clone());
+                }
+            }
+        }
+    }
+
+    known.qos_forward = plan.qos_forward.clone();
+    known.qos_output = plan.qos_output.clone();
+    known.qos_ports = plan.qdiscs.keys().filter(|p| !state.failed_qdiscs.contains(*p)).cloned().collect();
+    known.qos_no_offload = plan.has_no_offload_class;
+
+    let short = if known.qos_ports.is_empty() {
+        hardware.flow_ports(&known.policies)
+    } else {
+        let mut excluded = BTreeSet::new();
+        for port in &known.qos_ports {
+            excluded.insert(port.clone());
+            for leaf in hardware.expand_port(port) {
+                excluded.insert(leaf);
+            }
+        }
+        let unshaped_policies: Vec<_> = known
+            .policies
+            .iter()
+            .filter(|(from, to, _)| {
+                let from_hit =
+                    excluded.contains(from) || hardware.expand_port(from).iter().any(|l| excluded.contains(l));
+                let to_hit = excluded.contains(to) || hardware.expand_port(to).iter().any(|l| excluded.contains(l));
+                !from_hit && !to_hit
+            })
+            .cloned()
+            .collect();
+        hardware.flow_ports(&unshaped_policies)
+    };
+
     if (&known, &short) != (&state.made.0, &state.made.1) {
         hardware.replace(&short, &rules(&known, short.len() > 1))?;
         state.made = (known, short);
@@ -741,6 +808,11 @@ fn reconcile<H: Hardware>(values: &Values, hardware: &mut H, state: &mut State) 
         hardware.enable_forwarding()?;
         state.forwards = true;
     }
+
+    state.has_enabled_stats = plan.has_enabled_stats;
+    let stats =
+        if plan.has_enabled_stats || !plan.queue_ports.is_empty() { hardware.qdisc_stats() } else { BTreeMap::new() };
+    qos::publish(values, &plan, &state.failed_qdiscs, &stats, &mut picture);
     Ok(picture)
 }
 
@@ -751,6 +823,9 @@ pub fn run() -> io::Result<()> {
     let watched = [
         FIREWALL,
         "Device.NAT.",
+        "Device.QoS.",
+        "Device.Ethernet.",
+        "Device.PPP.",
         "Device.IP.",
         "Device.DHCPv4.Server.Pool.",
         "Device.DHCPv6.",
@@ -774,8 +849,13 @@ pub fn run() -> io::Result<()> {
     bus.say(FIREWALL, &Firewall { Enable: true })?;
     let mut state = State::default();
     loop {
-        match bus.next(Duration::from_secs(30))? {
-            Next::Check(..) | Next::Run(..) => continue,
+        let wait = if state.has_enabled_stats { Duration::from_secs(2) } else { Duration::from_secs(30) };
+        match bus.next(wait)? {
+            Next::Check(id, wanted) => {
+                bus.answer(id, qos::check(&wanted).into_iter().next())?;
+                continue;
+            }
+            Next::Run(..) => continue,
             Next::Event { path, .. } if should_flush_flowtable(&path) => {
                 // Flush stale PPE/WED flowtable entries immediately on roam, steer, or backhaul change.
                 state.made.1.clear();
@@ -846,8 +926,12 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
             .push(Rule([Match::From(port.clone()), Match::Ipv6].into_iter().chain(wrong).collect(), Then::WrongSender));
     }
     if shorten {
-        // Before the rule that ends it for these packets.
-        forward.push(Rule(vec![Match::State(ESTABLISHED)], Then::Shorten));
+        // Before the rule that ends it for these packets. Skip flows marked with NO_OFFLOAD_MARK.
+        let mut matches = vec![Match::State(ESTABLISHED)];
+        if known.qos_no_offload {
+            matches.push(Match::CtMarkZero(qos::NO_OFFLOAD_MARK));
+        }
+        forward.push(Rule(matches, Then::Shorten));
     }
     // Both ways, because what comes back has to fit too.
     forward.push(Rule(vec![Match::Protocol(TCP), Match::TcpBegins], Then::Fit));
@@ -875,13 +959,20 @@ fn rules(known: &Known, shorten: bool) -> Vec<Chain> {
     let nat = |port: &String| Rule(vec![Match::To(port.clone()), Match::Ipv4], Then::Masquerade);
     let mut leaving = known.nat.iter().map(nat).collect::<Vec<_>>();
     leaving.extend(known.hairpin.iter().cloned());
-    vec![
+    let mut chains = vec![
         Chain { hook: Hook::Own, rules: vec![Rule(no_address, Then::Unaddressed)] },
         Chain { hook: Hook::Prerouting, rules: known.prerouting.clone() },
         Chain { hook: Hook::Leaving, rules: leaving },
         Chain { hook: Hook::Input, rules: input },
         Chain { hook: Hook::Forward, rules: forward },
-    ]
+    ];
+    if !known.qos_forward.is_empty() {
+        chains.push(Chain { hook: Hook::QosForward, rules: known.qos_forward.clone() });
+    }
+    if !known.qos_output.is_empty() {
+        chains.push(Chain { hook: Hook::QosOutput, rules: known.qos_output.clone() });
+    }
+    chains
 }
 
 #[cfg(test)]
@@ -1492,5 +1583,96 @@ mod tests {
         assert!(should_flush_flowtable(STEERED));
         assert!(should_flush_flowtable(CLIENT_STEERED));
         assert!(!should_flush_flowtable("Device.WiFi.DataElements.AssociationEvent.Associated!"));
+    }
+
+    #[test]
+    fn qos_bypasses_flowtable_on_shaped_ports_restores_on_disable_and_survives_qdisc_error() {
+        let mut v = Values::new();
+        for (row, name) in [(1, "wan1"), (2, "wan2"), (3, "br1"), (4, "br2")] {
+            v.insert(format!("Device.IP.Interface.{row}.Name"), name.into());
+        }
+        for (row, from, to) in [(1, 3, 1), (2, 4, 2)] {
+            v.insert(format!("Device.Firewall.Policy.{row}.Enable"), "true".into());
+            v.insert(format!("Device.Firewall.Policy.{row}.SourceInterface"), format!("Device.IP.Interface.{from}"));
+            v.insert(format!("Device.Firewall.Policy.{row}.DestinationInterface"), format!("Device.IP.Interface.{to}"));
+            v.insert(format!("Device.Firewall.Policy.{row}.TargetChain"), "Accept".into());
+        }
+        // Shape br1 (expands to lan1, wlan0) and wan1. Unshaped pair (br2 -> lan2, wan2) keeps offload.
+        v.insert("Device.QoS.Shaper.1.Enable".into(), "true".into());
+        v.insert("Device.QoS.Shaper.1.Alias".into(), "br1-s".into());
+        v.insert("Device.QoS.Shaper.1.Interface".into(), "Device.IP.Interface.3".into());
+        v.insert("Device.QoS.Shaper.1.ShapingRate".into(), "50000000".into());
+
+        v.insert("Device.QoS.Shaper.2.Enable".into(), "true".into());
+        v.insert("Device.QoS.Shaper.2.Alias".into(), "wan1-s".into());
+        v.insert("Device.QoS.Shaper.2.Interface".into(), "Device.IP.Interface.1".into());
+        v.insert("Device.QoS.Shaper.2.ShapingRate".into(), "20000000".into());
+
+        v.insert("Device.QoS.Classification.1.Enable".into(), "true".into());
+        v.insert("Device.QoS.Classification.1.Alias".into(), "no-offload".into());
+        v.insert("Device.QoS.Classification.1.AllInterfaces".into(), "true".into());
+        v.insert("Device.QoS.Classification.1.Protocol".into(), "17".into());
+        v.insert("Device.QoS.Classification.1.DestPort".into(), "5060".into());
+        v.insert("Device.QoS.Classification.1.HardwareOffloadEnabled".into(), "false".into());
+
+        let mut hw = hardware::Simulated::new(true);
+        hw.leaves.insert("br1".into(), vec!["lan1".into(), "wlan0".into()]);
+        hw.leaves.insert("br2".into(), vec!["lan2".into()]);
+        let mut state = State::default();
+
+        let pic = reconcile(&v, &mut hw, &mut state).unwrap();
+        assert_eq!(pic.get("Device.QoS.Shaper.1.Status"), Some("Enabled"));
+        assert_eq!(pic.get("Device.QoS.Shaper.2.Status"), Some("Enabled"));
+        assert_eq!(hw.applied.last().unwrap().0, vec!["lan2", "wan2"]);
+        let chains = &hw.applied.last().unwrap().1;
+        assert!(chains.iter().any(|c| c.hook == Hook::QosForward));
+        assert!(chains.iter().any(|c| c.hook == Hook::QosOutput));
+        let fwd = &chains.iter().find(|c| c.hook == Hook::Forward).unwrap().rules;
+        assert!(fwd.iter().any(|r| r.1 == Then::Shorten && r.0.contains(&Match::CtMarkZero(qos::NO_OFFLOAD_MARK))));
+
+        // Single-WAN shaping must disable the flowtable even when the LAN bridge has 6 leaf ports.
+        let mut single_v = Values::new();
+        single_v.insert("Device.IP.Interface.1.Name".into(), "wan".into());
+        single_v.insert("Device.IP.Interface.2.Name".into(), "br1".into());
+        single_v.insert("Device.Firewall.Policy.1.Enable".into(), "true".into());
+        single_v.insert("Device.Firewall.Policy.1.SourceInterface".into(), "Device.IP.Interface.2".into());
+        single_v.insert("Device.Firewall.Policy.1.DestinationInterface".into(), "Device.IP.Interface.1".into());
+        single_v.insert("Device.Firewall.Policy.1.TargetChain".into(), "Accept".into());
+        single_v.insert("Device.QoS.Shaper.1.Enable".into(), "true".into());
+        single_v.insert("Device.QoS.Shaper.1.Alias".into(), "wan-only".into());
+        single_v.insert("Device.QoS.Shaper.1.Interface".into(), "Device.IP.Interface.1".into());
+        single_v.insert("Device.QoS.Shaper.1.ShapingRate".into(), "50000000".into());
+        let mut single_hw = hardware::Simulated::new(true);
+        single_hw.leaves.insert(
+            "br1".into(),
+            vec!["lan1".into(), "lan2".into(), "lan3".into(), "lan4".into(), "wifi1".into(), "wifi2".into()],
+        );
+        let mut single_state = State::default();
+        reconcile(&single_v, &mut single_hw, &mut single_state).unwrap();
+        assert!(single_hw.applied.last().unwrap().0.is_empty());
+        assert_eq!(single_hw.applied.last().unwrap().2, hardware::Offload::None);
+
+        // Disable both shapers -> qdiscs cleared and full flowtable restored.
+        v.insert("Device.QoS.Shaper.1.Enable".into(), "false".into());
+        v.insert("Device.QoS.Shaper.2.Enable".into(), "false".into());
+        let pic = reconcile(&v, &mut hw, &mut state).unwrap();
+        assert_eq!(pic.get("Device.QoS.Shaper.1.Status"), Some("Disabled"));
+        assert_eq!(pic.get("Device.QoS.Shaper.2.Status"), Some("Disabled"));
+        assert!(hw.qdiscs.is_empty());
+        assert_eq!(hw.applied.last().unwrap().0, vec!["lan1", "lan2", "wan1", "wan2", "wlan0"]);
+
+        // Re-enable with CAKE unsupported -> falls back to TBF cleanly.
+        hw.cake_supported = false;
+        v.insert("Device.QoS.Shaper.2.Enable".into(), "true".into());
+        let pic = reconcile(&v, &mut hw, &mut state).unwrap();
+        assert_eq!(pic.get("Device.QoS.Shaper.2.Status"), Some("Enabled"));
+        assert!(matches!(hw.qdiscs.get("wan1"), Some(dot1os_net::QdiscSpec::Tbf { rate_bps: 20_000_000, .. })));
+
+        // Re-enable shaper 1 while qdisc fails -> firewall still succeeds and marks Status = Error.
+        hw.fail_qdisc = Some(io::ErrorKind::NotFound);
+        v.insert("Device.QoS.Shaper.1.Enable".into(), "true".into());
+        let pic = reconcile(&v, &mut hw, &mut state).unwrap();
+        assert_eq!(pic.get("Device.QoS.Shaper.1.Status"), Some("Error"));
+        assert_eq!(pic.get("Device.QoS.Shaper.2.Status"), Some("Enabled"));
     }
 }

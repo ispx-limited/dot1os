@@ -570,6 +570,77 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.PPP.Interface.{i}.X_ISPX-CO_TimeoutCount` | unsigned number | no | - |
 | `Device.PPP.InterfaceNumberOfEntries` | unsigned number | no | - |
 | `Device.PacketCaptureDiagnostics()` | command that takes `Interface`, `Format`, `Duration`, `PacketCount`, `ByteCount`, `FileTarget`, `FilterExpression`, `Username`, `Password` and gives `Status`, `PacketCaptureResult.{i}.FileLocation`, `PacketCaptureResult.{i}.StartTime`, `PacketCaptureResult.{i}.EndTime`, `PacketCaptureResult.{i}.Count` | no | - |
+| `Device.QoS.Classification.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.QoS.Classification.{i}.AllInterfaces` | boolean | yes | `false` |
+| `Device.QoS.Classification.{i}.DSCPCheck` | number, -1 to 63 | yes | `-1` |
+| `Device.QoS.Classification.{i}.DSCPExclude` | boolean | yes | `false` |
+| `Device.QoS.Classification.{i}.DSCPMark` | number, -2 to 63 | yes | `-1` |
+| `Device.QoS.Classification.{i}.DestIP` | text, up to 43 | yes | - |
+| `Device.QoS.Classification.{i}.DestIPExclude` | boolean | yes | `false` |
+| `Device.QoS.Classification.{i}.DestMask` | text, up to 43 | yes | - |
+| `Device.QoS.Classification.{i}.DestPort` | number, -1 to 65535 | yes | `-1` |
+| `Device.QoS.Classification.{i}.DestPortExclude` | boolean | yes | `false` |
+| `Device.QoS.Classification.{i}.DestPortRangeMax` | number, -1 to 65535 | yes | `-1` |
+| `Device.QoS.Classification.{i}.Enable` | boolean | yes | `false` |
+| `Device.QoS.Classification.{i}.HardwareOffloadEnabled` | boolean | yes | `true` |
+| `Device.QoS.Classification.{i}.IPVersion` | number, -1 to 6 | yes | `-1` |
+| `Device.QoS.Classification.{i}.Interface` | row of `Device.IP.Interface.` or `Device.Ethernet.Interface.` or `Device.PPP.Interface.` | yes | - |
+| `Device.QoS.Classification.{i}.Order` | number, 1 to 65535 | yes | `1` |
+| `Device.QoS.Classification.{i}.Protocol` | number, -1 to 255 | yes | `-1` |
+| `Device.QoS.Classification.{i}.ProtocolExclude` | boolean | yes | `false` |
+| `Device.QoS.Classification.{i}.SourceIP` | text, up to 43 | yes | - |
+| `Device.QoS.Classification.{i}.SourceIPExclude` | boolean | yes | `false` |
+| `Device.QoS.Classification.{i}.SourceMask` | text, up to 43 | yes | - |
+| `Device.QoS.Classification.{i}.SourcePort` | number, -1 to 65535 | yes | `-1` |
+| `Device.QoS.Classification.{i}.SourcePortExclude` | boolean | yes | `false` |
+| `Device.QoS.Classification.{i}.SourcePortRangeMax` | number, -1 to 65535 | yes | `-1` |
+| `Device.QoS.Classification.{i}.Status` | one of `Disabled`, `Enabled`, `Error_Misconfigured`, `Error` | no | - |
+| `Device.QoS.Classification.{i}.StopProcessing` | boolean | yes | `true` |
+| `Device.QoS.Classification.{i}.TrafficClass` | number, -1 to 255 | yes | `-1` |
+| `Device.QoS.ClassificationNumberOfEntries` | unsigned number | no | - |
+| `Device.QoS.DefaultDSCPMark` | number, -2 to 63 | yes | `-1` |
+| `Device.QoS.DefaultEthernetPriorityMark` | number, -2 to 7 | yes | `-1` |
+| `Device.QoS.DefaultTrafficClass` | unsigned number | yes | `0` |
+| `Device.QoS.MaxClassificationEntries` | unsigned number | no | - |
+| `Device.QoS.MaxQueueEntries` | unsigned number | no | - |
+| `Device.QoS.MaxShaperEntries` | unsigned number | no | - |
+| `Device.QoS.Queue.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.QoS.Queue.{i}.AllInterfaces` | boolean | yes | `false` |
+| `Device.QoS.Queue.{i}.AssuredRate` | number, -1 to 100000000000 | yes | `-1` |
+| `Device.QoS.Queue.{i}.BufferLength` | unsigned number | no | - |
+| `Device.QoS.Queue.{i}.CurrentAssuredRate` | number, -1 to 100000000000 | no | - |
+| `Device.QoS.Queue.{i}.CurrentShapingRate` | number, -1 to 100000000000 | no | - |
+| `Device.QoS.Queue.{i}.DropAlgorithm` | one of `RED`, `DT`, `WRED`, `BLUE` | yes | `DT` |
+| `Device.QoS.Queue.{i}.Enable` | boolean | yes | `false` |
+| `Device.QoS.Queue.{i}.HardwareAssisted` | boolean | no | - |
+| `Device.QoS.Queue.{i}.Interface` | row of `Device.IP.Interface.` or `Device.Ethernet.Interface.` or `Device.PPP.Interface.` | yes | - |
+| `Device.QoS.Queue.{i}.Precedence` | number, 1 to 255 | yes | `1` |
+| `Device.QoS.Queue.{i}.SchedulerAlgorithm` | one of `WFQ`, `WRR`, `SP` | yes | `SP` |
+| `Device.QoS.Queue.{i}.ShapingBurstSize` | unsigned number | yes | `0` |
+| `Device.QoS.Queue.{i}.ShapingRate` | number, -1 to 100000000000 | yes | `-1` |
+| `Device.QoS.Queue.{i}.Status` | one of `Disabled`, `Enabled`, `Error_Misconfigured`, `Error` | no | - |
+| `Device.QoS.Queue.{i}.TrafficClasses` | list of 16 at most: unsigned number | yes | - |
+| `Device.QoS.Queue.{i}.Weight` | unsigned number | yes | `0` |
+| `Device.QoS.QueueNumberOfEntries` | unsigned number | no | - |
+| `Device.QoS.QueueStats.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.QoS.QueueStats.{i}.DroppedBytes` | unsigned number | no | - |
+| `Device.QoS.QueueStats.{i}.DroppedPackets` | unsigned number | no | - |
+| `Device.QoS.QueueStats.{i}.Enable` | boolean | yes | `false` |
+| `Device.QoS.QueueStats.{i}.Interface` | row of `Device.IP.Interface.` or `Device.Ethernet.Interface.` or `Device.PPP.Interface.` | yes | - |
+| `Device.QoS.QueueStats.{i}.OutputBytes` | unsigned number | no | - |
+| `Device.QoS.QueueStats.{i}.OutputPackets` | unsigned number | no | - |
+| `Device.QoS.QueueStats.{i}.Queue` | row of `Device.QoS.Queue.` | yes | - |
+| `Device.QoS.QueueStats.{i}.QueueOccupancyPackets` | unsigned number | no | - |
+| `Device.QoS.QueueStats.{i}.QueueOccupancyPercentage` | number, 0 to 100 | no | - |
+| `Device.QoS.QueueStats.{i}.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
+| `Device.QoS.QueueStatsNumberOfEntries` | unsigned number | no | - |
+| `Device.QoS.Shaper.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.QoS.Shaper.{i}.Enable` | boolean | yes | `false` |
+| `Device.QoS.Shaper.{i}.Interface` | row of `Device.IP.Interface.` or `Device.Ethernet.Interface.` or `Device.PPP.Interface.` | yes | - |
+| `Device.QoS.Shaper.{i}.ShapingBurstSize` | unsigned number | yes | `0` |
+| `Device.QoS.Shaper.{i}.ShapingRate` | number, -1 to 100000000000 | yes | `-1` |
+| `Device.QoS.Shaper.{i}.Status` | one of `Disabled`, `Enabled`, `Error_Misconfigured`, `Error` | no | - |
+| `Device.QoS.ShaperNumberOfEntries` | unsigned number | no | - |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.Enable` | boolean | yes | `true` |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |
@@ -1005,6 +1076,10 @@ of each row.
 | `Device.NAT.PortMapping.{i}.` | `Alias` |
 | `Device.PPP.Interface.{i}.` | `Alias`, `Name` |
 | `Device.PPP.Interface.{i}.X_ISPX-CO_Fault.{i}.` | `Sequence` |
+| `Device.QoS.Classification.{i}.` | `Alias` |
+| `Device.QoS.Queue.{i}.` | `Alias` |
+| `Device.QoS.QueueStats.{i}.` | `Alias` |
+| `Device.QoS.Shaper.{i}.` | `Alias` |
 | `Device.RouterAdvertisement.InterfaceSetting.{i}.` | `Alias`, `Interface` |
 | `Device.Routing.Router.{i}.` | `Alias` |
 | `Device.Routing.Router.{i}.IPv4Forwarding.{i}.` | `DestIPAddress`, `DestSubnetMask`, `GatewayIPAddress` |

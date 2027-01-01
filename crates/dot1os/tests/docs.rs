@@ -334,6 +334,7 @@ fn the_schema_is_valid_and_complete() {
         "Device.WiFi.Radio.{i}.",
         "Device.IP.Interface.{i}.",
         "Device.Firewall.",
+        "Device.QoS.",
         "Device.LEDs.LED.{i}.",
         "Device.SoftwareModules.",
         "Device.IP.Diagnostics.",

@@ -42,6 +42,10 @@ pub enum Hook {
     Own = 3,
     /// On the way out, where NAT is done.
     Leaving = 4,
+    /// Forwarded packets at mangle priority (-150) for QoS classification and marking.
+    QosForward = 5,
+    /// Locally originated packets at mangle priority (-150) for QoS classification and marking.
+    QosOutput = 6,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,16 +60,32 @@ pub enum Match {
     FromTheLink,
     /// A sender whose address begins with as many bits of this one.
     Sender(IpAddr, u8),
+    /// A sender outside this prefix.
+    NotSender(IpAddr, u8),
     /// A destination whose address begins with as many bits of this one.
     Dest(IpAddr, u8),
+    /// A destination outside this prefix.
+    NotDest(IpAddr, u8),
     /// Source port range (inclusive).
     SourcePort(u16, u16),
+    /// Source port outside range (inclusive).
+    NotSourcePort(u16, u16),
     /// Destination port range (inclusive).
     DestPort(u16, u16),
+    /// Destination port outside range (inclusive).
+    NotDestPort(u16, u16),
     /// An IPv6 sender outside of this /64.
     NotFrom(Ipv6Addr),
     /// The number of the protocol above IP.
     Protocol(u8),
+    /// Any protocol above IP other than this one.
+    NotProtocol(u8),
+    /// Match (or exclude) an IPv4 DSCP value.
+    DscpV4(u8, bool),
+    /// Match (or exclude) an IPv6 DSCP value.
+    DscpV6(u8, bool),
+    /// Match when `(ct mark & mask) == 0`.
+    CtMarkZero(u32),
     /// The first packet of a TCP connection, in either direction.
     TcpBegins,
     /// These bytes, this far into the header of that protocol.
@@ -90,6 +110,16 @@ pub enum Then {
     /// Let the rest of the connection take the short way between the ports, and go on
     /// to the next rule.
     Shorten,
+    /// Apply QoS markings (DSCP, fwmark bits, ct mark bits, socket priority) and optionally stop evaluating further QoS rules.
+    Qos {
+        dscp_v4: Option<u8>,
+        dscp_v6: Option<u8>,
+        mark_clear: u32,
+        mark_set: u32,
+        ct_mark_set: u32,
+        priority: Option<u32>,
+        stop: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -157,21 +187,21 @@ fn batch(short: &[String], chains: &[Chain], hw_offload: bool) -> (Vec<u8>, usiz
         say(NEW_FLOW_TABLE, CREATE, &body);
     }
     for chain in chains {
-        let name = [b'0' + chain.hook as u8, 0];
-        let nat = matches!(chain.hook, Hook::Prerouting | Hook::Leaving);
-        // Before connections are known is -300, DNAT is -100, and SNAT is 100. The kernel has these numbers.
-        let (order, open) = match chain.hook {
-            Hook::Own => (-300i32, true),
-            Hook::Prerouting => (-100, true),
-            Hook::Leaving => (100, true),
-            Hook::Input | Hook::Forward => (0, false),
+        let (name, hook_num, order, open, nat) = match chain.hook {
+            Hook::Prerouting => (b"0\0".as_slice(), 0u32, -100i32, true, true),
+            Hook::Input => (b"1\0".as_slice(), 1, 0, false, false),
+            Hook::Forward => (b"2\0".as_slice(), 2, 0, false, false),
+            Hook::Own => (b"3\0".as_slice(), 3, -300, true, false),
+            Hook::Leaving => (b"4\0".as_slice(), 4, 100, true, true),
+            Hook::QosForward => (b"qos_fwd\0".as_slice(), 2, -150, true, false),
+            Hook::QosOutput => (b"qos_out\0".as_slice(), 3, -150, true, false),
         };
-        let place = [number(1, chain.hook as u32), number(2, order as u32)].concat();
+        let place = [number(1, hook_num), number(2, order as u32)].concat();
         let kind: &[u8] = if nat { b"nat\0" } else { b"filter\0" };
-        let body = [&table[..], &of(3, &name), &of(4 | NESTED, &place), &number(5, open.into()), &of(7, kind)].concat();
+        let body = [&table[..], &of(3, name), &of(4 | NESTED, &place), &number(5, open.into()), &of(7, kind)].concat();
         say(NEW_CHAIN, CREATE, &body);
         for rule in &chain.rules {
-            say(NEW_RULE, CREATE | APPEND, &[&table[..], &of(2, &name), &of(4 | NESTED, &steps(rule))].concat());
+            say(NEW_RULE, CREATE | APPEND, &[&table[..], &of(2, name), &of(4 | NESTED, &steps(rule))].concat());
         }
     }
     message(&mut out, END, 0, &[0, 0, high, low]);
@@ -220,8 +250,12 @@ fn steps(rule: &Rule) -> Vec<u8> {
                 step(b"cmp\0", &compare(0, &[255]));
                 continue;
             }
-            Match::Sender(address, length) | Match::Dest(address, length) => {
-                let is_dest = matches!(part, Match::Dest(..));
+            Match::Sender(address, length)
+            | Match::NotSender(address, length)
+            | Match::Dest(address, length)
+            | Match::NotDest(address, length) => {
+                let is_dest = matches!(part, Match::Dest(..) | Match::NotDest(..));
+                let op = if matches!(part, Match::NotSender(..) | Match::NotDest(..)) { 1 } else { 0 };
                 let (at, bytes) = match address {
                     IpAddr::V4(address) => (if is_dest { 16 } else { 12 }, address.octets().to_vec()),
                     IpAddr::V6(address) => (if is_dest { 24 } else { 8 }, address.octets().to_vec()),
@@ -230,7 +264,7 @@ fn steps(rule: &Rule) -> Vec<u8> {
                 let size = bytes.len() as u32;
                 step(b"payload\0", &[number(1, REGISTER), number(2, 1), number(3, at), number(4, size)]);
                 if *length >= full {
-                    step(b"cmp\0", &compare(0, &bytes));
+                    step(b"cmp\0", &compare(op, &bytes));
                 } else {
                     let mask = (0..bytes.len())
                         .map(|index| {
@@ -241,15 +275,25 @@ fn steps(rule: &Rule) -> Vec<u8> {
                     let wanted = bytes.iter().zip(&mask).map(|(byte, mask)| byte & mask).collect::<Vec<_>>();
                     let (mask, flip) = (value(4, &mask), value(5, &vec![0; bytes.len()]));
                     step(b"bitwise\0", &[number(1, REGISTER), number(2, REGISTER), number(3, size), mask, flip]);
-                    step(b"cmp\0", &compare(0, &wanted));
+                    step(b"cmp\0", &compare(op, &wanted));
                 }
                 continue;
             }
-            Match::SourcePort(lo, hi) | Match::DestPort(lo, hi) => {
-                let at = if matches!(part, Match::DestPort(..)) { 2 } else { 0 };
+            Match::SourcePort(lo, hi)
+            | Match::NotSourcePort(lo, hi)
+            | Match::DestPort(lo, hi)
+            | Match::NotDestPort(lo, hi) => {
+                let at = if matches!(part, Match::DestPort(..) | Match::NotDestPort(..)) { 2 } else { 0 };
+                let exclude = matches!(part, Match::NotSourcePort(..) | Match::NotDestPort(..));
                 step(b"payload\0", &[number(1, REGISTER), number(2, 2), number(3, at), number(4, 2)]);
                 if lo == hi {
-                    step(b"cmp\0", &compare(0, &lo.to_be_bytes()));
+                    step(b"cmp\0", &compare(u32::from(exclude), &lo.to_be_bytes()));
+                } else if exclude {
+                    // NFTA_RANGE_SREG=1, NFTA_RANGE_OP=2 (NFT_RANGE_NEQ=1), FROM_DATA=3, TO_DATA=4.
+                    step(
+                        b"range\0",
+                        &[number(1, REGISTER), number(2, 1), value(3, &lo.to_be_bytes()), value(4, &hi.to_be_bytes())],
+                    );
                 } else {
                     // NFT_CMP_GTE = 5, NFT_CMP_LTE = 3.
                     step(b"cmp\0", &compare(5, &lo.to_be_bytes()));
@@ -260,6 +304,53 @@ fn steps(rule: &Rule) -> Vec<u8> {
             Match::NotFrom(network) => {
                 step(b"payload\0", &[number(1, REGISTER), number(2, 1), number(3, 8), number(4, 8)]);
                 step(b"cmp\0", &compare(1, &network.octets()[..8]));
+                continue;
+            }
+            Match::NotProtocol(protocol) => {
+                step(b"meta\0", &[number(1, REGISTER), number(2, 16)]);
+                step(b"cmp\0", &compare(1, &[*protocol]));
+                continue;
+            }
+            Match::DscpV4(dscp, exclude) => {
+                // IPv4 TOS byte at offset 1; DSCP occupies upper 6 bits (mask 0xfc).
+                step(b"payload\0", &[number(1, REGISTER), number(2, 1), number(3, 1), number(4, 1)]);
+                step(
+                    b"bitwise\0",
+                    &[number(1, REGISTER), number(2, REGISTER), number(3, 1), value(4, &[0xfc]), value(5, &[0])],
+                );
+                step(b"cmp\0", &compare(u32::from(*exclude), &[*dscp << 2]));
+                continue;
+            }
+            Match::DscpV6(dscp, exclude) => {
+                // IPv6 traffic class spans bits 4..12 of bytes 0..2; DSCP is bits 4..10 (mask 0x0fc0).
+                step(b"payload\0", &[number(1, REGISTER), number(2, 1), number(3, 0), number(4, 2)]);
+                step(
+                    b"bitwise\0",
+                    &[
+                        number(1, REGISTER),
+                        number(2, REGISTER),
+                        number(3, 2),
+                        value(4, &[0x0f, 0xc0]),
+                        value(5, &[0, 0]),
+                    ],
+                );
+                step(b"cmp\0", &compare(u32::from(*exclude), &((*dscp as u16) << 6).to_be_bytes()));
+                continue;
+            }
+            Match::CtMarkZero(mask_bits) => {
+                // NFT_CT_MARK = 3, NFTA_CT_DREG = 1, NFTA_CT_KEY = 2.
+                step(b"ct\0", &[number(1, REGISTER), number(2, 3)]);
+                step(
+                    b"bitwise\0",
+                    &[
+                        number(1, REGISTER),
+                        number(2, REGISTER),
+                        number(3, 4),
+                        value(4, &mask_bits.to_ne_bytes()),
+                        value(5, &[0; 4]),
+                    ],
+                );
+                step(b"cmp\0", &compare(0, &[0; 4]));
                 continue;
             }
             Match::From(name) => (6, port(name)),
@@ -309,6 +400,93 @@ fn steps(rule: &Rule) -> Vec<u8> {
             step(b"exthdr\0", &option);
         }
         Then::Shorten => step(b"flow_offload\0", &[of(1, FLOWS)]),
+        Then::Qos { dscp_v4, dscp_v6, mark_clear, mark_set, ct_mark_set, priority, stop } => {
+            if let Some(dscp) = dscp_v4 {
+                // Operate on the aligned 2-byte word at offset 0 (version/IHL + TOS) so
+                // NFT_PAYLOAD_CSUM_INET updates the IPv4 header checksum in the right byte lane
+                // while preserving version/IHL and lower 2 ECN bits.
+                step(b"payload\0", &[number(1, REGISTER), number(2, 1), number(3, 0), number(4, 2)]);
+                step(
+                    b"bitwise\0",
+                    &[
+                        number(1, REGISTER),
+                        number(2, REGISTER),
+                        number(3, 2),
+                        value(4, &[0xff, 0x03]),
+                        value(5, &[0x00, dscp << 2]),
+                    ],
+                );
+                step(
+                    b"payload\0",
+                    &[
+                        number(2, 1),
+                        number(3, 0),
+                        number(4, 2),
+                        number(5, REGISTER),
+                        number(6, 1),
+                        number(7, 10),
+                        number(8, 0),
+                    ],
+                );
+            }
+            if let Some(dscp) = dscp_v6 {
+                // Preserve version nibble and ECN/flow-label bits (mask 0xf03f). IPv6 has no header checksum.
+                step(b"payload\0", &[number(1, REGISTER), number(2, 1), number(3, 0), number(4, 2)]);
+                step(
+                    b"bitwise\0",
+                    &[
+                        number(1, REGISTER),
+                        number(2, REGISTER),
+                        number(3, 2),
+                        value(4, &[0xf0, 0x3f]),
+                        value(5, &((dscp as u16) << 6).to_be_bytes()),
+                    ],
+                );
+                step(b"payload\0", &[number(2, 1), number(3, 0), number(4, 2), number(5, REGISTER), number(6, 0)]);
+            }
+            if mark_clear != 0 || mark_set != 0 {
+                // Clear both `mark_clear` and `mark_set` bits before XORing so result is (old & !clear) | set.
+                let mask = !(mark_clear | mark_set);
+                step(b"meta\0", &[number(1, REGISTER), number(2, 3)]);
+                step(
+                    b"bitwise\0",
+                    &[
+                        number(1, REGISTER),
+                        number(2, REGISTER),
+                        number(3, 4),
+                        value(4, &mask.to_ne_bytes()),
+                        value(5, &mark_set.to_ne_bytes()),
+                    ],
+                );
+                step(b"meta\0", &[number(2, 3), number(3, REGISTER)]);
+            }
+            if ct_mark_set != 0 {
+                // Persist no-offload bit in conntrack mark so reply packets do not offload the flow.
+                // NFT_CT_MARK = 3, NFTA_CT_DREG = 1, NFTA_CT_KEY = 2, NFTA_CT_SREG = 4.
+                let mask = !ct_mark_set;
+                step(b"ct\0", &[number(1, REGISTER), number(2, 3)]);
+                step(
+                    b"bitwise\0",
+                    &[
+                        number(1, REGISTER),
+                        number(2, REGISTER),
+                        number(3, 4),
+                        value(4, &mask.to_ne_bytes()),
+                        value(5, &ct_mark_set.to_ne_bytes()),
+                    ],
+                );
+                step(b"ct\0", &[number(2, 3), number(4, REGISTER)]);
+            }
+            if let Some(prio) = priority {
+                step(b"immediate\0", &[number(1, REGISTER), value(2, &prio.to_ne_bytes())]);
+                // NFT_META_PRIORITY = 2.
+                step(b"meta\0", &[number(2, 2), number(3, REGISTER)]);
+            }
+            if stop {
+                let verdict = of(2 | NESTED, &of(2 | NESTED, &number(1, 1)));
+                step(b"immediate\0", &[number(1, VERDICT), verdict]);
+            }
+        }
     }
     out
 }
@@ -362,5 +540,100 @@ mod tests {
         assert!(is_hw_offload_unsupported(&io::Error::new(io::ErrorKind::Unsupported, "no")));
         assert!(!is_hw_offload_unsupported(&io::Error::from_raw_os_error(1)));
         assert!(!is_hw_offload_unsupported(&io::Error::from_raw_os_error(2)));
+    }
+
+    fn expr_names(bytes: &[u8]) -> Vec<String> {
+        let mut names = Vec::new();
+        for (kind, val) in attributes(bytes) {
+            if kind == 1 {
+                for (ek, ev) in attributes(val) {
+                    if ek == 1 {
+                        let end = ev.iter().position(|b| *b == 0).unwrap_or(ev.len());
+                        names.push(String::from_utf8_lossy(&ev[..end]).into_owned());
+                    }
+                }
+            }
+        }
+        names
+    }
+
+    #[test]
+    fn encodes_qos_chains_matches_and_actions() {
+        let rule = Rule(
+            vec![Match::Ipv4, Match::DscpV4(46, false), Match::NotDestPort(5060, 5070), Match::CtMarkZero(0x10)],
+            Then::Qos {
+                dscp_v4: Some(46),
+                dscp_v6: None,
+                mark_clear: 0x0f,
+                mark_set: 0x04,
+                ct_mark_set: 0x10,
+                priority: Some(4),
+                stop: true,
+            },
+        );
+        let exprs = expr_names(&steps(&rule));
+        assert!(exprs.contains(&"range".to_string()));
+        assert!(exprs.contains(&"bitwise".to_string()));
+        assert!(exprs.contains(&"payload".to_string()));
+        assert!(exprs.contains(&"meta".to_string()));
+        assert!(exprs.contains(&"ct".to_string()));
+        assert!(exprs.contains(&"immediate".to_string()));
+        assert_eq!(exprs.iter().filter(|n| *n == "ct").count(), 3);
+        // IPv4 DSCP rewrite must use aligned offset 0, len 2 for NFT_PAYLOAD_CSUM_INET.
+        let encoded = steps(&rule);
+        let mut saw_v4_dscp_set = false;
+        for (kind, val) in attributes(&encoded) {
+            if kind != 1 {
+                continue;
+            }
+            let mut name = None;
+            let mut data = None;
+            for (ek, ev) in attributes(val) {
+                match ek {
+                    1 => name = Some(ev),
+                    2 => data = Some(ev),
+                    _ => {}
+                }
+            }
+            if name == Some(b"payload\0")
+                && let Some(d) = data
+            {
+                let attrs: Vec<_> = attributes(d).collect();
+                let u32_of = |t: u16| {
+                    attrs.iter().find(|(k, _)| *k == t).map(|(_, v)| u32::from_be_bytes((*v).try_into().unwrap()))
+                };
+                if u32_of(6) == Some(1) {
+                    assert_eq!(u32_of(3), Some(0));
+                    assert_eq!(u32_of(4), Some(2));
+                    assert_eq!(u32_of(7), Some(10));
+                    saw_v4_dscp_set = true;
+                }
+            }
+        }
+        assert!(saw_v4_dscp_set);
+
+        let v6_rule = Rule(
+            vec![Match::Ipv6, Match::DscpV6(46, true)],
+            Then::Qos {
+                dscp_v4: None,
+                dscp_v6: Some(34),
+                mark_clear: 0,
+                mark_set: 0,
+                ct_mark_set: 0,
+                priority: None,
+                stop: false,
+            },
+        );
+        let v6_exprs = expr_names(&steps(&v6_rule));
+        assert_eq!(v6_exprs.iter().filter(|n| *n == "payload").count(), 3);
+
+        let chains = vec![
+            Chain { hook: Hook::QosForward, rules: vec![rule] },
+            Chain { hook: Hook::QosOutput, rules: vec![v6_rule] },
+        ];
+        let (msg, count) = batch(&[], &chains, false);
+        assert_eq!(count, 7); // 3 table ops + 2 chains + 2 rules
+        assert!(msg.windows(8).any(|w| w == b"qos_fwd\0"));
+        assert!(msg.windows(8).any(|w| w == b"qos_out\0"));
     }
 }

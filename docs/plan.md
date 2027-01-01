@@ -14,7 +14,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 ## Where we are now
 
 - **Core and security:** 17 isolated processes on one bus in a single Rust binary, atomic TR-181 commits, flash-backed state, and 90-second automatic rollback when controller reachability breaks.
-- **Networking and Wi-Fi:** declarative VLANs, bridges, NAT with hardware flow offload, default-closed firewall, IPv4 port forwarding, IPv6 pinholes, DHCPv4/v6 (with RFC 9818 downstream routers), DNS relay, PPPoE, NTPv4, and multi-radio WPA3 Wi-Fi with automatic channel selection and band steering.
+- **Networking and Wi-Fi:** declarative VLANs, bridges, NAT with hardware flow offload, default-closed firewall, IPv4 port forwarding, IPv6 pinholes, QoS shaping, DSCP classification, and queue stats, DHCPv4/v6 (with RFC 9818 downstream routers), DNS relay, PPPoE, NTPv4, and multi-radio WPA3 Wi-Fi with automatic channel selection and band steering.
 - **Management and apps:** multi-controller USP over TLS 1.2/1.3, `ControllerTrust.Role` permissions, per-unit password rotation, unified `isp.toml` profiles, signed A/B upgrades with 3-boot rollback, remote TR-181 diagnostics, and sandboxed OCI apps (`Device.SoftwareModules.`, USP Broker sockets, flash budgets).
 - **Hardware:** 64-bit ARM (`arm64`), signed Wi-Fi 6 modules, 5.74 s boot, and 1.81 Gbps bidirectional hardware-offloaded NAT at under 1% CPU on 1 Gbps links.
 
@@ -55,7 +55,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 - AIOps interface, system health, and routing telemetry (`Stats`, `ProcessStatus`, `TemperatureStatus`, `Routing`, `InterfaceStack`, #256). **Done.**
 - Advanced AIOps diagnostics (TR-471 `IPLayerCapacity`, bounded `PacketCaptureDiagnostics`, `SelfTestDiagnostics`, #257). **Done.**
 - `Device.BulkData.` periodic telemetry push for AIOps baselines (#258). **Done.**
-- `Device.QoS.` queue stats, classification, and shaping for bufferbloat and VoIP (#259).
+- `Device.QoS.` queue stats, classification, and shaping for bufferbloat and VoIP (#259). **Done.**
 - Release versioning (#86), release contents and licensing (#87), and per-model/chipset release images (#251).
 - TR-104 Issue 2 Voice service and minimal SIP client for VoIP/FXS boards (#252).
 - Evaluate TR-140 Storage service as an optional OCI app (#253).

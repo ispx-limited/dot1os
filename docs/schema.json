@@ -2144,6 +2144,7 @@
       "table": true
     },
     "Device.Firewall.": {
+      "checks": true,
       "managers": [
         "firewall"
       ],
@@ -2163,6 +2164,7 @@
       }
     },
     "Device.Firewall.Pinhole.{i}.": {
+      "checks": true,
       "creatable": true,
       "keys": [
         "Alias"
@@ -2282,6 +2284,7 @@
       "table": true
     },
     "Device.Firewall.Policy.{i}.": {
+      "checks": true,
       "creatable": true,
       "keys": [
         "Alias"
@@ -3694,6 +3697,7 @@
       "table": true
     },
     "Device.NAT.": {
+      "checks": true,
       "managers": [
         "firewall"
       ],
@@ -3709,6 +3713,7 @@
       }
     },
     "Device.NAT.InterfaceSetting.{i}.": {
+      "checks": true,
       "creatable": true,
       "keys": [
         "Alias",
@@ -3753,6 +3758,7 @@
       "table": true
     },
     "Device.NAT.PortMapping.{i}.": {
+      "checks": true,
       "creatable": true,
       "keys": [
         "Alias"
@@ -4176,6 +4182,547 @@
           "values": [
             "Info",
             "Warning",
+            "Error"
+          ],
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.QoS.": {
+      "checks": true,
+      "managers": [
+        "firewall"
+      ],
+      "parameters": {
+        "ClassificationNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "DefaultDSCPMark": {
+          "default": "-1",
+          "link": true,
+          "max": 63,
+          "min": -2,
+          "type": "int",
+          "writable": true
+        },
+        "DefaultEthernetPriorityMark": {
+          "default": "-1",
+          "link": true,
+          "max": 7,
+          "min": -2,
+          "type": "int",
+          "writable": true
+        },
+        "DefaultTrafficClass": {
+          "default": "0",
+          "link": true,
+          "type": "uint",
+          "writable": true
+        },
+        "MaxClassificationEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "MaxQueueEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "MaxShaperEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "QueueNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "QueueStatsNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "ShaperNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        }
+      }
+    },
+    "Device.QoS.Classification.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "firewall"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "link": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "AllInterfaces": {
+          "default": "false",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "DSCPCheck": {
+          "default": "-1",
+          "link": true,
+          "max": 63,
+          "min": -1,
+          "type": "int",
+          "writable": true
+        },
+        "DSCPExclude": {
+          "default": "false",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "DSCPMark": {
+          "default": "-1",
+          "link": true,
+          "max": 63,
+          "min": -2,
+          "type": "int",
+          "writable": true
+        },
+        "DestIP": {
+          "link": true,
+          "max": 43,
+          "type": "text",
+          "writable": true
+        },
+        "DestIPExclude": {
+          "default": "false",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "DestMask": {
+          "link": true,
+          "max": 43,
+          "type": "text",
+          "writable": true
+        },
+        "DestPort": {
+          "default": "-1",
+          "link": true,
+          "max": 65535,
+          "min": -1,
+          "type": "int",
+          "writable": true
+        },
+        "DestPortExclude": {
+          "default": "false",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "DestPortRangeMax": {
+          "default": "-1",
+          "link": true,
+          "max": 65535,
+          "min": -1,
+          "type": "int",
+          "writable": true
+        },
+        "Enable": {
+          "default": "false",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "HardwareOffloadEnabled": {
+          "default": "true",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "IPVersion": {
+          "default": "-1",
+          "link": true,
+          "max": 6,
+          "min": -1,
+          "type": "int",
+          "writable": true
+        },
+        "Interface": {
+          "link": true,
+          "tables": [
+            "Device.IP.Interface.",
+            "Device.Ethernet.Interface.",
+            "Device.PPP.Interface."
+          ],
+          "type": "row",
+          "writable": true
+        },
+        "Order": {
+          "default": "1",
+          "link": true,
+          "max": 65535,
+          "min": 1,
+          "type": "int",
+          "writable": true
+        },
+        "Protocol": {
+          "default": "-1",
+          "link": true,
+          "max": 255,
+          "min": -1,
+          "type": "int",
+          "writable": true
+        },
+        "ProtocolExclude": {
+          "default": "false",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "SourceIP": {
+          "link": true,
+          "max": 43,
+          "type": "text",
+          "writable": true
+        },
+        "SourceIPExclude": {
+          "default": "false",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "SourceMask": {
+          "link": true,
+          "max": 43,
+          "type": "text",
+          "writable": true
+        },
+        "SourcePort": {
+          "default": "-1",
+          "link": true,
+          "max": 65535,
+          "min": -1,
+          "type": "int",
+          "writable": true
+        },
+        "SourcePortExclude": {
+          "default": "false",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "SourcePortRangeMax": {
+          "default": "-1",
+          "link": true,
+          "max": 65535,
+          "min": -1,
+          "type": "int",
+          "writable": true
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Disabled",
+            "Enabled",
+            "Error_Misconfigured",
+            "Error"
+          ],
+          "writable": false
+        },
+        "StopProcessing": {
+          "default": "true",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "TrafficClass": {
+          "default": "-1",
+          "link": true,
+          "max": 255,
+          "min": -1,
+          "type": "int",
+          "writable": true
+        }
+      },
+      "table": true
+    },
+    "Device.QoS.Queue.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "firewall"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "link": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "AllInterfaces": {
+          "default": "false",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "AssuredRate": {
+          "default": "-1",
+          "link": true,
+          "max": 100000000000,
+          "min": -1,
+          "type": "int",
+          "writable": true
+        },
+        "BufferLength": {
+          "type": "uint",
+          "writable": false
+        },
+        "CurrentAssuredRate": {
+          "max": 100000000000,
+          "min": -1,
+          "type": "int",
+          "writable": false
+        },
+        "CurrentShapingRate": {
+          "max": 100000000000,
+          "min": -1,
+          "type": "int",
+          "writable": false
+        },
+        "DropAlgorithm": {
+          "default": "DT",
+          "link": true,
+          "type": "choice",
+          "values": [
+            "RED",
+            "DT",
+            "WRED",
+            "BLUE"
+          ],
+          "writable": true
+        },
+        "Enable": {
+          "default": "false",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "HardwareAssisted": {
+          "type": "bool",
+          "writable": false
+        },
+        "Interface": {
+          "link": true,
+          "tables": [
+            "Device.IP.Interface.",
+            "Device.Ethernet.Interface.",
+            "Device.PPP.Interface."
+          ],
+          "type": "row",
+          "writable": true
+        },
+        "Precedence": {
+          "default": "1",
+          "link": true,
+          "max": 255,
+          "min": 1,
+          "type": "int",
+          "writable": true
+        },
+        "SchedulerAlgorithm": {
+          "default": "SP",
+          "link": true,
+          "type": "choice",
+          "values": [
+            "WFQ",
+            "WRR",
+            "SP"
+          ],
+          "writable": true
+        },
+        "ShapingBurstSize": {
+          "default": "0",
+          "link": true,
+          "type": "uint",
+          "writable": true
+        },
+        "ShapingRate": {
+          "default": "-1",
+          "link": true,
+          "max": 100000000000,
+          "min": -1,
+          "type": "int",
+          "writable": true
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Disabled",
+            "Enabled",
+            "Error_Misconfigured",
+            "Error"
+          ],
+          "writable": false
+        },
+        "TrafficClasses": {
+          "link": true,
+          "max_items": 16,
+          "of": {
+            "type": "uint"
+          },
+          "type": "list",
+          "writable": true
+        },
+        "Weight": {
+          "default": "0",
+          "link": true,
+          "type": "uint",
+          "writable": true
+        }
+      },
+      "table": true
+    },
+    "Device.QoS.QueueStats.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "firewall"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "link": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "DroppedBytes": {
+          "type": "uint",
+          "writable": false
+        },
+        "DroppedPackets": {
+          "type": "uint",
+          "writable": false
+        },
+        "Enable": {
+          "default": "false",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "Interface": {
+          "link": true,
+          "tables": [
+            "Device.IP.Interface.",
+            "Device.Ethernet.Interface.",
+            "Device.PPP.Interface."
+          ],
+          "type": "row",
+          "writable": true
+        },
+        "OutputBytes": {
+          "type": "uint",
+          "writable": false
+        },
+        "OutputPackets": {
+          "type": "uint",
+          "writable": false
+        },
+        "Queue": {
+          "link": true,
+          "tables": [
+            "Device.QoS.Queue."
+          ],
+          "type": "row",
+          "writable": true
+        },
+        "QueueOccupancyPackets": {
+          "type": "uint",
+          "writable": false
+        },
+        "QueueOccupancyPercentage": {
+          "max": 100,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Disabled",
+            "Enabled",
+            "Error"
+          ],
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.QoS.Shaper.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "firewall"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "link": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "Enable": {
+          "default": "false",
+          "link": true,
+          "type": "bool",
+          "writable": true
+        },
+        "Interface": {
+          "link": true,
+          "tables": [
+            "Device.IP.Interface.",
+            "Device.Ethernet.Interface.",
+            "Device.PPP.Interface."
+          ],
+          "type": "row",
+          "writable": true
+        },
+        "ShapingBurstSize": {
+          "default": "0",
+          "link": true,
+          "type": "uint",
+          "writable": true
+        },
+        "ShapingRate": {
+          "default": "-1",
+          "link": true,
+          "max": 100000000000,
+          "min": -1,
+          "type": "int",
+          "writable": true
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Disabled",
+            "Enabled",
+            "Error_Misconfigured",
             "Error"
           ],
           "writable": false

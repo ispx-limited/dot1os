@@ -69,7 +69,7 @@ Each manager runs in its own process from the same executable, using a manifest 
 Every network object is a TR-181 row referencing its lower layer (interface, VLAN, bridge, or PPP link).
 
 - **`network` reconciles Linux declaratively**, diffing bridges, VLANs, addresses, and routes on each commit and reacting to kernel link events.
-- **Default-closed `nftables` firewall.** Rules replace atomically before forwarding turns on, and established connections move into a flowtable with hardware offload when supported (falling back to software flowtables automatically).
+- **Default-closed `nftables` firewall.** Rules replace atomically before forwarding turns on, and established connections move into a flowtable with hardware offload when supported (falling back to software flowtables automatically). Ports with active `Device.QoS.` shaping or queues, and flows matched with `HardwareOffloadEnabled = false`, bypass the flowtable so shaping and DSCP marking stay accurate.
 - **WAN, IPv6, DNS, and NTP.** Supports DHCPv4, PPPoE, DHCPv6 prefix delegation (including downstream routers per RFC 9818), a local DNS relay (`.lan` names, caching, failover, rebind protection), and NTPv4 time sync. See [standards](standards.md) for RFC coverage and deliberate deviations.
 - **Inbound access stays closed.** IPv4 port forwarding (`Device.NAT.PortMapping.`), IPv6 pinholes (`Device.Firewall.Pinhole.`), and key-only SSH (`Device.SSH.Server.`, home network only by default) open only when explicitly configured.
 
