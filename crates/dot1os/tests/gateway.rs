@@ -3408,7 +3408,7 @@ fn bulkdata_profiles_push_limits_and_retention() {
         assert!(!report.is_empty());
         if obj == "Device.BulkData.Profile.1." {
             assert!(report[0]["CollectionTime"].is_u64(), "{json}");
-            assert!(report[0]["Device"]["DeviceInfo"]["UpTime"].is_string(), "{json}");
+            assert!(report[0]["Device"]["DeviceInfo"]["UpTime"].is_u64(), "{json}");
             saw_p1 = true;
         } else if obj == "Device.BulkData.Profile.2." {
             assert!(report[0]["CollectionTime"].as_str().is_some_and(|s| s.ends_with('Z')), "{json}");

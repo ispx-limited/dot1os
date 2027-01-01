@@ -381,6 +381,24 @@ fn apply_defaults(values: &mut BTreeMap<String, String>, row: &str, defs: &[Def]
     }
 }
 
+/// Converts a TR-181 scalar value to its native TR-157 Annex A JSON representation.
+fn json_value_for(model: &Model, path: &str, raw: &str) -> JsonValue {
+    match model.def(path).map(|d| &d.kind) {
+        Some(Kind::Bool) => match raw {
+            "true" => JsonValue::Bool(true),
+            "false" => JsonValue::Bool(false),
+            _ => JsonValue::String(raw.to_string()),
+        },
+        Some(Kind::Uint | Kind::Ulong) => {
+            raw.parse::<u64>().map_or_else(|_| JsonValue::String(raw.to_string()), JsonValue::from)
+        }
+        Some(Kind::Int { .. }) => {
+            raw.parse::<i64>().map_or_else(|_| JsonValue::String(raw.to_string()), JsonValue::from)
+        }
+        _ => JsonValue::String(raw.to_string()),
+    }
+}
+
 /// Expands and filters a profile's parameters for one collection snapshot.
 /// Enforces exclusions, controller read permissions, secret omission, and remaining budget.
 pub fn expand_profile_params(
@@ -388,7 +406,7 @@ pub fn expand_profile_params(
     permit: &Permit,
     profile_row: &str,
     budget: usize,
-) -> Vec<(String, String)> {
+) -> Vec<(String, JsonValue)> {
     let mut included: BTreeMap<String, String> = BTreeMap::new();
     let mut excluded: BTreeSet<String> = BTreeSet::new();
 
@@ -418,22 +436,39 @@ pub fn expand_profile_params(
             continue;
         }
         if let Some(val) = model.values.get(&path) {
-            out.push((key, val.clone()));
+            out.push((key, json_value_for(model, &path, val)));
         }
     }
     out
 }
 
+/// Builds the reported JSON key per TR-157 Annex A.4 `Parameter.{i}.Name` aliasing rules.
 fn report_key(reference: &str, name: &str, resolved_path: &str) -> String {
     let name = name.trim();
     if name.is_empty() || name == reference {
         return resolved_path.to_string();
     }
-    if reference.contains('*') || reference.contains('[') || reference.ends_with('.') {
-        // Keep the full path for wildcard/partial references so keys stay unique and decodable.
-        return resolved_path.to_string();
+    let has_wild = reference.contains('*') || reference.contains('[');
+    let is_partial = reference.ends_with('.');
+    if !has_wild && !is_partial {
+        return name.to_string();
     }
-    name.to_string()
+    if !has_wild {
+        let suffix = resolved_path.strip_prefix(reference).unwrap_or("");
+        return if suffix.is_empty() { name.to_string() } else { format!("{name}.{suffix}") };
+    }
+    let ref_parts: Vec<&str> = reference.trim_end_matches('.').split('.').collect();
+    let res_parts: Vec<&str> = resolved_path.split('.').collect();
+    let mut parts: Vec<&str> = vec![name];
+    for (ref_seg, res_seg) in ref_parts.iter().zip(res_parts.iter()) {
+        if *ref_seg == "*" || ref_seg.starts_with('[') {
+            parts.push(res_seg);
+        }
+    }
+    if is_partial && res_parts.len() > ref_parts.len() {
+        parts.extend_from_slice(&res_parts[ref_parts.len()..]);
+    }
+    parts.join(".")
 }
 
 /// Encodes a single collection entry as a JSON object for `Report`.
@@ -441,7 +476,7 @@ pub fn encode_entry(
     format: JsonReportFormat,
     timestamp_mode: JsonReportTimestamp,
     unix_secs: u64,
-    params: &[(String, String)],
+    params: &[(String, JsonValue)],
 ) -> Map<String, JsonValue> {
     let mut entry = Map::new();
     match timestamp_mode {
@@ -456,12 +491,12 @@ pub fn encode_entry(
     match format {
         JsonReportFormat::NameValuePair => {
             for (k, v) in params {
-                entry.insert(k.clone(), JsonValue::String(v.clone()));
+                entry.insert(k.clone(), v.clone());
             }
         }
         JsonReportFormat::ObjectHierarchy => {
             for (k, v) in params {
-                insert_nested(&mut entry, k, JsonValue::String(v.clone()));
+                insert_nested(&mut entry, k, v.clone());
             }
         }
     }
@@ -731,9 +766,31 @@ mod tests {
 
     #[test]
     fn encodes_object_hierarchy_and_name_value_pair() {
+        let mut m = model_with_stats();
+        m.learn(
+            [
+                dot1os_sdk::Def::status("Device.Sample.Enable", Kind::Bool),
+                dot1os_sdk::Def::status("Device.Sample.RSSI", Kind::Int { min: -200, max: 0 }),
+                dot1os_sdk::Def::status("Device.Sample.Status", Kind::Text { max: 16 }),
+            ]
+            .to_vec(),
+        );
+        m.values.insert("Device.Sample.Enable".into(), "true".into());
+        m.values.insert("Device.Sample.RSSI".into(), "-55".into());
+        m.values.insert("Device.Sample.Status".into(), "Up".into());
+
         let params = vec![
-            ("Device.IP.Interface.1.Stats.BytesSent".into(), "100".into()),
-            ("Device.IP.Interface.1.Stats.BytesReceived".into(), "200".into()),
+            (
+                "Device.IP.Interface.1.Stats.BytesSent".into(),
+                json_value_for(&m, "Device.IP.Interface.1.Stats.BytesSent", "100"),
+            ),
+            (
+                "Device.IP.Interface.1.Stats.BytesReceived".into(),
+                json_value_for(&m, "Device.IP.Interface.1.Stats.BytesReceived", "200"),
+            ),
+            ("Device.Sample.Enable".into(), json_value_for(&m, "Device.Sample.Enable", "true")),
+            ("Device.Sample.RSSI".into(), json_value_for(&m, "Device.Sample.RSSI", "-55")),
+            ("Device.Sample.Status".into(), json_value_for(&m, "Device.Sample.Status", "Up")),
         ];
         let oh = encode_report(&[encode_entry(
             JsonReportFormat::ObjectHierarchy,
@@ -743,8 +800,11 @@ mod tests {
         )]);
         let v: JsonValue = serde_json::from_str(&oh).unwrap();
         assert_eq!(v["Report"][0]["CollectionTime"], 1_700_000_000);
-        assert_eq!(v["Report"][0]["Device"]["IP"]["Interface"]["1"]["Stats"]["BytesSent"], "100");
-        assert_eq!(v["Report"][0]["Device"]["IP"]["Interface"]["1"]["Stats"]["BytesReceived"], "200");
+        assert_eq!(v["Report"][0]["Device"]["IP"]["Interface"]["1"]["Stats"]["BytesSent"], 100);
+        assert_eq!(v["Report"][0]["Device"]["IP"]["Interface"]["1"]["Stats"]["BytesReceived"], 200);
+        assert_eq!(v["Report"][0]["Device"]["Sample"]["Enable"], true);
+        assert_eq!(v["Report"][0]["Device"]["Sample"]["RSSI"], -55);
+        assert_eq!(v["Report"][0]["Device"]["Sample"]["Status"], "Up");
 
         let nvp = encode_report(&[encode_entry(
             JsonReportFormat::NameValuePair,
@@ -754,7 +814,10 @@ mod tests {
         )]);
         let v2: JsonValue = serde_json::from_str(&nvp).unwrap();
         assert_eq!(v2["Report"][0]["CollectionTime"], "2023-11-14T22:13:20Z");
-        assert_eq!(v2["Report"][0]["Device.IP.Interface.1.Stats.BytesSent"], "100");
+        assert_eq!(v2["Report"][0]["Device.IP.Interface.1.Stats.BytesSent"], 100);
+        assert_eq!(v2["Report"][0]["Device.Sample.Enable"], true);
+        assert_eq!(v2["Report"][0]["Device.Sample.RSSI"], -55);
+        assert_eq!(v2["Report"][0]["Device.Sample.Status"], "Up");
 
         let no_ts = encode_report(&[encode_entry(
             JsonReportFormat::NameValuePair,
@@ -764,6 +827,46 @@ mod tests {
         )]);
         let v3: JsonValue = serde_json::from_str(&no_ts).unwrap();
         assert!(v3["Report"][0].get("CollectionTime").is_none());
+    }
+
+    #[test]
+    fn aliases_parameter_names_for_exact_partial_and_wildcard_references() {
+        assert_eq!(
+            report_key("Device.IP.Interface.1.Stats.BytesSent", "", "Device.IP.Interface.1.Stats.BytesSent"),
+            "Device.IP.Interface.1.Stats.BytesSent"
+        );
+        assert_eq!(
+            report_key(
+                "Device.IP.Interface.1.Stats.BytesSent",
+                "Device.IP.Interface.1.Stats.BytesSent",
+                "Device.IP.Interface.1.Stats.BytesSent"
+            ),
+            "Device.IP.Interface.1.Stats.BytesSent"
+        );
+        assert_eq!(
+            report_key("Device.IP.Interface.1.Stats.BytesSent", "WanBytes", "Device.IP.Interface.1.Stats.BytesSent"),
+            "WanBytes"
+        );
+        assert_eq!(
+            report_key("Device.IP.Interface.1.Stats.", "WanStats", "Device.IP.Interface.1.Stats.BytesSent"),
+            "WanStats.BytesSent"
+        );
+        assert_eq!(
+            report_key("Device.IP.Interface.*.Stats.BytesSent", "WanBytes", "Device.IP.Interface.1.Stats.BytesSent"),
+            "WanBytes.1"
+        );
+        assert_eq!(
+            report_key("Device.IP.Interface.*.Stats.", "WanStats", "Device.IP.Interface.1.Stats.BytesSent"),
+            "WanStats.1.BytesSent"
+        );
+        assert_eq!(
+            report_key(
+                "Device.WiFi.AccessPoint.*.AssociatedDevice.*.SignalStrength",
+                "StaRssi",
+                "Device.WiFi.AccessPoint.2.AssociatedDevice.5.SignalStrength"
+            ),
+            "StaRssi.2.5"
+        );
     }
 
     #[test]
