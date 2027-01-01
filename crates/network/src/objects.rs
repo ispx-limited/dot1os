@@ -1,7 +1,7 @@
 //! What the network manager answers for, as TR-181 has it.
 
 use dot1os_net::Stats;
-use dot1os_sdk::{Def, Link, List, Number, Object, Place, Text, choice, object, tables};
+use dot1os_sdk::{Def, Link, List, Number, Object, Place, Text, Time, choice, object, tables};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 pub const PORTS: &str = "Device.Ethernet.Interface.";
@@ -193,16 +193,22 @@ object! {
 choice!(Source { PrefixDelegation, Child });
 choice!(PrefixState { Preferred, Deprecated });
 object! {
-    /// What the provider gave, on its network, and the parts of it, on the networks at home. The times are in
-    /// seconds since the gateway started.
+    /// A backhaul STA endpoint's Linux netdev name.
+    pub view struct EndPointDev in "Device.WiFi.EndPoint.{i}." { Name as "X_ISPX-CO_Name": Text<16> }
+}
+object! {
+    /// What the provider gave, on its network, and the parts of it, on the networks at home.
     pub status struct Prefix6 in "Device.IP.Interface.{i}.IPv6Prefix.{i}." by Prefix {
         Prefix: Text<43>,
         PrefixStatus: PrefixState,
         Origin: Source,
         /// A part of it that the provider keeps for the line.
         Excluded as "X_ISPX-CO_Excluded": Text<43>,
+        /// Monotonic uptime seconds retained for boot-before-NTP RA countdowns.
         PreferredUntil as "X_ISPX-CO_PreferredUntil": Option<u64>,
         ValidUntil as "X_ISPX-CO_ValidUntil": Option<u64>,
+        PreferredLifetime: Time,
+        ValidLifetime: Time,
     }
 }
 object! {

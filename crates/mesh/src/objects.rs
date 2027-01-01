@@ -6,11 +6,12 @@ pub const NETWORK: &str = "Device.WiFi.DataElements.Network.";
 pub const NODES: &str = "Device.WiFi.DataElements.Network.Device.";
 pub const HOSTS: &str = "Device.Hosts.Host.";
 pub const AGENT_ONBOARD: &str = "Device.WiFi.DataElements.Network.AgentOnboard!";
-pub const BACKHAUL_CHANGE: &str = "Device.WiFi.DataElements.Network.BackhaulChange!";
+pub const BACKHAUL_CHANGE: &str = "Device.WiFi.DataElements.Network.Device.{i}.BackhaulChange!";
 pub const ONBOARD_FAULT: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_OnboardingFault!";
 pub const ROLE_PATH: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_Role";
 pub const STEERED: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_Steered!";
 pub const CLIENT_STEERED: &str = "Device.WiFi.DataElements.Network.X_ISPX-CO_ClientSteered!";
+pub const CONTROLLER_BTM_STEER: &str = "Device.WiFi.DataElements.Network.ControllerBTMSteer!";
 
 choice!(Role { Controller, Agent, Auto });
 choice!(ControllerOpMode { NotSupported, SupportedNotEnabled, Running });
@@ -122,7 +123,7 @@ object! {
 }
 
 object! {
-    pub status struct BackhaulState in "Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul." {
+    pub status struct BackhaulState in "Device.WiFi.DataElements.Network.Device.{i}." {
         BackhaulMACAddress: Text<17>,
         BackhaulALID: Text<17>,
         BackhaulMediaType: Text<32>,
@@ -215,10 +216,13 @@ object! {
 
 object! {
     pub status struct Onboarded in "" {
-        ID: Mac,
-        Role: Text<16>,
-        ViaAllowlist: bool,
-        AlreadyEnrolled: bool,
+        DeviceID: Mac,
+        BackhaulSta: Text<17>,
+        BackhaulMACAddress: Text<17>,
+        BackhaulALID: Text<17>,
+        Role as "X_ISPX-CO_Role": Text<16>,
+        ViaAllowlist as "X_ISPX-CO_ViaAllowlist": bool,
+        AlreadyEnrolled as "X_ISPX-CO_AlreadyEnrolled": bool,
     }
 }
 
@@ -231,9 +235,25 @@ object! {
 
 object! {
     pub status struct BackhaulChanged in "" {
-        ID: Mac,
-        BackhaulMACAddress: Text<17>,
-        BackhaulMediaType: Text<32>,
+        MACAddress: Mac,
+        TargetBSSID: Text<17>,
+        ResultCode: Text<16>,
+        ReasonCode: Text<32>,
+        BackhaulMediaType as "X_ISPX-CO_BackhaulMediaType": Text<32>,
+    }
+}
+
+object! {
+    pub status struct ControllerBtmSteer in "" {
+        BSSID: Mac,
+        STAMAC: Mac,
+        BTMStatusCode: Text<32>,
+    }
+}
+
+object! {
+    pub status struct CommandStatus in "" {
+        Status: Text<32>,
     }
 }
 
@@ -254,6 +274,8 @@ object! {
 object! {
     pub status struct SteerTarget in "" {
         TargetBSS: Mac,
+        Channel: Option<Number<0, 255>>,
+        TimeOut: Option<u32>,
     }
 }
 
@@ -275,11 +297,16 @@ pub fn defs() -> Vec<Def> {
     defs.extend(SteeringSummary::defs());
     defs.extend(Past::defs());
     defs.extend(Host::defs());
-    defs.push(command("Device.WiFi.DataElements.Network.Device.{i}.InitiateWPSPBC()", &[], &[]));
-    defs.push(command("Device.WiFi.DataElements.Network.Device.{i}.SteerWiFiBackhaul()", &SteerTarget::defs(), &[]));
+    defs.push(command("Device.WiFi.DataElements.Network.Device.{i}.InitiateWPSPBC()", &[], &CommandStatus::defs()));
+    defs.push(command(
+        "Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.SteerWiFiBackhaul()",
+        &SteerTarget::defs(),
+        &CommandStatus::defs(),
+    ));
     defs.push(event(AGENT_ONBOARD, &[Onboarded::FIELDS]));
     defs.push(event(BACKHAUL_CHANGE, &[BackhaulChanged::FIELDS]));
     defs.push(event(ONBOARD_FAULT, &[Fault::FIELDS]));
     defs.push(event(CLIENT_STEERED, &[ClientSteerEvent::FIELDS]));
+    defs.push(event(CONTROLLER_BTM_STEER, &[ControllerBtmSteer::FIELDS]));
     defs
 }

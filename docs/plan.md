@@ -49,7 +49,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 ### 0.4.0: Standards depth, AIOps telemetry, release images, and VoIP/FXS
 
 - Audit TR-181 Issue 2 Amendment 22 USP and companion BBF models (`TR-104`, `TR-140`, `TR-143`, `TR-157`, #250). **Done.**
-- Fix TR-181 2.22 USP spec drift and standardize replaceable `X_ISPX-CO_` extensions (#255).
+- Fix TR-181 2.22 USP spec drift and standardize replaceable `X_ISPX-CO_` extensions (#255). **Done.**
 - Wire USP Broker `Operate` commands with `direct_notify`, isolate app `Subscription.` rows, and add `dot1oscli supported` (#263).
 - Extract shared TR-369 UDS client crate and standalone container client CLI (#262).
 - AIOps interface, system health, and routing telemetry (`Stats`, `ProcessStatus`, `TemperatureStatus`, `Routing`, `InterfaceStack`, #256).

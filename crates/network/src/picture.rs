@@ -5,8 +5,8 @@
 //! make no sense together. It touches nothing, so it can be tested with any gateway.
 
 use crate::objects::{
-    APPS, Address, Announced, AppNet, BRIDGES, Bridge as BridgeRow, Delegated, Device, Holder, Lease, Lease6, Network,
-    PORTS, PPP, Pool6, Port, Ppp, PppAddress, PppAddress6, Source, Termination, Vlan, VlanPort,
+    APPS, Address, Announced, AppNet, BRIDGES, Bridge as BridgeRow, Delegated, Device, EndPointDev, Holder, Lease,
+    Lease6, Network, PORTS, PPP, Pool6, Port, Ppp, PppAddress, PppAddress6, Source, Termination, Vlan, VlanPort,
 };
 use dot1os_sdk::{Gather, Object, Values};
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,9 +127,17 @@ impl Drawing<'_> {
         self.drawn.wrong.insert(row.into(), why.into());
     }
 
+    fn dev_name(&self, socket: &str) -> String {
+        if socket.starts_with("Device.WiFi.EndPoint.") {
+            EndPointDev::read(self.values, socket).Name.0
+        } else {
+            Device::read(self.values, socket).Name.0
+        }
+    }
+
     /// Takes a socket for one row, unless another one has it.
     fn take(&mut self, row: &str, socket: &str) -> Option<String> {
-        let name = Device::read(self.values, socket).Name.0;
+        let name = self.dev_name(socket);
         if name.is_empty() {
             self.wrong(row, "the port is not there");
             return None;
@@ -158,7 +166,7 @@ impl Drawing<'_> {
                         continue;
                     };
                     // A radio that is off is no fault of its port, which waits for it.
-                    if !socket.starts_with(PORTS) && Device::read(self.values, socket).Name.is_empty() {
+                    if !socket.starts_with(PORTS) && self.dev_name(socket).is_empty() {
                         continue;
                     }
                     let Some(name) = self.take(&row, socket) else { continue };

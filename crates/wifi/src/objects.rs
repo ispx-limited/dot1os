@@ -10,6 +10,15 @@ tables!(Names = "Device.WiFi.SSID.");
 choice!(Status { Down, Up, Dormant, NotPresent, LowerLayerDown, Error });
 choice!(PointStatus { Disabled, Enabled, Misconfigured = "Error_Misconfigured", Error });
 choice!(EndPointStatus { Disabled, Enabled, Misconfigured = "Error_Misconfigured", Error });
+choice!(EndPointConnStatus {
+    Disabled,
+    Idle,
+    Connecting,
+    Connected,
+    Disconnected,
+    Misconfigured = "Error_Misconfigured",
+    Error,
+});
 choice!(
     /// What somebody has to know to join. The last one is both of the others.
     Mode { Wpa2 = "WPA2-Personal", Wpa3 = "WPA3-Personal", Both = "WPA3-Personal-Transition" }
@@ -112,7 +121,7 @@ object! {
     pub config struct EndPoint in "Device.WiFi.EndPoint.{i}." by Alias {
         Alias: Text<64> = "",
         Enable: bool = "false",
-        LowerLayers: Link<Radios> = "",
+        LowerLayers as "X_ISPX-CO_LowerLayers": Link<Radios> = "",
         TargetBSSID as "X_ISPX-CO_TargetBSSID": Option<Mac> = "",
     }
 }
@@ -134,14 +143,21 @@ object! {
 }
 
 object! {
-    pub status struct EndPointState in "Device.WiFi.EndPoint.{i}." by Name {
+    pub status struct EndPointState in "Device.WiFi.EndPoint.{i}." {
         Status: EndPointStatus,
-        Name: Text<16>,
-        BSSID: Option<Mac>,
-        SignalStrength: Option<Number<-200, 0>>,
-        Channel: Option<Number<0, 255>>,
+        ConnectionStatus: EndPointConnStatus,
+        Name as "X_ISPX-CO_Name": Text<16>,
+        BSSID as "X_ISPX-CO_BSSID": Option<Mac>,
+        Channel as "X_ISPX-CO_Channel": Option<Number<0, 255>>,
+    }
+}
+
+object! {
+    pub status struct EndPointStats in "Device.WiFi.EndPoint.{i}.Stats." {
         LastDataDownlinkRate: Option<u32>,
         LastDataUplinkRate: Option<u32>,
+        SignalStrength: Option<Number<-200, 0>>,
+        Retransmissions: u32,
     }
 }
 
@@ -207,8 +223,14 @@ pub const LOOK_AROUND: &str = "Device.WiFi.NeighboringWiFiDiagnostic()";
 pub const STEER_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_Steer()";
 pub const ASSOC_CONTROL_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_AssocControl()";
 pub const REQ_BEACON_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_ReqBeacon()";
-pub const AP_WPS_CMD: &str = "Device.WiFi.AccessPoint.{i}.X_ISPX-CO_WpsPbc()";
+pub const AP_WPS_CMD: &str = "Device.WiFi.AccessPoint.{i}.WPS.InitiateWPSPBC()";
 pub const EP_WPS_CMD: &str = "Device.WiFi.EndPoint.{i}.X_ISPX-CO_WpsPbc()";
+
+object! {
+    pub status struct WpsOut in "" {
+        Status: Text<32>,
+    }
+}
 
 object! {
     pub status struct SteerArgs in "" {
@@ -242,13 +264,22 @@ object! {
 pub fn defs() -> Vec<Def> {
     let mut defs = [Radio::defs(), RadioState::defs(), Name::defs(), NameState::defs(), Point::defs()].concat();
     defs.extend([PointState::defs(), Security::defs(), SecurityState::defs(), Device::defs()].concat());
-    defs.extend([EndPoint::defs(), EndPointProfile::defs(), EndPointSecurity::defs(), EndPointState::defs()].concat());
+    defs.extend(
+        [
+            EndPoint::defs(),
+            EndPointProfile::defs(),
+            EndPointSecurity::defs(),
+            EndPointState::defs(),
+            EndPointStats::defs(),
+        ]
+        .concat(),
+    );
     defs.extend(Moves::defs());
     defs.push(command(LOOK_AROUND, &[], &[Nearby::defs(), Neighbour::defs()].concat()));
     defs.push(command(STEER_CMD, &SteerArgs::defs(), &[]));
     defs.push(command(ASSOC_CONTROL_CMD, &AssocControlArgs::defs(), &[]));
     defs.push(command(REQ_BEACON_CMD, &ReqBeaconArgs::defs(), &[]));
-    defs.push(command(AP_WPS_CMD, &[], &[]));
+    defs.push(command(AP_WPS_CMD, &[], &WpsOut::defs()));
     defs.push(command(EP_WPS_CMD, &[], &[]));
     defs.extend([crate::associations::defs(), crate::refusals::defs(), crate::history::defs()].concat());
     defs.extend(Stats::defs().into_iter().filter(|def| def.path.starts_with("Device.WiFi.")));

@@ -3,7 +3,7 @@
 //! the rows, the checks and what a controller sees stay the same.
 
 use crate::neighbours::Heard;
-use crate::objects::{Device, EndPointState};
+use crate::objects::{Device, EndPointState, EndPointStats};
 use crate::plan::{EndPointPlan, OnAir};
 use crate::steer::{About, Act};
 use dot1os_sdk::Mac;
@@ -109,9 +109,9 @@ pub trait Hardware {
     /// Reconciles 4-address WDS backhaul STA endpoints (`Device.WiFi.EndPoint.{i}.`).
     fn make_endpoints(&mut self, _wanted: &BTreeMap<String, EndPointPlan>) {}
 
-    /// Live status for each active endpoint keyed by `EndPoint` row.
-    fn endpoint_states(&mut self) -> BTreeMap<String, EndPointState> {
-        BTreeMap::new()
+    /// Live status and stats for each active endpoint keyed by `EndPoint` row.
+    fn endpoint_states(&mut self) -> Vec<(String, EndPointState, EndPointStats)> {
+        Vec::new()
     }
 
     fn states(&mut self) -> BTreeMap<String, State>;

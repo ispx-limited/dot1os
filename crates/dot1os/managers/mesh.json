@@ -15,7 +15,7 @@
     "Device.WiFi.DataElements.Network.ControllerID",
     "Device.WiFi.DataElements.Network.ColocatedAgentID",
     "Device.WiFi.DataElements.Network.AgentOnboard!",
-    "Device.WiFi.DataElements.Network.BackhaulChange!",
+    "Device.WiFi.DataElements.Network.ControllerBTMSteer!",
     "Device.WiFi.DataElements.Network.X_ISPX-CO_OnboardingFault!",
     "Device.WiFi.DataElements.Network.X_ISPX-CO_ClientSteered!",
     "Device.WiFi.DataElements.Network.Device.",

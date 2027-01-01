@@ -60,7 +60,7 @@ SSIDReference = "WiFi.SSID.3"
 [start."WiFi.EndPoint.1"]
 Alias = "backhaul"
 Enable = false
-LowerLayers = "WiFi.Radio.2"
+"X_ISPX-CO_LowerLayers" = "WiFi.Radio.2"
 
 [start."WiFi.EndPoint.1.Profile.1"]
 Alias = "backhaul"

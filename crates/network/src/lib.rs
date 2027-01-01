@@ -10,7 +10,7 @@ mod objects;
 mod picture;
 
 use dot1os_net::{Changes, Netlink, Stats, carrier};
-use dot1os_sdk::{Bus, Gather, Next, Object, Picture as Said, Values};
+use dot1os_sdk::{Bus, Gather, Next, Object, Picture as Said, Time, Values};
 use hardware::{GONE, Hardware, Linux, devices, ours, router6};
 use objects::{
     Address, Address6, AddressState, AdminStatus, Bridge, InterfaceStatus, Named, Network, Origin6, PORTS, PPP, Port,
@@ -28,7 +28,6 @@ pub use objects::defs;
 
 /// How often the counters are read.
 const COUNT_EVERY: Duration = Duration::from_secs(10);
-const BACKHAUL_CHANGE: &str = "Device.WiFi.DataElements.Network.BackhaulChange!";
 
 /// A port of Linux changed.
 #[derive(PartialEq)]
@@ -207,7 +206,8 @@ pub fn run() -> io::Result<()> {
         bus.show(said)?;
         if matches!(
             bus.next(COUNT_EVERY.saturating_sub(counted.elapsed()))?,
-            Next::Event { path, .. } if path == BACKHAUL_CHANGE
+            Next::Event { path, .. }
+                if path.starts_with("Device.WiFi.DataElements.Network.Device.") && path.ends_with(".BackhaulChange!")
         ) {
             for bridge in drawn.picture.bridges.keys() {
                 hardware.flush_offload(bridge);
@@ -287,6 +287,10 @@ fn six(values: &Values, drawn: &Drawn, history: &PrefixHistory, kernel: &Netlink
         }
     }
     let mut active_children = BTreeSet::new();
+    let now_wall = Time::now().0.unwrap_or(0);
+    let now_up =
+        fs::read_to_string("/proc/uptime").ok().and_then(|s| s.split('.').next()?.parse::<u64>().ok()).unwrap_or(0);
+    let lifetime = |until: u64| Time(Some(now_wall.saturating_add(until.saturating_sub(now_up))));
     for prefix in &drawn.prefixes {
         if prefix.from == Source::Child {
             active_children.insert((prefix.network.clone(), prefix.address));
@@ -298,6 +302,8 @@ fn six(values: &Values, drawn: &Drawn, history: &PrefixHistory, kernel: &Netlink
             Excluded: prefix.kept.map(|(address, length)| format!("{address}/{length}")).unwrap_or_default().into(),
             PreferredUntil: Some(prefix.preferred),
             ValidUntil: Some(prefix.valid),
+            PreferredLifetime: lifetime(prefix.preferred),
+            ValidLifetime: lifetime(prefix.valid),
         };
         said.say_in(&format!("{}IPv6Prefix.", prefix.network), &shown);
     }
@@ -312,6 +318,8 @@ fn six(values: &Values, drawn: &Drawn, history: &PrefixHistory, kernel: &Netlink
             Excluded: "".into(),
             PreferredUntil: Some(0),
             ValidUntil: Some(0),
+            PreferredLifetime: Time(Some(now_wall)),
+            ValidLifetime: Time(Some(now_wall)),
         };
         said.say_in(&format!("{network_row}IPv6Prefix."), &shown);
     }

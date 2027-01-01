@@ -88,13 +88,22 @@ pub fn run() -> io::Result<()> {
         }
         news.refused.iter().for_each(|refused| wifi.steering.could_not_join(refused.mac, Instant::now()));
         for (port, mac) in &news.joined {
-            if let Some(network) = wifi.network(port) {
-                bus.event(ASSOCIATED, &associations::associated(Mac(network.mac), *mac))?;
+            if let Some(bssid) = wifi.network(port).map(|n| Mac(n.mac)) {
+                let (op_class, channel) = wifi.port_channel(port);
+                wifi.record_sta_join(port, *mac);
+                bus.event(ASSOCIATED, &associations::associated(bssid, *mac, op_class, channel))?;
             }
         }
         for (port, mac, reason) in &news.left {
-            if let Some(network) = wifi.network(port) {
-                bus.event(DISASSOCIATED, &associations::disassociated(Mac(network.mac), *mac, *reason))?;
+            if let Some(bssid) = wifi.network(port).map(|n| Mac(n.mac)) {
+                let (op_class, channel) = wifi.port_channel(port);
+                let (rcpi, dl_rate, ul_rate, conn_secs) = wifi.take_sta_snap(port, *mac);
+                bus.event(
+                    DISASSOCIATED,
+                    &associations::disassociated(
+                        bssid, *mac, *reason, op_class, channel, rcpi, dl_rate, ul_rate, conn_secs,
+                    ),
+                )?;
             }
         }
         for (sta, bssid, rcpi) in &news.beacons {
@@ -214,11 +223,13 @@ fn run_ap_command(wifi: &mut Wifi, values: &Values, path: &str, args: &Values) -
         wifi.hardware.exec_ap_cmd(&port, &cmd).map_err(|e| e.to_string())?;
         Ok(Picture::default())
     } else if let Some(ap_row) =
-        path.starts_with("Device.WiFi.AccessPoint.").then(|| path.strip_suffix("X_ISPX-CO_WpsPbc()")).flatten()
+        path.starts_with("Device.WiFi.AccessPoint.").then(|| path.strip_suffix("WPS.InitiateWPSPBC()")).flatten()
     {
         let port = ap_port(wifi, ap_row)?;
         wifi.hardware.exec_ap_cmd(&port, "WPS_PBC").map_err(|e| e.to_string())?;
-        Ok(Picture::default())
+        let mut pic = Picture::default();
+        pic.say("", &objects::WpsOut { Status: "Success".into() });
+        Ok(pic)
     } else if let Some(ep_row) =
         path.starts_with("Device.WiFi.EndPoint.").then(|| path.strip_suffix("X_ISPX-CO_WpsPbc()")).flatten()
     {
@@ -286,6 +297,16 @@ impl Around {
     }
 }
 
+#[derive(Default, Clone, Copy)]
+struct StaSnap {
+    signal_dbm: Option<i64>,
+    dl_rate: u32,
+    ul_rate: u32,
+    joined_uptime: u32,
+}
+
+const MAX_STA_SNAPS: usize = 256;
+
 struct Wifi {
     hardware: Box<dyn Hardware>,
     radios: Vec<Radio>,
@@ -299,6 +320,7 @@ struct Wifi {
     complained: BTreeMap<String, String>,
     refusals: Refusals,
     counts: BTreeMap<String, Stats>,
+    last_sta: Vec<(String, Mac, StaSnap)>,
     around: Around,
     steering: Steering,
     history: History,
@@ -320,6 +342,7 @@ impl Wifi {
             complained: BTreeMap::new(),
             refusals: Refusals::default(),
             counts: BTreeMap::new(),
+            last_sta: Vec::new(),
             around: Around::default(),
             steering: Steering::default(),
             history: History::default(),
@@ -477,12 +500,84 @@ impl Wifi {
         self.plan.radios.values().flat_map(|air| &air.networks).find(|network| network.device == port)
     }
 
+    fn port_channel(&self, port: &str) -> (u8, u8) {
+        let Some((radio_row, _)) =
+            self.plan.radios.iter().find(|(_, air)| air.networks.iter().any(|n| n.device == port))
+        else {
+            return (0, 0);
+        };
+        let ch = match self.place(radio_row).and_then(|p| self.states.get(p)) {
+            Some(State::Up(Some((c, _)))) => (*c).min(255) as u8,
+            _ => 0,
+        };
+        let op = match ch {
+            1..=13 => 81,
+            14 => 82,
+            36..=48 => 115,
+            52..=64 => 118,
+            100..=144 => 121,
+            149..=165 => 125,
+            _ => 0,
+        };
+        (op, ch)
+    }
+
+    fn record_sta_join(&mut self, port: &str, mac: Mac) {
+        if let Some((_, _, snap)) = self.last_sta.iter_mut().find(|(p, m, _)| p == port && *m == mac) {
+            snap.joined_uptime = uptime();
+            return;
+        }
+        if self.last_sta.len() >= MAX_STA_SNAPS {
+            self.last_sta.remove(0);
+        }
+        self.last_sta.push((port.to_string(), mac, StaSnap { joined_uptime: uptime(), ..StaSnap::default() }));
+    }
+
+    fn record_sta_sample(&mut self, port: &str, dev: &objects::Device) {
+        let mac = dev.MACAddress;
+        if let Some((_, _, snap)) = self.last_sta.iter_mut().find(|(p, m, _)| p == port && *m == mac) {
+            snap.signal_dbm = dev.SignalStrength.map(|s| s.0);
+            snap.dl_rate = dev.LastDataDownlinkRate.unwrap_or(snap.dl_rate);
+            snap.ul_rate = dev.LastDataUplinkRate.unwrap_or(snap.ul_rate);
+            return;
+        }
+        if self.last_sta.len() >= MAX_STA_SNAPS {
+            self.last_sta.remove(0);
+        }
+        self.last_sta.push((
+            port.to_string(),
+            mac,
+            StaSnap {
+                signal_dbm: dev.SignalStrength.map(|s| s.0),
+                dl_rate: dev.LastDataDownlinkRate.unwrap_or(0),
+                ul_rate: dev.LastDataUplinkRate.unwrap_or(0),
+                joined_uptime: uptime(),
+            },
+        ));
+    }
+
+    fn take_sta_snap(&mut self, port: &str, mac: Mac) -> (u8, u32, u32, u32) {
+        let Some(idx) = self.last_sta.iter().position(|(p, m, _)| p == port && *m == mac) else {
+            return (255, 0, 0, 0);
+        };
+        let (_, _, snap) = self.last_sta.swap_remove(idx);
+        let rcpi = match snap.signal_dbm {
+            Some(dbm) => ((dbm + 110) * 2).clamp(0, 220) as u8,
+            None => 255,
+        };
+        let conn = if snap.joined_uptime > 0 { uptime().saturating_sub(snap.joined_uptime) } else { 0 };
+        (rcpi, snap.dl_rate, snap.ul_rate, conn)
+    }
+
     /// Says whether one device is connected, and how.
     fn device(&mut self, bus: &mut Bus<Event>, port: &str, who: Mac) -> io::Result<()> {
         let Some(network) = self.network(port) else { return Ok(()) };
         let table = devices(&network.point);
         match self.hardware.device(port, who) {
-            Some(device) => bus.say_in(&table, &device),
+            Some(device) => {
+                self.record_sta_sample(port, &device);
+                bus.say_in(&table, &device)
+            }
             None => bus.gone_from(&table, &who.to_string()),
         }
     }
@@ -582,19 +677,27 @@ impl Wifi {
         }
         let ep_states = self.hardware.endpoint_states();
         for (row, asked) in objects::EndPoint::all(values) {
-            if let Some(state) = ep_states.get(&row) {
+            if let Some((_, state, stats)) = ep_states.iter().find(|(r, _, _)| r == &row) {
                 picture.say(&row, state);
+                picture.say(&format!("{row}Stats."), stats);
             } else {
-                let status = if asked.Enable {
+                let (status, conn_status) = if asked.Enable {
                     if self.plan.wrong_with(&row).is_some() {
-                        objects::EndPointStatus::Misconfigured
+                        (objects::EndPointStatus::Misconfigured, objects::EndPointConnStatus::Misconfigured)
                     } else {
-                        objects::EndPointStatus::Enabled
+                        (objects::EndPointStatus::Enabled, objects::EndPointConnStatus::Disconnected)
                     }
                 } else {
-                    objects::EndPointStatus::Disabled
+                    (objects::EndPointStatus::Disabled, objects::EndPointConnStatus::Disabled)
                 };
-                picture.say(&row, &objects::EndPointState { Status: status, ..objects::EndPointState::default() });
+                picture.say(
+                    &row,
+                    &objects::EndPointState {
+                        Status: status,
+                        ConnectionStatus: conn_status,
+                        ..objects::EndPointState::default()
+                    },
+                );
             }
         }
         self.refusals.show(&mut picture);
@@ -717,7 +820,10 @@ impl Wifi {
         let modes = [Mode::Wpa2, Mode::Wpa3, Mode::Both].into_iter().filter(|mode| !only_newest || *mode != Mode::Wpa2);
         picture.say(row, &PointState { Status: status });
         picture.say(&format!("{row}Security."), &SecurityState { ModesSupported: List(modes.collect()) });
-        for device in port.map(|port| self.hardware.devices(&port)).unwrap_or_default() {
+        for device in port.as_deref().map(|p| self.hardware.devices(p)).unwrap_or_default() {
+            if let Some(p) = port.as_deref() {
+                self.record_sta_sample(p, &device);
+            }
             picture.say_in(&devices(row), &device);
         }
     }
@@ -1062,7 +1168,7 @@ mod tests {
         let told = told.iter().filter_map(|one| wifi.refused(one)).collect::<Vec<_>>();
         assert_eq!(told.iter().map(|one| one.StatusCode).collect::<Vec<_>>(), [15, 17]);
         assert_eq!(told[0].BSSID.0, wifi.network("wifi7").unwrap().mac);
-        let table = "Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.";
+        let table = "Device.WiFi.DataElements.FailedConnectionEvent.X_ISPX-CO_Recent.";
         assert_eq!(wifi.picture(&values, true).get(&format!("{table}2.StatusCode")), Some("17"));
     }
 

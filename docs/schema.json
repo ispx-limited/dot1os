@@ -2294,6 +2294,10 @@
           ],
           "writable": false
         },
+        "PreferredLifetime": {
+          "type": "datetime",
+          "writable": false
+        },
         "Prefix": {
           "key": true,
           "max": 43,
@@ -2306,6 +2310,10 @@
             "Preferred",
             "Deprecated"
           ],
+          "writable": false
+        },
+        "ValidLifetime": {
+          "type": "datetime",
           "writable": false
         },
         "X_ISPX-CO_Excluded": {
@@ -4740,10 +4748,6 @@
             "PhyType"
           ],
           "output": []
-        },
-        "X_ISPX-CO_WpsPbc()": {
-          "input": [],
-          "output": []
         }
       },
       "creatable": true,
@@ -4890,6 +4894,20 @@
         }
       }
     },
+    "Device.WiFi.AccessPoint.{i}.WPS.": {
+      "checks": true,
+      "commands": {
+        "InitiateWPSPBC()": {
+          "input": [],
+          "output": [
+            "Status"
+          ]
+        }
+      },
+      "managers": [
+        "wifi"
+      ]
+    },
     "Device.WiFi.DataElements.": {
       "checks": true,
       "events": {
@@ -4910,10 +4928,16 @@
       "events": {
         "Associated!": {
           "fields": [
+            "TimeStamp",
             "BSSID",
             "MACAddress",
             "StatusCode",
-            "TimeStamp"
+            "OpClass",
+            "Channel",
+            "HTCapabilities",
+            "VHTCapabilities",
+            "HECapabilities",
+            "ClientCapabilities"
           ]
         }
       },
@@ -4929,7 +4953,26 @@
             "BSSID",
             "MACAddress",
             "ReasonCode",
-            "TimeStamp"
+            "TimeStamp",
+            "BytesSent",
+            "BytesReceived",
+            "PacketsSent",
+            "PacketsReceived",
+            "ErrorsSent",
+            "ErrorsReceived",
+            "RetransCount",
+            "LastDataDownlinkRate",
+            "LastDataUplinkRate",
+            "UtilizationReceive",
+            "UtilizationTransmit",
+            "EstMACDataRateDownlink",
+            "EstMACDataRateUplink",
+            "SignalStrength",
+            "LastConnectTime",
+            "Noise",
+            "InitiatedBy",
+            "OpClass",
+            "Channel"
           ]
         }
       },
@@ -4954,13 +4997,13 @@
         "wifi"
       ],
       "parameters": {
-        "FailedConnectionEventDataNumberOfEntries": {
+        "X_ISPX-CO_RecentNumberOfEntries": {
           "type": "uint",
           "writable": false
         }
       }
     },
-    "Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.": {
+    "Device.WiFi.DataElements.FailedConnectionEvent.X_ISPX-CO_Recent.{i}.": {
       "checks": true,
       "creatable": false,
       "managers": [
@@ -4995,17 +5038,20 @@
       "events": {
         "AgentOnboard!": {
           "fields": [
-            "ID",
-            "Role",
-            "ViaAllowlist",
-            "AlreadyEnrolled"
+            "DeviceID",
+            "BackhaulSta",
+            "BackhaulMACAddress",
+            "BackhaulALID",
+            "X_ISPX-CO_Role",
+            "X_ISPX-CO_ViaAllowlist",
+            "X_ISPX-CO_AlreadyEnrolled"
           ]
         },
-        "BackhaulChange!": {
+        "ControllerBTMSteer!": {
           "fields": [
-            "ID",
-            "BackhaulMACAddress",
-            "BackhaulMediaType"
+            "BSSID",
+            "STAMAC",
+            "BTMStatusCode"
           ]
         },
         "X_ISPX-CO_ClientSteered!": {
@@ -5105,16 +5151,23 @@
       "commands": {
         "InitiateWPSPBC()": {
           "input": [],
-          "output": []
-        },
-        "SteerWiFiBackhaul()": {
-          "input": [
-            "TargetBSS"
-          ],
-          "output": []
+          "output": [
+            "Status"
+          ]
         }
       },
       "creatable": false,
+      "events": {
+        "BackhaulChange!": {
+          "fields": [
+            "MACAddress",
+            "TargetBSSID",
+            "ResultCode",
+            "ReasonCode",
+            "X_ISPX-CO_BackhaulMediaType"
+          ]
+        }
+      },
       "hardware": true,
       "keys": [
         "ID"
@@ -5123,6 +5176,25 @@
         "mesh"
       ],
       "parameters": {
+        "BackhaulALID": {
+          "max": 17,
+          "type": "text",
+          "writable": false
+        },
+        "BackhaulMACAddress": {
+          "max": 17,
+          "type": "text",
+          "writable": false
+        },
+        "BackhaulMediaType": {
+          "max": 32,
+          "type": "text",
+          "writable": false
+        },
+        "BackhaulPHYRate": {
+          "type": "uint",
+          "writable": false
+        },
         "ControllerOperationMode": {
           "type": "choice",
           "values": [
@@ -5190,30 +5262,21 @@
     },
     "Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.": {
       "checks": true,
+      "commands": {
+        "SteerWiFiBackhaul()": {
+          "input": [
+            "TargetBSS",
+            "Channel",
+            "TimeOut"
+          ],
+          "output": [
+            "Status"
+          ]
+        }
+      },
       "managers": [
         "mesh"
-      ],
-      "parameters": {
-        "BackhaulALID": {
-          "max": 17,
-          "type": "text",
-          "writable": false
-        },
-        "BackhaulMACAddress": {
-          "max": 17,
-          "type": "text",
-          "writable": false
-        },
-        "BackhaulMediaType": {
-          "max": 32,
-          "type": "text",
-          "writable": false
-        },
-        "BackhaulPHYRate": {
-          "type": "uint",
-          "writable": false
-        }
-      }
+      ]
     },
     "Device.WiFi.DataElements.Network.Device.{i}.MultiAPDevice.Backhaul.Stats.": {
       "checks": true,
@@ -5687,8 +5750,7 @@
       },
       "creatable": true,
       "keys": [
-        "Alias",
-        "Name"
+        "Alias"
       ],
       "managers": [
         "wifi"
@@ -5700,14 +5762,17 @@
           "type": "text",
           "writable": true
         },
-        "BSSID": {
-          "type": "mac",
-          "writable": false
-        },
-        "Channel": {
-          "max": 255,
-          "min": 0,
-          "type": "int",
+        "ConnectionStatus": {
+          "type": "choice",
+          "values": [
+            "Disabled",
+            "Idle",
+            "Connecting",
+            "Connected",
+            "Disconnected",
+            "Error_Misconfigured",
+            "Error"
+          ],
           "writable": false
         },
         "Enable": {
@@ -5715,35 +5780,8 @@
           "type": "bool",
           "writable": true
         },
-        "LastDataDownlinkRate": {
-          "type": "uint",
-          "writable": false
-        },
-        "LastDataUplinkRate": {
-          "type": "uint",
-          "writable": false
-        },
-        "LowerLayers": {
-          "tables": [
-            "Device.WiFi.Radio."
-          ],
-          "type": "row",
-          "writable": true
-        },
-        "Name": {
-          "key": true,
-          "max": 16,
-          "type": "text",
-          "writable": false
-        },
         "ProfileNumberOfEntries": {
           "type": "uint",
-          "writable": false
-        },
-        "SignalStrength": {
-          "max": 0,
-          "min": -200,
-          "type": "int",
           "writable": false
         },
         "Status": {
@@ -5754,6 +5792,28 @@
             "Error_Misconfigured",
             "Error"
           ],
+          "writable": false
+        },
+        "X_ISPX-CO_BSSID": {
+          "type": "mac",
+          "writable": false
+        },
+        "X_ISPX-CO_Channel": {
+          "max": 255,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        },
+        "X_ISPX-CO_LowerLayers": {
+          "tables": [
+            "Device.WiFi.Radio."
+          ],
+          "type": "row",
+          "writable": true
+        },
+        "X_ISPX-CO_Name": {
+          "max": 16,
+          "type": "text",
           "writable": false
         },
         "X_ISPX-CO_TargetBSSID": {
@@ -5817,6 +5877,32 @@
           "max": 63,
           "type": "secret",
           "writable": true
+        }
+      }
+    },
+    "Device.WiFi.EndPoint.{i}.Stats.": {
+      "checks": true,
+      "managers": [
+        "wifi"
+      ],
+      "parameters": {
+        "LastDataDownlinkRate": {
+          "type": "uint",
+          "writable": false
+        },
+        "LastDataUplinkRate": {
+          "type": "uint",
+          "writable": false
+        },
+        "Retransmissions": {
+          "type": "uint",
+          "writable": false
+        },
+        "SignalStrength": {
+          "max": 0,
+          "min": -200,
+          "type": "int",
+          "writable": false
         }
       }
     },

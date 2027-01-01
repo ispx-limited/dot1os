@@ -95,7 +95,7 @@ fn reference() -> String {
 fn every_table_has_a_key() {
     // In TR-181 these have none. They are lists of what happened.
     let without = [
-        "Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}.",
+        "Device.WiFi.DataElements.FailedConnectionEvent.X_ISPX-CO_Recent.{i}.",
         "Device.WiFi.DataElements.Network.Device.{i}.Radio.{i}.BSS.{i}.STA.{i}.MultiAPSTA.SteeringHistory.{i}.",
     ];
     let defs = defs();

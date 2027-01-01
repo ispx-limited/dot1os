@@ -8,11 +8,11 @@ use std::time::{Duration, Instant};
 
 /// The event of TR-181, and the table that it had for the same before.
 pub const FAILED: &str = "Device.WiFi.DataElements.FailedConnectionEvent.FailedConnection!";
-const TABLE: &str = "Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.";
+const TABLE: &str = "Device.WiFi.DataElements.FailedConnectionEvent.X_ISPX-CO_Recent.";
 
 object! {
-    /// TR-181 has no key for these: the same device can fail twice.
-    pub status struct Failure in "Device.WiFi.DataElements.FailedConnectionEvent.FailedConnectionEventData.{i}." {
+    /// TR-181 2.22 removed `FailedConnectionEventData.{i}.`; keep a bounded replayable table under `X_ISPX-CO_`.
+    pub status struct Failure in "Device.WiFi.DataElements.FailedConnectionEvent.X_ISPX-CO_Recent.{i}." {
         BSSID: Mac,
         MACAddress: Mac,
         StatusCode: u32,

@@ -10,7 +10,7 @@ mod server;
 
 use crate::hardware::{Band, Hardware, News, Radio, State};
 use crate::neighbours::{Heard, choose};
-use crate::objects::{Device, EndPointState, EndPointStatus};
+use crate::objects::{Device, EndPointConnStatus, EndPointState, EndPointStats, EndPointStatus};
 use crate::plan::{EndPointPlan, OnAir, block};
 use crate::steer::{About, Act, Can};
 use client::{Client, end_old_clients};
@@ -389,27 +389,38 @@ impl Hardware for Linux {
         }
     }
 
-    fn endpoint_states(&mut self) -> BTreeMap<String, EndPointState> {
+    fn endpoint_states(&mut self) -> Vec<(String, EndPointState, EndPointStats)> {
         let ports = self.kernel.interfaces().unwrap_or_default();
-        let mut out = BTreeMap::new();
+        let mut out = Vec::new();
         for (row, client) in &mut self.clients {
             client.poll_alive();
             let port = ports.iter().find(|p| p.name == client.device);
             let station = port.and_then(|p| self.kernel.devices(p.index, None).ok()).and_then(|mut v| v.pop());
             client.connected = station.is_some();
             let status = if client.failed.is_some() { EndPointStatus::Error } else { EndPointStatus::Enabled };
-            out.insert(
+            let conn_status = if client.failed.is_some() {
+                EndPointConnStatus::Error
+            } else if client.connected {
+                EndPointConnStatus::Connected
+            } else {
+                EndPointConnStatus::Connecting
+            };
+            out.push((
                 row.clone(),
                 EndPointState {
                     Status: status,
+                    ConnectionStatus: conn_status,
                     Name: client.device.as_str().into(),
                     BSSID: station.as_ref().map(|s| s.MACAddress),
-                    SignalStrength: station.as_ref().and_then(|s| s.SignalStrength),
                     Channel: port.and_then(|p| p.channel).map(|c| Number(c.into())),
+                },
+                EndPointStats {
                     LastDataDownlinkRate: station.as_ref().and_then(|s| s.LastDataDownlinkRate),
                     LastDataUplinkRate: station.as_ref().and_then(|s| s.LastDataUplinkRate),
+                    SignalStrength: station.as_ref().and_then(|s| s.SignalStrength),
+                    Retransmissions: 0,
                 },
-            );
+            ));
         }
         out
     }
