@@ -148,7 +148,8 @@ pub fn run() -> io::Result<()> {
             );
         }
         bus.show(said)?;
-        bus.next(EVERY)?;
+        let wait = if usage.is_none() && prev_cpu.is_some() { Duration::from_millis(200) } else { EVERY };
+        bus.next(wait)?;
     }
 }
 
