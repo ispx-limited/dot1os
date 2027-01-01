@@ -560,28 +560,40 @@ pub fn run_capacity(req: &CapacityRequest) -> BTreeMap<String, String> {
         let stop = FeedbackPdu { action: 1, ..Default::default() };
         let _ = udp.send_to(&stop.encode(), test_addr);
     } else {
-        // Sender (upload): we send Load PDUs; server returns Feedback PDUs.
+        // Sender (upload): pace Load PDUs without blocking on Feedback PDUs.
+        let _ = udp.set_nonblocking(true);
         let mut seq = 0u32;
         let mut sub_idx = 0u16;
         let mut sub_start = Instant::now();
-        let mut last_send = Instant::now();
+        let mut next_send = sub_start;
         let mut last_fb = FeedbackPdu::default();
         while sub_idx < num_sub as u16 && Instant::now() < max_end {
             let pps = RATE_TABLE_PPS[rate_idx].max(1);
-            let pace = Duration::from_micros(1_000_000 / u64::from(pps));
-            if last_send.elapsed() >= pace {
+            let pace = Duration::from_nanos(1_000_000_000 / u64::from(pps));
+            let mut sent = 0u32;
+            while sent < 16 {
+                let now = Instant::now();
+                if now < next_send {
+                    break;
+                }
                 let pdu =
                     LoadPdu { action: 0, seq_no: seq, tx_time_us: start.elapsed().as_micros() as u64, echo_time_us: 0 };
                 let _ = udp.send_to(&pdu.encode(payload_len), test_addr);
                 seq = seq.wrapping_add(1);
-                last_send = Instant::now();
+                sent += 1;
+                if now.saturating_duration_since(next_send) > sub_dur {
+                    next_send = now;
+                } else {
+                    next_send += pace;
+                }
             }
-            if let Ok((rn, _)) = udp.recv_from(&mut rx)
-                && let Some(fb) = FeedbackPdu::decode(&rx[..rn])
-            {
-                last_fb = fb;
+            while let Ok((rn, _)) = udp.recv_from(&mut rx) {
+                if let Some(fb) = FeedbackPdu::decode(&rx[..rn]) {
+                    last_fb = fb;
+                }
             }
-            if sub_start.elapsed() >= sub_dur {
+            let now = Instant::now();
+            if now.saturating_duration_since(sub_start) >= sub_dur {
                 let m = compute_metrics(&last_fb, sub_dur.as_secs_f64(), ipv6, rfc3339_now());
                 if !test_type_fixed {
                     rate_idx = adjust_rate(rate_idx, &last_fb, policy, m.ip_mbps);
@@ -590,6 +602,16 @@ pub fn run_capacity(req: &CapacityRequest) -> BTreeMap<String, String> {
                 last_fb = FeedbackPdu::default();
                 sub_idx += 1;
                 sub_start = Instant::now();
+                next_send = sub_start;
+                continue;
+            }
+            let wait = next_send
+                .saturating_duration_since(now)
+                .min(sub_dur.saturating_sub(now.saturating_duration_since(sub_start)));
+            if wait >= Duration::from_millis(1) {
+                std::thread::sleep(wait.min(Duration::from_millis(2)));
+            } else if !wait.is_zero() {
+                std::thread::yield_now();
             }
         }
         let stop = LoadPdu { action: 1, seq_no: seq, tx_time_us: 0, echo_time_us: 0 };
@@ -806,5 +828,83 @@ mod tests {
         assert_eq!(s.get("Status").map(String::as_str), Some("Complete"), "{s:?}");
         assert!(s.get("MaxIPLayerCapacity").and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.0) > 0.0);
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn sender_paces_with_periodic_feedback() {
+        let srv = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = srv.local_addr().unwrap().port();
+        srv.set_read_timeout(Some(Duration::from_millis(10))).unwrap();
+        let handle = thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            let (n, peer) = loop {
+                if let Ok(v) = srv.recv_from(&mut buf) {
+                    break v;
+                }
+            };
+            let mut setup = SetupPdu::decode(&buf[..n]).unwrap();
+            setup.test_port = port;
+            srv.send_to(&setup.encode(), peer).unwrap();
+
+            let mut total_pkts = 0u32;
+            let mut win_pkts = 0u32;
+            let mut win_bytes = 0u64;
+            let mut last_fb = Instant::now();
+            let mut win_start = Instant::now();
+            let deadline = Instant::now() + Duration::from_millis(1500);
+            while Instant::now() < deadline {
+                if let Ok((rn, p)) = srv.recv_from(&mut buf)
+                    && let Some(l) = LoadPdu::decode(&buf[..rn])
+                {
+                    if l.action == 1 {
+                        break;
+                    }
+                    total_pkts += 1;
+                    win_pkts += 1;
+                    win_bytes += rn as u64;
+                    if last_fb.elapsed() >= Duration::from_millis(100) {
+                        let fb = FeedbackPdu {
+                            action: 0,
+                            delivered_pkts: win_pkts,
+                            delivered_payload_bytes: win_bytes,
+                            ..Default::default()
+                        };
+                        let _ = srv.send_to(&fb.encode(), p);
+                        last_fb = Instant::now();
+                    }
+                }
+                if win_start.elapsed() >= Duration::from_millis(250) {
+                    win_pkts = 0;
+                    win_bytes = 0;
+                    win_start = Instant::now();
+                }
+            }
+            total_pkts
+        });
+
+        let req = CapacityRequest {
+            host: "127.0.0.1".into(),
+            port,
+            protocol: "IPv4".into(),
+            interface: None,
+            dscp: 0,
+            role: "Sender".into(),
+            test_type: "Fixed".into(),
+            rate_alg: "B".into(),
+            sub_interval_ms: 250,
+            num_sub_intervals: 2,
+            feedback_interval_ms: 100,
+            payload_max: 200,
+            start_rate_idx: 5, // 400 pps -> ~200 packets across 500 ms
+            lower_thresh: 30,
+            upper_thresh: 90,
+            seq_err_thresh: 5,
+            high_speed_delta: 2,
+            hspeed_thresh: 100,
+        };
+        let s = run_capacity(&req);
+        let received = handle.join().unwrap();
+        assert_eq!(s.get("Status").map(String::as_str), Some("Complete"), "{s:?}");
+        assert!(received >= 120, "expected >= 120 paced packets in 500 ms, server received {received}");
     }
 }
