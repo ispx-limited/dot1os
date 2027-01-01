@@ -12,6 +12,7 @@ mod objects;
 mod registry;
 mod runner;
 mod store;
+mod trust;
 mod unpack;
 
 pub use objects::defs;
@@ -94,6 +95,7 @@ struct PendingUnitCfg {
     app_data: Vec<DataVolSpec>,
     has_app_data: bool,
     retain_data: bool,
+    signature: String,
 }
 
 impl PendingUnitCfg {
@@ -139,6 +141,7 @@ impl PendingUnitCfg {
             app_data,
             has_app_data,
             retain_data,
+            signature: unit.Signature.0.trim().to_string(),
         }
     }
 }
@@ -245,6 +248,9 @@ pub fn check(wanted: &Values) -> Option<Wrong> {
         {
             return Some((format!("{row}X_ISPX-CO_NetworkRange"), why));
         }
+        if let Err(why) = trust::validate_allowed_registries(&env.AllowedRegistries) {
+            return Some((format!("{row}X_ISPX-CO_AllowedRegistries"), why));
+        }
     }
     None
 }
@@ -337,6 +343,21 @@ fn reconcile_startup(
     for (du_row, du) in dus {
         let Ok(image) = ImageRef::parse(&du.URL.0) else { continue };
         if !matches!(image.source, Source::Registry { .. }) {
+            continue;
+        }
+        let env_row = if du.ExecutionEnvRef.0.trim().is_empty() {
+            format!("{EXEC_ENVS}1.")
+        } else {
+            format!("{}.", du.ExecutionEnvRef.0.trim().trim_end_matches('.'))
+        };
+        let env_cfg = ExecEnvConfig::read(&bus.values, &env_row);
+        if let Err(why) = trust::registry_allowed(&image, &env_cfg.AllowedRegistries).and_then(|()| {
+            trust::check_signature_policy(&image.digest, &du.Signature.0, env_cfg.RequireSignature, &bus.values)
+        }) {
+            let eu_row = eus.iter().find(|(_, eu)| eu.EUID.0 == du.UUID.0).map(|(r, _)| r.clone()).unwrap_or_default();
+            if !eu_row.is_empty() {
+                state.eu_faults.insert(eu_row, EuFault { code: FaultCode::UnStartable, message: why });
+            }
             continue;
         }
         if registry::inspect_stored(store.as_ref(), &image, platform).is_ok() {
@@ -683,6 +704,10 @@ fn start_eu(bus: &Bus<Event>, state: &mut State, store: &AppStore, eu_row: &str)
     if !matches!(image.source, Source::Registry { .. }) {
         return Err("local non-OCI images cannot be executed".into());
     }
+    let env_row = env_row_for(&eu);
+    let env_cfg = ExecEnvConfig::read(&bus.values, &env_row);
+    trust::registry_allowed(&image, &env_cfg.AllowedRegistries)?;
+    trust::check_signature_policy(&image.digest, &du.Signature.0, env_cfg.RequireSignature, &bus.values)?;
     let uid_outside = if eu.Privileged { 0 } else { DEFAULT_UID_OUTSIDE };
     let (active_vols, data_mounts) = prepare_eu_data(&bus.values, store, &eu.EUID.0, uid_outside)?;
     let spec = build_spec(&bus.values, store, &du, eu_row, &eu, data_mounts);
@@ -1230,6 +1255,8 @@ fn validate_meta(
 ) -> Result<(ImageRef, String, String), String> {
     let (env_row, env) = resolve_env(values, env_ref)?;
     let image = ImageRef::parse(&unit.URL.0)?;
+    trust::registry_allowed(&image, &env.AllowedRegistries)?;
+    trust::check_signature_policy(&image.digest, &unit.Signature.0, env.RequireSignature, values)?;
     check_roles(values, &unit.RequiredRoles)?;
     check_roles(values, &unit.OptionalRoles)?;
     check_allowed(&env, unit.Privileged, network.ShareParentNetwork, has_host_objects)?;
@@ -1293,6 +1320,7 @@ fn commit_install(
         URL: url.as_str().into(),
         Version: version.as_str().into(),
         ExecutionEnvRef: env_ref.into(),
+        Signature: cfg.signature.as_str().into(),
     };
     let role_refs = resolve_role_refs(&bus.values, &cfg.req_roles, &cfg.opt_roles);
     let eu = ExecutionUnitConfig {
@@ -1410,7 +1438,15 @@ fn commit_update(
         state.restart_after_update.insert(eu_row.clone());
         app.request_stop();
     }
-    let mut ops = to_ops_set(&du_row, vec![("Name", name.clone()), ("URL", url.clone()), ("Version", version.clone())]);
+    let mut ops = to_ops_set(
+        &du_row,
+        vec![
+            ("Name", name.clone()),
+            ("URL", url.clone()),
+            ("Version", version.clone()),
+            ("X_ISPX-CO_Signature", cfg.signature.clone()),
+        ],
+    );
     if !eu_row.is_empty() {
         ops.extend(to_ops_set(
             &eu_row,

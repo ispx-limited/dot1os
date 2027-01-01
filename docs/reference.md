@@ -591,8 +591,9 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.DeploymentUnit.{i}.URL` | text, up to 2048 | yes | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.UUID` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.Uninstall()` | command that takes `RetainData` and gives nothing | no | - |
-| `Device.SoftwareModules.DeploymentUnit.{i}.Update()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `RetainData`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options`, `EnvVariable.{i}.Key`, `EnvVariable.{i}.Value`, `ApplicationData.{i}.Name`, `ApplicationData.{i}.Capacity`, `ApplicationData.{i}.Encrypted`, `ApplicationData.{i}.Retain`, `ApplicationData.{i}.AccessPath` and gives nothing | no | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.Update()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `Signature`, `RetainData`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options`, `EnvVariable.{i}.Key`, `EnvVariable.{i}.Value`, `ApplicationData.{i}.Name`, `ApplicationData.{i}.Capacity`, `ApplicationData.{i}.Encrypted`, `ApplicationData.{i}.Retain`, `ApplicationData.{i}.AccessPath` and gives nothing | no | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.Version` | text, up to 32 | yes | - |
+| `Device.SoftwareModules.DeploymentUnit.{i}.X_ISPX-CO_Signature` | text, up to 6144 | yes | - |
 | `Device.SoftwareModules.DeploymentUnitNumberOfEntries` | unsigned number | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.ExecEnv.{i}.AllocatedCPUPercent` | number, -1 to 100 | yes | `50` |
@@ -616,6 +617,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecEnv.{i}.Vendor` | text, up to 64 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.Version` | text, up to 32 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_Allowed` | list of 32 at most: text, up to 256 | yes | - |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_AllowedRegistries` | list of 32 at most: text, up to 256 | yes | - |
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_DailyFlashBudgetKiB` | number, 0 to 4194304 | yes | `0` |
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_FlashBadBlocks` | unsigned number | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_FlashDailyBudgetKiB` | unsigned number | no | - |
@@ -626,6 +628,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_FlashWrittenTodayKiB` | unsigned number | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_MarkedApps` | list of 32 at most: text, up to 256 | no | - |
 | `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_NetworkRange` | text, up to 64 | yes | `172.30.0.0/16` |
+| `Device.SoftwareModules.ExecEnv.{i}.X_ISPX-CO_RequireSignature` | boolean | yes | `false` |
 | `Device.SoftwareModules.ExecEnvNumberOfEntries` | unsigned number | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.AllocatedCPUPercent` | number, -1 to 100 | yes | `-1` |
@@ -679,7 +682,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SoftwareModules.ExecutionUnit.{i}.X_ISPX-CO_Marked` | boolean | no | - |
 | `Device.SoftwareModules.ExecutionUnit.{i}.X_ISPX-CO_MarkedReasons` | list of 32 at most: text, up to 256 | no | - |
 | `Device.SoftwareModules.ExecutionUnitNumberOfEntries` | unsigned number | no | - |
-| `Device.SoftwareModules.InstallDU()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `UUID`, `ExecutionEnvRef`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options`, `EnvVariable.{i}.Key`, `EnvVariable.{i}.Value`, `ApplicationData.{i}.Name`, `ApplicationData.{i}.Capacity`, `ApplicationData.{i}.Encrypted`, `ApplicationData.{i}.Retain`, `ApplicationData.{i}.AccessPath` and gives `UUID`, `Version`, `ExecEnvRef` | no | - |
+| `Device.SoftwareModules.InstallDU()` | command that takes `URL`, `Username`, `Password`, `Privileged`, `DisableAutoStart`, `RequiredRoles`, `OptionalRoles`, `RegisterTrustPaths`, `ModuleVersion`, `Signature`, `UUID`, `ExecutionEnvRef`, `Resources.AllocatedDiskSpace`, `Resources.AllocatedMemory`, `Resources.AllocatedCPUPercent`, `NetworkConfig.ShareParentNetwork`, `NetworkConfig.AccessInterfaces`, `HostObject.{i}.Source`, `HostObject.{i}.Destination`, `HostObject.{i}.Options`, `EnvVariable.{i}.Key`, `EnvVariable.{i}.Value`, `ApplicationData.{i}.Name`, `ApplicationData.{i}.Capacity`, `ApplicationData.{i}.Encrypted`, `ApplicationData.{i}.Retain`, `ApplicationData.{i}.AccessPath` and gives `UUID`, `Version`, `ExecEnvRef` | no | - |
 | `Device.Time.Client.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Time.Client.{i}.Enable` | boolean | yes | `true` |
 | `Device.Time.Client.{i}.Interface` | row of `Device.IP.Interface.` | yes | - |

@@ -14,6 +14,7 @@ dot1os-jail.workspace = true
 dot1os-net.workspace = true
 dot1os-sdk.workspace = true
 dot1os-tls.workspace = true
+ml-dsa.workspace = true
 openssl.workspace = true
 rustix.workspace = true
 serde.workspace = true

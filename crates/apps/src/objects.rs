@@ -41,6 +41,10 @@ object! {
         AllocatedCPUPercent: Number<-1, 100> = "50",
         /// Permissions beyond the default fence: ShareParentNetwork, HostObject, Privileged.
         Allowed as "X_ISPX-CO_Allowed": TextList = "",
+        /// Allowed HTTPS OCI registry host/path prefixes (empty = any HTTPS registry). Editable over TR-369.
+        AllowedRegistries as "X_ISPX-CO_AllowedRegistries": TextList = "",
+        /// Require a valid ML-DSA-65 (or interim ECDSA P-384) signature from `Device.DeviceInfo.X_ISPX-CO_ImageKey.` for apps.
+        RequireSignature as "X_ISPX-CO_RequireSignature": bool = "false",
         /// IPv4 CIDR reserved for per-app /30 links. Must not overlap any other network.
         NetworkRange as "X_ISPX-CO_NetworkRange": Text<64> = "172.30.0.0/16",
         /// Target flash endurance lifetime in years for automatic daily write budget calculation.
@@ -101,6 +105,8 @@ object! {
         URL: Text<2048> = "",
         Version: Text<32> = "",
         ExecutionEnvRef: Text<128> = "",
+        /// Base64 ML-DSA-65 (or interim ECDSA P-384) signature over `dot1os-app-v1\nsha256:<digest>\n`.
+        Signature as "X_ISPX-CO_Signature": Text<6144> = "",
     }
 }
 
@@ -229,6 +235,14 @@ object! {
 }
 
 object! {
+    /// Trusted firmware/app signing keys published by `init` / `device`.
+    pub view struct ImageKey in "Device.DeviceInfo.X_ISPX-CO_ImageKey.{i}." {
+        Enable: bool,
+        Key: Text<4096>,
+    }
+}
+
+object! {
     /// Arguments shared by `InstallDU()` and `DeploymentUnit.{i}.Update()`.
     pub config struct UnitInput in "" {
         URL: Text<2048> = "",
@@ -240,6 +254,8 @@ object! {
         OptionalRoles: TextList = "",
         RegisterTrustPaths: TextList = "",
         ModuleVersion: Text<32> = "",
+        /// Base64 ML-DSA-65 (or interim ECDSA P-384) signature over `dot1os-app-v1\nsha256:<digest>\n`.
+        Signature: Text<6144> = "",
     }
 }
 

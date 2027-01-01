@@ -4,7 +4,7 @@
   "agent_off": true,
   "root": true,
   "owns": ["Device.SoftwareModules.", "apps."],
-  "reads": ["Device.SoftwareModules.", "Device.LocalAgent.", "Device.IP.", "Device.Firewall.", "Device.NAT."],
+  "reads": ["Device.SoftwareModules.", "Device.DeviceInfo.", "Device.LocalAgent.", "Device.IP.", "Device.Firewall.", "Device.NAT."],
   "commits": true,
   "checks": true,
   "settings": ["DOT1OS_APPS", "DOT1OS_FLASH_CYCLES", "DOT1OS_USP_AUTHORITY"]
