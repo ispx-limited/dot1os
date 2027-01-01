@@ -274,7 +274,7 @@ pub fn run() -> io::Result<()> {
     let authorities = Arc::new(load_authorities());
     let mut bus = Bus::<Event>::open(
         defs(),
-        &[objects::ROOT, "Device.LocalAgent.", "Device.IP.", "Device.Firewall.", "Device.NAT."],
+        &[objects::ROOT, "Device.DeviceInfo.", "Device.LocalAgent.", "Device.IP.", "Device.Firewall.", "Device.NAT."],
         || {},
     )?;
     let mut state = State { erase_cycles, ..State::default() };
