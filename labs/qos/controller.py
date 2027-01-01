@@ -189,6 +189,11 @@ class LabController:
         rtype, body = self.send_req(5, req, 8)
         assert rtype == 9, f"add_row {table} failed: {rtype} {body}"
 
+    def delete_row(self, path):
+        req = f_bool(1, True) + f_str(2, path)
+        rtype, body = self.send_req(6, req, 10)
+        assert rtype == 11, f"delete_row {path} failed: {rtype} {body}"
+
     def set_params(self, path, fields):
         ps = b"".join(f_bytes(2, f_str(1, k) + f_str(2, v)) for k, v in fields.items())
         obj = f_str(1, path) + ps
@@ -315,6 +320,23 @@ def main():
         assert time.time() < deadline, f"QoS rows did not disable: {snap}"
         time.sleep(0.3)
     print("ok: disabled shapers and queues", flush=True)
+
+    for p in reversed(rows):
+        c.delete_row(p)
+    deadline = time.time() + 15
+    while True:
+        summary = c.get(["Device.QoS."]).get("Device.QoS.", {})
+        counts = (
+            summary.get("ShaperNumberOfEntries"),
+            summary.get("QueueNumberOfEntries"),
+            summary.get("QueueStatsNumberOfEntries"),
+            summary.get("ClassificationNumberOfEntries"),
+        )
+        if counts == ("0", "0", "0", "0"):
+            break
+        assert time.time() < deadline, f"Ghost QoS rows remained: {summary}"
+        time.sleep(0.3)
+    print("ok: deleted all QoS rows with zero ghost entries", flush=True)
 
 
 if __name__ == "__main__":

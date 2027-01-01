@@ -84,8 +84,8 @@ pub enum Match {
     DscpV4(u8, bool),
     /// Match (or exclude) an IPv6 DSCP value.
     DscpV6(u8, bool),
-    /// Match when `(skb->mark & mask) == 0`.
-    MarkZero(u32),
+    /// Match when `(ct mark & mask) == 0`.
+    CtMarkZero(u32),
     /// The first packet of a TCP connection, in either direction.
     TcpBegins,
     /// These bytes, this far into the header of that protocol.
@@ -110,12 +110,13 @@ pub enum Then {
     /// Let the rest of the connection take the short way between the ports, and go on
     /// to the next rule.
     Shorten,
-    /// Apply QoS markings (DSCP, fwmark bits, socket priority) and optionally stop evaluating further QoS rules.
+    /// Apply QoS markings (DSCP, fwmark bits, ct mark bits, socket priority) and optionally stop evaluating further QoS rules.
     Qos {
         dscp_v4: Option<u8>,
         dscp_v6: Option<u8>,
         mark_clear: u32,
         mark_set: u32,
+        ct_mark_set: u32,
         priority: Option<u32>,
         stop: bool,
     },
@@ -336,9 +337,9 @@ fn steps(rule: &Rule) -> Vec<u8> {
                 step(b"cmp\0", &compare(u32::from(*exclude), &((*dscp as u16) << 6).to_be_bytes()));
                 continue;
             }
-            Match::MarkZero(mask_bits) => {
-                // NFT_META_MARK = 3.
-                step(b"meta\0", &[number(1, REGISTER), number(2, 3)]);
+            Match::CtMarkZero(mask_bits) => {
+                // NFT_CT_MARK = 3, NFTA_CT_DREG = 1, NFTA_CT_KEY = 2.
+                step(b"ct\0", &[number(1, REGISTER), number(2, 3)]);
                 step(
                     b"bitwise\0",
                     &[
@@ -399,7 +400,7 @@ fn steps(rule: &Rule) -> Vec<u8> {
             step(b"exthdr\0", &option);
         }
         Then::Shorten => step(b"flow_offload\0", &[of(1, FLOWS)]),
-        Then::Qos { dscp_v4, dscp_v6, mark_clear, mark_set, priority, stop } => {
+        Then::Qos { dscp_v4, dscp_v6, mark_clear, mark_set, ct_mark_set, priority, stop } => {
             if let Some(dscp) = dscp_v4 {
                 // Operate on the aligned 2-byte word at offset 0 (version/IHL + TOS) so
                 // NFT_PAYLOAD_CSUM_INET updates the IPv4 header checksum in the right byte lane
@@ -458,6 +459,23 @@ fn steps(rule: &Rule) -> Vec<u8> {
                     ],
                 );
                 step(b"meta\0", &[number(2, 3), number(3, REGISTER)]);
+            }
+            if ct_mark_set != 0 {
+                // Persist no-offload bit in conntrack mark so reply packets do not offload the flow.
+                // NFT_CT_MARK = 3, NFTA_CT_DREG = 1, NFTA_CT_KEY = 2, NFTA_CT_SREG = 4.
+                let mask = !ct_mark_set;
+                step(b"ct\0", &[number(1, REGISTER), number(2, 3)]);
+                step(
+                    b"bitwise\0",
+                    &[
+                        number(1, REGISTER),
+                        number(2, REGISTER),
+                        number(3, 4),
+                        value(4, &mask.to_ne_bytes()),
+                        value(5, &ct_mark_set.to_ne_bytes()),
+                    ],
+                );
+                step(b"ct\0", &[number(2, 3), number(4, REGISTER)]);
             }
             if let Some(prio) = priority {
                 step(b"immediate\0", &[number(1, REGISTER), value(2, &prio.to_ne_bytes())]);
@@ -542,12 +560,13 @@ mod tests {
     #[test]
     fn encodes_qos_chains_matches_and_actions() {
         let rule = Rule(
-            vec![Match::Ipv4, Match::DscpV4(46, false), Match::NotDestPort(5060, 5070), Match::MarkZero(0x10)],
+            vec![Match::Ipv4, Match::DscpV4(46, false), Match::NotDestPort(5060, 5070), Match::CtMarkZero(0x10)],
             Then::Qos {
                 dscp_v4: Some(46),
                 dscp_v6: None,
                 mark_clear: 0x0f,
-                mark_set: 0x14,
+                mark_set: 0x04,
+                ct_mark_set: 0x10,
                 priority: Some(4),
                 stop: true,
             },
@@ -557,7 +576,9 @@ mod tests {
         assert!(exprs.contains(&"bitwise".to_string()));
         assert!(exprs.contains(&"payload".to_string()));
         assert!(exprs.contains(&"meta".to_string()));
+        assert!(exprs.contains(&"ct".to_string()));
         assert!(exprs.contains(&"immediate".to_string()));
+        assert_eq!(exprs.iter().filter(|n| *n == "ct").count(), 3);
         // IPv4 DSCP rewrite must use aligned offset 0, len 2 for NFT_PAYLOAD_CSUM_INET.
         let encoded = steps(&rule);
         let mut saw_v4_dscp_set = false;
@@ -593,7 +614,15 @@ mod tests {
 
         let v6_rule = Rule(
             vec![Match::Ipv6, Match::DscpV6(46, true)],
-            Then::Qos { dscp_v4: None, dscp_v6: Some(34), mark_clear: 0, mark_set: 0, priority: None, stop: false },
+            Then::Qos {
+                dscp_v4: None,
+                dscp_v6: Some(34),
+                mark_clear: 0,
+                mark_set: 0,
+                ct_mark_set: 0,
+                priority: None,
+                stop: false,
+            },
         );
         let v6_exprs = expr_names(&steps(&v6_rule));
         assert_eq!(v6_exprs.iter().filter(|n| *n == "payload").count(), 3);

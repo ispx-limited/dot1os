@@ -210,9 +210,14 @@ pub struct QosPlan {
     pub queue_ports: BTreeMap<String, (String, Option<u64>)>,
     pub shaper_ports: BTreeMap<String, String>,
     pub has_enabled_stats: bool,
+    pub has_no_offload_class: bool,
     pub queue_states: BTreeMap<String, QosStatus>,
     pub shaper_states: BTreeMap<String, QosStatus>,
     pub class_states: BTreeMap<String, QosStatus>,
+}
+
+fn has_config_row<T: Object>(values: &Values, row: &str) -> bool {
+    T::FIELDS.iter().any(|field| values.contains_key(&format!("{row}{}", field.name)))
 }
 
 fn norm_row(path: &str) -> String {
@@ -409,7 +414,7 @@ pub fn compile(values: &Values, nat_ports: &BTreeSet<String>) -> QosPlan {
     let mut shaper_bursts = BTreeMap::<String, u32>::new();
     let mut active_ports = BTreeSet::<String>::new();
 
-    for (row, shaper) in Shaper::all(values) {
+    for (row, shaper) in Shaper::all(values).into_iter().filter(|(row, _)| has_config_row::<Shaper>(values, row)) {
         if !shaper.Enable {
             plan.shaper_states.insert(row, QosStatus::Disabled);
             continue;
@@ -450,7 +455,7 @@ pub fn compile(values: &Values, nat_ports: &BTreeSet<String>) -> QosPlan {
     let mut queue_rates = BTreeMap::<String, Option<u64>>::new();
     let mut queue_bursts = BTreeMap::<String, u32>::new();
 
-    for (row, queue) in Queue::all(values) {
+    for (row, queue) in Queue::all(values).into_iter().filter(|(row, _)| has_config_row::<Queue>(values, row)) {
         if !queue.Enable {
             plan.queue_states.insert(row, QosStatus::Disabled);
             continue;
@@ -537,7 +542,10 @@ pub fn compile(values: &Values, nat_ports: &BTreeSet<String>) -> QosPlan {
     }
 
     // Compile Classification.{i}. sorted by Order ascending.
-    let mut classes = Classification::all(values);
+    let mut classes: Vec<_> = Classification::all(values)
+        .into_iter()
+        .filter(|(row, _)| has_config_row::<Classification>(values, row))
+        .collect();
     classes.sort_by(|a, b| a.1.Order.0.cmp(&b.1.Order.0).then_with(|| a.0.cmp(&b.0)));
     for (row, cls) in classes {
         if !cls.Enable {
@@ -565,7 +573,7 @@ pub fn compile(values: &Values, nat_ports: &BTreeSet<String>) -> QosPlan {
         let src_port = parse_port_range(cls.SourcePort.0, cls.SourcePortRangeMax.0).ok().flatten();
         let dst_port = parse_port_range(cls.DestPort.0, cls.DestPortRangeMax.0).ok().flatten();
 
-        let (mark_clear, mut mark_set, priority) = if cls.TrafficClass.0 >= 0 {
+        let (mark_clear, mark_set, priority) = if cls.TrafficClass.0 >= 0 {
             if let Some(&(_, tin)) = tc_tin.get(&(cls.TrafficClass.0 as u32)) {
                 (FWMARK_TIN_MASK, (tin + 1) as u32, Some((tin + 1) as u32))
             } else {
@@ -574,9 +582,12 @@ pub fn compile(values: &Values, nat_ports: &BTreeSet<String>) -> QosPlan {
         } else {
             (0, 0, None)
         };
-        if !cls.HardwareOffloadEnabled {
-            mark_set |= NO_OFFLOAD_MARK;
-        }
+        let ct_mark_set = if !cls.HardwareOffloadEnabled {
+            plan.has_no_offload_class = true;
+            NO_OFFLOAD_MARK
+        } else {
+            0
+        };
         let dscp_check = if cls.DSCPCheck.0 >= 0 { Some(cls.DSCPCheck.0 as u8) } else { None };
         let dscp_mark = if cls.DSCPMark.0 >= 0 { Some(cls.DSCPMark.0 as u8) } else { None };
 
@@ -634,23 +645,27 @@ pub fn compile(values: &Values, nat_ports: &BTreeSet<String>) -> QosPlan {
                     _ => {}
                 }
             }
-            let action = Then::Qos {
-                dscp_v4: if fam == Some(4) { dscp_mark } else { None },
-                dscp_v6: if fam == Some(6) { dscp_mark } else { None },
-                mark_clear,
-                mark_set,
-                priority,
-                stop: cls.StopProcessing,
-            };
-            plan.qos_forward.push(Rule(matches.clone(), action));
+            let dscp_v4 = if fam == Some(4) { dscp_mark } else { None };
+            let dscp_v6 = if fam == Some(6) { dscp_mark } else { None };
+            let stop = cls.StopProcessing;
+            plan.qos_forward.push(Rule(
+                matches.clone(),
+                Then::Qos { dscp_v4, dscp_v6, mark_clear, mark_set, ct_mark_set, priority, stop },
+            ));
             if in_port.is_none() {
-                plan.qos_output.push(Rule(matches, action));
+                plan.qos_output.push(Rule(
+                    matches,
+                    Then::Qos { dscp_v4, dscp_v6, mark_clear, mark_set, ct_mark_set: 0, priority, stop },
+                ));
             }
         }
         plan.class_states.insert(row, QosStatus::Enabled);
     }
 
-    plan.has_enabled_stats = QueueStats::all(values).into_iter().any(|(_, s)| s.Enable);
+    plan.has_enabled_stats = QueueStats::all(values)
+        .into_iter()
+        .filter(|(row, _)| has_config_row::<QueueStats>(values, row))
+        .any(|(_, s)| s.Enable);
     plan
 }
 
@@ -710,7 +725,7 @@ pub fn publish(
     for (row, status) in &plan.class_states {
         picture.say(row, &ClassificationState { Status: *status });
     }
-    for (row, qs) in QueueStats::all(values) {
+    for (row, qs) in QueueStats::all(values).into_iter().filter(|(row, _)| has_config_row::<QueueStats>(values, row)) {
         if !qs.Enable {
             picture.say(&row, &QueueStatsState { Status: Enabled::Disabled, ..QueueStatsState::default() });
             continue;
@@ -872,7 +887,8 @@ mod tests {
                 dscp_v4: Some(46),
                 dscp_v6: None,
                 mark_clear: FWMARK_TIN_MASK,
-                mark_set: 4 | NO_OFFLOAD_MARK,
+                mark_set: 4,
+                ct_mark_set: NO_OFFLOAD_MARK,
                 priority: Some(4),
                 stop: true,
             }
@@ -883,7 +899,8 @@ mod tests {
                 dscp_v4: None,
                 dscp_v6: Some(46),
                 mark_clear: FWMARK_TIN_MASK,
-                mark_set: 4 | NO_OFFLOAD_MARK,
+                mark_set: 4,
+                ct_mark_set: NO_OFFLOAD_MARK,
                 priority: Some(4),
                 stop: true,
             }
@@ -895,8 +912,22 @@ mod tests {
                 dscp_v6: None,
                 mark_clear: FWMARK_TIN_MASK,
                 mark_set: 3,
+                ct_mark_set: 0,
                 priority: Some(3),
                 stop: false,
+            }
+        );
+        assert!(plan.has_no_offload_class);
+        assert_eq!(
+            plan.qos_output[0].1,
+            Then::Qos {
+                dscp_v4: Some(46),
+                dscp_v6: None,
+                mark_clear: FWMARK_TIN_MASK,
+                mark_set: 4,
+                ct_mark_set: 0,
+                priority: Some(4),
+                stop: true,
             }
         );
     }
@@ -963,5 +994,26 @@ mod tests {
         values.insert("Device.QoS.Classification.3.DestPort".into(), "80".into());
         let errors = check(&values);
         assert_eq!(errors.len(), 4, "{errors:?}");
+    }
+
+    #[test]
+    fn ignores_deleted_status_only_ghost_rows() {
+        let mut values = Values::new();
+        values.insert("Device.QoS.Shaper.1.Status".into(), "Disabled".into());
+        values.insert("Device.QoS.Queue.1.Status".into(), "Disabled".into());
+        values.insert("Device.QoS.QueueStats.1.Status".into(), "Disabled".into());
+        values.insert("Device.QoS.Classification.1.Status".into(), "Disabled".into());
+
+        let plan = compile(&values, &BTreeSet::new());
+        assert!(plan.shaper_states.is_empty());
+        assert!(plan.queue_states.is_empty());
+        assert!(plan.class_states.is_empty());
+
+        let mut pic = Picture::default();
+        publish(&values, &plan, &BTreeSet::new(), &BTreeMap::new(), &mut pic);
+        assert_eq!(pic.get("Device.QoS.Shaper.1.Status"), None);
+        assert_eq!(pic.get("Device.QoS.Queue.1.Status"), None);
+        assert_eq!(pic.get("Device.QoS.QueueStats.1.Status"), None);
+        assert_eq!(pic.get("Device.QoS.Classification.1.Status"), None);
     }
 }
