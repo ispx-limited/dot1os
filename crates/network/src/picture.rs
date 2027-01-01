@@ -5,8 +5,9 @@
 //! make no sense together. It touches nothing, so it can be tested with any gateway.
 
 use crate::objects::{
-    APPS, Address, Announced, AppNet, BRIDGES, Bridge as BridgeRow, Delegated, Device, Holder, Lease, Lease6, Network,
-    PORTS, PPP, Pool6, Port, Ppp, PppAddress, PppAddress6, Source, Termination, Vlan, VlanPort,
+    APPS, Address, Announced, AppNet, BRIDGES, Bridge as BridgeRow, Delegated, Device, Dhcp4Option, Dhcp6Leases,
+    Dhcp6Option, Holder, Lease, Lease6, Network, PORTS, PPP, Pool6, Port, Ppp, PppAddress, PppAddress6, PppPeerMru,
+    Source, Termination, Vlan, VlanPort,
 };
 use dot1os_sdk::{Gather, Object, Values};
 use std::collections::{BTreeMap, BTreeSet};
@@ -254,8 +255,10 @@ impl Drawing<'_> {
                 }
             }
             if !asked.Name.is_empty() {
+                let largest =
+                    PppPeerMru::read(self.values, &format!("ppp.Interface.{}.", Drawing::number(&row))).LargestSent;
                 self.drawn.picture.connections.insert(asked.Name.0.clone());
-                self.drawn.picture.sizes.extend(asked.LargestSent.map(|size| (asked.Name.0.clone(), size)));
+                self.drawn.picture.sizes.extend(largest.map(|size| (asked.Name.0.clone(), size)));
                 self.drawn.names.insert(row, asked.Name.0);
             }
         }
@@ -287,7 +290,8 @@ impl Drawing<'_> {
                 // It is made when it can be, and there is nothing wrong until then.
                 continue;
             } else if below.starts_with(APPS) {
-                let name = AppNet::read(self.values, &format!("{below}NetworkConfig.")).Name.0;
+                let num = Drawing::number(&below);
+                let name = AppNet::read(self.values, &format!("apps.ExecutionUnit.{num}.")).Name.0;
                 if name.is_empty() {
                     continue;
                 }
@@ -356,20 +360,24 @@ impl Drawing<'_> {
                 }
                 continue;
             }
-            for (_, lease) in leases.iter().filter(|(_, lease)| lease.Interface.0.as_ref() == Some(&network)) {
+            for (lease_row, lease) in leases.iter().filter(|(_, lease)| lease.Interface.0.as_ref() == Some(&network)) {
                 self.drawn.picture.outside.insert(device.clone());
                 let Some(address) = read_address(lease.IPAddress, lease.SubnetMask) else { continue };
                 if let Some(router) = lease.IPRouters.0.first() {
                     self.way(order, &device, Ipv4Addr::UNSPECIFIED, 0, Some(*router));
                 }
-                for (to, prefix, router) in lease.Routes.0.iter().filter_map(|route| read_route(route)) {
-                    // No provider may take what goes to the home.
-                    let at_home = homes.iter().any(|(own, size)| {
-                        let mask = mask(prefix.min(*size));
-                        prefix > 0 && own & mask == to & mask
-                    });
-                    if !at_home {
-                        self.way(order, &device, to, prefix, router);
+                for (_, opt) in Dhcp4Option::inside(self.values, lease_row) {
+                    if opt.Enable && opt.Tag.0 == 121 {
+                        for (to, prefix, router) in read_rfc3442(&opt.Value.0) {
+                            // No provider may take what goes to the home.
+                            let at_home = homes.iter().any(|(own, size)| {
+                                let mask = mask(prefix.min(*size));
+                                prefix > 0 && own & mask == to & mask
+                            });
+                            if !at_home {
+                                self.way(order, &device, to, prefix, router);
+                            }
+                        }
                     }
                 }
                 self.drawn.picture.addresses.entry(device.clone()).or_default().insert(address);
@@ -391,10 +399,11 @@ impl Drawing<'_> {
                 let own = PppAddress6::read(self.values, &format!("{ppp}IPv6CP.")).LocalInterfaceIdentifier;
                 self.drawn.picture.addresses6.entry(device.clone()).or_default().extend(own.map(|own| (own, 64)));
             }
-            for (_, lease) in leases.iter().filter(|(_, lease)| lease.Interface.0.as_ref() == Some(network)) {
+            for (lease_row, _lease) in leases.iter().filter(|(_, lease)| lease.Interface.0.as_ref() == Some(network)) {
                 self.drawn.picture.outside.insert(device.clone());
-                for (address, length, preferred, valid, kept) in lease.Leases.0.iter().filter_map(|one| read_lease(one))
-                {
+                let num = Drawing::number(lease_row);
+                let raw_leases = Dhcp6Leases::read(self.values, &format!("dhcp.Client6.{num}.")).Leases;
+                for (address, length, preferred, valid, kept) in raw_leases.0.iter().filter_map(|one| read_lease(one)) {
                     if length == 128 {
                         self.drawn.picture.addresses6.entry(device.clone()).or_default().insert((address, 128));
                     } else if length <= 64 {
@@ -413,7 +422,13 @@ impl Drawing<'_> {
                         }
                     }
                 }
-                self.dns(lease.DNSServers.0.iter().copied().map(IpAddr::V6));
+                for (_, opt) in Dhcp6Option::inside(self.values, lease_row) {
+                    if opt.Tag.0 == 23 {
+                        self.dns(
+                            opt.Value.0.as_chunks::<16>().0.iter().map(|&octets| IpAddr::V6(Ipv6Addr::from(octets))),
+                        );
+                    }
+                }
             }
         }
         if let Some((prefix, kept)) = given {
@@ -530,11 +545,23 @@ fn read_lease(text: &str) -> Option<(Ipv6Addr, u8, u64, u64, Option<Block>)> {
 }
 
 /// `10.0.0.0/8 192.0.2.1`, or without a router.
-fn read_route(text: &str) -> Option<(Ipv4Addr, u8, Option<Ipv4Addr>)> {
-    let (to, router) = text.split_once(' ').map_or((text, None), |(to, router)| (to, Some(router)));
-    let (to, prefix) = to.split_once('/')?;
-    let prefix = prefix.parse().ok().filter(|prefix| *prefix <= 32)?;
-    Some((to.parse().ok()?, prefix, router.map(str::parse).transpose().ok()?))
+fn read_rfc3442(mut bytes: &[u8]) -> Vec<(Ipv4Addr, u8, Option<Ipv4Addr>)> {
+    let mut out = Vec::new();
+    while let Some(&prefix) = bytes.first() {
+        bytes = &bytes[1..];
+        if prefix > 32 {
+            break;
+        }
+        let sig = usize::from(prefix).div_ceil(8);
+        let Some((net, rest)) = bytes.split_at_checked(sig) else { break };
+        let Some((gw, tail)) = rest.split_at_checked(4) else { break };
+        bytes = tail;
+        let mut to = [0u8; 4];
+        to[..sig].copy_from_slice(net);
+        let router = Ipv4Addr::new(gw[0], gw[1], gw[2], gw[3]);
+        out.push((Ipv4Addr::from(to), prefix, (!router.is_unspecified()).then_some(router)));
+    }
+    out
 }
 
 pub fn mask(prefix: u8) -> Ipv4Addr {
@@ -638,8 +665,13 @@ pub mod tests {
     #[test]
     fn a_provider_says_what_else_is_reached_through_it() {
         let mut values = gateway(HOME);
-        let routes = "10.0.0.0/8 192.0.2.7, 198.51.100.0/24, 192.168.0.0/16 192.0.2.7, 10.99.0.0/33, x";
-        values.insert("Device.DHCPv4.Client.1.X_ISPX-CO_Routes".into(), routes.into());
+        // RFC 3442: 10.0.0.0/8 via 192.0.2.7, 198.51.100.0/24 direct, 192.168.0.0/16 via 192.0.2.7 (home, skipped).
+        values.insert("Device.DHCPv4.Client.1.ReqOption.1.Enable".into(), "true".into());
+        values.insert("Device.DHCPv4.Client.1.ReqOption.1.Tag".into(), "121".into());
+        values.insert(
+            "Device.DHCPv4.Client.1.ReqOption.1.Value".into(),
+            "080ac000020718c633640000000010c0a8c0000207".into(),
+        );
         values.insert("Device.IP.Interface.5.IPv4Address.1.IPAddress".into(), "172.16.0.1".into());
         let shown = |way: &Way| format!("{}/{} {:?}", way.to, way.prefix, way.router.map(|router| router.octets()[3]));
         let ways = draw(&values).picture.ways.iter().map(shown).collect::<Vec<_>>();
@@ -656,14 +688,16 @@ pub mod tests {
             Ethernet.Interface.2 Name=sfp
             Ethernet.Interface.3 Name=lte
             Ethernet.VLANTermination.1 LowerLayers=Ethernet.Interface.1 VLANID=101
-            PPP.Interface.1 LowerLayers=Ethernet.VLANTermination.1 MaxMRUSize=1500 Name=ppp1 X_ISPX-CO_LargestSent=1492
+            PPP.Interface.1 LowerLayers=Ethernet.VLANTermination.1 MaxMRUSize=1500 Name=ppp1
             PPP.Interface.1.IPCP LocalIPAddress=198.51.100.9 DNSServers=198.51.100.1
             PPP.Interface.2 LowerLayers=Ethernet.Interface.2 MaxMRUSize=1492
             IP.Interface.1 LowerLayers=Ethernet.Interface.3
             IP.Interface.2 LowerLayers=PPP.Interface.1
             IP.Interface.3 LowerLayers=PPP.Interface.2
             DHCPv4.Client.1 Interface=IP.Interface.1 IPAddress=192.0.2.9 SubnetMask=255.255.255.0 IPRouters=192.0.2.1";
-        let Drawn { picture, names, wrong, .. } = draw(&gateway(rows));
+        let mut vals = gateway(rows);
+        vals.insert("ppp.Interface.1.LargestSent".into(), "1492".into());
+        let Drawn { picture, names, wrong, .. } = draw(&vals);
         assert_eq!(wrong, BTreeMap::new(), "one that is not there yet is no fault");
         assert_eq!(names["Device.IP.Interface.2."], "ppp1");
         assert_eq!(picture.sockets, ["lte".to_string(), "sfp".into(), "wan".into()].into());
@@ -688,10 +722,11 @@ pub mod tests {
             RouterAdvertisement.InterfaceSetting.2 Interface=IP.Interface.4
             RouterAdvertisement.InterfaceSetting.3 Interface=IP.Interface.5
             RouterAdvertisement.InterfaceSetting.4 Interface=IP.Interface.1
-            DHCPv6.Client.1 Interface=IP.Interface.1 X_ISPX-CO_DNSServers=2001:db8::53";
+            DHCPv6.Client.1 Interface=IP.Interface.1
+            DHCPv6.Client.1.ReceivedOption.1 Tag=23 Value=20010db8000000000000000000000053";
         let drawn = |leases: &str| {
             let mut values = gateway(&format!("{HOME}{rows}"));
-            values.insert("Device.DHCPv6.Client.1.X_ISPX-CO_Leases".into(), leases.into());
+            values.insert("dhcp.Client6.1.Leases".into(), leases.into());
             draw(&values)
         };
         let shown = |drawn: &Drawn| {
@@ -725,7 +760,7 @@ pub mod tests {
             DHCPv6.Server.Pool.1.Client.2.IPv6Prefix.1 Prefix=2001:db8:1:4::/64
             DHCPv6.Server.Pool.1.Client.2.IPv6Prefix.2 Prefix=2001:db8:9:9::/64"
         ));
-        values.insert("Device.DHCPv6.Client.1.X_ISPX-CO_Leases".into(), "2001:db8:1::/56 1000 2000".into());
+        values.insert("dhcp.Client6.1.Leases".into(), "2001:db8:1::/56 1000 2000".into());
         let one = ((address("2001:db8:1:ff::"), 64), "br1".to_string(), address("fe80::9"));
         assert_eq!(draw(&values).picture.delegated, [one].into());
         // Many providers give one network and no more.
@@ -815,10 +850,8 @@ pub mod tests {
     fn draws_two_app_veth_interfaces() {
         let mut values = Values::new();
         for (idx, gw) in [(1, "172.30.0.5"), (2, "172.30.0.9")] {
-            values.insert(
-                format!("Device.SoftwareModules.ExecutionUnit.{idx}.NetworkConfig.X_ISPX-CO_Interface"),
-                format!("app{idx}"),
-            );
+            values.insert(format!("Device.SoftwareModules.ExecutionUnit.{idx}.Alias"), format!("eu{idx}"));
+            values.insert(format!("apps.ExecutionUnit.{idx}.Interface"), format!("app{idx}"));
             values.insert(format!("Device.IP.Interface.{idx}.Enable"), "true".into());
             values.insert(
                 format!("Device.IP.Interface.{idx}.LowerLayers"),

@@ -23,7 +23,6 @@ ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
 [start."SoftwareModules.ExecutionUnit.1".NetworkConfig]
 ShareParentNetwork = false
 AccessInterfaces = ["Device.IP.Interface.1"]
-X_ISPX-CO_Slot = 1
 
 [start."IP.Interface.3"]
 Alias = "webout"
@@ -69,7 +68,6 @@ ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
 
 [start."SoftwareModules.ExecutionUnit.2".NetworkConfig]
 ShareParentNetwork = false
-X_ISPX-CO_Slot = 2
 
 [start."IP.Interface.4"]
 Alias = "noout"
@@ -152,7 +150,6 @@ ExecutionEnvRef = "Device.SoftwareModules.ExecEnv.1"
 
 [start."SoftwareModules.ExecutionUnit.4".NetworkConfig]
 ShareParentNetwork = false
-X_ISPX-CO_Slot = 3
 
 [start."SoftwareModules.ExecutionUnit.4.EnvVariable.1"]
 Alias = "refresh"

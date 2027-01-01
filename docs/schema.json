@@ -320,6 +320,10 @@
           "type": "row",
           "writable": true
         },
+        "ReqOptionNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
         "SentOptionNumberOfEntries": {
           "type": "uint",
           "writable": false
@@ -337,29 +341,36 @@
           "type": "text",
           "writable": false
         },
-        "X_ISPX-CO_NTPServers": {
-          "max_items": 4,
-          "of": {
-            "type": "ipv4"
-          },
-          "type": "list",
-          "writable": false
-        },
-        "X_ISPX-CO_RefusalCount": {
-          "type": "uint",
-          "writable": false
-        },
-        "X_ISPX-CO_Routes": {
-          "max_items": 16,
-          "of": {
-            "max": 34,
-            "type": "text"
-          },
-          "type": "list",
-          "writable": false
-        },
         "X_ISPX-CO_TimeoutCount": {
           "type": "uint",
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.DHCPv4.Client.{i}.ReqOption.{i}.": {
+      "creatable": false,
+      "keys": [
+        "Tag"
+      ],
+      "managers": [
+        "dhcp"
+      ],
+      "parameters": {
+        "Enable": {
+          "type": "bool",
+          "writable": false
+        },
+        "Tag": {
+          "key": true,
+          "max": 254,
+          "min": 1,
+          "type": "int",
+          "writable": false
+        },
+        "Value": {
+          "max": 255,
+          "type": "hex",
           "writable": false
         }
       },
@@ -405,6 +416,45 @@
         }
       },
       "table": true
+    },
+    "Device.DHCPv4.Client.{i}.Stats.": {
+      "managers": [
+        "dhcp"
+      ],
+      "parameters": {
+        "ACK": {
+          "type": "ulong",
+          "writable": false
+        },
+        "DiscardedPackets": {
+          "type": "ulong",
+          "writable": false
+        },
+        "Discover": {
+          "type": "ulong",
+          "writable": false
+        },
+        "NACK": {
+          "type": "ulong",
+          "writable": false
+        },
+        "Offer": {
+          "type": "ulong",
+          "writable": false
+        },
+        "Release": {
+          "type": "ulong",
+          "writable": false
+        },
+        "Request": {
+          "type": "ulong",
+          "writable": false
+        },
+        "TransmitFailure": {
+          "type": "ulong",
+          "writable": false
+        }
+      }
     },
     "Device.DHCPv4.Client.{i}.X_ISPX-CO_Fault.{i}.": {
       "creatable": false,
@@ -691,6 +741,10 @@
           "type": "bool",
           "writable": true
         },
+        "ReceivedOptionNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
         "RequestAddresses": {
           "default": "true",
           "link": true,
@@ -707,14 +761,6 @@
           "type": "uint",
           "writable": false
         },
-        "X_ISPX-CO_DNSServers": {
-          "max_items": 4,
-          "of": {
-            "type": "ipv6"
-          },
-          "type": "list",
-          "writable": false
-        },
         "X_ISPX-CO_FaultNumberOfEntries": {
           "type": "uint",
           "writable": false
@@ -724,42 +770,36 @@
           "type": "text",
           "writable": false
         },
-        "X_ISPX-CO_Leases": {
-          "max_items": 8,
-          "of": {
-            "max": 160,
-            "type": "text"
-          },
-          "type": "list",
-          "writable": false
-        },
-        "X_ISPX-CO_NTPServers": {
-          "max_items": 4,
-          "of": {
-            "max": 255,
-            "type": "text"
-          },
-          "type": "list",
-          "writable": false
-        },
         "X_ISPX-CO_PrefixChangeCount": {
-          "type": "uint",
-          "writable": false
-        },
-        "X_ISPX-CO_PrefixLength": {
-          "default": "56",
-          "link": true,
-          "max": 64,
-          "min": 0,
-          "type": "int",
-          "writable": true
-        },
-        "X_ISPX-CO_RefusalCount": {
           "type": "uint",
           "writable": false
         },
         "X_ISPX-CO_TimeoutCount": {
           "type": "uint",
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.DHCPv6.Client.{i}.ReceivedOption.{i}.": {
+      "creatable": false,
+      "keys": [
+        "Tag"
+      ],
+      "managers": [
+        "dhcp"
+      ],
+      "parameters": {
+        "Tag": {
+          "key": true,
+          "max": 65535,
+          "min": 0,
+          "type": "int",
+          "writable": false
+        },
+        "Value": {
+          "max": 255,
+          "type": "hex",
           "writable": false
         }
       },
@@ -805,6 +845,53 @@
         }
       },
       "table": true
+    },
+    "Device.DHCPv6.Client.{i}.Stats.": {
+      "managers": [
+        "dhcp"
+      ],
+      "parameters": {
+        "Advertise": {
+          "type": "ulong",
+          "writable": false
+        },
+        "Confirm": {
+          "type": "ulong",
+          "writable": false
+        },
+        "DiscardedPackets": {
+          "type": "ulong",
+          "writable": false
+        },
+        "Rebind": {
+          "type": "ulong",
+          "writable": false
+        },
+        "Release": {
+          "type": "ulong",
+          "writable": false
+        },
+        "Renew": {
+          "type": "ulong",
+          "writable": false
+        },
+        "Reply": {
+          "type": "ulong",
+          "writable": false
+        },
+        "Request": {
+          "type": "ulong",
+          "writable": false
+        },
+        "Solicit": {
+          "type": "ulong",
+          "writable": false
+        },
+        "TransmitFailure": {
+          "type": "ulong",
+          "writable": false
+        }
+      }
     },
     "Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.": {
       "creatable": false,
@@ -1153,15 +1240,7 @@
           ],
           "writable": false
         },
-        "X_ISPX-CO_DroppedCount": {
-          "type": "uint",
-          "writable": false
-        },
         "X_ISPX-CO_FaultNumberOfEntries": {
-          "type": "uint",
-          "writable": false
-        },
-        "X_ISPX-CO_QueryCount": {
           "type": "uint",
           "writable": false
         },
@@ -1170,10 +1249,6 @@
           "writable": false
         },
         "X_ISPX-CO_TimeoutCount": {
-          "type": "uint",
-          "writable": false
-        },
-        "X_ISPX-CO_UpstreamFailureCount": {
           "type": "uint",
           "writable": false
         }
@@ -1232,6 +1307,33 @@
         }
       },
       "table": true
+    },
+    "Device.DNS.Relay.Stats.": {
+      "managers": [
+        "dhcp-server"
+      ],
+      "parameters": {
+        "AnswerRCodeSERVFAIL": {
+          "type": "ulong",
+          "writable": false
+        },
+        "CacheHits": {
+          "type": "ulong",
+          "writable": false
+        },
+        "CacheMisses": {
+          "type": "ulong",
+          "writable": false
+        },
+        "TotalQueries": {
+          "type": "ulong",
+          "writable": false
+        },
+        "UnwantedQueries": {
+          "type": "ulong",
+          "writable": false
+        }
+      }
     },
     "Device.DNS.Relay.X_ISPX-CO_Fault.{i}.": {
       "creatable": false,
@@ -2183,10 +2285,6 @@
             "NotPresent"
           ],
           "writable": false
-        },
-        "X_ISPX-CO_IPv6Router": {
-          "type": "ipv6",
-          "writable": false
         }
       },
       "table": true
@@ -2313,19 +2411,6 @@
         },
         "ValidLifetime": {
           "type": "datetime",
-          "writable": false
-        },
-        "X_ISPX-CO_Excluded": {
-          "max": 43,
-          "type": "text",
-          "writable": false
-        },
-        "X_ISPX-CO_PreferredUntil": {
-          "type": "ulong",
-          "writable": false
-        },
-        "X_ISPX-CO_ValidUntil": {
-          "type": "ulong",
           "writable": false
         }
       },
@@ -3425,10 +3510,6 @@
           "type": "uint",
           "writable": false
         },
-        "X_ISPX-CO_LargestSent": {
-          "type": "uint",
-          "writable": false
-        },
         "X_ISPX-CO_TimeoutCount": {
           "type": "uint",
           "writable": false
@@ -3637,6 +3718,155 @@
           "min": 3,
           "type": "int",
           "writable": true
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Disabled",
+            "Enabled",
+            "Error"
+          ],
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.Routing.": {
+      "managers": [
+        "network"
+      ],
+      "parameters": {
+        "RouterNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        }
+      }
+    },
+    "Device.Routing.Router.{i}.": {
+      "creatable": false,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "network"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "Enable": {
+          "type": "bool",
+          "writable": false
+        },
+        "IPv4ForwardingNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "IPv6ForwardingNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Disabled",
+            "Enabled",
+            "Error"
+          ],
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.Routing.Router.{i}.IPv4Forwarding.{i}.": {
+      "creatable": false,
+      "keys": [
+        "DestIPAddress",
+        "DestSubnetMask",
+        "GatewayIPAddress"
+      ],
+      "managers": [
+        "network"
+      ],
+      "parameters": {
+        "DestIPAddress": {
+          "key": true,
+          "type": "ipv4",
+          "writable": false
+        },
+        "DestSubnetMask": {
+          "key": true,
+          "type": "ipv4",
+          "writable": false
+        },
+        "Enable": {
+          "type": "bool",
+          "writable": false
+        },
+        "GatewayIPAddress": {
+          "key": true,
+          "type": "ipv4",
+          "writable": false
+        },
+        "Interface": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "Origin": {
+          "max": 16,
+          "type": "text",
+          "writable": false
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Disabled",
+            "Enabled",
+            "Error"
+          ],
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.Routing.Router.{i}.IPv6Forwarding.{i}.": {
+      "creatable": false,
+      "keys": [
+        "DestIPPrefix",
+        "NextHop"
+      ],
+      "managers": [
+        "network"
+      ],
+      "parameters": {
+        "DestIPPrefix": {
+          "key": true,
+          "max": 43,
+          "type": "text",
+          "writable": false
+        },
+        "Enable": {
+          "type": "bool",
+          "writable": false
+        },
+        "Interface": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "NextHop": {
+          "key": true,
+          "type": "ipv6",
+          "writable": false
+        },
+        "Origin": {
+          "max": 16,
+          "type": "text",
+          "writable": false
         },
         "Status": {
           "type": "choice",
@@ -4499,16 +4729,6 @@
         "ShareParentNetwork": {
           "default": "false",
           "type": "bool",
-          "writable": true
-        },
-        "X_ISPX-CO_Interface": {
-          "max": 16,
-          "type": "text",
-          "writable": false
-        },
-        "X_ISPX-CO_Slot": {
-          "default": "0",
-          "type": "uint",
           "writable": true
         }
       }

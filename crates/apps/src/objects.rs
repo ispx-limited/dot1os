@@ -139,16 +139,21 @@ object! {
     pub config struct ExecutionUnitNetworkConfig in "Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig." {
         ShareParentNetwork: bool = "false",
         AccessInterfaces: TextList = "",
-        Slot as "X_ISPX-CO_Slot": u32 = "0",
     }
 }
 
 object! {
     /// Network status published for an execution unit.
     pub status struct ExecutionUnitNetworkState in "Device.SoftwareModules.ExecutionUnit.{i}.NetworkConfig." {
-        Interface as "X_ISPX-CO_Interface": Text<16>,
         AccessInterfaceRefList: TextList,
         PortMappingRefList: TextList,
+    }
+}
+
+object! {
+    /// Host-side veth name published for `network` on the internal `apps.` bus prefix.
+    pub status struct AppNetState in "apps.ExecutionUnit.{i}." {
+        Interface: Text<16>,
     }
 }
 
@@ -349,6 +354,7 @@ pub fn defs() -> Vec<Def> {
         ExecutionUnitConfig::defs(),
         ExecutionUnitNetworkConfig::defs(),
         ExecutionUnitNetworkState::defs(),
+        AppNetState::defs(),
         ExecutionUnitPortMapping::defs(),
         ExecutionUnitHostObject::defs(),
         ExecutionUnitEnvVar::defs(),

@@ -1,8 +1,8 @@
 //! Per-app veth network allocation and declarative row builders (decision 0039).
 
-use crate::objects::{EXECUTION_UNITS, ExecutionUnitNetworkConfig, TextList};
+use crate::objects::{EXECUTION_UNITS, TextList};
 use dot1os_bus::{Op, rows};
-use dot1os_sdk::{Object, Values};
+use dot1os_sdk::Values;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -131,11 +131,56 @@ pub fn validate_range(values: &Values, range_raw: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn norm_ref(path: &str) -> &str {
+    path.trim().trim_start_matches("Device.").trim_end_matches('.')
+}
+
+/// Derives an execution unit's `/30` slot from its standard `Device.IP.Interface.{k}.` row.
+pub fn slot_for_eu(values: &Values, eu_row: &str, range_raw: &str) -> Option<u32> {
+    let (base, len) = parse_range(range_raw).ok()?;
+    let target = norm_ref(eu_row);
+    for row in rows::rows(values, IP_IFACES) {
+        let lower = values.get(&format!("{row}LowerLayers")).map(String::as_str).unwrap_or("");
+        if norm_ref(lower) != target {
+            continue;
+        }
+        let addr_table = format!("{row}IPv4Address.");
+        for addr_row in rows::rows(values, &addr_table) {
+            if let Some(ip) = values.get(&format!("{addr_row}IPAddress")).and_then(|s| s.parse::<Ipv4Addr>().ok())
+                && overlaps(ip, 32, base, len)
+            {
+                let slot = (u32::from(ip) - u32::from(base)) / 4;
+                if slot >= 1 {
+                    return Some(slot);
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Picks the lowest unused slot >= 1 inside `range_raw`.
 pub fn allocate_slot(values: &Values, range_raw: &str) -> Result<SlotAddrs, String> {
     validate_range(values, range_raw)?;
-    let (_, len) = parse_range(range_raw)?;
-    let used: Vec<u32> = ExecutionUnitNetworkConfig::all(values).into_iter().map(|(_, n)| n.Slot).collect();
+    let (base, len) = parse_range(range_raw)?;
+    let mut used = Vec::new();
+    for row in rows::rows(values, IP_IFACES) {
+        let lower = values.get(&format!("{row}LowerLayers")).map(String::as_str).unwrap_or("");
+        if !norm_ref(lower).starts_with(norm_ref(EXECUTION_UNITS)) {
+            continue;
+        }
+        let addr_table = format!("{row}IPv4Address.");
+        for addr_row in rows::rows(values, &addr_table) {
+            if let Some(ip) = values.get(&format!("{addr_row}IPAddress")).and_then(|s| s.parse::<Ipv4Addr>().ok())
+                && overlaps(ip, 32, base, len)
+            {
+                let slot = (u32::from(ip) - u32::from(base)) / 4;
+                if slot >= 1 {
+                    used.push(slot);
+                }
+            }
+        }
+    }
     let other_nets = non_app_subnets(values);
     let max_slots = ((1u64 << (32 - u32::from(len))) / 4).min(u32::MAX as u64) as u32;
     for slot in 1..max_slots {
@@ -351,7 +396,9 @@ mod tests {
         assert_eq!((s1.slot, s1.host_iface.as_str()), (1, "app1"));
         assert_eq!(s1.gw_v4, Ipv4Addr::new(172, 30, 0, 5));
         assert_eq!(s1.app_v4, Ipv4Addr::new(172, 30, 0, 6));
-        values.insert("Device.SoftwareModules.ExecutionUnit.1.NetworkConfig.X_ISPX-CO_Slot".into(), "1".into());
+        values.insert("Device.IP.Interface.3.LowerLayers".into(), "Device.SoftwareModules.ExecutionUnit.1".into());
+        values.insert("Device.IP.Interface.3.IPv4Address.1.IPAddress".into(), "172.30.0.5".into());
+        assert_eq!(slot_for_eu(&values, "Device.SoftwareModules.ExecutionUnit.1.", DEFAULT_RANGE), Some(1));
 
         let s2 = allocate_slot(&values, DEFAULT_RANGE).unwrap();
         assert_eq!((s2.slot, s2.host_iface.as_str()), (2, "app2"));

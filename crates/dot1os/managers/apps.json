@@ -3,7 +3,7 @@
   "when": "DOT1OS_APPS",
   "agent_off": true,
   "root": true,
-  "owns": ["Device.SoftwareModules."],
+  "owns": ["Device.SoftwareModules.", "apps."],
   "reads": ["Device.SoftwareModules.", "Device.LocalAgent.", "Device.IP.", "Device.Firewall.", "Device.NAT."],
   "commits": true,
   "checks": true,

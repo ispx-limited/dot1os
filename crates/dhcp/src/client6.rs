@@ -32,8 +32,6 @@ object! {
         RequestAddresses: bool = "true",
         /// A prefix for the networks at home.
         RequestPrefixes: bool = "true",
-        /// The length of the prefix that is asked for. The provider may give another one. 0 asks for any.
-        PrefixLength as "X_ISPX-CO_PrefixLength": Number<0, 64> = "56",
         RapidCommit: bool = "false",
     }
 }
@@ -47,26 +45,55 @@ object! {
     }
 }
 object! {
-    /// What the provider gave. The network manager makes the rows of TR-181 out of it, in
-    /// `Device.IP.Interface.`. The numbers after an address say how long it is preferred and valid,
-    /// in seconds since the gateway started.
+    /// What the provider gave (RFC 8415). Raw leases for `network` are published on `dhcp.Client6.{i}.`.
     pub status struct Got in "Device.DHCPv6.Client.{i}." {
         DHCPStatus: Progress,
         DUID: Hex<130>,
-        Leases as "X_ISPX-CO_Leases": List<Text<160>, 8>,
-        DNSServers as "X_ISPX-CO_DNSServers": List<Ipv6Addr, 4>,
-        /// Addresses or names.
-        NTPServers as "X_ISPX-CO_NTPServers": List<Text<255>, 4>,
         LastError as "X_ISPX-CO_LastError": Text<64>,
         TimeoutCount as "X_ISPX-CO_TimeoutCount": u32,
-        RefusalCount as "X_ISPX-CO_RefusalCount": u32,
         PrefixChangeCount as "X_ISPX-CO_PrefixChangeCount": u32,
+    }
+}
+object! {
+    /// Standard received DHCPv6 option values (`Tag` 23 DNS, 56 NTP).
+    pub status struct ReceivedOption in "Device.DHCPv6.Client.{i}.ReceivedOption.{i}." by Tag {
+        Tag: Number<0, 65535>,
+        Value: Hex<255>,
+    }
+}
+object! {
+    /// Standard DHCPv6 client packet counters.
+    pub status struct Client6Stats in "Device.DHCPv6.Client.{i}.Stats." {
+        Solicit: u64,
+        Advertise: u64,
+        Request: u64,
+        Confirm: u64,
+        Renew: u64,
+        Rebind: u64,
+        Reply: u64,
+        Release: u64,
+        DiscardedPackets: u64,
+        TransmitFailure: u64,
+    }
+}
+object! {
+    /// Internal lease handoff read by `network` (not exposed over USP `Device.`).
+    pub status struct InternalLeases in "dhcp.Client6.{i}." {
+        Leases: List<Text<160>, 8>,
     }
 }
 
 /// The parameters of this client.
 pub fn defs() -> Vec<Def> {
-    let mut defs = [Asked::defs(), Sent::defs(), Got::defs()].concat();
+    let mut defs = [
+        Asked::defs(),
+        Sent::defs(),
+        Got::defs(),
+        ReceivedOption::defs(),
+        Client6Stats::defs(),
+        InternalLeases::defs(),
+    ]
+    .concat();
     defs.extend(dot1os_sdk::fault_defs(
         "Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault.{i}.",
         "Device.DHCPv6.Client.{i}.X_ISPX-CO_Fault!",
@@ -141,7 +168,7 @@ pub struct Client {
     faults: FaultLog,
     last_error: String,
     timeout_count: u32,
-    refusal_count: u32,
+    stats: Client6Stats,
     prefix_change_count: u32,
     last_prefixes: Vec<(Ipv6Addr, u8)>,
 }
@@ -172,7 +199,7 @@ impl Client {
             faults: FaultLog::default(),
             last_error: String::new(),
             timeout_count: 0,
-            refusal_count: 0,
+            stats: Client6Stats::default(),
             prefix_change_count: 0,
             last_prefixes: Vec::new(),
         }
@@ -226,7 +253,20 @@ impl Client {
                 }
                 _ => have(prefixes).filter(|held| held.valid > now).map(|held| held.lease.clone()).collect(),
             };
-            let length = self.asked.PrefixLength.0 as u8;
+            let length = self
+                .more
+                .iter()
+                .find(|(tag, _)| *tag == 26)
+                .and_then(|(_, val)| {
+                    if val.len() == 1 {
+                        Some(val[0])
+                    } else if val.len() >= 9 {
+                        Some(val[8])
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or(56);
             if prefixes && leases.is_empty() && length > 0 && self.state != State::Checking {
                 let prefix = Some(length);
                 leases.push(Lease { address: Ipv6Addr::UNSPECIFIED, prefix, excluded: None, preferred: 0, valid: 0 });
@@ -274,6 +314,14 @@ impl Client {
             }
         }
         exchange.tries += 1;
+        match exchange.kind {
+            SOLICIT => self.stats.Solicit = self.stats.Solicit.saturating_add(1),
+            REQUEST => self.stats.Request = self.stats.Request.saturating_add(1),
+            RENEW => self.stats.Renew = self.stats.Renew.saturating_add(1),
+            REBIND => self.stats.Rebind = self.stats.Rebind.saturating_add(1),
+            _ if self.state == State::Checking => self.stats.Confirm = self.stats.Confirm.saturating_add(1),
+            _ => {}
+        }
         let next = now + Duration::from_secs_f64(exchange.wait);
         self.due = Some(exchange.until.map_or(next, |until| until.min(next)));
         let groups = if exchange.kind == INFORMATION { Vec::new() } else { self.groups(now) };
@@ -367,7 +415,7 @@ impl Client {
 
     fn replied(&mut self, answer: Answer, now: Instant) -> Out {
         if answer.status == Status::Failed {
-            self.refusal_count = self.refusal_count.saturating_add(1);
+            self.stats.DiscardedPackets = self.stats.DiscardedPackets.saturating_add(1);
             self.last_error = "ServerRefused".into();
             self.faults.record(Severity::Error, "ServerRefused", "DHCPv6 reply failed");
             // It is asked again as if it had said nothing.
@@ -385,7 +433,7 @@ impl Client {
             State::Soliciting | State::Requesting => {
                 let useful = answer.groups.iter().flat_map(|group| &group.leases).any(|lease| lease.valid > 0);
                 if !useful || answer.status != Status::Success {
-                    self.refusal_count = self.refusal_count.saturating_add(1);
+                    self.stats.DiscardedPackets = self.stats.DiscardedPackets.saturating_add(1);
                     self.last_error = "NoLease".into();
                     self.faults.record(Severity::Error, "NoLease", "no usable DHCPv6 lease");
                     self.failures += 1;
@@ -398,7 +446,7 @@ impl Client {
             }
             State::Renewing | State::Rebinding | State::Checking => {
                 if answer.status == Status::NotOnLink {
-                    self.refusal_count = self.refusal_count.saturating_add(1);
+                    self.stats.DiscardedPackets = self.stats.DiscardedPackets.saturating_add(1);
                     self.last_error = "NotOnLink".into();
                     self.faults.record(Severity::Warning, "NotOnLink", "server reported NotOnLink");
                     self.held.clear();
@@ -406,7 +454,7 @@ impl Client {
                 }
                 let forgotten = answer.groups.iter().any(|group| group.status == Status::NoBinding);
                 if forgotten {
-                    self.refusal_count = self.refusal_count.saturating_add(1);
+                    self.stats.DiscardedPackets = self.stats.DiscardedPackets.saturating_add(1);
                     self.last_error = "NoBinding".into();
                     self.faults.record(Severity::Warning, "NoBinding", "server lost binding");
                 }
@@ -461,6 +509,7 @@ impl Client {
             tries: 0,
             wait: 0.0,
         };
+        self.stats.Release = self.stats.Release.saturating_add(1);
         Some((self.write(&exchange, &groups.collect::<Vec<_>>(), now), SocketAddr::from((SERVERS, 547))))
     }
 }
@@ -494,7 +543,15 @@ impl Talker for Client {
     fn heard(&mut self, bytes: &[u8], now: Instant) -> Out {
         let exchange = self.exchange.as_ref().filter(|exchange| exchange.tries > 0)?;
         let kind = exchange.kind;
-        let answer = read(bytes, exchange.id, &self.name, self.number)?;
+        let Some(answer) = read(bytes, exchange.id, &self.name, self.number) else {
+            self.stats.DiscardedPackets = self.stats.DiscardedPackets.saturating_add(1);
+            return None;
+        };
+        match answer.kind {
+            ADVERTISE => self.stats.Advertise = self.stats.Advertise.saturating_add(1),
+            REPLY => self.stats.Reply = self.stats.Reply.saturating_add(1),
+            _ => {}
+        }
         // Also of an answer that is of no other use (18.2.9).
         self.longest_solicit = answer.longest_solicit.unwrap_or(self.longest_solicit);
         self.longest_information = answer.longest_information.unwrap_or(self.longest_information);
@@ -595,21 +652,62 @@ impl Talker for Client {
             &Got {
                 DHCPStatus: progress,
                 DUID: Hex(self.name.clone()),
-                Leases: self.held.iter().map(shown).collect(),
-                DNSServers: List(self.dns.clone()),
-                NTPServers: self.ntp.iter().map(String::as_str).collect(),
                 LastError: self.last_error.as_str().into(),
                 TimeoutCount: self.timeout_count,
-                RefusalCount: self.refusal_count,
                 PrefixChangeCount: self.prefix_change_count,
             },
         );
+        said.say(&format!("{row}Stats."), &self.stats);
+        said.say(
+            &format!("dhcp.Client6.{}.", self.number),
+            &InternalLeases { Leases: self.held.iter().map(shown).collect() },
+        );
+        if !self.dns.is_empty() {
+            let bytes: Vec<u8> = self.dns.iter().flat_map(|ip| ip.octets()).collect();
+            said.say_in(&format!("{row}ReceivedOption."), &ReceivedOption { Tag: Number(23), Value: Hex(bytes) });
+        }
+        if !self.ntp.is_empty() {
+            let bytes = encode_ntp6_option(&self.ntp);
+            if !bytes.is_empty() {
+                said.say_in(&format!("{row}ReceivedOption."), &ReceivedOption { Tag: Number(56), Value: Hex(bytes) });
+            }
+        }
         self.faults.show(&format!("{row}X_ISPX-CO_Fault."), said);
     }
 
     fn take_events(&mut self) -> Vec<FaultRecord> {
         self.faults.drain_events()
     }
+}
+
+fn encode_ntp6_option(servers: &[String]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for s in servers {
+        if let Ok(ip) = s.parse::<Ipv6Addr>() {
+            out.extend_from_slice(&1u16.to_be_bytes());
+            out.extend_from_slice(&16u16.to_be_bytes());
+            out.extend_from_slice(&ip.octets());
+        } else {
+            let mut wire = Vec::new();
+            for label in s.trim_end_matches('.').split('.') {
+                if label.is_empty() || label.len() > 63 {
+                    wire.clear();
+                    break;
+                }
+                wire.push(label.len() as u8);
+                wire.extend_from_slice(label.as_bytes());
+            }
+            if !wire.is_empty() {
+                wire.push(0);
+                if out.len() + 4 + wire.len() <= 255 {
+                    out.extend_from_slice(&3u16.to_be_bytes());
+                    out.extend_from_slice(&(wire.len() as u16).to_be_bytes());
+                    out.extend_from_slice(&wire);
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -897,7 +995,7 @@ mod tests {
         client.waits(&mut now);
         let no_binding = [Group { prefixes: true, status: Status::NoBinding, ..Group::default() }];
         client.hears(REPLY, &no_binding, &[], now);
-        assert_eq!(client.refusal_count, 1);
+        assert_eq!(client.stats.DiscardedPackets, 1);
         assert_eq!(client.last_error, "NoBinding");
 
         // Request timeout collapses across retries.
