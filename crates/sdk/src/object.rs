@@ -56,6 +56,11 @@ pub trait Object: Sized {
         Op::Add { table: table.into(), number: None, values: values.gather() }
     }
 
+    /// Whether `values` contains any field of this object at `row`.
+    fn has_fields(values: &Values, row: &str) -> bool {
+        Self::FIELDS.iter().any(|field| values.contains_key(&format!("{row}{}", field.name)))
+    }
+
     /// Every row of it, with the path of each. Those of the first table come first.
     fn all(values: &Values) -> Vec<(String, Self)> {
         read_all(values, Self::PATHS.iter().flat_map(|path| find(values, path)).collect())
