@@ -854,6 +854,7 @@ impl Core {
         let undone = self.store.is_back();
         self.store.prove();
         if let Some(trial) = self.trial.take().filter(|_| undone) {
+            self.store.keep_reverted(&trial.paths);
             let mut values = BTreeMap::new();
             values.insert("Paths".into(), trial.paths.join(","));
             self.replay.push(
@@ -1044,12 +1045,26 @@ impl Core {
                     }
                 }
                 self.spread(&changes);
-                if self.first
-                    && let Some(changes) = self.store.first()
+                if self.first {
+                    let old_controllers = self.store.values(&["Device.LocalAgent.Controller.".into()]);
+                    if let Some(changes) =
+                        self.store.first_checked(|changes| may_cut_off(&self.managers, &old_controllers, changes))
+                    {
+                        self.first = false;
+                        self.record_secrets(&changes);
+                        self.spread(&changes);
+                        if self.store.on_trial()
+                            && self.trial.is_none()
+                            && let Some(usp) = self.managers.iter().position(|m| m.name == "usp")
+                        {
+                            self.try_out(usp, usp, changes.keys().cloned().collect(), self.undo);
+                        }
+                    }
+                }
+                if let Some(trial) = &self.trial
+                    && trial.by == index
                 {
-                    self.first = false;
-                    self.record_secrets(&changes);
-                    self.spread(&changes);
+                    self.tell(index, Hear::Prove { id: trial.number });
                 }
                 if self.managers[index].logs {
                     while let Some((source, time, line)) = self.early_logs.pop_front() {

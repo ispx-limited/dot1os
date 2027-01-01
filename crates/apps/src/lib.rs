@@ -750,7 +750,11 @@ fn build_spec(
 }
 
 fn start_eu(bus: &Bus<Event>, state: &mut State, store: &AppStore, eu_row: &str) -> Result<(), String> {
-    if state.running.contains_key(eu_row) {
+    if let Some(app) = state.running.get(eu_row) {
+        // Queue restart if shutdown is in flight so rapid Idle -> Active transitions do not stall Idle.
+        if app.is_stopping() {
+            state.restart_after_update.insert(eu_row.to_string());
+        }
         return Ok(());
     }
     let eus = live_eus(&bus.values);
@@ -1202,6 +1206,7 @@ fn handle_set_requested_state(
         }
         RequestedState::Idle => {
             state.restarts.remove(eu_row);
+            state.restart_after_update.remove(eu_row);
             if let Some(app) = state.running.get(eu_row) {
                 app.request_stop();
             }

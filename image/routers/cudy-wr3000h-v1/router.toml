@@ -77,6 +77,10 @@ system = "ubi:ubi:rootfs"
 single_slot = "ubi:ubi:kernel:rootfs"
 # Persistent configuration kept as an atomic UBI volume alongside kernel and rootfs.
 settings = "ubi:ubi:config"
+# Where apps and their saved data are kept as UBI volumes (`b-*`, `d-*`) on the shared UBI partition.
+apps = "ubi:ubi"
+# SPI-NAND rated erase cycles, for the daily flash write budget of apps.
+erase_cycles = 100000
 
 [emulator]
 # Emulated speed: MT7981B is 1.3 GHz dual Cortex-A53 vs IPQ4019 716 MHz quad Cortex-A7 (speed = 2).

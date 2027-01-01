@@ -187,6 +187,11 @@ impl RunningApp {
         raw.trim().parse::<u64>().map(|b| (b / 1024) as i64).unwrap_or(-1)
     }
 
+    /// Returns true once `request_stop()` has initiated shutdown of this container.
+    pub fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
     /// Requests graceful shutdown (`SIGTERM`, 5 s grace, then `SIGKILL` / `cgroup.kill`).
     pub fn request_stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);

@@ -547,7 +547,8 @@ impl BlobStore for UbiStore {
     }
 
     fn clean_temps(&self) -> io::Result<()> {
-        self.ubi.clean_temps()
+        // Scope cleanup to app blob/data prefixes so shared UBI partitions keep staged OTA or config volumes.
+        self.ubi.clean_temps_matching(&["b-", "d-"])
     }
 
     fn verify_local(&self, image: &ImageRef) -> Result<u64, String> {
