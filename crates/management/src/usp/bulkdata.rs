@@ -362,7 +362,7 @@ fn op_touches_bulkdata(op: &Op) -> bool {
     match op {
         Op::Set { path, .. } | Op::Delete { path } => under(path, ROOT),
         Op::Add { table, .. } => table.starts_with(ROOT),
-        Op::RevertOwner { .. } => false,
+        Op::RevertOwner { .. } | Op::ResetSubscriber => false,
     }
 }
 

@@ -62,8 +62,9 @@ MIPS32EL = mipsel-unknown-linux-gnu
 # 6405000 was needed for synchronous USP OperateResp handling (6397844 bytes, +2844 B over 6395000).
 # 6455000 was needed for TR-181 2.22 Device.BulkData. periodic telemetry push over USPEventNotif with configurable limits (#258: 6446604 bytes, +48760 B vs 6397844).
 # 6550000 was needed for TR-181 2.22 Device.QoS. queue stats, classification, shaping, and Linux tc netlink support (#259: 6535420 bytes local / 6540364 bytes CI, +87536 B local vs 6447884).
+# 6590000 was needed for provider/subscriber config layers, role layer resolution, ResetSubscriberSettings(), FactoryReset(), and deleted-row status cleanup (6569692 bytes local, +34272 B vs 6535420).
 # Uncompressed 32-bit ARM ELF size guard (router most_bytes = 6291456 bounds the compressed squashfs image).
-LIMIT = 6550000
+LIMIT = 6590000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)
@@ -86,7 +87,8 @@ arm: ## Build the program for a 32-bit ARM router, and check its size. Needs `ma
 # 7520000 was needed for EasyMesh upstream audit fixes: hostapd CONFIG_MBO=y and CONFIG_WPS=y, libwpasupplicant.a CONFIG_WPS=y and CONFIG_CTRL_IFACE=y, and mesh steering/resilience fixes (7506936 bytes, +413616 B / +404 KB vs 7093320).
 # 7540000 was needed for deferring local band steering to mesh, 5/6 GHz unmeasured fallback preference, and ping-pong cooldown backoff (7520776 bytes, +3328 B vs 7517448).
 # 7770000 was needed after ML-DSA-65 app signing, synchronous USP commands, BulkData push, scoped UBI temp cleanup, and upgrade reachability guards (7754248 bytes, +233472 B vs 7520776).
-LIMIT_ARM64 = 7770000
+# 7875000 was needed after Device.QoS. (#275) plus provider/subscriber config layers and reset commands (7851912 bytes local, +97664 B vs 7754248).
+LIMIT_ARM64 = 7875000
 STAGE1_LIMIT_ARM64 = 450000
 
 arm64: ## Build the program for a 64-bit ARM router, and check its size. Needs `make image-parts CHIPS=filogic` once

@@ -108,6 +108,11 @@ pub const SETTINGS: &[Setting] = &[
         "Whose image this is. A controller can then only bring images of the same provider.",
     ),
     setting(
+        "DOT1OS_ALLOW_NO_PROFILE",
+        "pack.sh",
+        "Set to `1` to allow packing an image with `DOT1OS_PROVIDER` set and no `--profile` or `settings/first.json`.",
+    ),
+    setting(
         "DOT1OS_OLDEST",
         "proof",
         "An image that was made before this, in seconds since 1970, cannot take the place of this one.",

@@ -179,6 +179,14 @@ impl Def {
     }
 }
 
+/// Configuration ownership layer for a commit (decision 0042).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Layer {
+    #[default]
+    Provider,
+    Subscriber,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Op {
     Set {
@@ -201,6 +209,8 @@ pub enum Op {
     RevertOwner {
         owner: String,
     },
+    /// Clears subscriber-layer overrides and deletes subscriber-created rows.
+    ResetSubscriber,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,6 +231,8 @@ pub enum Reason {
     InUse,
     /// Another row of the table has this name.
     Taken,
+    /// The caller's role layer may not perform this change.
+    PermissionDenied,
 }
 
 impl Reason {
@@ -237,6 +249,7 @@ impl Reason {
             Reason::NoSuchRow => "no_such_row",
             Reason::InUse => "in_use",
             Reason::Taken => "taken",
+            Reason::PermissionDenied => "permission_denied",
         }
     }
 }
@@ -333,12 +346,16 @@ pub enum Say {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         owner: Option<String>,
         #[serde(default)]
+        layer: Layer,
+        #[serde(default)]
         no_trial: bool,
     },
     /// Asks the core to validate a proposed commit without applying, saving, or announcing it.
     Validate {
         id: u64,
         ops: Vec<Op>,
+        #[serde(default)]
+        layer: Layer,
     },
     /// Asks the core for buffered events within an optional UTC second window.
     Replay {
@@ -563,15 +580,27 @@ mod tests {
 
     #[test]
     fn a_message_survives_the_trip() {
-        let said =
-            Say::Commit { id: 7, ops: vec![Op::Delete { path: "Device.X.1.".into() }], owner: None, no_trial: false };
+        let said = Say::Commit {
+            id: 7,
+            ops: vec![Op::Delete { path: "Device.X.1.".into() }],
+            owner: None,
+            layer: Layer::Subscriber,
+            no_trial: false,
+        };
         let mut wire = Vec::new();
         send(&mut wire, &said).unwrap();
         assert_eq!(receive::<Say>(&mut wire.as_slice()).unwrap(), said);
 
+        let reset =
+            Say::Commit { id: 8, ops: vec![Op::ResetSubscriber], owner: None, layer: Layer::Provider, no_trial: true };
+        let mut wire = Vec::new();
+        send(&mut wire, &reset).unwrap();
+        assert_eq!(receive::<Say>(&mut wire.as_slice()).unwrap(), reset);
+
         let validate = Say::Validate {
             id: 9,
             ops: vec![Op::Add { table: "Device.X.".into(), number: None, values: BTreeMap::new() }],
+            layer: Layer::Subscriber,
         };
         let mut wire = Vec::new();
         send(&mut wire, &validate).unwrap();
@@ -630,6 +659,7 @@ mod tests {
         assert_eq!(Reason::NoSuchRow.as_str(), "no_such_row");
         assert_eq!(Reason::InUse.as_str(), "in_use");
         assert_eq!(Reason::Taken.as_str(), "taken");
+        assert_eq!(Reason::PermissionDenied.as_str(), "permission_denied");
     }
 
     #[test]

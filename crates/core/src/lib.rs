@@ -9,7 +9,7 @@ mod log;
 mod replay;
 mod store;
 
-use dot1os_bus::{Def, Gather, Hear, Kind, Op, Reason, Refusal, Say, receive, rows, send, template, under};
+use dot1os_bus::{Def, Gather, Hear, Kind, Layer, Op, Reason, Refusal, Say, receive, rows, send, template, under};
 use dot1os_flash::Part;
 use dot1os_flash::ubi::Ubi;
 use log::Log;
@@ -48,6 +48,10 @@ const LONGEST_ASKED: u32 = 3600;
 const COMMANDS: usize = 16;
 
 /// How long a dynamic service proxy may wait, and how many may be in flight.
+const RESET_SUBSCRIBER: &str = "Device.X_ISPX-CO_ResetSubscriberSettings()";
+const FACTORY_RESET: &str = "Device.FactoryReset()";
+/// Delay before rebooting on factory reset so the USP OperateResp is delivered.
+const GOODBYE: Duration = Duration::from_secs(3);
 const PROXY_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_PROXIES: usize = 64;
 const ERR_BUSY: u32 = 7003;
@@ -298,13 +302,23 @@ enum Event {
     },
 }
 
-/// A commit or validation that somebody asked for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum AskedKind {
+    #[default]
+    Commit,
+    Validate,
+    ResetSubscriber,
+    FactoryReset,
+}
+
+/// A commit, validation, or reset command that somebody asked for.
 struct Asked {
     by: usize,
     id: u64,
     ops: Vec<Op>,
     owner: Option<String>,
-    dry_run: bool,
+    layer: Layer,
+    kind: AskedKind,
     no_trial: bool,
 }
 
@@ -317,17 +331,19 @@ struct Saving {
     made: Option<Prepared>,
     owner: Option<String>,
     bytes: u64,
+    kind: AskedKind,
 }
 
 /// A commit or dry-run validation that its owners are asked about.
 struct Checking {
     number: u64,
     asker: (usize, u64),
-    /// `Some` for a real commit, `None` for a dry-run validation.
+    /// `Some` for a real commit or subscriber reset, `None` for a dry-run validation.
     made: Option<Prepared>,
     ops: Vec<Op>,
     waiting: BTreeSet<usize>,
     owner: Option<String>,
+    kind: AskedKind,
     managers: Vec<String>,
     reachability_trial: bool,
     refusals: Vec<Refusal>,
@@ -614,8 +630,8 @@ impl Core {
     fn save_next(&mut self) {
         while self.saving.is_none() && self.checking.is_none() {
             if let Some(asked) = self.asked.pop_front() {
-                if asked.dry_run {
-                    match self.store.validate(&asked.ops) {
+                if asked.kind == AskedKind::Validate {
+                    match self.store.validate(&asked.ops, asked.layer) {
                         Ok(changes) => {
                             let old_controllers = self.store.values(&["Device.LocalAgent.Controller.".into()]);
                             let reachability_trial = may_cut_off(&self.managers, &old_controllers, &changes);
@@ -633,6 +649,7 @@ impl Core {
                                 asked.ops,
                                 &changes,
                                 None,
+                                AskedKind::Validate,
                                 owners,
                                 reachability_trial,
                             );
@@ -652,9 +669,25 @@ impl Core {
                     }
                     continue;
                 }
+                if asked.kind == AskedKind::FactoryReset {
+                    let bytes = Store::factory_reset_bytes();
+                    let byte_len = bytes.len() as u64;
+                    self.saving = Some(Saving {
+                        asker: Some((asked.by, asked.id)),
+                        made: None,
+                        owner: None,
+                        bytes: byte_len,
+                        kind: AskedKind::FactoryReset,
+                    });
+                    let _ = self.disk.send(bytes);
+                    continue;
+                }
                 // Only an external controller (or the sole commit manager in tests without `usp`) proves a rollback.
                 let has_usp = self.managers.iter().any(|m| m.name == "usp");
-                if self.store.is_back() && (!has_usp || self.managers[asked.by].name == "usp") {
+                if asked.kind == AskedKind::Commit
+                    && self.store.is_back()
+                    && (!has_usp || self.managers[asked.by].name == "usp")
+                {
                     self.proved();
                 }
                 let old_controllers = self.store.values(&["Device.LocalAgent.Controller.".into()]);
@@ -677,6 +710,7 @@ impl Core {
                     asked.ops,
                     |changes| !asked.no_trial && may_cut_off(managers, &old_controllers, changes),
                     asked.owner.as_deref(),
+                    asked.layer,
                 ) {
                     Ok(made) => {
                         let changes = made.changes.clone();
@@ -686,11 +720,23 @@ impl Core {
                             Vec::new(),
                             &changes,
                             asked.owner,
+                            asked.kind,
                             Vec::new(),
                             false,
                         );
                     }
-                    Err(refusal) => self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) }),
+                    Err(refusal) => {
+                        if asked.kind == AskedKind::ResetSubscriber {
+                            let why = if refusal.why.is_empty() {
+                                format!("{}: {}", refusal.path, refusal.reason.as_str())
+                            } else {
+                                refusal.why
+                            };
+                            self.tell(asked.by, Hear::Ran { id: asked.id, values: BTreeMap::new(), wrong: Some(why) });
+                        } else {
+                            self.tell(asked.by, Hear::Committed { id: asked.id, result: Err(refusal) });
+                        }
+                    }
                 }
             } else if let Some(bytes) = self.store.unsaved() {
                 self.saving = Some(Saving::default());
@@ -710,6 +756,7 @@ impl Core {
         ops: Vec<Op>,
         changes: &Changes,
         owner: Option<String>,
+        kind: AskedKind,
         managers: Vec<String>,
         reachability_trial: bool,
     ) {
@@ -736,6 +783,7 @@ impl Core {
             ops,
             waiting,
             owner,
+            kind,
             managers,
             reachability_trial,
             refusals: Vec::new(),
@@ -770,8 +818,13 @@ impl Core {
             };
             let bytes = std::mem::take(&mut made.bytes);
             let byte_len = bytes.len() as u64;
-            self.saving =
-                Some(Saving { asker: Some(checking.asker), made: Some(made), owner: checking.owner, bytes: byte_len });
+            self.saving = Some(Saving {
+                asker: Some(checking.asker),
+                made: Some(made),
+                owner: checking.owner,
+                bytes: byte_len,
+                kind: checking.kind,
+            });
             let _ = self.disk.send(bytes);
         }
     }
@@ -782,15 +835,65 @@ impl Core {
                 self.store.settle(false);
             }
             let (by, id) = checking.asker;
-            self.tell(by, Hear::Committed { id, result: Err(refusal) });
+            if checking.kind == AskedKind::ResetSubscriber {
+                let why = if refusal.why.is_empty() {
+                    format!("{}: {}", refusal.path, refusal.reason.as_str())
+                } else {
+                    refusal.why
+                };
+                self.tell(by, Hear::Ran { id, values: BTreeMap::new(), wrong: Some(why) });
+            } else {
+                self.tell(by, Hear::Committed { id, result: Err(refusal) });
+            }
         }
     }
 
     fn saved(&mut self, ok: bool) {
         let done = self.saving.take().unwrap_or_default();
+        if done.kind == AskedKind::FactoryReset {
+            let machine = std::env::var("DOT1OS_MACHINE").is_ok_and(|v| v == "yes");
+            if ok {
+                self.trial = None;
+                if !machine {
+                    let changes = self.store.apply_factory_reset();
+                    self.record_secrets(&changes);
+                    self.spread(&changes);
+                }
+            }
+            if let Some((by, id)) = done.asker {
+                let wrong = (!ok).then(|| "factory reset could not be saved".into());
+                self.tell(by, Hear::Ran { id, values: BTreeMap::new(), wrong });
+            }
+            if ok && machine {
+                thread::spawn(|| {
+                    thread::sleep(GOODBYE);
+                    rustix::fs::sync();
+                    let _ = rustix::system::reboot(rustix::system::RebootCommand::Restart);
+                });
+            }
+            return;
+        }
         self.store.settle(ok);
-        let Some(made) = done.made else { return };
+        let Some(mut made) = done.made else { return };
+        if done.kind == AskedKind::ResetSubscriber {
+            if ok {
+                if !made.deleted.is_empty() {
+                    made.changes.extend(self.store.withdraw(&made.deleted));
+                }
+                self.record_secrets(&made.changes);
+                self.store.changed(&made.changes);
+                self.spread(&made.changes);
+            }
+            if let Some((by, id)) = done.asker {
+                let wrong = (!ok).then(|| "the change could not be saved".into());
+                self.tell(by, Hear::Ran { id, values: BTreeMap::new(), wrong });
+            }
+            return;
+        }
         if ok {
+            if !made.deleted.is_empty() {
+                made.changes.extend(self.store.withdraw(&made.deleted));
+            }
             self.record_secrets(&made.changes);
             self.store.changed(&made.changes);
             if let Some(owner) = done.owner.filter(|o| o.starts_with("app:")) {
@@ -1158,19 +1261,27 @@ impl Core {
                     }
                 }
             }
-            Say::Commit { id, ops, owner, no_trial } => {
+            Say::Commit { id, ops, owner, layer, no_trial } => {
                 if !manager.commits {
                     self.log_core(format!("core: {name} may not commit"));
                     return self.cut(index);
                 }
-                self.asked.push_back(Asked { by: index, id, ops, owner, dry_run: false, no_trial });
+                self.asked.push_back(Asked { by: index, id, ops, owner, layer, kind: AskedKind::Commit, no_trial });
             }
-            Say::Validate { id, ops } => {
+            Say::Validate { id, ops, layer } => {
                 if !manager.commits {
                     self.log_core(format!("core: {name} may not validate"));
                     return self.cut(index);
                 }
-                self.asked.push_back(Asked { by: index, id, ops, owner: None, dry_run: true, no_trial: false });
+                self.asked.push_back(Asked {
+                    by: index,
+                    id,
+                    ops,
+                    owner: None,
+                    layer,
+                    kind: AskedKind::Validate,
+                    no_trial: false,
+                });
             }
             Say::Replay { id, since, until } => {
                 if !manager.commits {
@@ -1379,6 +1490,30 @@ impl Core {
     /// Has the owner of a command do it, or says why not.
     fn run(&mut self, asker: (usize, u64), path: String, values: BTreeMap<String, String>) -> Result<(), String> {
         self.store.can_run(&path, &values)?;
+        if path == RESET_SUBSCRIBER {
+            self.asked.push_back(Asked {
+                by: asker.0,
+                id: asker.1,
+                ops: vec![Op::ResetSubscriber],
+                owner: None,
+                layer: Layer::Provider,
+                kind: AskedKind::ResetSubscriber,
+                no_trial: true,
+            });
+            return Ok(());
+        }
+        if path == FACTORY_RESET {
+            self.asked.push_back(Asked {
+                by: asker.0,
+                id: asker.1,
+                ops: Vec::new(),
+                owner: None,
+                layer: Layer::Provider,
+                kind: AskedKind::FactoryReset,
+                no_trial: true,
+            });
+            return Ok(());
+        }
         let owner = self.running.keys().copied().find(|index| self.managers[*index].may_publish(&path));
         let owner = owner.ok_or("what does it is not running")?;
         if self.doing.len() >= COMMANDS {
@@ -1655,7 +1790,7 @@ mod tests {
         values(&two);
         let set = |id, value: &str| {
             let ops = vec![Op::Set { path: "Device.Name".into(), value: value.into() }];
-            Event::Said(0, Say::Commit { id, ops, owner: None, no_trial: false })
+            Event::Said(0, Say::Commit { id, ops, owner: None, layer: Layer::Provider, no_trial: false })
         };
         core.handle(set(1, "b"));
         core.handle(set(2, "c"));
@@ -1734,7 +1869,7 @@ mod tests {
         core.handle(Event::Said(1, own));
         let set = |id, value: &str| {
             let ops = vec![Op::Set { path: "Device.Speed".into(), value: value.into() }];
-            Event::Said(0, Say::Commit { id, ops, owner: None, no_trial: false })
+            Event::Said(0, Say::Commit { id, ops, owner: None, layer: Layer::Provider, no_trial: false })
         };
         let asked = |heard: &Receiver<Hear>| {
             heard
@@ -1787,7 +1922,7 @@ mod tests {
         core.handle(Event::Said(0, Say::Own { defs, first_rows: vec![] }));
         let set = |id, path: &str, value: &str| {
             let ops = vec![Op::Set { path: path.into(), value: value.into() }];
-            Event::Said(0, Say::Commit { id, ops, owner: None, no_trial: false })
+            Event::Said(0, Say::Commit { id, ops, owner: None, layer: Layer::Provider, no_trial: false })
         };
         core.handle(set(1, "Device.Password", "correct horse"));
         core.handle(Event::Saved(true));
@@ -1859,6 +1994,7 @@ mod tests {
                 id: 1,
                 ops: vec![person("me"), Op::Delete { path: "Device.Person.1.".into() }],
                 owner: None,
+                layer: Layer::Provider,
                 no_trial: false,
             },
         ));
@@ -1934,7 +2070,10 @@ mod tests {
 
     fn vlan(core: &mut Core, id: u64, value: &str) {
         let op = Op::Set { path: "Device.Wan.Vlan".into(), value: value.into() };
-        core.handle(Event::Said(1, Say::Commit { id, ops: vec![op], owner: None, no_trial: false }));
+        core.handle(Event::Said(
+            1,
+            Say::Commit { id, ops: vec![op], owner: None, layer: Layer::Provider, no_trial: false },
+        ));
         core.handle(Event::Saved(true));
     }
 
@@ -2100,7 +2239,10 @@ mod tests {
             number: None,
             values: [("EUID".into(), "u1".into())].into(),
         };
-        core.handle(Event::Said(1, Say::Commit { id: 1, ops: vec![add_eu], owner: None, no_trial: false }));
+        core.handle(Event::Said(
+            1,
+            Say::Commit { id: 1, ops: vec![add_eu], owner: None, layer: Layer::Provider, no_trial: false },
+        ));
         core.handle(Event::Saved(true));
         two.try_iter().for_each(drop);
 
@@ -2108,7 +2250,13 @@ mod tests {
         let op = Op::Set { path: "Device.Wan.Name".into(), value: "app-set".into() };
         core.handle(Event::Said(
             1,
-            Say::Commit { id: 2, ops: vec![op.clone()], owner: Some("app:u1".into()), no_trial: false },
+            Say::Commit {
+                id: 2,
+                ops: vec![op.clone()],
+                owner: Some("app:u1".into()),
+                layer: Layer::Provider,
+                no_trial: false,
+            },
         ));
         core.handle(Event::Saved(true));
         let noted =
@@ -2122,7 +2270,7 @@ mod tests {
         two.try_iter().for_each(drop);
         core.handle(Event::Said(
             1,
-            Say::Commit { id: 3, ops: vec![op], owner: Some("app:u1".into()), no_trial: false },
+            Say::Commit { id: 3, ops: vec![op], owner: Some("app:u1".into()), layer: Layer::Provider, no_trial: false },
         ));
         let got: Vec<_> = two.try_iter().collect();
         let refused = got.iter().any(|h| {
@@ -2222,7 +2370,11 @@ mod tests {
         // 1. Valid non-link dry-run (no reachability trial, no disk write, no Changed).
         core.handle(Event::Said(
             1,
-            Say::Validate { id: 1, ops: vec![Op::Set { path: "Device.Speed".into(), value: "20".into() }] },
+            Say::Validate {
+                id: 1,
+                ops: vec![Op::Set { path: "Device.Speed".into(), value: "20".into() }],
+                layer: Layer::Provider,
+            },
         ));
         assert_eq!(validated(&two), Some((1, true, vec!["two".into()], false, vec![])));
         assert_eq!(written.try_iter().count(), 0);
@@ -2231,7 +2383,11 @@ mod tests {
         // 2. Valid link dry-run reports reachability_trial = true and waits for owner check.
         core.handle(Event::Said(
             1,
-            Say::Validate { id: 2, ops: vec![Op::Set { path: "Device.Wan.Vlan".into(), value: "7".into() }] },
+            Say::Validate {
+                id: 2,
+                ops: vec![Op::Set { path: "Device.Wan.Vlan".into(), value: "7".into() }],
+                layer: Layer::Provider,
+            },
         ));
         let cid = check_id(&one).expect("owner asked");
         core.handle(Event::Said(0, Say::Checked { id: cid, wrong: None }));
@@ -2244,7 +2400,7 @@ mod tests {
             Op::Set { path: "Device.Wan.Vlan".into(), value: "8".into() },
             Op::Set { path: "Device.Lamp".into(), value: "9".into() },
         ];
-        core.handle(Event::Said(1, Say::Validate { id: 3, ops }));
+        core.handle(Event::Said(1, Say::Validate { id: 3, ops, layer: Layer::Provider }));
         let c1 = check_id(&one).expect("one asked");
         let c3 = check_id(&three).expect("three asked");
         assert_eq!(c1, c3);
@@ -2264,7 +2420,11 @@ mod tests {
         // 4. Timeout returns Reason::NoAnswer.
         core.handle(Event::Said(
             1,
-            Say::Validate { id: 4, ops: vec![Op::Set { path: "Device.Wan.Vlan".into(), value: "10".into() }] },
+            Say::Validate {
+                id: 4,
+                ops: vec![Op::Set { path: "Device.Wan.Vlan".into(), value: "10".into() }],
+                layer: Layer::Provider,
+            },
         ));
         let c_late = check_id(&one).unwrap();
         core.handle(Event::Late(c_late));
@@ -2280,6 +2440,7 @@ mod tests {
                 id: 5,
                 ops: vec![Op::Set { path: "Device.Wan.Vlan".into(), value: "5".into() }],
                 owner: None,
+                layer: Layer::Provider,
                 no_trial: false,
             },
         ));
@@ -2289,7 +2450,11 @@ mod tests {
         assert!(core.store.on_trial());
         core.handle(Event::Said(
             1,
-            Say::Validate { id: 6, ops: vec![Op::Set { path: "Device.Speed".into(), value: "30".into() }] },
+            Say::Validate {
+                id: 6,
+                ops: vec![Op::Set { path: "Device.Speed".into(), value: "30".into() }],
+                layer: Layer::Provider,
+            },
         ));
         assert!(core.store.on_trial(), "dry-run must not prove an active trial");
         assert!(core.trial.is_some());
@@ -2317,14 +2482,20 @@ mod tests {
 
         // Break-glass local commit clears any pending trial and does not start a new one.
         let op = Op::Set { path: "Device.Wan.Vlan".into(), value: "20".into() };
-        core.handle(Event::Said(1, Say::Commit { id: 2, ops: vec![op], owner: None, no_trial: true }));
+        core.handle(Event::Said(
+            1,
+            Say::Commit { id: 2, ops: vec![op], owner: None, layer: Layer::Provider, no_trial: true },
+        ));
         core.handle(Event::Saved(true));
         assert!(!core.store.on_trial(), "local break-glass commit must skip reachability trial");
         assert_eq!(is(&core), "20");
 
         // A subsequent fresh local break-glass commit on a link path also skips the trial.
         let op = Op::Set { path: "Device.Wan.Vlan".into(), value: "30".into() };
-        core.handle(Event::Said(1, Say::Commit { id: 3, ops: vec![op], owner: None, no_trial: true }));
+        core.handle(Event::Said(
+            1,
+            Say::Commit { id: 3, ops: vec![op], owner: None, layer: Layer::Provider, no_trial: true },
+        ));
         core.handle(Event::Saved(true));
         core.handle(Event::Saved(true));
         assert!(!core.store.on_trial());
@@ -2363,7 +2534,10 @@ mod tests {
             number: None,
             values: [("Security.KeyPassphrase".into(), "hunter2pass".into())].into(),
         };
-        core.handle(Event::Said(0, Say::Commit { id: 1, ops: vec![add], owner: None, no_trial: false }));
+        core.handle(Event::Said(
+            0,
+            Say::Commit { id: 1, ops: vec![add], owner: None, layer: Layer::Provider, no_trial: false },
+        ));
         core.handle(Event::Saved(true));
         assert!(
             values(&one).contains(&"Device.WiFi.AccessPoint.1.Security.KeyPassphrase=Some(\"hunter2pass\")".into())
@@ -2373,7 +2547,10 @@ mod tests {
         core.managers[1].reads_secrets = paths(&["Device.WiFi.AccessPoint."]);
         let set2 =
             Op::Set { path: "Device.WiFi.AccessPoint.1.Security.KeyPassphrase".into(), value: "rotatedpass".into() };
-        core.handle(Event::Said(0, Say::Commit { id: 2, ops: vec![set2], owner: None, no_trial: false }));
+        core.handle(Event::Said(
+            0,
+            Say::Commit { id: 2, ops: vec![set2], owner: None, layer: Layer::Provider, no_trial: false },
+        ));
         core.handle(Event::Saved(true));
         assert!(
             values(&two).contains(&"Device.WiFi.AccessPoint.1.Security.KeyPassphrase=Some(\"rotatedpass\")".into())
@@ -2390,7 +2567,10 @@ mod tests {
         assert!(core.running.contains_key(&1));
 
         let op = Op::Set { path: MESH_ROLE_PATH.into(), value: "Agent".into() };
-        core.handle(Event::Said(0, Say::Commit { id: 1, ops: vec![op], owner: None, no_trial: false }));
+        core.handle(Event::Said(
+            0,
+            Say::Commit { id: 1, ops: vec![op], owner: None, layer: Layer::Provider, no_trial: false },
+        ));
         core.handle(Event::Saved(true));
         assert!(!core.running.contains_key(&1));
         assert!(core.agent_stopped.contains(&1));
@@ -2402,8 +2582,88 @@ mod tests {
 
         // Switching back to Controller clears agent_stopped and resumes.
         let op2 = Op::Set { path: MESH_ROLE_PATH.into(), value: "Controller".into() };
-        core.handle(Event::Said(0, Say::Commit { id: 2, ops: vec![op2], owner: None, no_trial: false }));
+        core.handle(Event::Said(
+            0,
+            Say::Commit { id: 2, ops: vec![op2], owner: None, layer: Layer::Provider, no_trial: false },
+        ));
         core.handle(Event::Saved(true));
         assert!(!core.agent_stopped.contains(&1));
+    }
+
+    #[test]
+    fn reset_subscriber_and_factory_reset_commands_execute_in_core() {
+        let (mut core, [_one, two], written) = core("resets");
+        core.managers[0].owns = paths(&["Device.DeviceInfo.", RESET_SUBSCRIBER, FACTORY_RESET]);
+        core.managers[1].commits = true;
+        let defs = vec![
+            Def::config("Device.DeviceInfo.FriendlyName", Kind::Text { max: 32 }, "default"),
+            Def::status(RESET_SUBSCRIBER, Kind::Command { input: vec![], output: vec![], longest: 0, sync: true }),
+            Def::status(FACTORY_RESET, Kind::Command { input: vec![], output: vec![], longest: 0, sync: true }),
+        ];
+        core.store.model(vec![FirstRow {
+            table: "Device.DeviceInfo.".into(),
+            number: None,
+            place: None,
+            values: [("FriendlyName".into(), "isp-home".into())].into(),
+        }]);
+        core.handle(Event::Said(0, Say::Own { defs, first_rows: vec![] }));
+        core.store.first().unwrap();
+        let _ = core.store.unsaved();
+        let _ = written.try_iter().count();
+
+        // Subscriber overrides FriendlyName.
+        core.handle(Event::Said(
+            1,
+            Say::Commit {
+                id: 1,
+                ops: vec![Op::Set { path: "Device.DeviceInfo.FriendlyName".into(), value: "sub-home".into() }],
+                owner: None,
+                layer: Layer::Subscriber,
+                no_trial: false,
+            },
+        ));
+        let _ = written.recv_timeout(Duration::from_secs(1)).unwrap();
+        core.handle(Event::Saved(true));
+        assert_eq!(
+            core.store.values(&["Device.DeviceInfo.FriendlyName".into()])["Device.DeviceInfo.FriendlyName"].as_deref(),
+            Some("sub-home")
+        );
+        two.try_iter().for_each(drop);
+
+        // ResetSubscriberSettings() reverts to isp-home.
+        core.handle(Event::Said(1, Say::Run { id: 10, path: RESET_SUBSCRIBER.into(), values: BTreeMap::new() }));
+        let _ = written.recv_timeout(Duration::from_secs(1)).unwrap();
+        core.handle(Event::Saved(true));
+        let ran_reset = two.try_iter().any(|h| matches!(h, Hear::Ran { id: 10, wrong: None, .. }));
+        assert!(ran_reset, "expected ResetSubscriberSettings() to succeed");
+        assert_eq!(
+            core.store.values(&["Device.DeviceInfo.FriendlyName".into()])["Device.DeviceInfo.FriendlyName"].as_deref(),
+            Some("isp-home")
+        );
+
+        // Provider edits FriendlyName, then FactoryReset() wipes back to isp-home.
+        core.handle(Event::Said(
+            1,
+            Say::Commit {
+                id: 2,
+                ops: vec![Op::Set { path: "Device.DeviceInfo.FriendlyName".into(), value: "prov-edit".into() }],
+                owner: None,
+                layer: Layer::Provider,
+                no_trial: false,
+            },
+        ));
+        let _ = written.recv_timeout(Duration::from_secs(1)).unwrap();
+        core.handle(Event::Saved(true));
+        two.try_iter().for_each(drop);
+
+        core.handle(Event::Said(1, Say::Run { id: 11, path: FACTORY_RESET.into(), values: BTreeMap::new() }));
+        let _ = written.recv_timeout(Duration::from_secs(1)).unwrap();
+        core.handle(Event::Saved(true));
+        let ran_factory = two.try_iter().any(|h| matches!(h, Hear::Ran { id: 11, wrong: None, .. }));
+        assert!(ran_factory, "expected FactoryReset() to succeed");
+        assert_eq!(
+            core.store.values(&["Device.DeviceInfo.FriendlyName".into()])["Device.DeviceInfo.FriendlyName"].as_deref(),
+            Some("isp-home")
+        );
     }
 }

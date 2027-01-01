@@ -1058,6 +1058,11 @@ impl BrokerState {
                     send_record_bounded(&writer, &slot.agent, &msg_id, rec);
                 }
                 let owner = format!("app:{euid}");
+                let layer = if slot.controller_row.is_empty() {
+                    dot1os_bus::Layer::Subscriber
+                } else {
+                    super::roles::layer_of(&self.model.values, &slot.controller_row)
+                };
                 let budget_exceeded = app_flash_budget_exceeded(&self.model, &euid);
                 let mut pending_commits = Vec::new();
                 for (local_id, ops) in out.commits {
@@ -1116,7 +1121,7 @@ impl BrokerState {
                     if let Some(slot) = self.apps.get_mut(&euid) {
                         slot.pending_commits.insert(local_id, global_id);
                     }
-                    bus.commit_as(global_id, ops, owner.clone())?;
+                    bus.commit_as_in_layer(global_id, ops, owner.clone(), layer)?;
                 }
                 for (local_id, prefix, msg_type, body) in out.proxies {
                     let global_id = self.alloc_op(OpKind::Proxy, &euid, conn_id, local_id);
@@ -1128,7 +1133,7 @@ impl BrokerState {
                 }
                 for (local_id, ops) in new_vals {
                     let global_id = self.alloc_op(OpKind::Validate, &euid, conn_id, local_id);
-                    bus.validate(global_id, ops)?;
+                    bus.validate_in_layer(global_id, ops, layer)?;
                 }
                 for (local_id, since, until) in new_replays {
                     let global_id = self.alloc_op(OpKind::Replay, &euid, conn_id, local_id);

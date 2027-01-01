@@ -35,6 +35,7 @@ that reads it.
 | `DOT1OS_HARDWARE` | device | The hardware version. |
 | `DOT1OS_VERSION` | device, proof | The version of the system in this image. That of dot1os if not set. |
 | `DOT1OS_PROVIDER` | proof | Whose image this is. A controller can then only bring images of the same provider. |
+| `DOT1OS_ALLOW_NO_PROFILE` | pack.sh | Set to `1` to allow packing an image with `DOT1OS_PROVIDER` set and no `--profile` or `settings/first.json`. |
 | `DOT1OS_OLDEST` | proof | An image that was made before this, in seconds since 1970, cannot take the place of this one. |
 | `DOT1OS_USP_BROKER` | core | Address of the MQTT broker: `mqtts://name:port` for TLS, or `mqtt://name:port`, which is also what `name:port` means. It is the first row of `Device.MQTT.Client.`, unless the image has rows there. |
 | `DOT1OS_USP_CONTROLLER` | core | The endpoint ID of the first controller, unless the image has rows for them. |
@@ -324,6 +325,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Ethernet.VLANTermination.{i}.Status` | one of `Down`, `Up`, `Error`, `NotPresent` | no | - |
 | `Device.Ethernet.VLANTermination.{i}.VLANID` | number, 1 to 4094 | yes | `1` |
 | `Device.Ethernet.VLANTerminationNumberOfEntries` | unsigned number | no | - |
+| `Device.FactoryReset()` | command that takes nothing and gives nothing | no | - |
 | `Device.Firewall.Enable` | boolean | no | - |
 | `Device.Firewall.Pinhole.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.Firewall.Pinhole.{i}.Description` | text, up to 64 | yes | - |
@@ -465,6 +467,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.LocalAgent.ControllerTrust.Role.{i}.Permission.{i}.Targets` | list of 32 at most: text, up to 256 | yes | - |
 | `Device.LocalAgent.ControllerTrust.Role.{i}.PermissionNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.ControllerTrust.Role.{i}.X_ISPX-CO_InspectsHome` | boolean | yes | `false` |
+| `Device.LocalAgent.ControllerTrust.Role.{i}.X_ISPX-CO_Layer` | one of `Auto`, `Provider`, `Subscriber` | yes | `Auto` |
 | `Device.LocalAgent.ControllerTrust.RoleNumberOfEntries` | unsigned number | no | - |
 | `Device.LocalAgent.EndpointID` | text, up to 64 | no | - |
 | `Device.LocalAgent.MTP.{i}.Alias` | text, up to 64 | yes | - |
@@ -1015,6 +1018,7 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.WiFi.SSID.{i}.Status` | one of `Down`, `Up`, `Dormant`, `NotPresent`, `LowerLayerDown`, `Error` | no | - |
 | `Device.WiFi.SSID.{i}.Upstream` | boolean | no | - |
 | `Device.WiFi.SSIDNumberOfEntries` | unsigned number | no | - |
+| `Device.X_ISPX-CO_ResetSubscriberSettings()` | command that takes nothing and gives nothing | no | - |
 
 ## What a row is known by
 

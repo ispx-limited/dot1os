@@ -46,6 +46,14 @@ if [ "$mode" = diag ] && [ ! -e "$settings/authorized_keys" ]; then
     echo "pack.sh: diag mode requires authorized_keys in $settings" >&2
     exit 1
 fi
+if [ "$mode" != emulated ] && [ "$mode" != quick ] \
+    && [ -z "${DOT1OS_ALLOW_NO_PROFILE:-}" ] \
+    && [ -z "$profile" ] \
+    && [ ! -e "$settings/first.json" ] \
+    && grep -q '^DOT1OS_PROVIDER=.\+' "$work/model.conf" "$settings/dot1os.conf" 2>/dev/null; then
+    echo "pack.sh: DOT1OS_PROVIDER is set without --profile <isp.toml> or settings/first.json (set DOT1OS_ALLOW_NO_PROFILE=1 to override)" >&2
+    exit 1
+fi
 . "$here/image/chips/$CHIP/chip.conf"
 images=$("$here/image/name.sh")
 tools=$(docker create "$images-tools:$CHIP" none)

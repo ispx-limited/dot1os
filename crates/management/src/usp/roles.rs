@@ -4,8 +4,8 @@
 //! counts among those that are about a path. A role with an entry that makes no sense allows nothing at all, because what
 //! that entry was to forbid cannot be known.
 
-use super::{CONTROLLERS, Controller, Permission, Role};
-use dot1os_bus::is_instance;
+use super::{CONTROLLERS, Controller, Permission, Role, RoleLayer};
+use dot1os_bus::{Layer, is_instance};
 use dot1os_sdk::{Object, Values};
 
 /// Sensitive command that requires an explicit role target (wildcard `Device.` does not grant it).
@@ -154,6 +154,34 @@ impl Permit {
 
     pub fn is_nothing(&self) -> bool {
         !self.all && self.roles.iter().all(Vec::is_empty)
+    }
+}
+
+/// Resolves the configuration ownership layer for a controller's enabled roles (decision 0042).
+///
+/// Explicit `Subscriber` wins over `Provider` when mixed (least privilege). When all enabled roles
+/// use `Auto`, `app::` controllers default to `Subscriber` and external controllers to `Provider`.
+pub fn layer_of(values: &Values, controller: &str) -> Layer {
+    debug_assert!(controller.starts_with(CONTROLLERS));
+    let ctrl = Controller::read(values, controller);
+    let mut saw_provider = false;
+    for row in ctrl.AssignedRole.0.into_iter().filter_map(|role| role.0) {
+        let role = Role::read(values, &row);
+        if !role.Enable {
+            continue;
+        }
+        match role.Layer {
+            RoleLayer::Subscriber => return Layer::Subscriber,
+            RoleLayer::Provider => saw_provider = true,
+            RoleLayer::Auto => {}
+        }
+    }
+    if saw_provider {
+        Layer::Provider
+    } else if ctrl.EndpointID.0.starts_with("app::") {
+        Layer::Subscriber
+    } else {
+        Layer::Provider
     }
 }
 
@@ -335,5 +363,37 @@ pub mod tests {
         );
         assert!(!no_exec.may(Of::Command, Right::Execute, PACKET_CAPTURE));
         assert!(!no_exec.could(Of::Command, Right::Execute, PACKET_CAPTURE));
+    }
+
+    #[test]
+    fn layer_of_resolves_auto_explicit_and_mixed_roles() {
+        let ctrl = format!("{CONTROLLERS}1.");
+        let mut v = values("1 1 Device rwxn rwxn rwxn rwxn");
+        v.insert(format!("{ctrl}EndpointID"), "self::acs".into());
+        assert_eq!(layer_of(&v, &ctrl), Layer::Provider, "external Auto defaults to Provider");
+
+        v.insert(format!("{ctrl}EndpointID"), "app::ui".into());
+        assert_eq!(layer_of(&v, &ctrl), Layer::Subscriber, "app:: Auto defaults to Subscriber");
+
+        v.insert(format!("{ROLE}1.X_ISPX-CO_Layer"), "Provider".into());
+        assert_eq!(layer_of(&v, &ctrl), Layer::Provider, "explicit Provider overrides app:: default");
+
+        v.insert(format!("{ctrl}EndpointID"), "self::portal".into());
+        v.insert(format!("{ROLE}1.X_ISPX-CO_Layer"), "Subscriber".into());
+        assert_eq!(layer_of(&v, &ctrl), Layer::Subscriber, "explicit Subscriber overrides external default");
+
+        // Disabled Subscriber role is ignored.
+        v.insert(format!("{ROLE}1.Enable"), "false".into());
+        assert_eq!(layer_of(&v, &ctrl), Layer::Provider);
+
+        // Mixed enabled Provider + Subscriber resolves to Subscriber (least privilege).
+        let mut mixed = values(
+            "1 1 Device rwxn rwxn rwxn rwxn
+             2 1 Device rwxn rwxn rwxn rwxn",
+        );
+        mixed.insert(format!("{ctrl}EndpointID"), "self::mixed".into());
+        mixed.insert(format!("{ROLE}1.X_ISPX-CO_Layer"), "Provider".into());
+        mixed.insert(format!("{ROLE}2.X_ISPX-CO_Layer"), "Subscriber".into());
+        assert_eq!(layer_of(&mixed, &ctrl), Layer::Subscriber);
     }
 }

@@ -19,7 +19,7 @@ pub mod uds;
 use agent::Running;
 use dot1os_sdk::{
     Bus, Def, Gather, Hear, Link, List, Number, Object, Op, Secret, Text, Time, Word, choice, command, event, object,
-    tables,
+    sync_command, tables,
 };
 use dot1os_tls::{Authorities, Papers};
 use group::{Group, Wanted, Work};
@@ -42,6 +42,8 @@ const BOOTS: &str = "usp.Controller.";
 const CHANGE_UNDONE: &str = "Device.LocalAgent.X_ISPX-CO_ChangeUndone!";
 pub(crate) const VALIDATE: &str = "Device.LocalAgent.X_ISPX-CO_Validate()";
 pub(crate) const REPLAY_EVENTS: &str = "Device.LocalAgent.X_ISPX-CO_ReplayEvents()";
+pub(crate) const FACTORY_RESET: &str = "Device.FactoryReset()";
+pub(crate) const RESET_SUBSCRIBER: &str = "Device.X_ISPX-CO_ResetSubscriberSettings()";
 /// How long a change has to do its harm, before an answer of the controller proves anything.
 const HARM: Duration = Duration::from_secs(3);
 /// How long the controller has to answer before it is tried in another way.
@@ -231,8 +233,8 @@ impl Usp {
             *self.latest.lock().unwrap_or_else(|e| e.into_inner()) = 0;
             self.bus.proved(id)?;
         }
-        for (id, ops) in work.commits {
-            self.bus.commit(id, ops)?;
+        for (id, ops, layer) in work.commits {
+            self.bus.commit_in_layer(id, ops, layer)?;
         }
         for (id, prefix, msg_type, body) in work.proxies {
             self.bus.proxy(id, prefix, msg_type, body)?;
@@ -251,7 +253,7 @@ impl Usp {
             self.group.model.put(&row, &request);
             self.bus.run(id, command, values)?;
         }
-        for (id, Running { command, key, .. }, ops, originator) in work.validations {
+        for (id, Running { command, key, .. }, ops, layer, originator) in work.validations {
             let request = Request {
                 Alias: format!("cpe-{id}").as_str().into(),
                 Originator: originator.as_str().into(),
@@ -262,7 +264,7 @@ impl Usp {
             let row = format!("{REQUESTS}{id}.");
             self.bus.say(&row, &request)?;
             self.group.model.put(&row, &request);
-            self.bus.validate(id, ops)?;
+            self.bus.validate_in_layer(id, ops, layer)?;
         }
         for (id, Running { command, key, .. }, since, until, originator) in work.replays {
             let request = Request {
@@ -520,12 +522,17 @@ tables!(
     /// What somebody may do.
     Roles = "Device.LocalAgent.ControllerTrust.Role."
 );
+choice!(
+    /// Configuration layer for writes made under this role (decision 0042).
+    RoleLayer { Auto, Provider, Subscriber }
+);
 object! {
     pub config struct Role in "Device.LocalAgent.ControllerTrust.Role.{i}." by Alias, Name {
         Enable: bool = "false",
         Alias: Text<64> = "",
         Name: Text<64> = "",
         InspectsHome as "X_ISPX-CO_InspectsHome": bool = "false",
+        Layer as "X_ISPX-CO_Layer": RoleLayer = "Auto",
     }
 }
 object! {
@@ -690,6 +697,8 @@ pub fn defs() -> Vec<Def> {
             event(CHANGE_UNDONE, &[Undone::FIELDS]),
             command(VALIDATE, &ValidateInput::defs(), &[ValidateOutput::defs(), ValidateRefusal::defs()].concat()),
             command(REPLAY_EVENTS, &ReplayInput::defs(), &ReplayOutput::defs()),
+            sync_command(FACTORY_RESET, &[], &[]),
+            sync_command(RESET_SUBSCRIBER, &[], &[]),
         ],
     ]
     .concat()

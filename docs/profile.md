@@ -73,5 +73,16 @@ docker build -t my-router --target router --build-arg PROFILE=<folder in this re
 
 **On gateways in use**, a new image brings its new defaults where nobody changed anything. What a controller set stays, and rows that you took out of the profile go. If a gateway cannot be managed with the new image, it goes back to the one before, with the defaults of that.
 
+**Configuration layers.** `dot1os` separates three layers:
+
+1. **Image defaults (`isp.toml`)**: apply to untouched fields on boot and upgrade, and never overwrite subscriber edits. When `DOT1OS_PROVIDER` is set for a hardware build, `image/pack.sh` fails unless `--profile <isp.toml>` or `settings/first.json` is supplied (set `DOT1OS_ALLOW_NO_PROFILE=1` to override).
+2. **Provider USP**: writes from controllers acting under a `Provider` role take effect immediately, clear any conflicting subscriber override on the same field, and create rows that subscriber roles may not delete.
+3. **Subscriber overrides**: writes from controllers acting under a `Subscriber` role are stored separately on the router so they survive reboots, image upgrades, and local UI app uninstall/reinstall. When an image updates a default that a subscriber overrode, the new default becomes the reset baseline without changing the live subscriber value.
+
+`Device.LocalAgent.ControllerTrust.Role.{i}.X_ISPX-CO_Layer` selects the layer (`Auto`, `Provider`, or `Subscriber`). `Auto` resolves to `Subscriber` for `app::` controllers and `Provider` for external controllers. If a controller has both enabled `Provider` and `Subscriber` roles, `Subscriber` wins. Two commands reset configuration:
+
+- `Device.X_ISPX-CO_ResetSubscriberSettings()` clears subscriber overrides (restoring the underlying provider or image value) and deletes subscriber-created rows while keeping provider provisioning intact.
+- `Device.FactoryReset()` wipes saved configuration back to `first.json` defaults and reboots.
+
 **What is not in it.** The serial number, because it is another one for each gateway. The gateway reads it from the router, if [the model](routers.md#describe-a-model) says where the factory
 wrote it. Then one image is for every gateway of the model. For a model that does not say, it is `DOT1OS_SERIAL` in the settings folder, and the image is for one gateway.

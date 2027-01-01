@@ -16,7 +16,7 @@ mod value;
 
 pub use bus::{Bus, Next, Picture, Word, Wrong};
 pub use common::random;
-pub use dot1os_bus::{Def, Gather, Hear, Kind, Op, hex_decode, hex_encode};
+pub use dot1os_bus::{Def, Gather, Hear, Kind, Layer, Op, hex_decode, hex_encode};
 pub use faults::{FaultLog, FaultRecord, MAX_FAULTS, Severity, fault_defs};
 pub use object::{Field, Object, Written, args, command, event, read_field, slow_command, sync_command};
 pub use value::{Hex, Link, List, Mac, Number, Place, Secret, Tables, Text, Time, Value};
