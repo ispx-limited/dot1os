@@ -2,7 +2,7 @@
 
 use crate::hardware::{Hardware, SysLed};
 use crate::objects::{
-    CurrentCycle, CycleElement, EthInterface, Global, IpInterface, LEDS, Led, LedState, Status, WifiRadio,
+    CurrentCycle, CycleElement, EthInterface, Global, IpInterface, LEDS, Led, LedState, SipClient, Status, WifiRadio,
 };
 use dot1os_sdk::{Hex, Object, Picture, Values, Wrong};
 use std::time::{Duration, Instant};
@@ -53,6 +53,13 @@ pub struct Engine {
     leds: Vec<Entry>,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct VoiceState {
+    up: bool,
+    registering: bool,
+    fault: bool,
+}
+
 impl Engine {
     pub fn new(discovered: Vec<SysLed>) -> Self {
         let leds =
@@ -76,6 +83,18 @@ impl Engine {
         let wan_up =
             IpInterface::all(values).iter().any(|(_, iface)| &*iface.Alias == "internet" && &*iface.Status == "Up");
         let wifi_up = WifiRadio::all(values).iter().any(|(_, radio)| &*radio.Status == "Up");
+        let mut voice = VoiceState::default();
+        for (_, client) in SipClient::all(values) {
+            if !client.Enable {
+                continue;
+            }
+            match &*client.Status {
+                "Up" => voice.up = true,
+                "Registering" | "Initializing" => voice.registering = true,
+                s if s.starts_with("Error_") => voice.fault = true,
+                _ => {}
+            }
+        }
         let eth_ifaces = EthInterface::all(values);
         let wps_status =
             values.get("Device.WiFi.DataElements.Network.Device.1.WPS.Status").map(String::as_str).unwrap_or("");
@@ -145,6 +164,7 @@ impl Engine {
                             wps_status,
                             join_state,
                             mesh_state,
+                            voice,
                             &eth_ifaces,
                         )
                     }
@@ -161,6 +181,7 @@ impl Engine {
                         wps_status,
                         join_state,
                         mesh_state,
+                        voice,
                         &eth_ifaces,
                     )
                 }
@@ -290,6 +311,7 @@ fn apply_default(
     wps_status: &str,
     join_state: &str,
     mesh_state: &str,
+    voice: VoiceState,
     eth_ifaces: &[(String, EthInterface)],
 ) -> std::io::Result<()> {
     let max = entry.sys.max_brightness;
@@ -325,6 +347,20 @@ fn apply_default(
         }
         "wifi" => {
             let value = if wifi_up { scale_brightness(max, global_pct, led_pct, 100) } else { 0 };
+            apply_cmd(entry, hw, Applied::Brightness { value, color: None })
+        }
+        "voice" => {
+            if voice.up {
+                let value = scale_brightness(max, global_pct, led_pct, 100);
+                apply_cmd(entry, hw, Applied::Brightness { value, color: None })
+            } else if voice.registering {
+                apply_cmd(entry, hw, Applied::Trigger { trigger: "timer".into(), device: None })
+            } else {
+                apply_cmd(entry, hw, Applied::Brightness { value: 0, color: None })
+            }
+        }
+        "voice-fault" => {
+            let value = if voice.fault { scale_brightness(max, global_pct, led_pct, 100) } else { 0 };
             apply_cmd(entry, hw, Applied::Brightness { value, color: None })
         }
         "wps" => match wps_status {

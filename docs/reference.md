@@ -40,7 +40,7 @@ that reads it.
 | `DOT1OS_USP_BROKER` | core | Address of the MQTT broker: `mqtts://name:port` for TLS, or `mqtt://name:port`, which is also what `name:port` means. It is the first row of `Device.MQTT.Client.`, unless the image has rows there. |
 | `DOT1OS_USP_CONTROLLER` | core | The endpoint ID of the first controller, unless the image has rows for them. |
 | `DOT1OS_USP_PASSWORD_FILE` | core | A file with the password for that broker. The user name is the gateway's name. |
-| `DOT1OS_USP_AUTHORITY` | usp, proof, apps, diag | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
+| `DOT1OS_USP_AUTHORITY` | usp, proof, apps, diag, voice | For TLS: a file with the certificates of the authorities that may vouch for the broker, and no others. Without it a few public ones may. |
 | `DOT1OS_USP_CERTIFICATE` | usp | For TLS: a file with the gateway's own certificate and its key, to show to the broker. None is shown if not set. |
 | `DOT1OS_APPS` | apps, broker | Where app images and saved data are kept: a folder, or `ubi:` and a part of the flash. Enables `Device.SoftwareModules.` and the USP Broker when set. |
 | `DOT1OS_FLASH_CYCLES` | apps | Rated erase cycles of the apps flash part, used to compute the shared daily flash write budget. Defaults to 100000 on UBI and 10000 on a folder. |
@@ -687,6 +687,82 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.SSH.ServerNumberOfEntries` | unsigned number | no | - |
 | `Device.SSH.Status` | one of `Disabled`, `Enabled`, `Error` | no | - |
 | `Device.SelfTestDiagnostics()` | command that takes nothing and gives `Status`, `Results` | no | - |
+| `Device.Services.VoiceService.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.CallStatus` | one of `Idle`, `Dialing`, `Delivered`, `Connected`, `Alerting`, `Disconnected` | no | - |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.DirectoryNumber` | text, up to 64 | yes | - |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.Enable` | boolean | yes | `false` |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.Origin` | one of `Static`, `DDIRange` | no | - |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.Provider` | text, up to 256 | yes | - |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.QuiescentMode` | boolean | yes | `false` |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.Stats.RTP.BytesReceived` | unsigned number | no | - |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.Stats.RTP.BytesSent` | unsigned number | no | - |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.Stats.RTP.PacketsLost` | unsigned number | no | - |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.Stats.RTP.PacketsReceived` | unsigned number | no | - |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.Stats.RTP.PacketsSent` | unsigned number | no | - |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.Status` | one of `Up`, `Error`, `Testing`, `Quiescent`, `Disabled` | no | - |
+| `Device.Services.VoiceService.{i}.CallControl.LineNumberOfEntries` | unsigned number | no | - |
+| `Device.Services.VoiceService.{i}.POTS.FXS.{i}.Active` | boolean | no | - |
+| `Device.Services.VoiceService.{i}.POTS.FXS.{i}.Alias` | text, up to 64 | no | - |
+| `Device.Services.VoiceService.{i}.POTS.FXS.{i}.Enable` | boolean | no | - |
+| `Device.Services.VoiceService.{i}.POTS.FXS.{i}.Name` | text, up to 64 | no | - |
+| `Device.Services.VoiceService.{i}.POTS.FXS.{i}.Status` | one of `Up`, `Error`, `Testing`, `Disabled` | no | - |
+| `Device.Services.VoiceService.{i}.POTS.FXSNumberOfEntries` | unsigned number | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.AuthPassword` | secret text, up to 256, reads as nothing | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.AuthUserName` | text, up to 128 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.ContactURI` | text, up to 389 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.Enable` | boolean | yes | `true` |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.ExpireTime` | date and time | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.IPAddress` | text, up to 45 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.Origin` | one of `AutoConfigured`, `Static` | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.PingInterval` | number, 0 to 65535 | yes | `0` |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.Port` | number, 0 to 65535 | yes | `0` |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.Status` | one of `Up`, `Error`, `Disabled` | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.UserAgent` | text, up to 256 | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.ContactNumberOfEntries` | unsigned number | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Enable` | boolean | yes | `false` |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.MaxSessions` | unsigned number | yes | `0` |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Network` | text, up to 256 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Origin` | one of `AutoConfigured`, `Static` | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.QuiescentMode` | boolean | yes | `false` |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.RegisterMode` | one of `RFC3261`, `STATIC` | yes | `RFC3261` |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.RegisterURI` | text, up to 389 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Status` | one of `Up`, `Initializing`, `Registering`, `Deregistering`, `Error_Misconfigured`, `Error_Network`, `Error_Registration`, `Quiescent`, `Disabled` | no | - |
+| `Device.Services.VoiceService.{i}.SIP.ClientNumberOfEntries` | unsigned number | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.ChosenDomain` | text, up to 256 | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.ChosenIPAddress` | text, up to 45 | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.ChosenPort` | unsigned number | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.DSCPMark` | number, 0 to 63 | yes | `0` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.Enable` | boolean | yes | `false` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.NoLoginRetry` | boolean | yes | `false` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.OutboundProxy` | text, up to 256 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.OutboundProxyPort` | number, 0 to 65535 | yes | `5060` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.ProxyServer` | text, up to 256 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.ProxyServerPort` | number, 0 to 65535 | yes | `5060` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.ProxyServerTransport` | one of `UDP`, `TCP`, `TLS` | yes | `UDP` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.QuiescentMode` | boolean | yes | `false` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.RegisterExpires` | number, 1 to 86400 | yes | `3600` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.RegisterRetryInterval` | number, 1 to 3600 | yes | `60` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.RegistrarServer` | text, up to 256 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.RegistrarServerPort` | number, 0 to 65535 | yes | `5060` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.RegistrarServerTransport` | one of `UDP`, `TCP`, `TLS` | yes | `UDP` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.RegistrationPeriod` | number, 1 to 86400 | yes | `3600` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.ServerDomain` | text, up to 256 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.Status` | one of `Up`, `Resolving`, `Error_DNS`, `Error_Other`, `Disabled` | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.TimerLoginRejected` | number, 0 to 86400 | yes | `300` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.TimerRegistrationFailed` | number, 0 to 86400 | yes | `60` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.TimerT1` | number, 1 to 60000 | yes | `500` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.TimerT2` | number, 1 to 60000 | yes | `4000` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.TimerT4` | number, 1 to 60000 | yes | `5000` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.UnansweredRegistrationAttempts` | unsigned number | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.UserAgentDomain` | text, up to 256 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.UserAgentPort` | number, 0 to 65535 | yes | `0` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.UserAgentTransport` | one of `UDP`, `TCP`, `TLS` | yes | `UDP` |
+| `Device.Services.VoiceService.{i}.SIP.NetworkNumberOfEntries` | unsigned number | no | - |
+| `Device.Services.VoiceServiceNumberOfEntries` | unsigned number | no | - |
 | `Device.SoftwareModules.DUStateChange!` | event with `UUID`, `DeploymentUnitRef`, `Version`, `CurrentState`, `Resolved`, `ExecutionUnitRefList`, `StartTime`, `CompleteTime`, `OperationPerformed`, `FaultCode`, `FaultString` | no | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.Alias` | text, up to 64 | yes | - |
 | `Device.SoftwareModules.DeploymentUnit.{i}.DUID` | text, up to 64 | no | - |
@@ -1089,6 +1165,12 @@ of each row.
 | `Device.Routing.Router.{i}.IPv4Forwarding.{i}.` | `DestIPAddress`, `DestSubnetMask`, `GatewayIPAddress` |
 | `Device.Routing.Router.{i}.IPv6Forwarding.{i}.` | `DestIPPrefix`, `NextHop` |
 | `Device.SSH.Server.{i}.` | `Alias` |
+| `Device.Services.VoiceService.{i}.` | `Alias` |
+| `Device.Services.VoiceService.{i}.CallControl.Line.{i}.` | `Alias` |
+| `Device.Services.VoiceService.{i}.POTS.FXS.{i}.` | `Alias` |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.` | `Alias` |
+| `Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.` | `Alias` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.` | `Alias` |
 | `Device.SoftwareModules.DeploymentUnit.{i}.` | `UUID` |
 | `Device.SoftwareModules.ExecEnv.{i}.` | `Alias` |
 | `Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}.` | `Alias` |

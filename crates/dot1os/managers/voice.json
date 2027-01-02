@@ -1,0 +1,12 @@
+{
+  "name": "voice",
+  "user": 115,
+  "owns": ["Device.Services.VoiceService."],
+  "reads": [
+    "Device.Services.VoiceService.",
+    "Device.IP.Interface.",
+    "Device.Routing."
+  ],
+  "checks": true,
+  "settings": ["DOT1OS_USP_AUTHORITY"]
+}

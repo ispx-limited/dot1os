@@ -438,6 +438,9 @@ fn each_of_our_managers_owns_what_it_answers_for_and_no_more() {
         let unused = |prefix: &&String| !defs.iter().any(|def| under(&def.path, prefix));
         assert_eq!(manager.owns.iter().find(unused), None, "{} has nothing there", ours.name);
     }
-    let files = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("managers")).unwrap().count();
+    let files = std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("managers"))
+        .unwrap()
+        .filter(|entry| cfg!(feature = "voice") || entry.as_ref().is_ok_and(|e| e.file_name() != "voice.json"))
+        .count();
     assert_eq!(files, OURS.len(), "every file has its line in src/managers.rs");
 }

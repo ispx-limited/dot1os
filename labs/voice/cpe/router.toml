@@ -1,0 +1,4 @@
+# Voice lab uses default container router config.
+[start."DHCPv4.Server.Pool.1"]
+MinAddress = "192.168.1.150"
+MaxAddress = "192.168.1.150"

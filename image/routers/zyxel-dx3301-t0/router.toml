@@ -35,8 +35,8 @@ country = "GB"
 9 = { label = "wlan-2g-amber", at = "amber:wlan-2ghz", Name = "Wi-Fi 2.4GHz Alert", X_ISPX-CO_Trigger = "none" }
 10 = { label = "wlan-5g-green", at = "green:wlan-5ghz", Name = "Wi-Fi 5GHz", X_ISPX-CO_Trigger = "phy1tpt" }
 11 = { label = "wlan-5g-amber", at = "amber:wlan-5ghz", Name = "Wi-Fi 5GHz Alert", X_ISPX-CO_Trigger = "none" }
-12 = { label = "voice-green", at = "green:voice", Name = "Voice", X_ISPX-CO_Trigger = "none" }
-13 = { label = "voice-amber", at = "amber:voice", Name = "Voice Alert", X_ISPX-CO_Trigger = "none" }
+12 = { label = "voice-green", at = "green:voice", Name = "Voice", X_ISPX-CO_Trigger = "voice" }
+13 = { label = "voice-amber", at = "amber:voice", Name = "Voice Alert", X_ISPX-CO_Trigger = "voice-fault" }
 
 [start]
 "IP.Interface.1" = { Alias = "internet", LowerLayers = "Ethernet.Interface.5" }

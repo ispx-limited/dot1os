@@ -57,7 +57,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 - `Device.BulkData.` periodic telemetry push for AIOps baselines (#258). **Done.**
 - `Device.QoS.` queue stats, classification, and shaping for bufferbloat and VoIP (#259). **Done.**
 - Release versioning (#86), release contents and licensing (#87), and per-model/chipset release images (#251).
-- TR-104 Issue 2 Voice service and minimal SIP client for VoIP/FXS boards (#252).
+- TR-104 Issue 2 Voice service and minimal SIP client for VoIP/FXS boards (#252). **Done.**
 - Evaluate TR-140 Storage service as an optional OCI app (#253).
 
 ### 1.0.0: Proven in real FTTx homes

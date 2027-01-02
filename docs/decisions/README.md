@@ -57,4 +57,5 @@ a new record replaces it.
 | 0046 | [Central in-memory event replay over USP](0046-central-event-replay-over-usp.md) | Accepted |
 | 0047 | [Post-quantum TLS and firmware signing](0047-post-quantum-tls-and-firmware-signing.md) | Accepted |
 | 0048 | [Extenders speak EasyMesh and run the same image](0048-extenders-speak-easymesh-and-run-the-same-image.md) | Accepted |
+| 0049 | [Voice signaling, optional build, and media offload boundary](0049-voice-signaling-and-media-boundary.md) | Accepted |
 <!-- index end -->

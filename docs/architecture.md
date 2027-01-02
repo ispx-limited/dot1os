@@ -7,7 +7,7 @@ flowchart TB
     controller([controller]) <-->|USP over MQTT| usp
     subgraph gateway
         init -->|starts and watches| core[core: starts the managers, carries the bus, keeps the commits]
-        core <--> apps & broker & device & dhcp-server & dhcp & diag & firewall & led & local & mesh & network & ppp & ssh & time & usp & wifi
+        core <--> apps & broker & device & dhcp-server & dhcp & diag & firewall & led & local & mesh & network & ppp & ssh & time & usp & voice & wifi
         linux[Linux: ports, radios, addresses, routes, firewall, NAT]
         firewall & network & ppp & wifi -->|set up| linux
     end
@@ -159,6 +159,7 @@ Full signing, verification, and rollback details live in [upgrades](upgrades.md)
 | `time` | The time manager: asks servers what time it is over NTP, and sets the clock. That is its only right |
 | `tls` | An encrypted connection to somebody whom the provider's authority vouches for. Everything that calls out uses this one, by the same rules |
 | `usp` | Zero-dependency TR-369 USP UDS client, TLV framing, and protobuf codec |
+| `voice` | TR-104 VoiceService manager and minimal sans-I/O SIP client |
 | `wifi` | The Wi-Fi manager: what each radio can do, the networks on it, and who is connected. It runs hostapd |
 <!-- crates end -->
 

@@ -29,6 +29,7 @@ fi
 RUST=
 CROSS=
 WIFI=
+VOICE=
 RUST_BUILD_STD=
 RUST_LINK_ATOMIC=
 RUST_TEST_LIB=
@@ -46,8 +47,11 @@ triple_upper=$(printf '%s' "$RUST" | tr 'a-z-' 'A-Z_')
 triple_lower=$(printf '%s' "$RUST" | tr '-' '_')
 dot1os_bin="target/$RUST/release/dot1os"
 stage1_bin="target/$RUST/release/dot1os-stage1"
-features=""
-[ -z "$WIFI" ] || features="--features hostapd"
+features="--no-default-features"
+feat_list=""
+[ -z "$WIFI" ] || feat_list="${feat_list:+$feat_list,}hostapd"
+[ -z "${VOICE:-}${DOT1OS_VOICE:-}" ] || feat_list="${feat_list:+$feat_list,}voice"
+[ -z "$feat_list" ] || features="$features --features $feat_list"
 
 check_size() {
     label="$1"

@@ -16,6 +16,7 @@ dot1os-dns = { path = "../crates/dns" }
 dot1os-management = { path = "../crates/management" }
 dot1os-ppp = { path = "../crates/ppp" }
 dot1os-time = { path = "../crates/time" }
+dot1os-voice = { path = "../crates/voice" }
 dot1os-wifi = { path = "../crates/wifi" }
 
 [[bin]]
@@ -84,6 +85,13 @@ bench = false
 [[bin]]
 name = "diag"
 path = "targets/diag.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sip"
+path = "targets/sip.rs"
 test = false
 doc = false
 bench = false

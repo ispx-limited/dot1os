@@ -24,6 +24,7 @@ dot1os-network.workspace = true
 dot1os-ppp.workspace = true
 dot1os-time.workspace = true
 dot1os-usp.workspace = true
+dot1os-voice = { workspace = true, optional = true }
 dot1os-wifi.workspace = true
 rustix.workspace = true
 serde.workspace = true
@@ -33,8 +34,11 @@ serde_json.workspace = true
 dot1os-tls = { workspace = true, features = ["testing"] }
 
 [features]
+default = ["voice"]
 # For an image whose router has radios.
 hostapd = ["dot1os-hostapd/linked"]
+# TR-104 VoiceService manager and minimal SIP client. Omit with --no-default-features on non-VoIP routers.
+voice = ["dep:dot1os-voice"]
 
 [lints]
 workspace = true
