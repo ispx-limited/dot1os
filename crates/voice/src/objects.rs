@@ -1,6 +1,6 @@
 //! TR-104 Issue 2.0.2 USP `Device.Services.VoiceService.{i}.` objects and checks.
 
-use dot1os_sdk::{Def, Number, Object, Secret, Text, Time, Values, Wrong, choice, object};
+use dot1os_sdk::{Def, List, Number, Object, Place, Secret, Text, Time, Values, Wrong, choice, object};
 
 pub const VOICE_SERVICE_TABLE: &str = "Device.Services.VoiceService.";
 
@@ -35,7 +35,7 @@ choice!(
 );
 
 choice!(
-    /// Origin of a SIP client or contact row.
+    /// Origin of a SIP client, contact, or FQDN server row.
     Origin { AutoConfigured, Static }
 );
 
@@ -72,7 +72,24 @@ object! {
 }
 
 object! {
-    /// SIP network configuration (proxy, registrar, transport, timers, QoS DSCP).
+    /// Overall capabilities reported by a voice service instance.
+    pub status struct VoiceCapabilities in "Device.Services.VoiceService.{i}.Capabilities." {
+        MaxLineCount: Number<-1, 65535>,
+        MaxSessionCount: Number<-1, 65535>,
+    }
+}
+
+object! {
+    /// SIP client capabilities reported by a voice service instance.
+    pub status struct SipClientCapabilities in "Device.Services.VoiceService.{i}.Capabilities.SIP.Client." {
+        Extensions: List<Text<32>, 8>,
+        URISchemes: List<Text<16>, 4>,
+        EventTypes: List<Text<32>, 8>,
+    }
+}
+
+object! {
+    /// SIP network configuration (proxy, registrar, transport, timers, realm, STUN, QoS DSCP).
     pub config struct SipNetwork in "Device.Services.VoiceService.{i}.SIP.Network.{i}." by Alias {
         Enable: bool = "false",
         QuiescentMode: bool = "false",
@@ -89,7 +106,10 @@ object! {
         UserAgentTransport: Transport = "UDP",
         OutboundProxy: Text<256> = "",
         OutboundProxyPort: Number<0, 65535> = "5060",
+        STUNEnable: bool = "false",
+        STUNServer: Text<256> = "",
         RegistrationPeriod: Number<1, 86400> = "3600",
+        Realm: Text<256> = "",
         RegisterExpires: Number<1, 86400> = "3600",
         RegisterRetryInterval: Number<1, 3600> = "60",
         TimerT1: Number<1, 60000> = "500",
@@ -109,7 +129,28 @@ object! {
         ChosenDomain: Text<256>,
         ChosenIPAddress: Text<45>,
         ChosenPort: u32,
+        OutboundProxyResolvedAddress: Text<45>,
         UnansweredRegistrationAttempts: u32,
+    }
+}
+
+object! {
+    /// Configured FQDN/SRV server entry for one SIP network (RFC 2782 failover).
+    pub config struct SipFqdnServer in "Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServer.{i}." by Alias {
+        Enable: bool = "false",
+        Alias: Text<64> = "",
+        Domain: Text<256> = "",
+        Weight: Number<0, 65535> = "0",
+        Priority: Number<0, 65535> = "0",
+        Port: Number<0, 65535> = "0",
+    }
+}
+
+object! {
+    /// Runtime resolved addresses for an FQDNServer row.
+    pub status struct SipFqdnServerState in "Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServer.{i}." {
+        Origin: Origin,
+        IPAddresses: List<Text<45>, 8>,
     }
 }
 
@@ -190,11 +231,17 @@ object! {
 }
 
 object! {
-    /// Hardware-discovered FXS physical port.
-    pub status struct PotsFxs in "Device.Services.VoiceService.{i}.POTS.FXS.{i}." by Alias {
-        Alias: Text<64>,
+    /// Writable configuration for a hardware-discovered FXS physical port.
+    pub config struct PotsFxsConfig in "Device.Services.VoiceService.{i}.POTS.FXS.{i}." by Alias {
+        Alias: Place = "",
+        Enable: bool = "true",
+    }
+}
+
+object! {
+    /// Runtime state of a hardware-discovered FXS physical port.
+    pub status struct PotsFxsState in "Device.Services.VoiceService.{i}.POTS.FXS.{i}." {
         Name: Text<64>,
-        Enable: bool,
         Status: FxsStatus,
         Active: bool,
     }
@@ -221,11 +268,23 @@ object! {
     }
 }
 
+object! {
+    pub view struct DnsServer in "Device.DNS.Client.Server.{i}." {
+        Enable: bool,
+        DNSServer: Text<45>,
+        Status: Text<32>,
+    }
+}
+
 pub fn defs() -> Vec<Def> {
     [
         VoiceService::defs(),
+        VoiceCapabilities::defs(),
+        SipClientCapabilities::defs(),
         SipNetwork::defs(),
         SipNetworkState::defs(),
+        SipFqdnServer::defs(),
+        SipFqdnServerState::defs(),
         SipClient::defs(),
         SipClientState::defs(),
         SipContact::defs(),
@@ -233,7 +292,8 @@ pub fn defs() -> Vec<Def> {
         CallLine::defs(),
         CallLineState::defs(),
         CallLineRtpStats::defs(),
-        PotsFxs::defs(),
+        PotsFxsConfig::defs(),
+        PotsFxsState::defs(),
     ]
     .concat()
 }
@@ -257,6 +317,15 @@ pub fn service_of(row: &str) -> Option<&str> {
     Some(&row[..VOICE_SERVICE_TABLE.len() + dot + 1])
 }
 
+/// Extracts the `Device.Services.VoiceService.{i}.SIP.Network.{i}.` prefix from an FQDNServer row.
+pub fn network_of_fqdn(row: &str) -> Option<&str> {
+    let marker = ".SIP.Network.";
+    let at = row.find(marker)?;
+    let rest = &row[at + marker.len()..];
+    let dot = rest.find('.')?;
+    Some(&row[..at + marker.len() + dot + 1])
+}
+
 /// Extracts the `Device.Services.VoiceService.{i}.SIP.Client.{i}.` prefix from a contact row.
 pub fn client_of_contact(row: &str) -> Option<&str> {
     let marker = ".SIP.Client.";
@@ -273,7 +342,9 @@ fn has_bad_chars(s: &str) -> bool {
 /// Validates TR-104 cross-row references and SIP addressing before committing.
 pub fn check(values: &Values) -> Option<Wrong> {
     let networks = SipNetwork::all(values);
+    let fqdns = SipFqdnServer::all(values);
     let clients = SipClient::all(values);
+    let contacts = SipContact::all(values);
     let lines = CallLine::all(values);
 
     for (row, net) in &networks {
@@ -283,10 +354,18 @@ pub fn check(values: &Values) -> Option<Wrong> {
             ("ProxyServer", &*net.ProxyServer),
             ("ServerDomain", &*net.ServerDomain),
             ("UserAgentDomain", &*net.UserAgentDomain),
+            ("STUNServer", &*net.STUNServer),
+            ("Realm", &*net.Realm),
         ] {
             if !val.is_empty() && has_bad_chars(val) {
                 return Some((format!("{row}{field}"), "must not contain whitespace or control characters".into()));
             }
+        }
+    }
+
+    for (row, fqdn) in &fqdns {
+        if !fqdn.Domain.is_empty() && has_bad_chars(&fqdn.Domain) {
+            return Some((format!("{row}Domain"), "must not contain whitespace or control characters".into()));
         }
     }
 
@@ -306,6 +385,18 @@ pub fn check(values: &Values) -> Option<Wrong> {
         }
         if client.Enable && client.RegisterMode == RegisterMode::RFC3261 && uri.is_empty() {
             return Some((format!("{row}RegisterURI"), "required when Enable is true".into()));
+        }
+    }
+
+    for (row, contact) in &contacts {
+        let uri = contact.ContactURI.trim();
+        if !uri.is_empty() {
+            if has_bad_chars(uri) {
+                return Some((format!("{row}ContactURI"), "must not contain whitespace or control characters".into()));
+            }
+            if !uri.starts_with("sip:") && !uri.starts_with("sips:") {
+                return Some((format!("{row}ContactURI"), "must start with sip: or sips:".into()));
+            }
         }
     }
 

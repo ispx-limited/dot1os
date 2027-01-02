@@ -5,7 +5,8 @@
   "reads": [
     "Device.Services.VoiceService.",
     "Device.IP.Interface.",
-    "Device.Routing."
+    "Device.Routing.",
+    "Device.DNS.Client."
   ],
   "checks": true,
   "settings": ["DOT1OS_USP_AUTHORITY"]

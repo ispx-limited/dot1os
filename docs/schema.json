@@ -5228,6 +5228,61 @@
         }
       }
     },
+    "Device.Services.VoiceService.{i}.Capabilities.": {
+      "checks": true,
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "MaxLineCount": {
+          "max": 65535,
+          "min": -1,
+          "type": "int",
+          "writable": false
+        },
+        "MaxSessionCount": {
+          "max": 65535,
+          "min": -1,
+          "type": "int",
+          "writable": false
+        }
+      }
+    },
+    "Device.Services.VoiceService.{i}.Capabilities.SIP.Client.": {
+      "checks": true,
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "EventTypes": {
+          "max_items": 8,
+          "of": {
+            "max": 32,
+            "type": "text"
+          },
+          "type": "list",
+          "writable": false
+        },
+        "Extensions": {
+          "max_items": 8,
+          "of": {
+            "max": 32,
+            "type": "text"
+          },
+          "type": "list",
+          "writable": false
+        },
+        "URISchemes": {
+          "max_items": 4,
+          "of": {
+            "max": 16,
+            "type": "text"
+          },
+          "type": "list",
+          "writable": false
+        }
+      }
+    },
     "Device.Services.VoiceService.{i}.POTS.": {
       "checks": true,
       "managers": [
@@ -5243,6 +5298,7 @@
     "Device.Services.VoiceService.{i}.POTS.FXS.{i}.": {
       "checks": true,
       "creatable": false,
+      "hardware": true,
       "keys": [
         "Alias"
       ],
@@ -5257,12 +5313,13 @@
         "Alias": {
           "key": true,
           "max": 64,
-          "type": "text",
-          "writable": false
+          "type": "place",
+          "writable": true
         },
         "Enable": {
+          "default": "true",
           "type": "bool",
-          "writable": false
+          "writable": true
         },
         "Name": {
           "max": 64,
@@ -5504,6 +5561,10 @@
           "type": "bool",
           "writable": true
         },
+        "FQDNServerNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
         "NoLoginRetry": {
           "default": "false",
           "type": "bool",
@@ -5520,6 +5581,11 @@
           "min": 0,
           "type": "int",
           "writable": true
+        },
+        "OutboundProxyResolvedAddress": {
+          "max": 45,
+          "type": "text",
+          "writable": false
         },
         "ProxyServer": {
           "max": 256,
@@ -5546,6 +5612,11 @@
         "QuiescentMode": {
           "default": "false",
           "type": "bool",
+          "writable": true
+        },
+        "Realm": {
+          "max": 256,
+          "type": "text",
           "writable": true
         },
         "RegisterExpires": {
@@ -5589,6 +5660,16 @@
           "max": 86400,
           "min": 1,
           "type": "int",
+          "writable": true
+        },
+        "STUNEnable": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "STUNServer": {
+          "max": 256,
+          "type": "text",
           "writable": true
         },
         "ServerDomain": {
@@ -5666,6 +5747,73 @@
             "TCP",
             "TLS"
           ],
+          "writable": true
+        }
+      },
+      "table": true
+    },
+    "Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServer.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "Domain": {
+          "max": 256,
+          "type": "text",
+          "writable": true
+        },
+        "Enable": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "IPAddresses": {
+          "max_items": 8,
+          "of": {
+            "max": 45,
+            "type": "text"
+          },
+          "type": "list",
+          "writable": false
+        },
+        "Origin": {
+          "type": "choice",
+          "values": [
+            "AutoConfigured",
+            "Static"
+          ],
+          "writable": false
+        },
+        "Port": {
+          "default": "0",
+          "max": 65535,
+          "min": 0,
+          "type": "int",
+          "writable": true
+        },
+        "Priority": {
+          "default": "0",
+          "max": 65535,
+          "min": 0,
+          "type": "int",
+          "writable": true
+        },
+        "Weight": {
+          "default": "0",
+          "max": 65535,
+          "min": 0,
+          "type": "int",
           "writable": true
         }
       },

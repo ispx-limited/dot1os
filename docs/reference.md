@@ -702,9 +702,14 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Services.VoiceService.{i}.CallControl.Line.{i}.Stats.RTP.PacketsSent` | unsigned number | no | - |
 | `Device.Services.VoiceService.{i}.CallControl.Line.{i}.Status` | one of `Up`, `Error`, `Testing`, `Quiescent`, `Disabled` | no | - |
 | `Device.Services.VoiceService.{i}.CallControl.LineNumberOfEntries` | unsigned number | no | - |
+| `Device.Services.VoiceService.{i}.Capabilities.MaxLineCount` | number, -1 to 65535 | no | - |
+| `Device.Services.VoiceService.{i}.Capabilities.MaxSessionCount` | number, -1 to 65535 | no | - |
+| `Device.Services.VoiceService.{i}.Capabilities.SIP.Client.EventTypes` | list of 8 at most: text, up to 32 | no | - |
+| `Device.Services.VoiceService.{i}.Capabilities.SIP.Client.Extensions` | list of 8 at most: text, up to 32 | no | - |
+| `Device.Services.VoiceService.{i}.Capabilities.SIP.Client.URISchemes` | list of 4 at most: text, up to 16 | no | - |
 | `Device.Services.VoiceService.{i}.POTS.FXS.{i}.Active` | boolean | no | - |
-| `Device.Services.VoiceService.{i}.POTS.FXS.{i}.Alias` | text, up to 64 | no | - |
-| `Device.Services.VoiceService.{i}.POTS.FXS.{i}.Enable` | boolean | no | - |
+| `Device.Services.VoiceService.{i}.POTS.FXS.{i}.Alias` | where the hardware is | yes | - |
+| `Device.Services.VoiceService.{i}.POTS.FXS.{i}.Enable` | boolean | yes | `true` |
 | `Device.Services.VoiceService.{i}.POTS.FXS.{i}.Name` | text, up to 64 | no | - |
 | `Device.Services.VoiceService.{i}.POTS.FXS.{i}.Status` | one of `Up`, `Error`, `Testing`, `Disabled` | no | - |
 | `Device.Services.VoiceService.{i}.POTS.FXSNumberOfEntries` | unsigned number | no | - |
@@ -737,19 +742,32 @@ What a controller can see. A parameter that can be changed is configuration, and
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.ChosenPort` | unsigned number | no | - |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.DSCPMark` | number, 0 to 63 | yes | `0` |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.Enable` | boolean | yes | `false` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServer.{i}.Alias` | text, up to 64 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServer.{i}.Domain` | text, up to 256 | yes | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServer.{i}.Enable` | boolean | yes | `false` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServer.{i}.IPAddresses` | list of 8 at most: text, up to 45 | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServer.{i}.Origin` | one of `AutoConfigured`, `Static` | no | - |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServer.{i}.Port` | number, 0 to 65535 | yes | `0` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServer.{i}.Priority` | number, 0 to 65535 | yes | `0` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServer.{i}.Weight` | number, 0 to 65535 | yes | `0` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServerNumberOfEntries` | unsigned number | no | - |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.NoLoginRetry` | boolean | yes | `false` |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.OutboundProxy` | text, up to 256 | yes | - |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.OutboundProxyPort` | number, 0 to 65535 | yes | `5060` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.OutboundProxyResolvedAddress` | text, up to 45 | no | - |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.ProxyServer` | text, up to 256 | yes | - |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.ProxyServerPort` | number, 0 to 65535 | yes | `5060` |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.ProxyServerTransport` | one of `UDP`, `TCP`, `TLS` | yes | `UDP` |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.QuiescentMode` | boolean | yes | `false` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.Realm` | text, up to 256 | yes | - |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.RegisterExpires` | number, 1 to 86400 | yes | `3600` |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.RegisterRetryInterval` | number, 1 to 3600 | yes | `60` |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.RegistrarServer` | text, up to 256 | yes | - |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.RegistrarServerPort` | number, 0 to 65535 | yes | `5060` |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.RegistrarServerTransport` | one of `UDP`, `TCP`, `TLS` | yes | `UDP` |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.RegistrationPeriod` | number, 1 to 86400 | yes | `3600` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.STUNEnable` | boolean | yes | `false` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.STUNServer` | text, up to 256 | yes | - |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.ServerDomain` | text, up to 256 | yes | - |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.Status` | one of `Up`, `Resolving`, `Error_DNS`, `Error_Other`, `Disabled` | no | - |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.TimerLoginRejected` | number, 0 to 86400 | yes | `300` |
@@ -1171,6 +1189,7 @@ of each row.
 | `Device.Services.VoiceService.{i}.SIP.Client.{i}.` | `Alias` |
 | `Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.` | `Alias` |
 | `Device.Services.VoiceService.{i}.SIP.Network.{i}.` | `Alias` |
+| `Device.Services.VoiceService.{i}.SIP.Network.{i}.FQDNServer.{i}.` | `Alias` |
 | `Device.SoftwareModules.DeploymentUnit.{i}.` | `UUID` |
 | `Device.SoftwareModules.ExecEnv.{i}.` | `Alias` |
 | `Device.SoftwareModules.ExecEnv.{i}.ApplicationData.{i}.` | `Alias` |
