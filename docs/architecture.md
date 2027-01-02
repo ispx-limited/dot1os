@@ -89,6 +89,12 @@ dot1os runs OCI apps (`cpecontainers`) in sandboxed Linux containers without mod
 - **USP Broker.** An unprivileged `broker` manager gives each app its own Unix socket bound to a `ControllerTrust.Role`. Apps can also register scoped dynamic USP Service subtrees that are removed automatically when the app stops.
 - **Persistent data and flash budgets.** `ApplicationData` mounts a capped `tmpfs` saved atomically to shared storage (UBI static volumes on NAND). Daily flash-write budgets prevent runaway apps from wearing out flash.
 
+### Core vs OCI apps
+
+Core firmware holds only what must own the kernel dataplane, boot, or recovery: WAN, LAN, and Wi-Fi bring-up, routing, NAT, firewall, QoS, hardware offload, crash recovery, telemetry, and USP management.
+
+Subscriber and value-add services that sit above IP and the USP Broker run as sandboxed OCI apps rather than in the core image. Examples include Dynamic DNS, VPN clients (such as WireGuard or IPsec), captive portals, parental controls, DNS filtering, local Web UIs, and USB or NAS storage. This keeps the base image small, isolates failures, and lets providers update services independently of firmware.
+
 ## Remote diagnostics
 
 A USP controller can run `Device.DNS.Diagnostics.NSLookupDiagnostics()`, `Device.IP.Diagnostics.IPPing()`, traceroute, and HTTP download/upload tests via the `diag` manager. Bounded, secret-redacted logs are exposed under `Device.DeviceInfo.VendorLogFile.`. PPPoE, DHCPv4, DHCPv6, and the DNS relay also keep bounded, collapsed typed fault tables (`X_ISPX-CO_Fault.`) and emit companion events (`X_ISPX-CO_Fault!`) without recording passwords or queried domain names. `core` keeps recent typed events in a bounded, per-source fair RAM ring (zero flash writes) queryable via `Device.LocalAgent.X_ISPX-CO_ReplayEvents()` with `Since`, `Until`, and `ReferenceList` filtering under each controller's `Notify` role. Live delivery stays on standard TR-369 `Subscription.` streams. See [reference](reference.md#data-model) for command parameters and results.

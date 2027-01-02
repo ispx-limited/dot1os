@@ -36,7 +36,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 - [Remote diagnostics](architecture.md#remote-diagnostics) and bounded in-memory logs (#99). **Done.**
 - Subscriber configuration layer as a USP role (#97).
 - Local operator CLI (`dot1oscli`) over a root-only TR-369 UDS socket for break-glass troubleshooting, hardware and LED discovery, and `netconsole` (#202). **Done.**
-- Provider interoperability: BNG lab (#100, moved to 1.0.0), real-router PPPoE and IPv6 PD (#101), prefix persistence across restarts (#102, **Done**), mobile soak (#103).
+- Provider interoperability: prefix persistence across restarts (#102, **Done**); BNG lab (#100) and real-router PPPoE and IPv6 PD (#101) moved to 0.5.0; mobile soak (#103) moved to 0.11.0.
 - AI operator tooling ([ai.md](ai.md)): preflight dry-run validation (`Device.LocalAgent.X_ISPX-CO_Validate()`, #150, **Done**), JSON schema export ([schema.json](schema.json), #151, **Done**), causal fault records (#152, **Done**), central in-memory event replay (`Device.LocalAgent.X_ISPX-CO_ReplayEvents()`, #208, **Done**), external USP-to-MCP bridge and digital twins (#153).
 
 ### 0.3.0: Modern FTTx hardware, core cleanup, and Mesh
@@ -51,7 +51,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 - Audit TR-181 Issue 2 Amendment 22 USP and companion BBF models (`TR-104`, `TR-140`, `TR-143`, `TR-157`, #250). **Done.**
 - Fix TR-181 2.22 USP spec drift and standardize replaceable `X_ISPX-CO_` extensions (#255). **Done.**
 - Wire USP Broker `Operate` commands with `direct_notify`, isolate app `Subscription.` rows, and add `dot1oscli supported` (#263). **Done.**
-- Extract shared TR-369 UDS client crate and standalone container client CLI (#262).
+- Extract shared TR-369 UDS client crate `dot1os-usp` (#262). **Done.** (Optional standalone non-Rust container CLI moved to 0.14.0.)
 - AIOps interface, system health, and routing telemetry (`Stats`, `ProcessStatus`, `TemperatureStatus`, `Routing`, `InterfaceStack`, #256). **Done.**
 - Advanced AIOps diagnostics (TR-471 `IPLayerCapacity`, bounded `PacketCaptureDiagnostics`, `SelfTestDiagnostics`, #257). **Done.**
 - `Device.BulkData.` periodic telemetry push for AIOps baselines (#258). **Done.**
@@ -61,8 +61,55 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 - TR-104 SIP carrier interoperability hardening (DNS SRV failover, `Realm`, `Capabilities`, `STUN`, `RegistrationPeriod`, `ContactURI`, multi-WAN; #290). **Done.**
 - EcoNet EN751627 PPE hardware flow offload in `econet_eth` (#291). **Done.**
 - Enable and verify Filogic WED Wi-Fi hardware offload (#292). **Done.**
-- Research DSP/SLIC/FXS hardware offloading and ODM voice integration model (#295).
+- Exclude non-Ethernet Wi-Fi platform entries from `Device.Ethernet.Interface.` (#278).
 - Evaluate TR-140 Storage service as an optional OCI app (#253).
+- Document the [Core vs OCI apps](architecture.md#core-vs-oci-apps) boundary. **Done.**
+
+### 0.5.0: WAN, PPPoE, and dual-stack IPv6 hardening
+
+- Research and design RFC 7084, TR-124, PPPoE edge cases, and multi-LAN IPv6 prefix delegation (#301).
+- Mini ISP containerlab with `osvbng` and `VyOS` (#100) and real-router PPPoE and IPv6 PD proof (#101).
+
+### 0.6.0: IPv4-over-IPv6 transition
+
+- Research and design `Device.MAP.` (MAP-T) and `Device.DSLite.` on top of the 0.5.0 IPv6 base, with offload compatibility verified in the ISP lab (#302).
+
+### 0.7.0: Routing, firewall chains, and bridge mode
+
+- Research and design writable `IPv4Forwarding` and `IPv6Forwarding` static routes, generic `Device.Firewall.Chain.` L3/L4 rules, and bridge or passthrough mode for DSL and integrated PON gateways (#303).
+
+### 0.8.0: Subscriber NAT, gaming, and ALGs
+
+- Research and design `UPnP IGDv1/v2`, `NAT-PMP`, `PCP`, DMZ host, and opt-in NAT conntrack helpers (#304).
+
+### 0.9.0: WAN failover and resilience
+
+- Research and design active IP SLA health checks, active/backup multi-WAN switchover, and optional USB LTE/5G backup evaluation (#305).
+
+### 0.10.0: Wi-Fi 6, 6E, and 7 hardware, DFS, and ACS
+
+- Research and design Wi-Fi 6E and Wi-Fi 7 board bring-up, DFS radar and non-occupancy recovery, Zero-Wait DFS where supported, and mature ACS scoring (#306).
+
+### 0.11.0: EasyMesh hardening and multi-AP reliability
+
+- Research and design multi-hop backhaul resilience, backhaul failover, DFS-safe channel moves, and steering stability (#307).
+- Populate remote Agent metadata, IP, uptime, and backhaul details on the EasyMesh Controller (#279).
+- Real-device mobile roaming and stability soak (#103).
+
+### 0.12.0: Field recovery, crash forensics, and remote syslog
+
+- Research and design per-model physical buttons (`KEY_RESTART`, `KEY_WLAN`, `KEY_WPS_BUTTON`), early-boot vs bootloader power-on recovery, automatic `/sys/fs/pstore` harvest and USP upload, and opt-in RFC 5424 TLS syslog (#308).
+
+### 0.13.0: Hardware root of trust and fleet identity
+
+- Research and design per-gateway mTLS certificate enrollment (EST, SCEP, BRSKI) and per-chipset verified boot chains (#309).
+- A certificate for each gateway (#132).
+
+### 0.14.0: Partner integration and OCI ecosystem
+
+- Research and design reference OCI app patterns for Dynamic DNS, VPN, captive portal, parental controls, and local Web UIs (#310).
+- Optional standalone container CLI for non-Rust OCI apps (#262).
+- Research DSP/SLIC/FXS hardware offloading and ODM voice integration model (#295).
 
 ### 1.0.0: Proven in real FTTx homes
 
@@ -75,9 +122,12 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 ### After 1.0.0
 
 - 10G FTTx and Wi-Fi 7 MLO ([hardware.md](hardware.md)).
-- Per-gateway client certificates (#132) and DHCP controller discovery (#137).
-- Integrated PON gateways via isolated optical managers.
+- DHCP controller discovery (#137).
+- Integrated PON gateways via isolated optical managers (#157).
+- IPTV multicast (IGMP/MLD proxy and snooping) when customer deployments require it.
+- Active home connections table (#170) and per-device flowtable bypass (#171) for security apps.
 - Generic PC image (#117) and eBPF forwarding research (#118).
+- Permanent non-goal: TR-069 / CWMP (dot1os is USP only; see [0018](decisions/0018-usp-is-the-only-way-to-manage-a-gateway.md)).
 
 ## It must not be bricked
 
