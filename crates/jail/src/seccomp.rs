@@ -338,6 +338,59 @@ fn allowed_syscalls() -> Vec<u32> {
         0x0f0005, // __ARM_NR_set_tls
     ]);
 
+    #[cfg(target_arch = "mips")]
+    s.extend([
+        libc::SYS_open,
+        libc::SYS_stat,
+        libc::SYS_lstat,
+        libc::SYS_stat64,
+        libc::SYS_lstat64,
+        libc::SYS_fstat64,
+        libc::SYS_fstatat64,
+        libc::SYS_access,
+        libc::SYS_readlink,
+        libc::SYS_chmod,
+        libc::SYS_chown,
+        libc::SYS_lchown,
+        libc::SYS_unlink,
+        libc::SYS_rename,
+        libc::SYS_mkdir,
+        libc::SYS_rmdir,
+        libc::SYS_link,
+        libc::SYS_symlink,
+        libc::SYS_dup2,
+        libc::SYS_pipe,
+        libc::SYS_poll,
+        libc::SYS__newselect,
+        libc::SYS_epoll_create,
+        libc::SYS_epoll_wait,
+        libc::SYS_mmap,
+        libc::SYS_mmap2,
+        libc::SYS__llseek,
+        libc::SYS_fcntl64,
+        libc::SYS_ftruncate64,
+        libc::SYS_truncate64,
+        libc::SYS_sendfile64,
+        libc::SYS_statfs64,
+        libc::SYS_fstatfs64,
+        libc::SYS_getrlimit,
+        libc::SYS_getdents,
+        libc::SYS_sigreturn,
+        libc::SYS_fork,
+        libc::SYS_cacheflush,
+        libc::SYS_set_thread_area,
+        4403, // clock_gettime64 (4000 + 403)
+        4406, // clock_getres_time64
+        4407, // clock_nanosleep_time64
+        4410, // timerfd_gettime64
+        4411, // timerfd_settime64
+        4412, // utimensat_time64
+        4413, // pselect6_time64
+        4414, // ppoll_time64
+        4421, // rt_sigtimedwait_time64
+        4422, // futex_time64
+    ]);
+
     #[cfg(target_arch = "mips64")]
     s.extend([libc::SYS_newfstatat, libc::SYS_mmap, libc::SYS_poll, libc::SYS_pipe, libc::SYS_dup2]);
 
@@ -405,6 +458,11 @@ mod tests {
     #[test]
     fn allowlist_omits_escape_syscalls_and_builds_valid_program() {
         let allowed = allowed_syscalls();
+        assert!(allowed.len() <= u8::MAX as usize + 1, "BPF jt jump offset overflow");
+        #[cfg(target_arch = "mips")]
+        for required in [libc::SYS_set_thread_area, libc::SYS_mmap2, libc::SYS_fstat64, 4403, 4422] {
+            assert!(allowed.contains(&(required as u32)), "missing MIPS32 syscall {required}");
+        }
         for forbidden in [
             libc::SYS_unshare,
             libc::SYS_setns,
