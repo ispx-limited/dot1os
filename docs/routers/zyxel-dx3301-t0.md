@@ -28,9 +28,34 @@ The DX3301-T0 carries physical FXS analog phone port(s) alongside the EcoNet EN7
 - Driver tuning verified on `econet_eth` (`dot1os-linux` `chip/econet-6.12` at `econet-6.12.122-3`): single TX/RX queue (`fq_codel`), `NETDEV_TX_BUSY` backpressure instead of dropping on `-EBUSY`, 512-descriptor ring 0 with 1024-entry done list, fixed swapped `rxring_size` and `rxring_low` ring 0/ring 1 masks (`rxring_size=00200200`), zero `unexpected fport` messages, and `0` RX packets on unplugged `lan2` to `lan4`.
 - Stability: `dx3301-diag-v3` ran continuously past 11.6 minutes uptime (and `v2` with the same `DOT1OS_PROOF` watchdog fix passed 315 s) with zero reboots and zero kernel warnings.
 
-## Wired NAT throughput (software + RPS, PPE pending)
+## Wired NAT throughput (EN751627 PPE hardware flow offload, 2 January 2027)
 
-Measured with `iperf3` on 1 Gbps WAN and LAN links (10 s single-stream, 12 s 8-stream, 15 s bidirectional). PPE hardware offload is not implemented in `econet_eth` yet, so all forwarding runs in software on the CPU.
+Enabled by default on EN751627 in `dot1os-linux` `chip/econet-6.12` (`econet-6.12.122-8`, commit `83babd82d`). The driver programs 16,384 word-swapped 64-byte FOE entries for IPv4 HNAPT flows between GDM Ethernet/DSA ports, flushes bound entries immediately on `FLOW_BLOCK_UNBIND` when `nftables` reloads, reports 15-bit timestamp-based `FLOW_CLS_STATS` for aging, and stops PPE via `devm_add_action_or_reset` on `-EPROBE_DEFER`. IPv6 5-tuple entries exceed the 64-byte hardware slot and remain in software.
+
+Live image (`0.4.0-ppe2`, signed dual-slot OTA verified in both directions between slot 1 and slot 2 in 53 s): 10,944,991 bytes total of 39,845,888; header plus LZMA kernel 3,223,125 bytes of 4,194,304 (971,179 bytes headroom); zstd SquashFS plus `dm-verity` system image 6,746,112 bytes of 35,651,584. Zero kernel warnings, oops, errors, or `unexpected fport` lines in `dmesg`.
+
+Measured with `iperf3` on 1 Gbps WAN and LAN links:
+
+| Test | Throughput | Router CPU | `ppe_flows` |
+|---|---|---|---|
+| 1-stream upload (10 s, `0.4.0-ppe1`) | 919.3 Mbps | 7.53% | `flows_bound=4`, `stats_hits=6` |
+| 1-stream download (10 s, `0.4.0-ppe1`) | 933.4 Mbps | 7.50% | `flows_bound=4`, `stats_hits=25` |
+| 8-stream upload (8 s, `0.4.0-ppe2`) | 937.3 Mbps | 8.21% | `flows_bound=18`, `flows_collisions=0` |
+| 8-stream download (8 s, `0.4.0-ppe2`) | 924.5 Mbps | 8.36% | `flows_bound=18`, `flows_collisions=0`, 10/10 USP probes ok |
+| 4+4-stream bidirectional (8 s, `0.4.0-ppe2`) | 922.3 TX / 806.9 RX (1,729.1 Mbps total) | 8.73% | `flows_bound=18`, `flows_collisions=0` |
+| 35 s sustained 1-stream upload (`0.4.0-ppe1`) | 874 Mbps avg (899 to 919 Mbps steady past 30 s) | - | `stats_hits=238`, `idle=0s` at t=32 s |
+
+Coexistence checks verified live over USP:
+
+- `Device.QoS.Shaper.` (`50 Mbps` on WAN): `flows_bound=0`, shaped at `47.1 Mbps`; deleting the shaper restored `flows_bound=4` and `936.4 Mbps`.
+- `Device.QoS.Classification.` (`HardwareOffloadEnabled=false` on TCP port 5201, `0.4.0-ppe1`): `flows_bound=0`, `164.7 Mbps` in software; deleting the classification restored `flows_bound=4` and `926.8 Mbps`.
+- `Device.NAT.PortMapping.` reload during active `iperf3` upload (`0.4.0-ppe2`): `FLOW_BLOCK_UNBIND` flushed bound entries immediately (`flows_removed` increased 54 to 58 on add, 58 to 60 on delete) while the active flow re-bound cleanly with zero collisions at `919.5 Mbps`.
+
+Read-only inspection is exposed at `/sys/devices/platform/1fb50000.ethernet/ppe_flows` and `ppe_regs` (and debugfs when `CONFIG_DEBUG_FS=y`).
+
+## Earlier software + RPS baseline (30 December 2026)
+
+Measured with `iperf3` on 1 Gbps WAN and LAN links before PPE offload was enabled (10 s single-stream, 12 s 8-stream, 15 s bidirectional).
 
 | Test | Without RPS (`rps=0`) | With RPS (`rps=e`) |
 |---|---|---|
@@ -63,7 +88,6 @@ After setting `rps_cpus=e` on `wifi1` and `wifi2` and moving `econet_eth-0.0` (I
 
 ## Missing or not tried
 
-- PPE hardware flow offload in `econet_eth` (needed to reach 1 Gbps NAT line rate).
+- IPv6 hardware flow offload (EN751627 FOE slots are 64 bytes; IPv6 flows stay in software flowtable).
 - Multi-client Wi-Fi soak, wireless hardware offload (WED), IPv6 PD, and PPPoE.
-- Signed controller-driven OTA (`Download()` and `Activate()`); local dual-slot `/init slot write` upgrades are verified in both directions.
 - Rear RJ45 port LED control (switch PHY driven).
