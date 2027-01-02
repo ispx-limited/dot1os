@@ -62,5 +62,9 @@ topology:
 - **Without containerlab**, `docker run --privileged` starts it. It has to be allowed to change its own network. Ports can come later.
 - **What it is told is in `/var/lib/dot1os`.** Mount something there to keep it for the next container.
 
+## Rust OCI app integration (`dot1os-usp`)
+
+Sandboxed OCI apps never receive host `dot1oscli` or `/run/dot1os/local.sock`. Rust container apps can depend on the zero-dependency, `#![forbid(unsafe_code)]` workspace crate `dot1os-usp` (`crates/usp`) to talk TR-369 (USP 1.3) over their role-scoped `/run/usp/broker_agent_path` socket (`Client::connect_default()`), with `get`, `get_objects`, `get_instances`, `get_supported_dm`, `set`, `set_grouped`, `add`, `delete`, `operate` (sync and async with buffered `Notify` handling), and `next_notify`.
+
 **What it does not show**: our own kernel, how long a router takes to start, its speed, setting the clock, flash, and upgrades. These are tested in
 [emulated routers](architecture.md#where-a-change-is-tested) and on real ones.

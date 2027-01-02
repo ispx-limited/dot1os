@@ -158,6 +158,7 @@ Full signing, verification, and rollback details live in [upgrades](upgrades.md)
 | `stage1` | Stage-1 init for split images: exposes ubiblock or block slot, verifies dm-verity, mounts read-only SquashFS and execs /init. It has unsafe code for dm-ioctl, chroot and execv |
 | `time` | The time manager: asks servers what time it is over NTP, and sets the clock. That is its only right |
 | `tls` | An encrypted connection to somebody whom the provider's authority vouches for. Everything that calls out uses this one, by the same rules |
+| `usp` | Zero-dependency TR-369 USP UDS client, TLV framing, and protobuf codec |
 | `wifi` | The Wi-Fi manager: what each radio can do, the networks on it, and who is connected. It runs hostapd |
 <!-- crates end -->
 

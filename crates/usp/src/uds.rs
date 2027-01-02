@@ -1,8 +1,7 @@
-//! TR-369 Unix Domain Socket MTP framing for the USP Broker.
+//! TR-369 Unix Domain Socket MTP framing.
 //!
-//! Wire format matches `cpecontainers/usp/src/uds.rs` byte-for-byte:
-//! `[0x5f, 0x55, 0x53, 0x50]` (`_USP`), big-endian `u32` payload length,
-//! followed by repeated `(type: u8, len: u32 BE, value)` TLVs.
+//! Wire format: `[0x5f, 0x55, 0x53, 0x50]` (`_USP`), big-endian `u32` payload
+//! length, followed by repeated `(type: u8, len: u32 BE, value)` TLVs.
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -12,7 +11,7 @@ pub const HANDSHAKE: u8 = 1;
 pub const ERROR: u8 = 2;
 pub const RECORD: u8 = 3;
 
-/// Largest frame accepted from an app container (bounds memory before allocation).
+/// Largest frame accepted from a peer (bounds memory before allocation).
 pub const MAX_FRAME: usize = 64 * 1024;
 
 pub fn encode(tlvs: &[(u8, &[u8])]) -> Vec<u8> {

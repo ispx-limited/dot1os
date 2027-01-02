@@ -12,9 +12,8 @@ mod group;
 pub mod local;
 mod model;
 mod mqtt;
-pub mod pb;
+pub use dot1os_usp::{pb, uds};
 mod roles;
-pub mod uds;
 
 use agent::Running;
 use dot1os_sdk::{

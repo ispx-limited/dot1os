@@ -63,8 +63,9 @@ MIPS32EL = mipsel-unknown-linux-gnu
 # 6455000 was needed for TR-181 2.22 Device.BulkData. periodic telemetry push over USPEventNotif with configurable limits (#258: 6446604 bytes, +48760 B vs 6397844).
 # 6550000 was needed for TR-181 2.22 Device.QoS. queue stats, classification, shaping, and Linux tc netlink support (#259: 6535420 bytes local / 6540364 bytes CI, +87536 B local vs 6447884).
 # 6590000 was needed for provider/subscriber config layers, role layer resolution, ResetSubscriberSettings(), FactoryReset(), and deleted-row status cleanup (6569692 bytes local, +34272 B vs 6535420).
+# 6610000 was needed for the shared dot1os-usp TR-369 UDS client crate with typed SupportedObject and buffered Notify handling (#262: 6593308 bytes local, +4480 B vs 6588828).
 # Uncompressed 32-bit ARM ELF size guard (router most_bytes = 6291456 bounds the compressed squashfs image).
-LIMIT = 6590000
+LIMIT = 6610000
 STAGE1_LIMIT = 400000
 # The first part of the name of every image: dot1os, or in a worktree one of its own. See image/name.sh.
 IMAGES := $(shell image/name.sh)

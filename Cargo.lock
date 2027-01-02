@@ -93,6 +93,7 @@ dependencies = [
  "dot1os-ppp",
  "dot1os-time",
  "dot1os-tls",
+ "dot1os-usp",
  "dot1os-wifi",
  "rustix",
  "serde",
@@ -249,6 +250,7 @@ dependencies = [
  "dot1os-net",
  "dot1os-sdk",
  "dot1os-tls",
+ "dot1os-usp",
  "rustix",
  "serde_json",
 ]
@@ -347,6 +349,10 @@ dependencies = [
  "openssl",
  "rustix",
 ]
+
+[[package]]
+name = "dot1os-usp"
+version = "0.0.0"
 
 [[package]]
 name = "dot1os-wifi"

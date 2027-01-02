@@ -13,6 +13,7 @@ dot1os-clock.workspace = true
 dot1os-net.workspace = true
 dot1os-bus.workspace = true
 dot1os-tls.workspace = true
+dot1os-usp.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
 
