@@ -61,6 +61,7 @@ pub enum Error {
     Usp { code: u32, message: String },
     Protocol(String),
     Timeout(String),
+    Pending { request_path: String, command_key: String },
 }
 
 impl Error {
@@ -80,6 +81,9 @@ impl fmt::Display for Error {
             Error::Usp { code, message } => write!(f, "USP error {code}: {message}"),
             Error::Protocol(msg) => write!(f, "{msg}"),
             Error::Timeout(msg) => write!(f, "{msg}"),
+            Error::Pending { request_path, command_key } => {
+                write!(f, "operation still pending at {request_path} (command_key={command_key})")
+            }
         }
     }
 }
@@ -104,6 +108,9 @@ impl From<Error> for io::Error {
         match err {
             Error::Io(e) => e,
             Error::Timeout(msg) => io::Error::new(io::ErrorKind::TimedOut, msg),
+            Error::Pending { request_path, .. } => {
+                io::Error::new(io::ErrorKind::TimedOut, format!("operation still pending at {request_path}"))
+            }
             Error::Usp { code, message } => io::Error::other(format!("USP error {code}: {message}")),
             Error::Protocol(msg) => io::Error::new(io::ErrorKind::InvalidData, msg),
         }
@@ -179,6 +186,14 @@ pub struct SupportedObject {
     pub params: Vec<SupportedParam>,
     pub commands: Vec<SupportedCommand>,
     pub events: Vec<SupportedEvent>,
+}
+
+/// Per-path entry returned by [`Client::get_results`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GetResult {
+    pub requested_path: String,
+    pub objects: BTreeMap<String, BTreeMap<String, String>>,
+    pub error: Option<(u32, String)>,
 }
 
 /// Incoming TR-369 `Notify` message decoded by [`Client`].
@@ -296,8 +311,22 @@ impl Client {
         Ok(out)
     }
 
-    /// Reads TR-181 objects grouped by resolved object path.
+    /// Reads TR-181 objects grouped by resolved object path, failing on the first per-path error.
     pub fn get_objects(&mut self, paths: &[&str]) -> Result<BTreeMap<String, BTreeMap<String, String>>, Error> {
+        let mut out: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+        for res in self.get_results(paths)? {
+            if let Some((code, message)) = res.error {
+                return Err(Error::Usp { code, message });
+            }
+            for (obj, kvs) in res.objects {
+                out.entry(obj).or_default().extend(kvs);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Reads TR-181 paths and preserves per-path partial success and errors.
+    pub fn get_results(&mut self, paths: &[&str]) -> Result<Vec<GetResult>, Error> {
         let (ty, body) = self.call(MSG_GET, REQ_GET, |w| {
             for p in paths {
                 w.str(1, p);
@@ -307,18 +336,25 @@ impl Client {
         expect_type(ty, MSG_GET_RESP)?;
         let raw = resp_submessage(&body, RESP_GET, "GetResp")?;
         let get_resp = parse_fields(&raw, "GetResp")?;
-        let mut out = BTreeMap::new();
+        let mut out = Vec::new();
         for req_path_v in all(&get_resp, 1) {
             let rp = parse_fields(req_path_v.bytes(), "req_path_results")?;
-            check_result_err(&rp)?;
+            let requested_path = get(&rp, 1).map_or("", Value::str).to_string();
+            if let Some(code) = get(&rp, 2).map(Value::uint).filter(|&c| c != 0) {
+                let message = get(&rp, 3).map_or("", Value::str).to_string();
+                out.push(GetResult { requested_path, objects: BTreeMap::new(), error: Some((code as u32, message)) });
+                continue;
+            }
+            let mut objects = BTreeMap::new();
             for resolved_v in all(&rp, 4) {
                 let res = parse_fields(resolved_v.bytes(), "resolved_path_results")?;
                 let obj = get(&res, 1).map_or("", Value::str).to_string();
-                let entry = out.entry(obj).or_insert_with(BTreeMap::new);
+                let entry = objects.entry(obj).or_insert_with(BTreeMap::new);
                 for (k, v) in map(&res, 2) {
                     entry.insert(k.to_string(), v.to_string());
                 }
             }
+            out.push(GetResult { requested_path, objects, error: None });
         }
         Ok(out)
     }
@@ -576,8 +612,8 @@ impl Client {
             }
             return Ok(out);
         }
-        if get(&res, 2).is_some() {
-            return self.wait_operation_complete(&cmd_key);
+        if let Some(req_path_v) = get(&res, 2) {
+            return self.wait_operation_complete(req_path_v.str(), &cmd_key);
         }
         Ok(BTreeMap::new())
     }
@@ -588,8 +624,7 @@ impl Client {
             return Ok(note);
         }
         let deadline = Instant::now() + self.timeout;
-        while Instant::now() < deadline {
-            let (ty, msg_id, body) = self.recv_message()?;
+        while let Some((ty, msg_id, body)) = self.recv_message_until(deadline)? {
             if ty != MSG_NOTIFY {
                 continue;
             }
@@ -647,8 +682,7 @@ impl Client {
 
     fn recv_matching(&mut self, want_id: &str) -> Result<(u64, Vec<u8>), Error> {
         let deadline = Instant::now() + self.timeout;
-        while Instant::now() < deadline {
-            let (ty, msg_id, body) = self.recv_message()?;
+        while let Some((ty, msg_id, body)) = self.recv_message_until(deadline)? {
             if ty == MSG_NOTIFY {
                 if let Some(note) = self.decode_and_ack_notify(&msg_id, &body)? {
                     self.pending_notifies.push_back(note);
@@ -662,10 +696,13 @@ impl Client {
         Err(Error::Timeout(format!("timed out waiting for response to {want_id}")))
     }
 
-    fn wait_operation_complete(&mut self, want_key: &str) -> Result<BTreeMap<String, String>, Error> {
+    fn wait_operation_complete(
+        &mut self,
+        request_path: &str,
+        want_key: &str,
+    ) -> Result<BTreeMap<String, String>, Error> {
         let deadline = Instant::now() + self.timeout;
-        while Instant::now() < deadline {
-            let (ty, msg_id, body) = self.recv_message()?;
+        while let Some((ty, msg_id, body)) = self.recv_message_until(deadline)? {
             if ty != MSG_NOTIFY {
                 continue;
             }
@@ -682,7 +719,21 @@ impl Client {
                 other => self.pending_notifies.push_back(other),
             }
         }
-        Err(Error::Timeout(format!("timed out waiting for OperationComplete for {want_key}")))
+        Err(Error::Pending { request_path: request_path.to_string(), command_key: want_key.to_string() })
+    }
+
+    fn recv_message_until(&mut self, deadline: Instant) -> Result<Option<(u64, String, Vec<u8>)>, Error> {
+        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+            return Ok(None);
+        };
+        self.stream.set_read_timeout(Some(rem.max(Duration::from_millis(1))))?;
+        let res = self.recv_message();
+        let _ = self.stream.set_read_timeout(Some(self.timeout));
+        match res {
+            Ok(msg) => Ok(Some(msg)),
+            Err(Error::Io(e)) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     fn decode_and_ack_notify(&mut self, msg_id: &str, body: &[u8]) -> Result<Option<Notify>, Error> {
@@ -1132,6 +1183,110 @@ mod tests {
         let err = c.get(&["Device.Secret."]).unwrap_err();
         assert_eq!(err.usp_code(), Some(7022));
 
+        srv.join().unwrap();
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[test]
+    fn get_results_preserves_partial_success_and_per_path_errors() {
+        let sock = temp_sock("get-results");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let srv = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let hs = uds::recv(&mut s).unwrap();
+            let peer = String::from_utf8(hs[0].1.clone()).unwrap();
+            uds::send(&mut s, &[(uds::HANDSHAKE, b"os::test")]).unwrap();
+
+            for _ in 0..2 {
+                let (ty, id, _) = recv_record(&mut s);
+                assert_eq!(ty, MSG_GET);
+                send_record(&mut s, &peer, "os::test", &id, MSG_GET_RESP, |w| {
+                    w.msg(2, |w| {
+                        w.msg(RESP_GET, |w| {
+                            w.msg(1, |w| {
+                                w.str(1, "Device.DeviceInfo.ModelName").msg(4, |w| {
+                                    w.str(1, "Device.DeviceInfo.").entry(2, "ModelName", "DX3301");
+                                });
+                            })
+                            .msg(1, |w| {
+                                w.str(1, "Device.DeviceInfo.TemperatureStatus.TemperatureSensor.")
+                                    .uint(2, 7026)
+                                    .str(3, "unsupported path");
+                            })
+                            .msg(1, |w| {
+                                w.str(1, "Device.DeviceInfo.ProcessStatus.CPUUsage")
+                                    .uint(2, 7006)
+                                    .str(3, "permission denied");
+                            });
+                        });
+                    });
+                });
+            }
+        });
+
+        let mut c = Client::connect_with_endpoint(&sock, "app::ui").unwrap();
+        let paths = [
+            "Device.DeviceInfo.ModelName",
+            "Device.DeviceInfo.TemperatureStatus.TemperatureSensor.",
+            "Device.DeviceInfo.ProcessStatus.CPUUsage",
+        ];
+        let results = c.get_results(&paths).unwrap();
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].requested_path, "Device.DeviceInfo.ModelName");
+        assert_eq!(results[0].error, None);
+        assert_eq!(results[0].objects["Device.DeviceInfo."]["ModelName"], "DX3301");
+        assert_eq!(results[1].requested_path, "Device.DeviceInfo.TemperatureStatus.TemperatureSensor.");
+        assert!(results[1].objects.is_empty());
+        assert_eq!(results[1].error, Some((7026, "unsupported path".to_string())));
+        assert_eq!(results[2].requested_path, "Device.DeviceInfo.ProcessStatus.CPUUsage");
+        assert!(results[2].objects.is_empty());
+        assert_eq!(results[2].error, Some((7006, "permission denied".to_string())));
+
+        let err = c.get_objects(&paths).unwrap_err();
+        assert_eq!(err.usp_code(), Some(7026));
+
+        srv.join().unwrap();
+        let _ = std::fs::remove_file(&sock);
+    }
+
+    #[test]
+    fn operate_returns_pending_with_request_path_on_timeout() {
+        let sock = temp_sock("op-pending");
+        let listener = UnixListener::bind(&sock).unwrap();
+        let (done_tx, done_rx) = std::sync::mpsc::channel();
+        let srv = thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let hs = uds::recv(&mut s).unwrap();
+            let peer = String::from_utf8(hs[0].1.clone()).unwrap();
+            uds::send(&mut s, &[(uds::HANDSHAKE, b"os::test")]).unwrap();
+
+            let (ty, id, _) = recv_record(&mut s);
+            assert_eq!(ty, MSG_OPERATE);
+            send_record(&mut s, &peer, "os::test", &id, MSG_OPERATE_RESP, |w| {
+                w.msg(2, |w| {
+                    w.msg(RESP_OPERATE, |w| {
+                        w.msg(1, |w| {
+                            w.str(1, "Device.IP.Diagnostics.IPPing()").str(2, "Device.LocalAgent.Request.7");
+                        });
+                    });
+                });
+            });
+            // Keep the socket open until the client times out.
+            let _ = done_rx.recv();
+        });
+
+        let mut c = Client::connect_with_endpoint(&sock, "app::ui").unwrap();
+        c.set_timeout(Duration::from_millis(100)).unwrap();
+        let err = c.operate("Device.IP.Diagnostics.IPPing()", &[("Host", "192.0.2.1")]).unwrap_err();
+        match err {
+            Error::Pending { request_path, command_key } => {
+                assert_eq!(request_path, "Device.LocalAgent.Request.7");
+                assert!(!command_key.is_empty());
+            }
+            other => panic!("expected Error::Pending, got {other:?}"),
+        }
+
+        let _ = done_tx.send(());
         srv.join().unwrap();
         let _ = std::fs::remove_file(&sock);
     }
