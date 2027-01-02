@@ -1,0 +1,46 @@
+# Voice lab: pbx (Asterisk PJSIP) <-> isp <-> cpe <-> home.
+# Verifies TR-104 VoiceService.{i}. SIP registration over UDP and TCP, Digest auth,
+# OPTIONS qualify replies, bad-credential fault isolation, recovery, and clean deregistration.
+name: ${DOT1OS_IMAGES:=dot1os}-voice
+mgmt: { network: "${DOT1OS_IMAGES:=dot1os}-voice", ipv4-subnet: "${DOT1OS_SUBNET:=172.31.235.0/24}" }
+topology:
+  kinds:
+    linux: { image: ${DOT1OS_IMAGES:=dot1os}-emulator, cmd: sleep infinity }
+  nodes:
+    pbx:
+      kind: linux
+      image: ${DOT1OS_IMAGES:=dot1os}-voice-registrar
+      cmd: "sleep infinity"
+      exec:
+        - "ip address add 198.51.100.80/24 dev eth1"
+        - "ip route replace default via 198.51.100.1"
+        - "ip address add 2001:db8:80::80/64 dev eth1"
+        - "ip -6 route replace default via 2001:db8:80::1"
+        - "sh -c 'httpd -h /www -p 80'"
+        - "sh -c 'sleep infinity | /usr/sbin/asterisk -f -C /etc/asterisk/asterisk.conf >/tmp/ast.log 2>&1 &'"
+    isp:
+      kind: linux
+      sysctls: { net.ipv6.conf.all.forwarding: 1, net.ipv4.ip_forward: 1 }
+      binds:
+        - "../dhcp/isp:/isp"
+        - "./isp/start.sh:/lab/isp-start.sh:ro"
+        - "./controller.py:/lab/controller.py:ro"
+      exec: ["sh /lab/isp-start.sh"]
+    cpe:
+      kind: linux
+      image: ${DOT1OS_IMAGES:=dot1os}-router
+      cmd: ""
+      env:
+        DOT1OS_USP_BROKER: "mqtt://203.0.113.1:1883"
+        DOT1OS_USP_CONTROLLER: "self::lab"
+        DOT1OS_USP_PASSWORD_FILE: "/etc/usp.password"
+      binds:
+        - "../../target/labs/voice/cpe/first.json:/etc/dot1os/first.json:ro"
+        - "../../target/labs/voice/cpe/password:/etc/usp.password:ro"
+    home:
+      kind: linux
+      exec: ["ip route del default"]
+  links:
+    - endpoints: ["pbx:eth1", "isp:eth2"]
+    - endpoints: ["isp:eth1", "cpe:eth1"]
+    - endpoints: ["cpe:eth2", "home:eth1"]

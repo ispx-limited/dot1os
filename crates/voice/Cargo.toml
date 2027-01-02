@@ -1,0 +1,18 @@
+[package]
+name = "dot1os-voice"
+description = "TR-104 VoiceService manager and minimal sans-I/O SIP client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dot1os-clock.workspace = true
+dot1os-sdk.workspace = true
+dot1os-tls.workspace = true
+openssl.workspace = true
+rustix.workspace = true
+socket2.workspace = true
+
+[lints]
+workspace = true

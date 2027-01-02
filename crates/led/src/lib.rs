@@ -23,6 +23,7 @@ const WATCHED: &[&str] = &[
     "Device.Ethernet.Interface.",
     "Device.WiFi.Radio.",
     "Device.WiFi.DataElements.",
+    "Device.Services.VoiceService.",
 ];
 const IDLE_WAIT: Duration = Duration::from_secs(30);
 
@@ -327,5 +328,40 @@ mod tests {
         eng.reconcile(&mut hw, &values, &two_rows(), Instant::now());
         assert_eq!(hw.triggers["green:power"], ("timer".into(), None));
         assert_eq!(hw.triggers["blue:wan"], ("heartbeat".into(), None));
+    }
+
+    #[test]
+    fn voice_and_voice_fault_triggers_react_to_two_sip_clients() {
+        let mut hw = FakeHw::new(two_leds());
+        let mut eng = Engine::new(two_leds());
+        let mut values = Values::new();
+        values.insert("Device.LEDs.LED.1.X_ISPX-CO_Trigger".into(), "voice".into());
+        values.insert("Device.LEDs.LED.2.X_ISPX-CO_Trigger".into(), "voice-fault".into());
+
+        // No enabled clients: both off.
+        eng.reconcile(&mut hw, &values, &two_rows(), Instant::now());
+        assert_eq!(hw.brightness["green:power"], (0, None));
+        assert_eq!(hw.brightness["blue:wan"], (0, None));
+
+        // Client 1 registering: voice blinks, fault off.
+        values.insert("Device.Services.VoiceService.1.SIP.Client.1.Enable".into(), "true".into());
+        values.insert("Device.Services.VoiceService.1.SIP.Client.1.Status".into(), "Registering".into());
+        eng.reconcile(&mut hw, &values, &two_rows(), Instant::now());
+        assert_eq!(hw.triggers["green:power"], ("timer".into(), None));
+        assert_eq!(hw.brightness["blue:wan"], (0, None));
+
+        // Client 1 up, client 2 registration error: both solid on.
+        values.insert("Device.Services.VoiceService.1.SIP.Client.1.Status".into(), "Up".into());
+        values.insert("Device.Services.VoiceService.1.SIP.Client.2.Enable".into(), "true".into());
+        values.insert("Device.Services.VoiceService.1.SIP.Client.2.Status".into(), "Error_Registration".into());
+        eng.reconcile(&mut hw, &values, &two_rows(), Instant::now());
+        assert_eq!(hw.brightness["green:power"], (255, None));
+        assert_eq!(hw.brightness["blue:wan"], (1, None));
+
+        // Client 2 recovers: voice solid on, fault off.
+        values.insert("Device.Services.VoiceService.1.SIP.Client.2.Status".into(), "Up".into());
+        eng.reconcile(&mut hw, &values, &two_rows(), Instant::now());
+        assert_eq!(hw.brightness["green:power"], (255, None));
+        assert_eq!(hw.brightness["blue:wan"], (0, None));
     }
 }

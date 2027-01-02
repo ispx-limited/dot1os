@@ -3656,3 +3656,213 @@ fn subscriber_layer_persists_across_app_uninstall_blocks_provider_delete_and_res
     assert!(dig(&resp, &[2, 7, 1, 4]).is_empty(), "FactoryReset failed: {}", String::from_utf8_lossy(&resp));
     assert_eq!(controller.read("Device.LocalAgent.MTPNumberOfEntries"), "0");
 }
+
+#[cfg(feature = "voice")]
+#[test]
+fn voice_registers_two_sip_clients_tracks_faults_leds_and_deregisters() {
+    use std::net::UdpSocket;
+
+    let dir = std::env::temp_dir().join(format!("dot1os-voice-gw-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let state = dir.join("state");
+    let leds_dir = dir.join("leds");
+    std::fs::create_dir_all(&state).unwrap();
+    for name in ["green:voice", "amber:voice"] {
+        let d = leds_dir.join(name);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("brightness"), "0\n").unwrap();
+        std::fs::write(d.join("max_brightness"), "255\n").unwrap();
+        std::fs::write(d.join("trigger"), "[none] timer default-on\n").unwrap();
+    }
+
+    let sip_sock = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let sip_port = sip_sock.local_addr().unwrap().port();
+    sip_sock.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let dereg_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let stop_srv = stop.clone();
+    let dereg_srv = dereg_count.clone();
+    let sip_srv = std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        let hdr = |text: &str, name: &str| -> String {
+            text.lines()
+                .find_map(|l| {
+                    let l = l.trim_end_matches('\r');
+                    let (k, v) = l.split_once(':')?;
+                    k.trim().eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+                })
+                .unwrap_or_default()
+        };
+        while !stop_srv.load(std::sync::atomic::Ordering::Relaxed) {
+            let Ok((n, peer)) = sip_sock.recv_from(&mut buf) else { continue };
+            let text = String::from_utf8_lossy(&buf[..n]);
+            let via = hdr(&text, "Via");
+            let from = hdr(&text, "From");
+            let to = hdr(&text, "To");
+            let call_id = hdr(&text, "Call-ID");
+            let cseq = hdr(&text, "CSeq");
+            let auth = hdr(&text, "Authorization");
+            let expires = hdr(&text, "Expires");
+            let is_1001 = from.contains("1001@");
+            let want_pw = if is_1001 { "pw-one" } else { "pw-two" };
+            let want_user = if is_1001 { "1001" } else { "1002" };
+            let req_uri = text.lines().next().unwrap_or("").split_whitespace().nth(1).unwrap_or("sip:127.0.0.1");
+            if expires == "0" {
+                dereg_srv.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let ok = format!(
+                    "SIP/2.0 200 OK\r\nVia: {via}\r\nFrom: {from}\r\nTo: {to};tag=srv\r\nCall-ID: {call_id}\r\nCSeq: {cseq}\r\nExpires: 0\r\nContent-Length: 0\r\n\r\n"
+                );
+                let _ = sip_sock.send_to(ok.as_bytes(), peer);
+                continue;
+            }
+            let nonce = "testnonce1";
+            let ok_auth = if !auth.is_empty() {
+                let ch = dot1os_voice::sip::auth::parse_challenge(&format!(
+                    "Digest realm=\"lab\", nonce=\"{nonce}\", algorithm=MD5, qop=\"auth\""
+                ))
+                .unwrap();
+                let nc = auth
+                    .split(',')
+                    .find_map(|p| p.trim().strip_prefix("nc="))
+                    .and_then(|s| u32::from_str_radix(s.trim(), 16).ok())
+                    .unwrap_or(1);
+                let cnonce = auth
+                    .split(',')
+                    .find_map(|p| p.trim().strip_prefix("cnonce="))
+                    .map(|s| s.trim().trim_matches('"'))
+                    .unwrap_or("");
+                let expected = dot1os_voice::sip::auth::digest_authorization(
+                    &ch, want_user, want_pw, "REGISTER", req_uri, nc, cnonce,
+                )
+                .unwrap();
+                let exp_resp = expected.split(',').find_map(|p| p.trim().strip_prefix("response=")).unwrap_or("");
+                auth.contains(exp_resp)
+            } else {
+                false
+            };
+            let reply = if ok_auth {
+                format!(
+                    "SIP/2.0 200 OK\r\nVia: {via}\r\nFrom: {from}\r\nTo: {to};tag=srv\r\nCall-ID: {call_id}\r\nCSeq: {cseq}\r\nExpires: 120\r\nContent-Length: 0\r\n\r\n"
+                )
+            } else {
+                format!(
+                    "SIP/2.0 401 Unauthorized\r\nVia: {via}\r\nFrom: {from}\r\nTo: {to};tag=srv\r\nCall-ID: {call_id}\r\nCSeq: {cseq}\r\nWWW-Authenticate: Digest realm=\"lab\", nonce=\"{nonce}\", algorithm=MD5, qop=\"auth\"\r\nContent-Length: 0\r\n\r\n"
+                )
+            };
+            let _ = sip_sock.send_to(reply.as_bytes(), peer);
+        }
+    });
+
+    let broker = TcpListener::bind("127.0.0.1:0").unwrap();
+    let authority = dir.join("authority.pem");
+    std::fs::write(&authority, controller::authority().pem()).unwrap();
+    let _gateway = Gateway(
+        command("mqtts://", &broker, &state, Path::new("/nowhere"), &authority)
+            .env("DOT1OS_LEDS", &leds_dir)
+            .spawn()
+            .unwrap(),
+    );
+    let mut controller = Controller::accept(&broker, "os::02D105-T1");
+    controller.message();
+    controller.message();
+
+    // Configure Voice LED triggers.
+    let soon = Instant::now();
+    while controller.read("Device.LEDs.LEDNumberOfEntries") != "2" {
+        assert!(soon.elapsed() < Duration::from_secs(5), "led manager did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let led1_name = controller.read("Device.LEDs.LED.1.Name");
+    let (voice_led, fault_led) = if led1_name == "green:voice" { ("1", "2") } else { ("2", "1") };
+    controller.set_in(&format!("Device.LEDs.LED.{voice_led}."), "X_ISPX-CO_Trigger", "voice");
+    controller.set_in(&format!("Device.LEDs.LED.{fault_led}."), "X_ISPX-CO_Trigger", "voice-fault");
+
+    // Add VoiceService.1 with two SIP.Network, two SIP.Client, and two CallControl.Line rows.
+    let ans = controller.add(&[("Services.VoiceService.".into(), vec![("Alias", "main".into())])]);
+    assert!(dig(&ans, &[3]).is_empty(), "add VoiceService failed: {}", String::from_utf8_lossy(&ans));
+    for (alias, user, pw) in [("one", "1001", "pw-one"), ("two", "1002", "pw-two")] {
+        let ans = controller.add(&[(
+            "Services.VoiceService.1.SIP.Network.".into(),
+            vec![
+                ("Alias", alias.into()),
+                ("Enable", "true".into()),
+                ("RegistrarServer", "127.0.0.1".into()),
+                ("RegistrarServerPort", sip_port.to_string()),
+                ("RegistrarServerTransport", "UDP".into()),
+                ("ServerDomain", "127.0.0.1".into()),
+                ("RegisterExpires", "120".into()),
+                ("TimerLoginRejected", "60".into()),
+            ],
+        )]);
+        assert!(dig(&ans, &[3]).is_empty(), "add SIP.Network failed: {}", String::from_utf8_lossy(&ans));
+        let idx = if alias == "one" { "1" } else { "2" };
+        let ans = controller.add(&[(
+            "Services.VoiceService.1.SIP.Client.".into(),
+            vec![
+                ("Alias", alias.into()),
+                ("Enable", "true".into()),
+                ("Network", format!("Device.Services.VoiceService.1.SIP.Network.{idx}")),
+                ("RegisterURI", format!("sip:{user}@127.0.0.1")),
+                ("AuthUserName", user.into()),
+                ("AuthPassword", pw.into()),
+            ],
+        )]);
+        assert!(dig(&ans, &[3]).is_empty(), "add SIP.Client failed: {}", String::from_utf8_lossy(&ans));
+        let ans = controller.add(&[(
+            "Services.VoiceService.1.CallControl.Line.".into(),
+            vec![
+                ("Alias", alias.into()),
+                ("Enable", "true".into()),
+                ("DirectoryNumber", user.into()),
+                ("Provider", format!("Device.Services.VoiceService.1.SIP.Client.{idx}")),
+            ],
+        )]);
+        assert!(dig(&ans, &[3]).is_empty(), "add CallControl.Line failed: {}", String::from_utf8_lossy(&ans));
+    }
+
+    let wait = Instant::now();
+    while controller.read("Device.Services.VoiceService.1.SIP.Client.1.Status") != "Up"
+        || controller.read("Device.Services.VoiceService.1.SIP.Client.2.Status") != "Up"
+        || controller.read("Device.Services.VoiceService.1.CallControl.Line.1.Status") != "Up"
+        || controller.read("Device.Services.VoiceService.1.CallControl.Line.2.Status") != "Up"
+    {
+        assert!(wait.elapsed() < Duration::from_secs(10), "SIP clients/lines did not reach Up");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(controller.read("Device.Services.VoiceService.1.CallControl.Line.1.CallStatus"), "Idle");
+    assert_eq!(controller.read("Device.Services.VoiceService.1.CallControl.Line.2.CallStatus"), "Idle");
+    assert_eq!(controller.read("Device.Services.VoiceService.1.SIP.Client.1.AuthPassword"), "");
+
+    let wait_led = Instant::now();
+    while std::fs::read_to_string(leds_dir.join("green:voice/brightness")).unwrap_or_default().trim() != "255" {
+        assert!(wait_led.elapsed() < Duration::from_secs(5), "green:voice LED did not turn on");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert_eq!(std::fs::read_to_string(leds_dir.join("amber:voice/brightness")).unwrap().trim(), "0");
+
+    // Break client 2 password and verify Error_Registration + amber:voice fault LED.
+    controller.set_in("Device.Services.VoiceService.1.SIP.Client.2.", "AuthPassword", "wrong");
+    let wait_err = Instant::now();
+    while controller.read("Device.Services.VoiceService.1.SIP.Client.2.Status") != "Error_Registration" {
+        assert!(wait_err.elapsed() < Duration::from_secs(10), "client 2 did not reach Error_Registration");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(controller.read("Device.Services.VoiceService.1.SIP.Client.1.Status"), "Up");
+    let wait_fault = Instant::now();
+    while std::fs::read_to_string(leds_dir.join("amber:voice/brightness")).unwrap_or_default().trim() != "255" {
+        assert!(wait_fault.elapsed() < Duration::from_secs(5), "amber:voice LED did not turn on");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    // Disable client 1 and verify clean deregistration (Expires: 0).
+    controller.set_in("Device.Services.VoiceService.1.SIP.Client.1.", "Enable", "false");
+    let wait_off = Instant::now();
+    while dereg_count.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+        assert!(wait_off.elapsed() < Duration::from_secs(5), "deregister was not sent");
+        std::thread::sleep(Duration::from_millis(30));
+    }
+
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let _ = sip_srv.join();
+    let _ = std::fs::remove_dir_all(&dir);
+}

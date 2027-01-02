@@ -30,7 +30,7 @@ object! {
         Name: Text<64> = "",
         CyclePeriodRepetitions: Number<-1, 2147483647> = "0",
         BrightnessLimiter: Number<0, 100> = "100",
-        /// Default behavior when no cycle is running (`none`, `default-on`, `wan`, `wifi`, `netdev:<iface>`, or a kernel trigger).
+        /// Default behavior when no cycle is running (`none`, `default-on`, `wan`, `wifi`, `wps`, `mesh`, `voice`, `voice-fault`, `netdev:<iface>`, or a kernel trigger).
         DefaultTrigger as "X_ISPX-CO_Trigger": Text<64> = "",
     }
 }
@@ -86,6 +86,13 @@ object! {
 
 object! {
     pub view struct WifiRadio in "Device.WiFi.Radio.{i}." {
+        Status: Text<32>,
+    }
+}
+
+object! {
+    pub view struct SipClient in "Device.Services.VoiceService.{i}.SIP.Client.{i}." {
+        Enable: bool,
         Status: Text<32>,
     }
 }

@@ -5087,6 +5087,590 @@
       },
       "table": true
     },
+    "Device.Services.": {
+      "checks": true,
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "VoiceServiceNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        }
+      }
+    },
+    "Device.Services.VoiceService.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        }
+      },
+      "table": true
+    },
+    "Device.Services.VoiceService.{i}.CallControl.": {
+      "checks": true,
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "LineNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        }
+      }
+    },
+    "Device.Services.VoiceService.{i}.CallControl.Line.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "CallStatus": {
+          "type": "choice",
+          "values": [
+            "Idle",
+            "Dialing",
+            "Delivered",
+            "Connected",
+            "Alerting",
+            "Disconnected"
+          ],
+          "writable": false
+        },
+        "DirectoryNumber": {
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "Enable": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "Origin": {
+          "type": "choice",
+          "values": [
+            "Static",
+            "DDIRange"
+          ],
+          "writable": false
+        },
+        "Provider": {
+          "max": 256,
+          "type": "text",
+          "writable": true
+        },
+        "QuiescentMode": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Up",
+            "Error",
+            "Testing",
+            "Quiescent",
+            "Disabled"
+          ],
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.Services.VoiceService.{i}.CallControl.Line.{i}.Stats.RTP.": {
+      "checks": true,
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "BytesReceived": {
+          "type": "uint",
+          "writable": false
+        },
+        "BytesSent": {
+          "type": "uint",
+          "writable": false
+        },
+        "PacketsLost": {
+          "type": "uint",
+          "writable": false
+        },
+        "PacketsReceived": {
+          "type": "uint",
+          "writable": false
+        },
+        "PacketsSent": {
+          "type": "uint",
+          "writable": false
+        }
+      }
+    },
+    "Device.Services.VoiceService.{i}.POTS.": {
+      "checks": true,
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "FXSNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        }
+      }
+    },
+    "Device.Services.VoiceService.{i}.POTS.FXS.{i}.": {
+      "checks": true,
+      "creatable": false,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "Active": {
+          "type": "bool",
+          "writable": false
+        },
+        "Alias": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "Enable": {
+          "type": "bool",
+          "writable": false
+        },
+        "Name": {
+          "max": 64,
+          "type": "text",
+          "writable": false
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Up",
+            "Error",
+            "Testing",
+            "Disabled"
+          ],
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.Services.VoiceService.{i}.SIP.": {
+      "checks": true,
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "ClientNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "NetworkNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        }
+      }
+    },
+    "Device.Services.VoiceService.{i}.SIP.Client.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "AuthPassword": {
+          "max": 256,
+          "type": "secret",
+          "writable": true
+        },
+        "AuthUserName": {
+          "max": 128,
+          "type": "text",
+          "writable": true
+        },
+        "ContactNumberOfEntries": {
+          "type": "uint",
+          "writable": false
+        },
+        "Enable": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "MaxSessions": {
+          "default": "0",
+          "type": "uint",
+          "writable": true
+        },
+        "Network": {
+          "max": 256,
+          "type": "text",
+          "writable": true
+        },
+        "Origin": {
+          "type": "choice",
+          "values": [
+            "AutoConfigured",
+            "Static"
+          ],
+          "writable": false
+        },
+        "QuiescentMode": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "RegisterMode": {
+          "default": "RFC3261",
+          "type": "choice",
+          "values": [
+            "RFC3261",
+            "STATIC"
+          ],
+          "writable": true
+        },
+        "RegisterURI": {
+          "max": 389,
+          "type": "text",
+          "writable": true
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Up",
+            "Initializing",
+            "Registering",
+            "Deregistering",
+            "Error_Misconfigured",
+            "Error_Network",
+            "Error_Registration",
+            "Quiescent",
+            "Disabled"
+          ],
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.Services.VoiceService.{i}.SIP.Client.{i}.Contact.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "ContactURI": {
+          "max": 389,
+          "type": "text",
+          "writable": true
+        },
+        "Enable": {
+          "default": "true",
+          "type": "bool",
+          "writable": true
+        },
+        "ExpireTime": {
+          "type": "datetime",
+          "writable": false
+        },
+        "IPAddress": {
+          "max": 45,
+          "type": "text",
+          "writable": true
+        },
+        "Origin": {
+          "type": "choice",
+          "values": [
+            "AutoConfigured",
+            "Static"
+          ],
+          "writable": false
+        },
+        "PingInterval": {
+          "default": "0",
+          "max": 65535,
+          "min": 0,
+          "type": "int",
+          "writable": true
+        },
+        "Port": {
+          "default": "0",
+          "max": 65535,
+          "min": 0,
+          "type": "int",
+          "writable": true
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Up",
+            "Error",
+            "Disabled"
+          ],
+          "writable": false
+        },
+        "UserAgent": {
+          "max": 256,
+          "type": "text",
+          "writable": false
+        }
+      },
+      "table": true
+    },
+    "Device.Services.VoiceService.{i}.SIP.Network.{i}.": {
+      "checks": true,
+      "creatable": true,
+      "keys": [
+        "Alias"
+      ],
+      "managers": [
+        "voice"
+      ],
+      "parameters": {
+        "Alias": {
+          "key": true,
+          "max": 64,
+          "type": "text",
+          "writable": true
+        },
+        "ChosenDomain": {
+          "max": 256,
+          "type": "text",
+          "writable": false
+        },
+        "ChosenIPAddress": {
+          "max": 45,
+          "type": "text",
+          "writable": false
+        },
+        "ChosenPort": {
+          "type": "uint",
+          "writable": false
+        },
+        "DSCPMark": {
+          "default": "0",
+          "max": 63,
+          "min": 0,
+          "type": "int",
+          "writable": true
+        },
+        "Enable": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "NoLoginRetry": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "OutboundProxy": {
+          "max": 256,
+          "type": "text",
+          "writable": true
+        },
+        "OutboundProxyPort": {
+          "default": "5060",
+          "max": 65535,
+          "min": 0,
+          "type": "int",
+          "writable": true
+        },
+        "ProxyServer": {
+          "max": 256,
+          "type": "text",
+          "writable": true
+        },
+        "ProxyServerPort": {
+          "default": "5060",
+          "max": 65535,
+          "min": 0,
+          "type": "int",
+          "writable": true
+        },
+        "ProxyServerTransport": {
+          "default": "UDP",
+          "type": "choice",
+          "values": [
+            "UDP",
+            "TCP",
+            "TLS"
+          ],
+          "writable": true
+        },
+        "QuiescentMode": {
+          "default": "false",
+          "type": "bool",
+          "writable": true
+        },
+        "RegisterExpires": {
+          "default": "3600",
+          "max": 86400,
+          "min": 1,
+          "type": "int",
+          "writable": true
+        },
+        "RegisterRetryInterval": {
+          "default": "60",
+          "max": 3600,
+          "min": 1,
+          "type": "int",
+          "writable": true
+        },
+        "RegistrarServer": {
+          "max": 256,
+          "type": "text",
+          "writable": true
+        },
+        "RegistrarServerPort": {
+          "default": "5060",
+          "max": 65535,
+          "min": 0,
+          "type": "int",
+          "writable": true
+        },
+        "RegistrarServerTransport": {
+          "default": "UDP",
+          "type": "choice",
+          "values": [
+            "UDP",
+            "TCP",
+            "TLS"
+          ],
+          "writable": true
+        },
+        "RegistrationPeriod": {
+          "default": "3600",
+          "max": 86400,
+          "min": 1,
+          "type": "int",
+          "writable": true
+        },
+        "ServerDomain": {
+          "max": 256,
+          "type": "text",
+          "writable": true
+        },
+        "Status": {
+          "type": "choice",
+          "values": [
+            "Up",
+            "Resolving",
+            "Error_DNS",
+            "Error_Other",
+            "Disabled"
+          ],
+          "writable": false
+        },
+        "TimerLoginRejected": {
+          "default": "300",
+          "max": 86400,
+          "min": 0,
+          "type": "int",
+          "writable": true
+        },
+        "TimerRegistrationFailed": {
+          "default": "60",
+          "max": 86400,
+          "min": 0,
+          "type": "int",
+          "writable": true
+        },
+        "TimerT1": {
+          "default": "500",
+          "max": 60000,
+          "min": 1,
+          "type": "int",
+          "writable": true
+        },
+        "TimerT2": {
+          "default": "4000",
+          "max": 60000,
+          "min": 1,
+          "type": "int",
+          "writable": true
+        },
+        "TimerT4": {
+          "default": "5000",
+          "max": 60000,
+          "min": 1,
+          "type": "int",
+          "writable": true
+        },
+        "UnansweredRegistrationAttempts": {
+          "type": "uint",
+          "writable": false
+        },
+        "UserAgentDomain": {
+          "max": 256,
+          "type": "text",
+          "writable": true
+        },
+        "UserAgentPort": {
+          "default": "0",
+          "max": 65535,
+          "min": 0,
+          "type": "int",
+          "writable": true
+        },
+        "UserAgentTransport": {
+          "default": "UDP",
+          "type": "choice",
+          "values": [
+            "UDP",
+            "TCP",
+            "TLS"
+          ],
+          "writable": true
+        }
+      },
+      "table": true
+    },
     "Device.SoftwareModules.": {
       "checks": true,
       "commands": {

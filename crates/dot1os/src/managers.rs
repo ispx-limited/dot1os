@@ -16,8 +16,8 @@ pub struct Ours {
 }
 
 macro_rules! ours {
-    ($($name:literal: $run:path, $defs:expr;)*) => {
-        &[$(Ours {
+    ($($(#[$attr:meta])* $name:literal: $run:path, $defs:expr;)*) => {
+        &[$($(#[$attr])* Ours {
             name: $name,
             file: include_str!(concat!("../managers/", $name, ".json")),
             run: $run,
@@ -42,6 +42,8 @@ pub const OURS: &[Ours] = ours! {
     "diag": dot1os_diag::run, dot1os_diag::defs;
     "led": dot1os_led::run, dot1os_led::defs;
     "mesh": dot1os_mesh::run, dot1os_mesh::defs;
+    #[cfg(feature = "voice")]
+    "voice": dot1os_voice::run, dot1os_voice::defs;
     "broker": dot1os_management::usp::broker::run, Vec::new;
     "local": dot1os_management::usp::local::run, Vec::new;
 };
