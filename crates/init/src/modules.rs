@@ -74,5 +74,6 @@ mod tests {
         assert_eq!(module_params(cmdline, "mac80211_hwsim"), "radios=3 channels=2");
         assert_eq!(module_params(cmdline, "radio_core"), "skip_otp=y");
         assert_eq!(module_params(cmdline, "cfg80211"), "");
+        assert_eq!(module_params("panic=3 mt7915e.wed_enable=1", "mt7915e"), "wed_enable=1");
     }
 }

@@ -7,7 +7,7 @@ Supported chipsets and hardware models that dot1os has booted on. A router appea
 | Chip | Arch | Ethernet | Offload | Wi-Fi | Dual-slot | Remaining work |
 |---|---|---|---|---|---|---|
 | `ipq40xx` | 32-bit ARM | IPQ4019 EDMA (4 queues) | Software flowtable | `ath10k` (3 radios, signed) | Yes (UBI) | IPv6 PD, PPPoE |
-| `filogic` | 64-bit ARM | MTK GMAC and MT7531 DSA | HW PPE (bidirectional) | `mt7915e` Wi-Fi 6 (signed) | No (single slot) | 2.5G multi-client |
+| `filogic` | 64-bit ARM | MTK GMAC and MT7531 DSA | HW PPE + WED v2 (Wi-Fi) | `mt7915e` Wi-Fi 6 (signed) | No (single slot) | 2.5G multi-client |
 | `econet` | 32-bit BE MIPS | `econet_eth` and MT7530 DSA | HW PPE (IPv4 HNAPT) | `mt7915e` Wi-Fi 6 (signed) | Yes (`reservearea` `eb5:4095:01`) | IPv6 HW offload (64B slot limit), Wi-Fi WED |
 | `mt7621` | 32-bit LE MIPS | `mtk_soc_eth` and MT7530 DSA | HW PPE (bidirectional) | `mt76x2e` dual-radio Wi-Fi 5 (signed) | No (RAM boot only) | Multi-client Wi-Fi soak, optional persistent flash |
 | `octeon` | 64-bit BE MIPS | Cavium Octeon GMAC | None (bench only) | None | No | Bench regression guard only |
@@ -16,7 +16,7 @@ Supported chipsets and hardware models that dot1os has booted on. A router appea
 
 | Router | Chip | Boot | Idle RAM | NAT 8-stream (up / down) | Offload | Details |
 |---|---|---|---|---|---|---|
-| [Cudy WR3000H v1](routers/cudy-wr3000h-v1.md) | `filogic` | 5.74 s | 24.8% (181.7 MB free) | 940 / 938 Mbps | HW PPE (<1% CPU) | 1.81 Gbps bidir |
+| [Cudy WR3000H v1](routers/cudy-wr3000h-v1.md) | `filogic` | 5.74 s | 24.8% (181.7 MB free; 124 to 130 MiB free with WED) | 940 / 938 Mbps | HW PPE + WED v2 | 1.81 Gbps bidir wired; Wi-Fi CPU down 45 to 58% with WED |
 | [Zyxel DX3301-T0](routers/zyxel-dx3301-t0.md) | `econet` | 29.5 s (with bootloader, 12.25 s kernel to proven) | 18.6% (199.1 MiB free) | 937 / 925 Mbps | HW PPE (8.2 to 8.7% CPU) | 1.73 Gbps bidir, signed OTA + QoS bypass verified |
 | [SamKnows SK-WB8](routers/samknows-sk-wb8.md) | `mt7621` | RAM TFTP boot | 41.1% (69.3 MiB free, initramfs) | 939 / 936 Mbps | HW PPE (3.1% CPU) | 1.46 Gbps bidir, 350/108 Mbps 5 GHz, 54/37 Mbps 2.4 GHz |
 | [Linksys WHW03 V2](routers/linksys-whw03v2.md) | `ipq40xx` | 8.5 to 9.8 s | 48 to 85 MB / 507 MB | 923 / 922 Mbps | Software | Legacy Wi-Fi 5 regression guard |

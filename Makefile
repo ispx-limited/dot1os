@@ -89,7 +89,8 @@ arm: ## Build the program for a 32-bit ARM router, and check its size. Needs `ma
 # 7540000 was needed for deferring local band steering to mesh, 5/6 GHz unmeasured fallback preference, and ping-pong cooldown backoff (7520776 bytes, +3328 B vs 7517448).
 # 7770000 was needed after ML-DSA-65 app signing, synchronous USP commands, BulkData push, scoped UBI temp cleanup, and upgrade reachability guards (7754248 bytes, +233472 B vs 7520776).
 # 7875000 was needed after Device.QoS. (#275) plus provider/subscriber config layers and reset commands (7851912 bytes local, +97664 B vs 7754248).
-LIMIT_ARM64 = 7875000
+# 7895000 was needed after the shared dot1os-usp TR-369 UDS client crate (#262, #288: 7877176 bytes local, +25264 B vs 7851912).
+LIMIT_ARM64 = 7895000
 STAGE1_LIMIT_ARM64 = 450000
 
 arm64: ## Build the program for a 64-bit ARM router, and check its size. Needs `make image-parts CHIPS=filogic` once
