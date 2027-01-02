@@ -36,6 +36,39 @@ Tested in RAM (`WPA3-Personal-Transition`, `country_code=GB`, bridged on `br1`, 
 | 2.4 GHz (`wifi1`) | Ch 1, 20 MHz, `802.11ax` | 95 / 85 Mbps | 14 ms / 1 ms | 0 drops (106.0 MB TX, 139.2 MB RX) |
 | 5 GHz (`wifi2`) | Ch 36, 80 MHz, `802.11ax` | 533 / 110 Mbps | 13 ms / 1 ms | 0 drops (461.0 MB TX, 132.7 MB RX); 175.9 MB available RAM under load |
 
+## Wi-Fi 6 WED hardware offload (2 January 2027)
+
+Enabled by default on `filogic` with `CONFIG_CMDLINE="panic=3 mt7915e.wed_enable=1"` in `image/chips/filogic/kernel.config` (staging `mt7981_wo.bin`, attaching `wed device 0 version 2`, `MTK WED WO Firmware Version: DEV_000000, Build Time: 20240823161926`) and the `mtk_ppe` / `mtk_wed` `FLOW_BLOCK_UNBIND` flush fix (`dot1os-linux` tag `filogic-6.12.122-5`, commit `706f309e2`).
+
+Measured from the same phone position on 5 GHz (80 MHz UNII-3: Ch 153 baseline, Ch 149 WED on), 5 runs each with 20 latency pings, 10 s 4-stream HTTP download, and 10 s 4-stream HTTP upload:
+
+| Metric (5-run median) | WED off (`0.4.0-cudy-ui2`, `wed_enable=N`) | WED on (`0.4.0-wed1`, `wed_enable=Y`) | Delta |
+|---|---|---|---|
+| Download (WAN to Wi-Fi) | 387.66 Mbps | 386.95 Mbps | -0.2% (client/airtime limited) |
+| Download router CPU | 81.75% | 34.70% | -47.05 pts (-57.6%) |
+| Download Ethernet IRQs/s | 459.1 + 1,904.0 (2,363.1) | 54.1 + 70.7 (124.8) | -94.7% |
+| Download `mt7915e` IRQs/s | 449.8 | 497.6 | +10.6% |
+| Upload (Wi-Fi to WAN) | 160.16 Mbps | 150.10 Mbps | -6.3% (client/airtime limited) |
+| Upload router CPU | 81.44% | 44.98% | -36.46 pts (-44.8%) |
+| Upload Ethernet IRQs/s | 2,559.3 + 2,761.5 (5,320.8) | 161.2 + 339.5 (500.7) | -90.6% |
+| Upload `mt7915e` IRQs/s | 4,722.9 | 654.9 | -86.1% |
+| Latency avg / p95 / jitter | 13.10 / 20.00 / 2.84 ms | 15.35 / 27.00 / 4.16 ms | +2.25 ms avg |
+| PPE bound entries | 0 | 4 to 10 (`ppe0` and `ppe1`) | HW offloaded |
+| `MemAvailable` (of 241,688 KiB) | about 181.7 MiB | 124.3 to 130.0 MiB | about -52 to -57 MiB (WED RX BM/rings) |
+
+WED v2 offload counters across the 5 `0.4.0-wed1` runs:
+
+- `WED_WDMA_RX_MIB(1)` (WAN to Wi-Fi): 180,971 to 2,182,864 (+2,001,893 packets).
+- `WED_RTQM_R2Q_MIB(1)` (Wi-Fi to WAN): 21,555 to 802,350 (+780,795 packets).
+- All 4 download HTTP streams bound in `ppe1/bind` with WDMA target `ib2=00fa9000`.
+
+Live coexistence and image verification on signed `0.4.0-wed2` (includes `FLOW_BLOCK_UNBIND` flush fix; single-slot UBI OTA staged and verified in 9.9 s, booted in 50.1 s):
+
+- Before the fix (`0.4.0-wed1`), enabling `Device.QoS.Shaper.` left 7 bound `ppe0`/`ppe1` entries active in hardware because Linux 6.12 unbinds flow block callbacks before calling `nf_flow_table_free()`.
+- With the fix (`0.4.0-wed2`), enabling `Device.QoS.Shaper.` (`50 Mbps` on WAN) immediately flushed active bound flow entries (`ppe1` 1 to 0, `ppe0` 0 to 0). `Device.QoS.Classification.` (`HardwareOffloadEnabled=false`) and `Device.NAT.PortMapping.` reload applied and deleted cleanly.
+- EasyMesh coexistence intact: `Device.WiFi.DataElements.Network.DeviceNumberOfEntries = 2`, all 3 SSIDs `Up`, client associated on `AccessPoint.2`, zero warnings, errors, or oops in `dmesg`.
+- `0.4.0-wed2` sizes: `dot1os` 7,877,176 bytes of 7,895,000; `dot1os-stage1` 384,096 bytes of 450,000; gzip kernel FIT 5,075,924 bytes of 8,388,608; zstd SquashFS plus `dm-verity` system image 5,505,024 bytes of 33,554,432.
+
 ## Single-slot OTA and mesh Controller soak (31 December 2026 to 1 January 2027)
 
 - Remote ML-DSA-65 signed single-slot UBI OTA upgrades over Herder succeeded across `0.3.0-mesh5`, `0.3.0-mesh6`, and `0.3.0-mesh7` (`FirmwareImage.2.` staging download and SHA-256 verification in `5 s`, atomic volume swap and reboot in `55 s`).
@@ -44,4 +77,4 @@ Tested in RAM (`WPA3-Personal-Transition`, `country_code=GB`, bridged on `br1`, 
 ## Missing or not tried
 
 - Multi-client 2.5G WAN aggregate throughput.
-- Multi-client Wi-Fi soak, WED Wi-Fi hardware offload (`wed_enable=Y`), IPv6 PD, and PPPoE.
+- Multi-client Wi-Fi soak, IPv6 PD, and PPPoE.
