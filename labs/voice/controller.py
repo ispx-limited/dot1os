@@ -223,20 +223,25 @@ def main():
     c = LabController()
     wait_for_file("/tmp/voice.go")
 
-    # Provision VoiceService.1 with 2 networks (UDP + TCP), 2 SIP clients (1001, 1002),
-    # 2 Contacts (PingInterval=5), and 2 CallControl.Line rows.
+    # Provision VoiceService.1 with 2 networks (UDP + TCP) using DNS SRV (port 0 -> voice.lab),
+    # 2 SIP clients (1001, 1002), 2 Contacts (PingInterval=5), and 2 CallControl.Line rows.
+    # Priority 10 SRV target (dead.voice.lab) has no listener; both clients fail over to
+    # priority 20 (pbx.voice.lab / 198.51.100.80:5060).
     c.add_row("Device.Services.VoiceService.", {"Alias": "main"})
     c.add_row(
         "Device.Services.VoiceService.1.SIP.Network.",
         {
             "Alias": "net-udp",
             "Enable": "true",
-            "RegistrarServer": "198.51.100.80",
-            "RegistrarServerPort": "5060",
+            "RegistrarServer": "voice.lab",
+            "RegistrarServerPort": "0",
             "RegistrarServerTransport": "UDP",
-            "ServerDomain": "198.51.100.80",
+            "ServerDomain": "voice.lab",
+            "Realm": "asterisk",
+            "RegistrationPeriod": "60",
             "RegisterExpires": "120",
             "RegisterRetryInterval": "5",
+            "TimerT1": "100",
             "TimerLoginRejected": "30",
             "DSCPMark": "24",
         },
@@ -246,12 +251,15 @@ def main():
         {
             "Alias": "net-tcp",
             "Enable": "true",
-            "RegistrarServer": "198.51.100.80",
-            "RegistrarServerPort": "5060",
+            "RegistrarServer": "voice.lab",
+            "RegistrarServerPort": "0",
             "RegistrarServerTransport": "TCP",
-            "ServerDomain": "198.51.100.80",
+            "ServerDomain": "voice.lab",
+            "Realm": "asterisk",
+            "RegistrationPeriod": "60",
             "RegisterExpires": "120",
             "RegisterRetryInterval": "5",
+            "TimerT1": "100",
             "TimerLoginRejected": "30",
             "DSCPMark": "24",
         },
@@ -263,7 +271,7 @@ def main():
             "Enable": "true",
             "RegisterMode": "RFC3261",
             "Network": "Device.Services.VoiceService.1.SIP.Network.1",
-            "RegisterURI": "sip:1001@198.51.100.80",
+            "RegisterURI": "sip:1001@voice.lab",
             "AuthUserName": "1001",
             "AuthPassword": "lab-sip-pass-one",
         },
@@ -275,7 +283,7 @@ def main():
             "Enable": "true",
             "RegisterMode": "RFC3261",
             "Network": "Device.Services.VoiceService.1.SIP.Network.2",
-            "RegisterURI": "sip:1002@198.51.100.80",
+            "RegisterURI": "sip:1002@voice.lab",
             "AuthUserName": "1002",
             "AuthPassword": "lab-sip-pass-two",
         },
@@ -307,9 +315,14 @@ def main():
         },
     )
 
+    last_state = []
+
     def both_up():
         st = c.get(
             [
+                "Device.Services.VoiceService.1.Capabilities.SIP.Client.URISchemes",
+                "Device.Services.VoiceService.1.SIP.Network.1.ChosenIPAddress",
+                "Device.Services.VoiceService.1.SIP.Network.2.ChosenIPAddress",
                 "Device.Services.VoiceService.1.SIP.Client.1.Status",
                 "Device.Services.VoiceService.1.SIP.Client.2.Status",
                 "Device.Services.VoiceService.1.CallControl.Line.1.Status",
@@ -318,12 +331,20 @@ def main():
                 "Device.Services.VoiceService.1.CallControl.Line.2.CallStatus",
             ]
         )
+        last_state[:] = [st]
+        caps = st.get("Device.Services.VoiceService.1.Capabilities.SIP.Client.", {}).get("URISchemes", "")
+        n1_ip = st.get("Device.Services.VoiceService.1.SIP.Network.1.", {}).get("ChosenIPAddress")
+        n2_ip = st.get("Device.Services.VoiceService.1.SIP.Network.2.", {}).get("ChosenIPAddress")
         c1 = st.get("Device.Services.VoiceService.1.SIP.Client.1.", {}).get("Status")
         c2 = st.get("Device.Services.VoiceService.1.SIP.Client.2.", {}).get("Status")
         l1 = st.get("Device.Services.VoiceService.1.CallControl.Line.1.", {})
         l2 = st.get("Device.Services.VoiceService.1.CallControl.Line.2.", {})
         return (
-            c1 == "Up"
+            "sip" in caps
+            and "sips" in caps
+            and n1_ip == "198.51.100.80"
+            and n2_ip == "198.51.100.80"
+            and c1 == "Up"
             and c2 == "Up"
             and l1.get("Status") == "Up"
             and l1.get("CallStatus") == "Idle"
@@ -331,7 +352,11 @@ def main():
             and l2.get("CallStatus") == "Idle"
         )
 
-    wait_until("both SIP clients Up and both lines Idle", both_up)
+    try:
+        wait_until("both SIP clients Up and both lines Idle", both_up)
+    except AssertionError:
+        print(f"last both_up state: {last_state}", flush=True)
+        raise
     open("/tmp/voice.registered", "w").write("ok\n")
 
     wait_for_file("/tmp/voice.fault_go")

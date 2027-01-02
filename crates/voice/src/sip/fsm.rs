@@ -26,6 +26,9 @@ pub struct ClientConfig {
     pub auth_password: String,
     pub contact_ip: String,
     pub contact_port: u16,
+    pub contact_uri: String,
+    pub expected_realm: String,
+    pub registration_period: u32,
     pub register_expires: u32,
     pub retry_interval: u32,
     pub timer_t1_ms: u32,
@@ -393,7 +396,12 @@ impl ClientFsm {
                 }
 
                 let granted = resp.expires().unwrap_or(self.cfg.register_expires).max(MIN_REFRESH_SECS as u32) as u64;
-                let refresh = ((granted * 4) / 5).max(MIN_REFRESH_SECS);
+                let default_refresh = ((granted * 4) / 5).max(MIN_REFRESH_SECS);
+                let refresh = if self.cfg.registration_period > 0 {
+                    default_refresh.min(u64::from(self.cfg.registration_period)).max(MIN_REFRESH_SECS)
+                } else {
+                    default_refresh
+                };
                 self.status = ClientStatus::Up;
                 self.expires_at = Some(now + Duration::from_secs(granted));
                 self.expires_at_unix = Some(now_unix.saturating_add(granted));
@@ -406,6 +414,10 @@ impl ClientFsm {
                     self.mark_auth_failed(now);
                     return Vec::new();
                 };
+                if !self.cfg.expected_realm.is_empty() && ch.realm != self.cfg.expected_realm {
+                    self.mark_auth_failed(now);
+                    return Vec::new();
+                }
                 if ch.stale && self.stale_retries < MAX_STALE_RETRIES {
                     self.stale_retries += 1;
                     self.challenge = Some(ch);
@@ -472,12 +484,16 @@ impl ClientFsm {
         let ip = self.effective_ip().to_string();
         let port = self.effective_port();
         let contact_user = extract_user(&self.cfg.register_uri);
-        let contact_params = match self.cfg.transport {
-            Transport::UDP => String::new(),
-            Transport::TCP => ";transport=tcp".to_string(),
-            Transport::TLS => ";transport=tls".to_string(),
+        let contact = if !self.cfg.contact_uri.is_empty() {
+            format!("<{}>", self.cfg.contact_uri)
+        } else {
+            let contact_params = match self.cfg.transport {
+                Transport::UDP => String::new(),
+                Transport::TCP => ";transport=tcp".to_string(),
+                Transport::TLS => ";transport=tls".to_string(),
+            };
+            format!("<sip:{contact_user}@{}:{port}{contact_params}>", format_host(&ip))
         };
-        let contact = format!("<sip:{contact_user}@{}:{port}{contact_params}>", format_host(&ip));
         let expires = if is_deregister { 0 } else { self.cfg.register_expires };
 
         let mut headers = vec![
@@ -632,6 +648,9 @@ mod tests {
             auth_password: "secret".into(),
             contact_ip: "192.0.2.10".into(),
             contact_port: 50600,
+            contact_uri: String::new(),
+            expected_realm: String::new(),
+            registration_period: 0,
             register_expires: 120,
             retry_interval: 30,
             timer_t1_ms: 500,
@@ -769,5 +788,48 @@ mod tests {
         assert!(r2.header("Contact").unwrap().contains("192.0.2.20"));
         let Action::Send(dereg) = &fsm2.deregister(now)[0];
         assert_eq!(dereg.header("Expires"), Some("0"));
+    }
+
+    #[test]
+    fn honors_registration_period_explicit_contact_uri_and_realm_mismatch() {
+        let now = Instant::now();
+        let mut cfg = test_cfg(Transport::UDP);
+        cfg.registration_period = 45;
+        cfg.register_expires = 300;
+        cfg.contact_uri = "sip:custom@198.51.100.5:5060".into();
+        cfg.expected_realm = "carrier.example".into();
+        let mut fsm = ClientFsm::new(cfg, "seed7", now);
+        let Action::Send(req1) = &fsm.start(now)[0];
+        assert_eq!(req1.header("Contact"), Some("<sip:custom@198.51.100.5:5060>"));
+
+        // Unexpected realm fails immediately without leaking credentials.
+        let wrong_realm = reply_for(
+            req1,
+            401,
+            "Unauthorized",
+            vec![("WWW-Authenticate", "Digest realm=\"rogue.example\", nonce=\"n1\", algorithm=MD5")],
+        );
+        assert!(fsm.on_message(wrong_realm, now, 100).is_empty());
+        assert_eq!(fsm.status(), ClientStatus::ErrorRegistration);
+
+        // Matching realm succeeds and refreshes at RegistrationPeriod (45s < 240s).
+        let mut cfg2 = test_cfg(Transport::UDP);
+        cfg2.registration_period = 45;
+        cfg2.register_expires = 300;
+        cfg2.expected_realm = "carrier.example".into();
+        cfg2.ping_interval = 0;
+        let mut fsm2 = ClientFsm::new(cfg2, "seed8", now);
+        let Action::Send(r1) = &fsm2.start(now)[0];
+        let ch = reply_for(
+            r1,
+            401,
+            "Unauthorized",
+            vec![("WWW-Authenticate", "Digest realm=\"carrier.example\", nonce=\"n2\", algorithm=MD5")],
+        );
+        let Action::Send(r2) = &fsm2.on_message(ch, now, 100)[0];
+        let ok = reply_for(r2, 200, "OK", vec![("Expires", "300")]);
+        assert!(fsm2.on_message(ok, now, 100).is_empty());
+        assert_eq!(fsm2.status(), ClientStatus::Up);
+        assert_eq!(fsm2.next_deadline(), Some(now + Duration::from_secs(45)));
     }
 }

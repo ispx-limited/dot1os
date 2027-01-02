@@ -24,6 +24,7 @@ topology:
       binds:
         - "../dhcp/isp:/isp"
         - "./isp/start.sh:/lab/isp-start.sh:ro"
+        - "./isp/dns.py:/lab/dns.py:ro"
         - "./controller.py:/lab/controller.py:ro"
       exec: ["sh /lab/isp-start.sh"]
     cpe:
