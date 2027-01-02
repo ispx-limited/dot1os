@@ -74,13 +74,28 @@ fn manager(gateway: &Gateway, name: &str) -> Option<u32> {
     let parent = format!("PPid:\t{}\n", gateway.0.id());
     std::fs::read_dir("/proc").unwrap().filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok()).find(|pid| {
         let read = |file| std::fs::read_to_string(format!("/proc/{pid}/{file}")).unwrap_or_default();
-        read("status").contains(&parent) && read("cmdline").ends_with(&format!("\0{name}\0"))
+        let status = read("status");
+        status.contains(&parent) && !status.contains("State:\tZ") && read("cmdline").ends_with(&format!("\0{name}\0"))
     })
 }
 
-fn kill(gateway: &Gateway, name: &str) {
-    let pid = manager(gateway, name).expect("it is running").to_string();
-    assert!(Command::new("kill").args(["-9", &pid]).status().unwrap().success());
+fn wait_manager(gateway: &Gateway, name: &str, after: Option<u32>) -> u32 {
+    let soon = Instant::now();
+    loop {
+        if let Some(pid) = manager(gateway, name)
+            && Some(pid) != after
+        {
+            return pid;
+        }
+        assert!(soon.elapsed() < Duration::from_secs(5), "manager {name} was not running within 5s (after={after:?})");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn kill(gateway: &Gateway, name: &str) -> u32 {
+    let pid = wait_manager(gateway, name, None);
+    assert!(Command::new("kill").args(["-9", &pid.to_string()]).status().unwrap().success());
+    pid
 }
 
 const NAME: &str = "Device.DeviceInfo.FriendlyName";
@@ -475,11 +490,13 @@ fn a_maker_brings_its_own_manager() {
     // While it runs there is a row for it. If what does it dies, that is told, and the row is gone.
     assert_eq!(request(&blink(&mut controller, "forever")), "Device.LocalAgent.Request.3");
     assert_eq!(controller.read("Device.LocalAgent.Request.3.Status"), "Active");
-    kill(&gateway, "lights");
+    let first = kill(&gateway, "lights");
     assert!(text(&controller.message(), &[1, 8, 7, 5, 2]).contains("stopped before it was done"));
     assert_eq!(controller.read("Device.LocalAgent.Request.3.Status"), "");
 
     // It is held to the same as ours: killed, it comes back, and its setting was saved.
+    let restarted = wait_manager(&gateway, "lights", Some(first));
+    assert_ne!(restarted, first);
     kill(&gateway, "lights");
     drop(gateway);
     let _gateway = start_with(&broker, &state, &folder);
