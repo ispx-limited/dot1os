@@ -216,10 +216,6 @@ pub struct QosPlan {
     pub class_states: BTreeMap<String, QosStatus>,
 }
 
-pub(crate) fn has_config_row<T: Object>(values: &Values, row: &str) -> bool {
-    T::FIELDS.iter().any(|field| values.contains_key(&format!("{row}{}", field.name)))
-}
-
 fn norm_row(path: &str) -> String {
     if path.ends_with('.') { path.to_string() } else { format!("{path}.") }
 }
@@ -414,7 +410,7 @@ pub fn compile(values: &Values, nat_ports: &BTreeSet<String>) -> QosPlan {
     let mut shaper_bursts = BTreeMap::<String, u32>::new();
     let mut active_ports = BTreeSet::<String>::new();
 
-    for (row, shaper) in Shaper::all(values).into_iter().filter(|(row, _)| has_config_row::<Shaper>(values, row)) {
+    for (row, shaper) in Shaper::all(values).into_iter().filter(|(row, _)| Shaper::has_fields(values, row)) {
         if !shaper.Enable {
             plan.shaper_states.insert(row, QosStatus::Disabled);
             continue;
@@ -455,7 +451,7 @@ pub fn compile(values: &Values, nat_ports: &BTreeSet<String>) -> QosPlan {
     let mut queue_rates = BTreeMap::<String, Option<u64>>::new();
     let mut queue_bursts = BTreeMap::<String, u32>::new();
 
-    for (row, queue) in Queue::all(values).into_iter().filter(|(row, _)| has_config_row::<Queue>(values, row)) {
+    for (row, queue) in Queue::all(values).into_iter().filter(|(row, _)| Queue::has_fields(values, row)) {
         if !queue.Enable {
             plan.queue_states.insert(row, QosStatus::Disabled);
             continue;
@@ -542,10 +538,8 @@ pub fn compile(values: &Values, nat_ports: &BTreeSet<String>) -> QosPlan {
     }
 
     // Compile Classification.{i}. sorted by Order ascending.
-    let mut classes: Vec<_> = Classification::all(values)
-        .into_iter()
-        .filter(|(row, _)| has_config_row::<Classification>(values, row))
-        .collect();
+    let mut classes: Vec<_> =
+        Classification::all(values).into_iter().filter(|(row, _)| Classification::has_fields(values, row)).collect();
     classes.sort_by(|a, b| a.1.Order.0.cmp(&b.1.Order.0).then_with(|| a.0.cmp(&b.0)));
     for (row, cls) in classes {
         if !cls.Enable {
@@ -664,7 +658,7 @@ pub fn compile(values: &Values, nat_ports: &BTreeSet<String>) -> QosPlan {
 
     plan.has_enabled_stats = QueueStats::all(values)
         .into_iter()
-        .filter(|(row, _)| has_config_row::<QueueStats>(values, row))
+        .filter(|(row, _)| QueueStats::has_fields(values, row))
         .any(|(_, s)| s.Enable);
     plan
 }
@@ -725,7 +719,7 @@ pub fn publish(
     for (row, status) in &plan.class_states {
         picture.say(row, &ClassificationState { Status: *status });
     }
-    for (row, qs) in QueueStats::all(values).into_iter().filter(|(row, _)| has_config_row::<QueueStats>(values, row)) {
+    for (row, qs) in QueueStats::all(values).into_iter().filter(|(row, _)| QueueStats::has_fields(values, row)) {
         if !qs.Enable {
             picture.say(&row, &QueueStatsState { Status: Enabled::Disabled, ..QueueStatsState::default() });
             continue;

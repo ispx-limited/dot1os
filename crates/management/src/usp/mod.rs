@@ -350,37 +350,15 @@ impl Usp {
         for (row, boot) in self.group.boots() {
             self.bus.say(&row, &boot)?;
         }
-        let clients = Client::all(&self.group.model.values);
-        for (row, client) in clients {
-            let line = self.lines.get(&row);
-            let status = match line {
-                _ if client.Enable && client.BrokerAddress.is_empty() => ClientStatus::Misconfigured,
-                None => ClientStatus::Disabled,
-                Some(line) if line.queue.is_some() => ClientStatus::Connected,
-                Some(line) if line.failed => ClientStatus::Unreachable,
-                Some(_) => ClientStatus::Connecting,
-            };
-            let bus = &mut self.bus;
-            publish_client_status(&mut self.group.model, &row, status, |now| bus.say(&row, now))?;
-        }
-        for (row, mtp) in AgentMtp::all(&self.group.model.values) {
-            let status = if !mtp.Enable {
-                AgentMtpStatus::Down
-            } else if mtp.Protocol == Protocol::UDS {
-                AgentMtpStatus::Up
-            } else {
-                let mqtt = AgentMtpMqtt::read(&self.group.model.values, &format!("{row}MQTT."));
-                match mqtt.Reference.0 {
-                    None => AgentMtpStatus::Error,
-                    Some(client_row) => match self.lines.get(&client_row) {
-                        Some(line) if line.queue.is_some() => AgentMtpStatus::Up,
-                        Some(line) if line.failed => AgentMtpStatus::Error,
-                        _ => AgentMtpStatus::Down,
-                    },
-                }
-            };
-            self.bus.say(&row, &AgentMtpState { Status: status })?;
-        }
+        let bus = &mut self.bus;
+        reconcile_client_statuses(&mut self.group.model, &self.lines, |row, now| match now {
+            Some(now) => bus.say(row, now),
+            None => bus.gone(row),
+        })?;
+        reconcile_mtp_statuses(&mut self.group.model, &self.lines, |row, state| match state {
+            Some(state) => bus.say(row, state),
+            None => bus.gone(row),
+        })?;
         Ok(())
     }
 
@@ -437,6 +415,61 @@ impl Usp {
             }
         }
     }
+}
+
+fn reconcile_client_statuses(
+    model: &mut model::Model,
+    lines: &BTreeMap<String, Line>,
+    mut emit: impl FnMut(&str, Option<&ClientNow>) -> io::Result<()>,
+) -> io::Result<()> {
+    for (row, client) in Client::all(&model.values) {
+        if !Client::has_fields(&model.values, &row) {
+            emit(&row, None)?;
+            model.take(&row);
+            continue;
+        }
+        let line = lines.get(&row);
+        let status = match line {
+            _ if client.Enable && client.BrokerAddress.is_empty() => ClientStatus::Misconfigured,
+            None => ClientStatus::Disabled,
+            Some(line) if line.queue.is_some() => ClientStatus::Connected,
+            Some(line) if line.failed => ClientStatus::Unreachable,
+            Some(_) => ClientStatus::Connecting,
+        };
+        publish_client_status(model, &row, status, |now| emit(&row, Some(now)))?;
+    }
+    Ok(())
+}
+
+fn reconcile_mtp_statuses(
+    model: &mut model::Model,
+    lines: &BTreeMap<String, Line>,
+    mut emit: impl FnMut(&str, Option<&AgentMtpState>) -> io::Result<()>,
+) -> io::Result<()> {
+    for (row, mtp) in AgentMtp::all(&model.values) {
+        if !AgentMtp::has_fields(&model.values, &row) {
+            emit(&row, None)?;
+            model.take(&row);
+            continue;
+        }
+        let status = if !mtp.Enable {
+            AgentMtpStatus::Down
+        } else if mtp.Protocol == Protocol::UDS {
+            AgentMtpStatus::Up
+        } else {
+            let mqtt = AgentMtpMqtt::read(&model.values, &format!("{row}MQTT."));
+            match mqtt.Reference.0 {
+                None => AgentMtpStatus::Error,
+                Some(client_row) => match lines.get(&client_row) {
+                    Some(line) if line.queue.is_some() => AgentMtpStatus::Up,
+                    Some(line) if line.failed => AgentMtpStatus::Error,
+                    _ => AgentMtpStatus::Down,
+                },
+            }
+        };
+        emit(&row, Some(&AgentMtpState { Status: status }))?;
+    }
+    Ok(())
 }
 
 fn publish_client_status(
@@ -796,5 +829,50 @@ mod tests {
 
         publish_client_status(&mut model, row, ClientStatus::Connected, |_| Ok(())).unwrap();
         assert_eq!(model.values.get("Device.MQTT.Client.2.Status").map(String::as_str), Some("Connected"));
+    }
+
+    #[test]
+    fn withdraws_deleted_mqtt_client_and_mtp_status_ghost_rows() {
+        let mut model = model::Model::default();
+        model.learn(defs());
+        // Real MQTT client row 1 + status-only ghost row 2.
+        model.values.insert("Device.MQTT.Client.1.Enable".into(), "true".into());
+        model.values.insert("Device.MQTT.Client.1.BrokerAddress".into(), "192.0.2.1".into());
+        model.values.insert("Device.MQTT.Client.2.Status".into(), "Connected".into());
+        // Real MTP row 1 + status-only ghost row 2.
+        model.values.insert("Device.LocalAgent.MTP.1.Enable".into(), "true".into());
+        model.values.insert("Device.LocalAgent.MTP.1.Protocol".into(), "UDS".into());
+        model.values.insert("Device.LocalAgent.MTP.2.Status".into(), "Up".into());
+
+        let lines = BTreeMap::new();
+        let mut client_events = Vec::new();
+        reconcile_client_statuses(&mut model, &lines, |row, now| {
+            client_events.push((row.to_string(), now.map(|n| n.Status)));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            client_events,
+            vec![
+                ("Device.MQTT.Client.1.".to_string(), Some(ClientStatus::Disabled)),
+                ("Device.MQTT.Client.2.".to_string(), None),
+            ]
+        );
+        assert!(!model.values.contains_key("Device.MQTT.Client.2.Status"));
+
+        let mut mtp_events = Vec::new();
+        reconcile_mtp_statuses(&mut model, &lines, |row, state| {
+            mtp_events.push((row.to_string(), state.map(|s| s.Status)));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            mtp_events,
+            vec![
+                ("Device.LocalAgent.MTP.1.".to_string(), Some(AgentMtpStatus::Up)),
+                ("Device.LocalAgent.MTP.2.".to_string(), None),
+            ]
+        );
+        assert!(!model.values.contains_key("Device.LocalAgent.MTP.2.Status"));
     }
 }

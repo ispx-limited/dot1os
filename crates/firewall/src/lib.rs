@@ -363,9 +363,7 @@ fn say_rule(picture: &mut Picture, row: &str, status: RuleStatus, reason: &str) 
 
 fn compile_port_mappings(values: &Values, runtime: &Runtime, known: &mut Known, picture: &mut Picture) {
     let mut used = Vec::<(Ipv4Addr, u8, Option<Ipv4Addr>, u16, u16)>::new();
-    for (row, map) in
-        PortMapping::all(values).into_iter().filter(|(row, _)| qos::has_config_row::<PortMapping>(values, row))
-    {
+    for (row, map) in PortMapping::all(values).into_iter().filter(|(row, _)| PortMapping::has_fields(values, row)) {
         if !map.Enable {
             say_rule(picture, &row, RuleStatus::Disabled, "");
             continue;
@@ -497,7 +495,7 @@ fn parse_port_range(start: i64, max: i64) -> Result<Option<(u16, u16)>, &'static
 }
 
 fn compile_pinholes(values: &Values, runtime: &Runtime, known: &mut Known, picture: &mut Picture) {
-    for (row, pin) in Pinhole::all(values).into_iter().filter(|(row, _)| qos::has_config_row::<Pinhole>(values, row)) {
+    for (row, pin) in Pinhole::all(values).into_iter().filter(|(row, _)| Pinhole::has_fields(values, row)) {
         if !pin.Enable {
             say_rule(picture, &row, RuleStatus::Disabled, "");
             continue;
@@ -643,14 +641,14 @@ fn read(values: &Values, runtime: &Runtime) -> (Known, Picture) {
     let mut picture = Picture::default();
     picture.say(FIREWALL, &Firewall { Enable: true });
     let mut say = |row: &str, asked, works| picture.say(row, &RowState { Status: Enabled::of(asked, works) });
-    for (row, policy) in Policy::all(values).into_iter().filter(|(row, _)| qos::has_config_row::<Policy>(values, row)) {
+    for (row, policy) in Policy::all(values).into_iter().filter(|(row, _)| Policy::has_fields(values, row)) {
         let ends = policy.SourceInterface.port(values).zip(policy.DestinationInterface.port(values));
         say(&row, policy.Enable, ends.is_some());
         if let Some((from, to)) = ends.filter(|_| policy.Enable) {
             known.policies.push((from, to, policy.TargetChain == Target::Accept));
         }
     }
-    for (row, nat) in Nat::all(values).into_iter().filter(|(row, _)| qos::has_config_row::<Nat>(values, row)) {
+    for (row, nat) in Nat::all(values).into_iter().filter(|(row, _)| Nat::has_fields(values, row)) {
         let port = nat.Interface.port(values);
         say(&row, nat.Enable, port.is_some());
         known.nat.extend(port.filter(|_| nat.Enable));
