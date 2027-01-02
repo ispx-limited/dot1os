@@ -4,47 +4,13 @@
 //! and hosts local bring-up helpers (`parts`, `slot`, `leds probe`, `capture`, `netconsole`).
 
 use dot1os_management::usp::local::DEFAULT_SOCKET;
-use dot1os_management::usp::pb::{Value, Writer, all, fields, get, map};
-use dot1os_management::usp::uds;
+use dot1os_usp::Client;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, BufRead, Write};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-const MSG_ERROR: u64 = 0;
-const MSG_GET: u64 = 1;
-const MSG_GET_RESP: u64 = 2;
-const MSG_NOTIFY: u64 = 3;
-const MSG_SET: u64 = 4;
-const MSG_SET_RESP: u64 = 5;
-const MSG_ADD: u64 = 8;
-const MSG_ADD_RESP: u64 = 9;
-const MSG_DELETE: u64 = 10;
-const MSG_DELETE_RESP: u64 = 11;
-const MSG_GET_SUPPORTED_DM: u64 = 12;
-const MSG_GET_SUPPORTED_DM_RESP: u64 = 13;
-const MSG_GET_INSTANCES: u64 = 14;
-const MSG_GET_INSTANCES_RESP: u64 = 15;
-const MSG_OPERATE: u64 = 6;
-const MSG_OPERATE_RESP: u64 = 7;
-
-const REQ_GET: u32 = 1;
-const REQ_GET_SUPPORTED_DM: u32 = 2;
-const REQ_GET_INSTANCES: u32 = 3;
-const REQ_SET: u32 = 4;
-const REQ_ADD: u32 = 5;
-const REQ_DELETE: u32 = 6;
-const REQ_OPERATE: u32 = 7;
-
-const RESP_GET: u32 = 1;
-const RESP_GET_SUPPORTED_DM: u32 = 2;
-const RESP_GET_INSTANCES: u32 = 3;
-const RESP_SET: u32 = 4;
-const RESP_ADD: u32 = 5;
-const RESP_DELETE: u32 = 6;
-const RESP_OPERATE: u32 = 7;
 const REPLAY_CMD: &str = "Device.LocalAgent.X_ISPX-CO_ReplayEvents()";
 const NETCONSOLE_DIR: &str = "/sys/kernel/config/netconsole/dot1os";
 const CONFIGFS_ROOT: &str = "/sys/kernel/config";
@@ -128,258 +94,14 @@ pub fn run(args: impl Iterator<Item = String>) -> io::Result<()> {
     }
 }
 
-struct UdsClient {
-    stream: UnixStream,
-    from: String,
-    to: String,
-    next_id: u64,
-}
-
-impl UdsClient {
-    fn connect(path: &Path) -> io::Result<UdsClient> {
-        let mut stream = UnixStream::connect(path).map_err(|e| {
-            err(format!(
-                "cannot open local TR-369 socket {}: {e} (enable DOT1OS_LOCAL_USP=yes or set Device.LocalAgent.X_ISPX-CO_LocalCLIEnable=true; see docs/hardening.md)",
-                path.display()
-            ))
-        })?;
-        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
-        stream.set_write_timeout(Some(Duration::from_secs(5)))?;
-        let from = format!("local::cli-{}", std::process::id());
-        uds::send(&mut stream, &[(uds::HANDSHAKE, from.as_bytes())])?;
-        let tlvs = uds::recv(&mut stream)?;
-        let to = tlvs
-            .into_iter()
-            .find(|(t, _)| *t == uds::HANDSHAKE)
-            .map(|(_, v)| String::from_utf8_lossy(&v).into_owned())
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| err("local TR-369 socket closed without handshake"))?;
-        Ok(UdsClient { stream, from, to, next_id: 1 })
-    }
-
-    fn call(&mut self, msg_type: u64, req_field: u32, build: impl FnOnce(&mut Writer)) -> io::Result<(u64, Vec<u8>)> {
-        let id = format!("cli-{}", self.next_id);
-        self.next_id += 1;
-        let mut msg = Writer::default();
-        msg.msg(1, |w| {
-            w.str(1, &id).uint(2, msg_type);
-        });
-        msg.msg(2, |w| {
-            w.msg(1, |w| {
-                w.msg(req_field, build);
-            });
-        });
-        let mut rec = Writer::default();
-        rec.str(1, "1.3").str(2, &self.to).str(3, &self.from).msg(7, |w| {
-            w.bytes(2, &msg.buf);
-        });
-        uds::send(&mut self.stream, &[(uds::RECORD, &rec.buf)])?;
-        self.recv_matching(&id)
-    }
-
-    fn recv_matching(&mut self, want_id: &str) -> io::Result<(u64, Vec<u8>)> {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < deadline {
-            let (ty, msg_id, body) = self.recv_message()?;
-            if msg_id == want_id {
-                return Ok((ty, body));
-            }
-        }
-        Err(err(format!("timed out waiting for response to {want_id}")))
-    }
-
-    fn recv_message(&mut self) -> io::Result<(u64, String, Vec<u8>)> {
-        loop {
-            let tlvs = uds::recv(&mut self.stream)?;
-            for (t, v) in tlvs {
-                if t == uds::ERROR {
-                    return Err(err(String::from_utf8_lossy(&v).into_owned()));
-                }
-                if t != uds::RECORD {
-                    continue;
-                }
-                let rec = fields(&v).map_err(|_| err("malformed USP record"))?;
-                let payload = fields(get(&rec, 7).ok_or_else(|| err("missing USP payload"))?.bytes())
-                    .map_err(|_| err("malformed USP payload"))?;
-                let msg = fields(get(&payload, 2).ok_or_else(|| err("missing USP msg"))?.bytes())
-                    .map_err(|_| err("malformed USP msg"))?;
-                let hdr = fields(get(&msg, 1).ok_or_else(|| err("missing USP header"))?.bytes())
-                    .map_err(|_| err("malformed USP header"))?;
-                let msg_id = get(&hdr, 1).map_or("", Value::str).to_string();
-                let ty = get(&hdr, 2).map_or(0, Value::uint);
-                let body = get(&msg, 2).map_or(&[][..], Value::bytes).to_vec();
-                return Ok((ty, msg_id, body));
-            }
-        }
-    }
-
-    fn get(&mut self, paths: &[String]) -> io::Result<BTreeMap<String, String>> {
-        let (ty, body) = self.call(MSG_GET, REQ_GET, |w| {
-            for p in paths {
-                w.str(1, p);
-            }
-        })?;
-        check_top_error(ty, &body)?;
-        if ty != MSG_GET_RESP {
-            return Err(err(format!("unexpected USP message type {ty}")));
-        }
-        let body_f = fields(&body).map_err(|_| err("malformed GetResp"))?;
-        let resp = fields(get(&body_f, 2).ok_or_else(|| err("missing response body"))?.bytes())
-            .map_err(|_| err("malformed response body"))?;
-        let get_resp = fields(get(&resp, RESP_GET).ok_or_else(|| err("missing GetResp"))?.bytes())
-            .map_err(|_| err("malformed GetResp"))?;
-        let mut out = BTreeMap::new();
-        for req_path_v in all(&get_resp, 1) {
-            let rp = fields(req_path_v.bytes()).map_err(|_| err("malformed req_path_results"))?;
-            if let Some(code) = get(&rp, 2).map(Value::uint).filter(|&c| c != 0) {
-                let msg = get(&rp, 3).map_or("", Value::str);
-                return Err(err(format!("USP error {code}: {msg}")));
-            }
-            for resolved_v in all(&rp, 4) {
-                let res = fields(resolved_v.bytes()).map_err(|_| err("malformed resolved_path_results"))?;
-                let obj = get(&res, 1).map_or("", Value::str);
-                for (k, v) in map(&res, 2) {
-                    out.insert(format!("{obj}{k}"), v.to_string());
-                }
-            }
-        }
-        Ok(out)
-    }
-
-    fn set(&mut self, groups: &BTreeMap<String, Vec<(String, String)>>) -> io::Result<Vec<(String, String)>> {
-        let (ty, body) = self.call(MSG_SET, REQ_SET, |w| {
-            w.bool(1, false);
-            for (obj, kvs) in groups {
-                w.msg(2, |w| {
-                    w.str(1, obj);
-                    for (k, v) in kvs {
-                        w.msg(2, |w| {
-                            w.str(1, k).str(2, v).bool(3, true);
-                        });
-                    }
-                });
-            }
-        })?;
-        check_top_error(ty, &body)?;
-        if ty != MSG_SET_RESP {
-            return Err(err(format!("unexpected USP message type {ty}")));
-        }
-        let body_f = fields(&body).map_err(|_| err("malformed SetResp"))?;
-        let resp = fields(get(&body_f, 2).ok_or_else(|| err("missing response body"))?.bytes())
-            .map_err(|_| err("malformed response body"))?;
-        let set_resp = fields(get(&resp, RESP_SET).ok_or_else(|| err("missing SetResp"))?.bytes())
-            .map_err(|_| err("malformed SetResp"))?;
-        let mut updated = Vec::new();
-        for res_v in all(&set_resp, 1) {
-            let res = fields(res_v.bytes()).map_err(|_| err("malformed updated_obj_results"))?;
-            let status = fields(get(&res, 2).ok_or_else(|| err("missing oper_status"))?.bytes())
-                .map_err(|_| err("malformed oper_status"))?;
-            if let Some(fail_v) = get(&status, 1) {
-                let fail = fields(fail_v.bytes()).map_err(|_| err("malformed oper_failure"))?;
-                let code = get(&fail, 1).map_or(0, Value::uint);
-                let msg = get(&fail, 2).map_or("", Value::str);
-                return Err(err(format!("USP error {code}: {msg}")));
-            }
-            if let Some(ok_v) = get(&status, 2) {
-                let ok = fields(ok_v.bytes()).map_err(|_| err("malformed oper_success"))?;
-                for inst_v in all(&ok, 1) {
-                    let inst = fields(inst_v.bytes()).map_err(|_| err("malformed updated_inst_results"))?;
-                    let path = get(&inst, 1).map_or("", Value::str);
-                    for (k, v) in map(&inst, 3) {
-                        updated.push((format!("{path}{k}"), v.to_string()));
-                    }
-                }
-            }
-        }
-        Ok(updated)
-    }
-
-    fn operate(&mut self, command: &str, args: &[(String, String)]) -> io::Result<BTreeMap<String, String>> {
-        let cmd_key = format!("cli-op-{}", self.next_id);
-        let (ty, body) = self.call(MSG_OPERATE, REQ_OPERATE, |w| {
-            w.str(1, command).str(2, &cmd_key).bool(3, true);
-            for (k, v) in args {
-                w.entry(4, k, v);
-            }
-        })?;
-        check_top_error(ty, &body)?;
-        if ty != MSG_OPERATE_RESP {
-            return Err(err(format!("unexpected USP message type {ty}")));
-        }
-        let body_f = fields(&body).map_err(|_| err("malformed OperateResp"))?;
-        let resp = fields(get(&body_f, 2).ok_or_else(|| err("missing response body"))?.bytes())
-            .map_err(|_| err("malformed response body"))?;
-        let op_resp = fields(get(&resp, RESP_OPERATE).ok_or_else(|| err("missing OperateResp"))?.bytes())
-            .map_err(|_| err("malformed OperateResp"))?;
-        let res = fields(get(&op_resp, 1).ok_or_else(|| err("missing operation_results"))?.bytes())
-            .map_err(|_| err("malformed operation_results"))?;
-        if let Some(fail_v) = get(&res, 4) {
-            let fail = fields(fail_v.bytes()).map_err(|_| err("malformed cmd_failure"))?;
-            let code = get(&fail, 1).map_or(0, Value::uint);
-            let msg = get(&fail, 2).map_or("", Value::str);
-            return Err(err(format!("USP error {code}: {msg}")));
-        }
-        if let Some(out_v) = get(&res, 3) {
-            let out_f = fields(out_v.bytes()).map_err(|_| err("malformed req_output_args"))?;
-            let mut map_out = BTreeMap::new();
-            for (k, v) in map(&out_f, 1) {
-                map_out.insert(k.to_string(), v.to_string());
-            }
-            return Ok(map_out);
-        }
-        if get(&res, 2).is_some() {
-            return self.wait_operation_complete(&cmd_key);
-        }
-        Ok(BTreeMap::new())
-    }
-
-    fn wait_operation_complete(&mut self, want_key: &str) -> io::Result<BTreeMap<String, String>> {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < deadline {
-            let (ty, _, body) = self.recv_message()?;
-            if ty != MSG_NOTIFY {
-                continue;
-            }
-            let Ok(body_f) = fields(&body) else { continue };
-            let Some(req_v) = get(&body_f, 1) else { continue };
-            let Ok(req) = fields(req_v.bytes()) else { continue };
-            let Some(notify_v) = get(&req, 8) else { continue };
-            let Ok(notify) = fields(notify_v.bytes()) else { continue };
-            let Some(oc_v) = get(&notify, 7) else { continue };
-            let Ok(oc) = fields(oc_v.bytes()) else { continue };
-            let key = get(&oc, 3).map_or("", Value::str);
-            if key != want_key {
-                continue;
-            }
-            if let Some(fail_v) = get(&oc, 5) {
-                let fail = fields(fail_v.bytes()).map_err(|_| err("malformed cmd_failure"))?;
-                let code = get(&fail, 1).map_or(0, Value::uint);
-                let msg = get(&fail, 2).map_or("", Value::str);
-                return Err(err(format!("USP error {code}: {msg}")));
-            }
-            let mut out = BTreeMap::new();
-            if let Some(ok_v) = get(&oc, 4) {
-                let ok = fields(ok_v.bytes()).map_err(|_| err("malformed req_output_args"))?;
-                for (k, v) in map(&ok, 1) {
-                    out.insert(k.to_string(), v.to_string());
-                }
-            }
-            return Ok(out);
-        }
-        Err(err(format!("timed out waiting for OperationComplete for {want_key}")))
-    }
-}
-
-fn check_top_error(ty: u64, body: &[u8]) -> io::Result<()> {
-    if ty != MSG_ERROR {
-        return Ok(());
-    }
-    let body_f = fields(body).map_err(|_| err("malformed Error"))?;
-    let err_f = fields(get(&body_f, 3).ok_or_else(|| err("missing Error body"))?.bytes())
-        .map_err(|_| err("malformed Error body"))?;
-    let code = get(&err_f, 1).map_or(0, Value::uint);
-    let msg = get(&err_f, 2).map_or("", Value::str);
-    Err(err(format!("USP error {code}: {msg}")))
+fn connect(path: &Path) -> io::Result<Client> {
+    let ep = format!("local::cli-{}", std::process::id());
+    Client::connect_with_endpoint(path, &ep).map_err(|e| {
+        err(format!(
+            "cannot open local TR-369 socket {}: {e} (enable DOT1OS_LOCAL_USP=yes or set Device.LocalAgent.X_ISPX-CO_LocalCLIEnable=true; see docs/hardening.md)",
+            path.display()
+        ))
+    })
 }
 
 fn split_json_flag(args: &[String]) -> (bool, Vec<String>) {
@@ -432,8 +154,9 @@ fn cmd_get(socket: &Path, args: &[String]) -> io::Result<()> {
     if paths.is_empty() {
         return Err(err("usage: dot1oscli get [--json] <path>..."));
     }
-    let mut client = UdsClient::connect(socket)?;
-    let vals = client.get(&paths)?;
+    let path_refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let mut client = connect(socket)?;
+    let vals = client.get(&path_refs)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&vals).map_err(io::Error::other)?);
     } else {
@@ -461,17 +184,6 @@ fn parse_supported_args(args: &[String]) -> io::Result<(bool, bool, Vec<String>)
     Ok((json, first_level, paths))
 }
 
-fn value_type_name(kind: u64) -> &'static str {
-    match kind {
-        2 => "bool",
-        3 => "dateTime",
-        7 => "int",
-        9 => "uint",
-        10 => "ulong",
-        _ => "string",
-    }
-}
-
 fn push_json_str(buf: &mut String, s: &str) {
     buf.push('"');
     for ch in s.chars() {
@@ -494,7 +206,7 @@ fn push_json_str(buf: &mut String, s: &str) {
     buf.push('"');
 }
 
-fn push_json_str_list(buf: &mut String, items: &[&str]) {
+fn push_json_str_list(buf: &mut String, items: &[String]) {
     buf.push('[');
     for (i, s) in items.iter().enumerate() {
         if i > 0 {
@@ -507,141 +219,82 @@ fn push_json_str_list(buf: &mut String, items: &[&str]) {
 
 fn cmd_supported(socket: &Path, args: &[String]) -> io::Result<()> {
     let (json, first_level, paths) = parse_supported_args(args)?;
-    let mut client = UdsClient::connect(socket)?;
-    let (ty, body) = client.call(MSG_GET_SUPPORTED_DM, REQ_GET_SUPPORTED_DM, |w| {
-        for p in &paths {
-            w.str(1, p);
-        }
-        w.bool(2, first_level).bool(3, true).bool(4, true).bool(5, true);
-    })?;
-    check_top_error(ty, &body)?;
-    if ty != MSG_GET_SUPPORTED_DM_RESP {
-        return Err(err(format!("unexpected USP message type {ty}")));
-    }
-    let body_f = fields(&body).map_err(|_| err("malformed GetSupportedDMResp"))?;
-    let resp = fields(get(&body_f, 2).ok_or_else(|| err("missing response body"))?.bytes())
-        .map_err(|_| err("malformed response body"))?;
-    let gsdm = fields(get(&resp, RESP_GET_SUPPORTED_DM).ok_or_else(|| err("missing GetSupportedDMResp"))?.bytes())
-        .map_err(|_| err("malformed GetSupportedDMResp"))?;
+    let path_refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let mut client = connect(socket)?;
+    let objects = client.get_supported_dm(&path_refs, first_level)?;
     let mut jbuf = String::from("{");
     let mut first_obj = true;
-    for res_v in all(&gsdm, 1) {
-        let res = fields(res_v.bytes()).map_err(|_| err("malformed req_obj_results"))?;
-        if let Some(code) = get(&res, 2).map(Value::uint).filter(|&c| c != 0) {
-            return Err(err(format!("USP error {code}: {}", get(&res, 3).map_or("", Value::str))));
-        }
-        for obj_v in all(&res, 5) {
-            let obj = fields(obj_v.bytes()).map_err(|_| err("malformed supported_obj"))?;
-            let path = get(&obj, 1).map_or("", Value::str);
-            let creatable = get(&obj, 2).is_some_and(|v| v.uint() != 0);
-            let table = get(&obj, 3).is_some_and(|v| v.uint() != 0);
-            if json {
-                if !first_obj {
+    for obj in objects.values() {
+        if json {
+            if !first_obj {
+                jbuf.push(',');
+            }
+            first_obj = false;
+            push_json_str(&mut jbuf, &obj.path);
+            jbuf.push_str(":{\"table\":");
+            jbuf.push_str(if obj.is_table { "true" } else { "false" });
+            jbuf.push_str(",\"creatable\":");
+            jbuf.push_str(if obj.is_creatable { "true" } else { "false" });
+            jbuf.push_str(",\"keys\":");
+            push_json_str_list(&mut jbuf, &obj.unique_keys);
+            jbuf.push_str(",\"params\":{");
+            for (i, p) in obj.params.iter().enumerate() {
+                if i > 0 {
                     jbuf.push(',');
                 }
-                first_obj = false;
-                push_json_str(&mut jbuf, path);
-                jbuf.push_str(":{\"table\":");
-                jbuf.push_str(if table { "true" } else { "false" });
-                jbuf.push_str(",\"creatable\":");
-                jbuf.push_str(if creatable { "true" } else { "false" });
-                jbuf.push_str(",\"keys\":[");
-                let mut first_k = true;
-                for k_v in all(&obj, 8) {
-                    if let Ok(k) = fields(k_v.bytes()) {
-                        for s in all(&k, 1).map(Value::str) {
-                            if !first_k {
-                                jbuf.push(',');
-                            }
-                            first_k = false;
-                            push_json_str(&mut jbuf, s);
-                        }
-                    }
+                push_json_str(&mut jbuf, &p.name);
+                jbuf.push_str(":{\"type\":");
+                push_json_str(&mut jbuf, p.value_type.as_str());
+                jbuf.push_str(",\"writable\":");
+                jbuf.push_str(if p.writable { "true" } else { "false" });
+                jbuf.push('}');
+            }
+            jbuf.push_str("},\"commands\":{");
+            for (i, c) in obj.commands.iter().enumerate() {
+                if i > 0 {
+                    jbuf.push(',');
                 }
-                jbuf.push_str("],\"params\":{");
-                let mut first = true;
-                for p_v in all(&obj, 6) {
-                    let Ok(p) = fields(p_v.bytes()) else { continue };
-                    let name = get(&p, 1).map_or("", Value::str);
-                    let writable = get(&p, 2).is_some_and(|v| v.uint() != 0);
-                    let vtype = value_type_name(get(&p, 3).map_or(8, Value::uint));
-                    if !first {
-                        jbuf.push(',');
-                    }
-                    first = false;
-                    push_json_str(&mut jbuf, name);
-                    jbuf.push_str(":{\"type\":");
-                    push_json_str(&mut jbuf, vtype);
-                    jbuf.push_str(",\"writable\":");
-                    jbuf.push_str(if writable { "true" } else { "false" });
-                    jbuf.push('}');
+                push_json_str(&mut jbuf, &c.name);
+                jbuf.push_str(":{\"input\":");
+                push_json_str_list(&mut jbuf, &c.input);
+                jbuf.push_str(",\"output\":");
+                push_json_str_list(&mut jbuf, &c.output);
+                jbuf.push('}');
+            }
+            jbuf.push_str("},\"events\":{");
+            for (i, e) in obj.events.iter().enumerate() {
+                if i > 0 {
+                    jbuf.push(',');
                 }
-                jbuf.push_str("},\"commands\":{");
-                let mut first = true;
-                for c_v in all(&obj, 4) {
-                    let Ok(c) = fields(c_v.bytes()) else { continue };
-                    let name = get(&c, 1).map_or("", Value::str);
-                    let input: Vec<&str> = all(&c, 2).map(Value::str).collect();
-                    let output: Vec<&str> = all(&c, 3).map(Value::str).collect();
-                    if !first {
-                        jbuf.push(',');
-                    }
-                    first = false;
-                    push_json_str(&mut jbuf, name);
-                    jbuf.push_str(":{\"input\":");
-                    push_json_str_list(&mut jbuf, &input);
-                    jbuf.push_str(",\"output\":");
-                    push_json_str_list(&mut jbuf, &output);
-                    jbuf.push('}');
+                push_json_str(&mut jbuf, &e.name);
+                jbuf.push_str(":{\"fields\":");
+                push_json_str_list(&mut jbuf, &e.fields);
+                jbuf.push('}');
+            }
+            jbuf.push_str("}}");
+        } else {
+            let tag = match (obj.is_table, obj.is_creatable) {
+                (true, true) => " [table, creatable]",
+                (true, false) => " [table]",
+                (false, true) => " [creatable]",
+                (false, false) => "",
+            };
+            println!("{}{tag}", obj.path);
+            for p in &obj.params {
+                let rw = if p.writable { "rw" } else { "ro" };
+                println!("  {} ({}, {rw})", p.name, p.value_type.as_str());
+            }
+            for c in &obj.commands {
+                let inp = c.input.join(", ");
+                let outp = c.output.join(", ");
+                if outp.is_empty() {
+                    println!("  command {}({inp})", c.name);
+                } else {
+                    println!("  command {}({inp}) returns ({outp})", c.name);
                 }
-                jbuf.push_str("},\"events\":{");
-                let mut first = true;
-                for e_v in all(&obj, 5) {
-                    let Ok(e) = fields(e_v.bytes()) else { continue };
-                    let name = get(&e, 1).map_or("", Value::str);
-                    let flist: Vec<&str> = all(&e, 2).map(Value::str).collect();
-                    if !first {
-                        jbuf.push(',');
-                    }
-                    first = false;
-                    push_json_str(&mut jbuf, name);
-                    jbuf.push_str(":{\"fields\":");
-                    push_json_str_list(&mut jbuf, &flist);
-                    jbuf.push('}');
-                }
-                jbuf.push_str("}}");
-            } else {
-                let tag = match (table, creatable) {
-                    (true, true) => " [table, creatable]",
-                    (true, false) => " [table]",
-                    (false, true) => " [creatable]",
-                    (false, false) => "",
-                };
-                println!("{path}{tag}");
-                for p_v in all(&obj, 6) {
-                    let Ok(p) = fields(p_v.bytes()) else { continue };
-                    let name = get(&p, 1).map_or("", Value::str);
-                    let rw = if get(&p, 2).is_some_and(|v| v.uint() != 0) { "rw" } else { "ro" };
-                    let vtype = value_type_name(get(&p, 3).map_or(8, Value::uint));
-                    println!("  {name} ({vtype}, {rw})");
-                }
-                for c_v in all(&obj, 4) {
-                    let Ok(c) = fields(c_v.bytes()) else { continue };
-                    let name = get(&c, 1).map_or("", Value::str);
-                    let inp = all(&c, 2).map(Value::str).collect::<Vec<_>>().join(", ");
-                    let outp = all(&c, 3).map(Value::str).collect::<Vec<_>>().join(", ");
-                    if outp.is_empty() {
-                        println!("  command {name}({inp})");
-                    } else {
-                        println!("  command {name}({inp}) returns ({outp})");
-                    }
-                }
-                for e_v in all(&obj, 5) {
-                    let Ok(e) = fields(e_v.bytes()) else { continue };
-                    let name = get(&e, 1).map_or("", Value::str);
-                    let fs = all(&e, 2).map(Value::str).collect::<Vec<_>>().join(", ");
-                    println!("  event {name}({fs})");
-                }
+            }
+            for e in &obj.events {
+                println!("  event {}({})", e.name, e.fields.join(", "));
             }
         }
     }
@@ -657,35 +310,9 @@ fn cmd_instances(socket: &Path, args: &[String]) -> io::Result<()> {
     if paths.is_empty() {
         return Err(err("usage: dot1oscli instances [--json] <path>..."));
     }
-    let mut client = UdsClient::connect(socket)?;
-    let (ty, body) = client.call(MSG_GET_INSTANCES, REQ_GET_INSTANCES, |w| {
-        for p in &paths {
-            w.str(1, p);
-        }
-        w.bool(2, false);
-    })?;
-    check_top_error(ty, &body)?;
-    if ty != MSG_GET_INSTANCES_RESP {
-        return Err(err(format!("unexpected USP message type {ty}")));
-    }
-    let body_f = fields(&body).map_err(|_| err("malformed GetInstancesResp"))?;
-    let resp = fields(get(&body_f, 2).ok_or_else(|| err("missing response body"))?.bytes())
-        .map_err(|_| err("malformed response body"))?;
-    let gi = fields(get(&resp, RESP_GET_INSTANCES).ok_or_else(|| err("missing GetInstancesResp"))?.bytes())
-        .map_err(|_| err("malformed GetInstancesResp"))?;
-    let mut rows: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
-    for rp_v in all(&gi, 1) {
-        let rp = fields(rp_v.bytes()).map_err(|_| err("malformed req_path_results"))?;
-        if let Some(code) = get(&rp, 2).map(Value::uint).filter(|&c| c != 0) {
-            return Err(err(format!("USP error {code}: {}", get(&rp, 3).map_or("", Value::str))));
-        }
-        for inst_v in all(&rp, 4) {
-            let inst = fields(inst_v.bytes()).map_err(|_| err("malformed curr_instance"))?;
-            let path = get(&inst, 1).map_or("", Value::str).to_string();
-            let keys = map(&inst, 2).into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-            rows.insert(path, keys);
-        }
-    }
+    let path_refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let mut client = connect(socket)?;
+    let rows = client.get_instances(&path_refs, false)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&rows).map_err(io::Error::other)?);
     } else {
@@ -699,8 +326,8 @@ fn cmd_instances(socket: &Path, args: &[String]) -> io::Result<()> {
 
 fn cmd_set(socket: &Path, args: &[String]) -> io::Result<()> {
     let groups = group_set_args(args)?;
-    let mut client = UdsClient::connect(socket)?;
-    for (k, v) in client.set(&groups)? {
+    let mut client = connect(socket)?;
+    for (k, v) in client.set_grouped(&groups)? {
         println!("{k} = {v}");
     }
     Ok(())
@@ -711,42 +338,11 @@ fn cmd_add(socket: &Path, args: &[String]) -> io::Result<()> {
         return Err(err("usage: dot1oscli add <table> [<param>=<value>...]"));
     };
     let kvs = parse_kv_args(rest)?;
-    let mut client = UdsClient::connect(socket)?;
-    let (ty, body) = client.call(MSG_ADD, REQ_ADD, |w| {
-        w.bool(1, false).msg(2, |w| {
-            w.str(1, table);
-            for (k, v) in &kvs {
-                w.msg(2, |w| {
-                    w.str(1, k).str(2, v).bool(3, true);
-                });
-            }
-        });
-    })?;
-    check_top_error(ty, &body)?;
-    if ty != MSG_ADD_RESP {
-        return Err(err(format!("unexpected USP message type {ty}")));
-    }
-    let body_f = fields(&body).map_err(|_| err("malformed AddResp"))?;
-    let resp = fields(get(&body_f, 2).ok_or_else(|| err("missing response body"))?.bytes())
-        .map_err(|_| err("malformed response body"))?;
-    let add_resp = fields(get(&resp, RESP_ADD).ok_or_else(|| err("missing AddResp"))?.bytes())
-        .map_err(|_| err("malformed AddResp"))?;
-    for cr_v in all(&add_resp, 1) {
-        let cr = fields(cr_v.bytes()).map_err(|_| err("malformed created_obj_results"))?;
-        let status = fields(get(&cr, 2).ok_or_else(|| err("missing oper_status"))?.bytes())
-            .map_err(|_| err("malformed oper_status"))?;
-        if let Some(fail_v) = get(&status, 1) {
-            let fail = fields(fail_v.bytes()).map_err(|_| err("malformed oper_failure"))?;
-            return Err(err(format!(
-                "USP error {}: {}",
-                get(&fail, 1).map_or(0, Value::uint),
-                get(&fail, 2).map_or("", Value::str)
-            )));
-        }
-        if let Some(ok_v) = get(&status, 2) {
-            let ok = fields(ok_v.bytes()).map_err(|_| err("malformed oper_success"))?;
-            println!("{}", get(&ok, 1).map_or("", Value::str));
-        }
+    let kv_refs: Vec<(&str, &str)> = kvs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let mut client = connect(socket)?;
+    let created = client.add(table, &kv_refs)?;
+    if !created.is_empty() {
+        println!("{created}");
     }
     Ok(())
 }
@@ -755,40 +351,10 @@ fn cmd_del(socket: &Path, args: &[String]) -> io::Result<()> {
     if args.is_empty() {
         return Err(err("usage: dot1oscli del <path>..."));
     }
-    let mut client = UdsClient::connect(socket)?;
-    let (ty, body) = client.call(MSG_DELETE, REQ_DELETE, |w| {
-        w.bool(1, false);
-        for p in args {
-            w.str(2, p);
-        }
-    })?;
-    check_top_error(ty, &body)?;
-    if ty != MSG_DELETE_RESP {
-        return Err(err(format!("unexpected USP message type {ty}")));
-    }
-    let body_f = fields(&body).map_err(|_| err("malformed DeleteResp"))?;
-    let resp = fields(get(&body_f, 2).ok_or_else(|| err("missing response body"))?.bytes())
-        .map_err(|_| err("malformed response body"))?;
-    let del_resp = fields(get(&resp, RESP_DELETE).ok_or_else(|| err("missing DeleteResp"))?.bytes())
-        .map_err(|_| err("malformed DeleteResp"))?;
-    for dr_v in all(&del_resp, 1) {
-        let dr = fields(dr_v.bytes()).map_err(|_| err("malformed deleted_obj_results"))?;
-        let status = fields(get(&dr, 2).ok_or_else(|| err("missing oper_status"))?.bytes())
-            .map_err(|_| err("malformed oper_status"))?;
-        if let Some(fail_v) = get(&status, 1) {
-            let fail = fields(fail_v.bytes()).map_err(|_| err("malformed oper_failure"))?;
-            return Err(err(format!(
-                "USP error {}: {}",
-                get(&fail, 1).map_or(0, Value::uint),
-                get(&fail, 2).map_or("", Value::str)
-            )));
-        }
-        if let Some(ok_v) = get(&status, 2) {
-            let ok = fields(ok_v.bytes()).map_err(|_| err("malformed oper_success"))?;
-            for path_v in all(&ok, 1) {
-                println!("{}", path_v.str());
-            }
-        }
+    let path_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut client = connect(socket)?;
+    for path in client.delete(&path_refs)? {
+        println!("{path}");
     }
     Ok(())
 }
@@ -799,8 +365,9 @@ fn cmd_operate(socket: &Path, args: &[String]) -> io::Result<()> {
         return Err(err("usage: dot1oscli operate [--json] <command> [<arg>=<value>...]"));
     };
     let kvs = parse_kv_args(kv_args)?;
-    let mut client = UdsClient::connect(socket)?;
-    let out = client.operate(command, &kvs)?;
+    let kv_refs: Vec<(&str, &str)> = kvs.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let mut client = connect(socket)?;
+    let out = client.operate(command, &kv_refs)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&out).map_err(io::Error::other)?);
     } else {
@@ -813,7 +380,7 @@ fn cmd_operate(socket: &Path, args: &[String]) -> io::Result<()> {
 
 fn cmd_events(socket: &Path, args: &[String]) -> io::Result<()> {
     let mut json = false;
-    let mut op_args = Vec::new();
+    let mut op_args: Vec<(String, String)> = Vec::new();
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -837,8 +404,9 @@ fn cmd_events(socket: &Path, args: &[String]) -> io::Result<()> {
         }
         i += 1;
     }
-    let mut client = UdsClient::connect(socket)?;
-    let out = client.operate(REPLAY_CMD, &op_args)?;
+    let op_refs: Vec<(&str, &str)> = op_args.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let mut client = connect(socket)?;
+    let out = client.operate(REPLAY_CMD, &op_refs)?;
     if json {
         println!("{}", serde_json::to_string_pretty(&out).map_err(io::Error::other)?);
     } else {
@@ -876,8 +444,8 @@ fn cmd_leds(socket: &Path, args: &[String]) -> io::Result<()> {
 }
 
 fn leds_probe(socket: &Path, auto: bool, secs: u64) -> io::Result<()> {
-    let mut client = UdsClient::connect(socket)?;
-    let vals = client.get(&["Device.LEDs.LED.".to_string()])?;
+    let mut client = connect(socket)?;
+    let vals = client.get(&["Device.LEDs.LED."])?;
     let mut rows: BTreeMap<String, (String, String, String)> = BTreeMap::new();
     for (k, v) in vals {
         let Some(rest) = k.strip_prefix("Device.LEDs.LED.") else { continue };
@@ -894,12 +462,12 @@ fn leds_probe(socket: &Path, auto: bool, secs: u64) -> io::Result<()> {
         println!("no LEDs found under Device.LEDs.LED.");
         return Ok(());
     }
-    let set_all_off = |c: &mut UdsClient| {
+    let set_all_off = |c: &mut Client| {
         let mut groups = BTreeMap::new();
         for row in rows.keys() {
             groups.insert(row.clone(), vec![("Enable".to_string(), "false".to_string())]);
         }
-        let _ = c.set(&groups);
+        let _ = c.set_grouped(&groups);
     };
     set_all_off(&mut client);
 
@@ -912,7 +480,7 @@ fn leds_probe(socket: &Path, auto: bool, secs: u64) -> io::Result<()> {
                 row.clone(),
                 vec![("Enable".to_string(), "true".to_string()), ("X_ISPX-CO_Trigger".to_string(), "timer".into())],
             );
-            if client.set(&g).is_err() {
+            if client.set_grouped(&g).is_err() {
                 g.insert(
                     row.clone(),
                     vec![
@@ -920,7 +488,7 @@ fn leds_probe(socket: &Path, auto: bool, secs: u64) -> io::Result<()> {
                         ("X_ISPX-CO_Trigger".to_string(), "default-on".into()),
                     ],
                 );
-                client.set(&g)?;
+                client.set_grouped(&g)?;
             }
             println!("[{}/{total}] {alias} ({row})", i + 1);
             if auto {
@@ -952,7 +520,7 @@ fn leds_probe(socket: &Path, auto: bool, secs: u64) -> io::Result<()> {
             }
             let mut off = BTreeMap::new();
             off.insert(row.clone(), vec![("Enable".to_string(), "false".to_string())]);
-            let _ = client.set(&off);
+            let _ = client.set_grouped(&off);
         }
         Ok(())
     })();
@@ -965,7 +533,7 @@ fn leds_probe(socket: &Path, auto: bool, secs: u64) -> io::Result<()> {
             vec![("Enable".to_string(), enable.clone()), ("X_ISPX-CO_Trigger".to_string(), trig.clone())],
         );
     }
-    let _ = client.set(&restore);
+    let _ = client.set_grouped(&restore);
     probe_res?;
     println!();
     for line in out_lines {

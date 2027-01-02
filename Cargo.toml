@@ -51,6 +51,7 @@ dot1os-pppox = { path = "crates/pppox" }
 dot1os-sdk = { path = "crates/sdk" }
 dot1os-time = { path = "crates/time" }
 dot1os-tls = { path = "crates/tls" }
+dot1os-usp = { path = "crates/usp" }
 dot1os-wifi = { path = "crates/wifi" }
 
 [workspace.lints.rust]

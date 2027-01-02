@@ -1,0 +1,12 @@
+[package]
+name = "dot1os-usp"
+description = "Zero-dependency TR-369 USP UDS client, TLV framing, and protobuf codec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
