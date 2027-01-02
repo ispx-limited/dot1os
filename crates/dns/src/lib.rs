@@ -718,6 +718,33 @@ mod tests {
     use wire::tests::make_query;
     use wire::{RCODE_NOERROR, RCODE_NXDOMAIN, TYPE_A, TYPE_AAAA, TYPE_PTR, build_response, parse_header, walk_rrs};
 
+    fn bind_udp_and_tcp(bind: SocketAddr) -> (UdpSocket, TcpListener, SocketAddr) {
+        bind_udp_and_tcp_with(bind, UdpSocket::bind)
+    }
+
+    fn bind_udp_and_tcp_with(
+        bind: SocketAddr,
+        mut bind_udp: impl FnMut(SocketAddr) -> io::Result<UdpSocket>,
+    ) -> (UdpSocket, TcpListener, SocketAddr) {
+        let attempts = if bind.port() == 0 { 64 } else { 1 };
+        // Keep colliding UDP sockets bound so the kernel does not hand back the same port.
+        let mut skipped = Vec::new();
+        let mut last_err = None;
+        for _ in 0..attempts {
+            let udp = bind_udp(bind).unwrap();
+            let actual = udp.local_addr().unwrap();
+            match TcpListener::bind(actual) {
+                Ok(tcp) => return (udp, tcp, actual),
+                Err(err) if bind.port() == 0 && err.kind() == io::ErrorKind::AddrInUse => {
+                    skipped.push(udp);
+                    last_err = Some(err);
+                }
+                Err(err) => panic!("failed to bind TCP listener on {actual}: {err}"),
+            }
+        }
+        panic!("failed to bind matching UDP and TCP ports for {bind} after {attempts} attempts: {last_err:?}");
+    }
+
     struct TestServer {
         shared: Arc<Shared>,
         pair: ListenerPair,
@@ -725,9 +752,7 @@ mod tests {
 
     impl TestServer {
         fn start(bind: SocketAddr, upstreams: Vec<SocketAddr>) -> Self {
-            let udp = UdpSocket::bind(bind).unwrap();
-            let actual = udp.local_addr().unwrap();
-            let tcp = TcpListener::bind(actual).unwrap();
+            let (udp, tcp, _) = bind_udp_and_tcp(bind);
             let shared = Arc::new(Shared {
                 hosts: Mutex::new(LocalHosts::default()),
                 cache: Mutex::new(DnsCache::default()),
@@ -770,9 +795,7 @@ mod tests {
 
     impl MockUpstream {
         fn start(bind: SocketAddr, respond: impl Fn(&[u8], bool) -> Option<Vec<u8>> + Send + Sync + 'static) -> Self {
-            let udp = UdpSocket::bind(bind).unwrap();
-            let addr = udp.local_addr().unwrap();
-            let tcp = TcpListener::bind(addr).unwrap();
+            let (udp, tcp, addr) = bind_udp_and_tcp(bind);
             udp.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
             tcp.set_nonblocking(true).unwrap();
             let stop = Arc::new(AtomicBool::new(false));
@@ -981,5 +1004,21 @@ mod tests {
         assert!(srv.shared.faults.lock().unwrap().entries().any(|f| f.Code.0 == "AllUpstreamsFailed"));
         assert!(srv.shared.faults.lock().unwrap().entries().any(|f| f.Code.0 == "UpstreamRecovered"));
         assert!(rsrv.shared.faults.lock().unwrap().entries().any(|f| f.Code.0 == "RebindBlocked"));
+    }
+
+    #[test]
+    fn bind_udp_and_tcp_retries_when_tcp_port_is_in_use() {
+        let (udp_probe, occupied_tcp, busy_addr) = bind_udp_and_tcp("127.0.0.1:0".parse().unwrap());
+        drop(udp_probe);
+        let mut calls = 0;
+        let (udp, tcp, actual) = bind_udp_and_tcp_with("127.0.0.1:0".parse().unwrap(), |bind| {
+            calls += 1;
+            if calls == 1 { UdpSocket::bind(busy_addr) } else { UdpSocket::bind(bind) }
+        });
+        assert_eq!(calls, 2);
+        assert_ne!(actual.port(), busy_addr.port());
+        assert_eq!(udp.local_addr().unwrap(), actual);
+        assert_eq!(tcp.local_addr().unwrap(), actual);
+        drop(occupied_tcp);
     }
 }
