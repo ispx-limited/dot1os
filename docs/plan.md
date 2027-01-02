@@ -59,7 +59,7 @@ dot1os is the whole operating system on supported FTTx routers, with no legacy c
 - Release versioning (#86), release contents and licensing (#87), and per-model/chipset release images (#251).
 - TR-104 Issue 2 Voice service and minimal SIP client for VoIP/FXS boards (#252). **Done.**
 - TR-104 SIP carrier interoperability hardening (DNS SRV failover, `Realm`, `Capabilities`, `STUN`, `RegistrationPeriod`, `ContactURI`, multi-WAN; #290). **Done.**
-- EcoNet EN751627 PPE hardware flow offload in `econet_eth` (#291).
+- EcoNet EN751627 PPE hardware flow offload in `econet_eth` (#291). **Done.**
 - Enable and verify Filogic WED Wi-Fi hardware offload (#292).
 - Research DSP/SLIC/FXS hardware offloading and ODM voice integration model (#295).
 - Evaluate TR-140 Storage service as an optional OCI app (#253).
